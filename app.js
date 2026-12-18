@@ -1840,14 +1840,15 @@ function renderPeoples() {
     drawPeoples();
   });
 }
-/* Peoples grouped sections (MigX-style): collapsible groups with
-   count pill + chevron. Staff expanded by default, the rest
-   collapsed; open/closed state persists in-memory for the
-   session. Searching switches to flat results (any user);
+/* Peoples grouped sections, HeyChum's own layout: collapsible
+   groups with count pill + chevron. Owner expanded by default,
+   the rest collapsed; open/closed state persists in-memory for
+   the session. Searching switches to flat results (any user);
    Online-only filters within sections and search alike. */
 const peoplesSectionOpen = {
-  staff: true, admins: false, head_mentors: false, mentors: false,
-  merchants: false, power: false, verified: false, top20: false
+  owner: true, admins: false, head_mentors: false, mentors: false,
+  merchants: false, online_now: false, new_members: false,
+  verified: false, top20: false
 };
 function peoplesRowHTML(u) {
   const status = (u.bio || "").trim() ||
@@ -1896,21 +1897,26 @@ function drawPeoples() {
   } else {
     const byRole = (role) =>
       everyone.filter(u => u.role === role).sort(byOnlineXP);
+    const weekAgo = now() - 7 * 24 * 60 * 60 * 1000;
     const sections = [
-      { id: "staff", title: "👑 Staff", users: byRole("founder") },
-      { id: "admins", title: "⭐ Admins", users: byRole("admin") },
-      { id: "head_mentors", title: "🎓 Head Mentors", users: byRole("head_mentor") },
-      { id: "mentors", title: "🧭 Mentors", users: byRole("mentor") },
-      { id: "merchants", title: "🏪 Merchants", users: byRole("merchant") },
-      { id: "power", title: "⚡ Power User",
+      { id: "owner", title: "👑 Owner", users: byRole("founder") },
+      { id: "admins", title: "⭐ Admin Team", users: byRole("admin") },
+      { id: "head_mentors", title: "🎓 Head Mentors (HMT)", users: byRole("head_mentor") },
+      { id: "mentors", title: "🧭 Mentors (MT)", users: byRole("mentor") },
+      { id: "merchants", title: "🏪 Merchants (M)", users: byRole("merchant") },
+      { id: "online_now", title: "🟢 Online Now",
+        users: everyone.filter(u => u.online).sort(byOnlineXP) },
+      { id: "new_members", title: "🌱 New Members",
         users: everyone
-          .filter(u => u.role !== "founder" && u.role !== "admin" &&
-            levelFromXP(u.xp) >= 10)
-          .sort(byLevelXP).slice(0, 20) },
+          .filter(u => (u.createdAt || 0) >= weekAgo)
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          .slice(0, 20) },
       { id: "verified", title: "✅ Verified",
         users: everyone.filter(u => u.emailVerified).sort(byOnlineXP) },
       { id: "top20", title: "🏆 Top 20 Levels",
-        users: [...everyone].sort(byLevelXP).slice(0, 20) }
+        users: everyone
+          .filter(u => u.role !== "founder" && u.role !== "admin")
+          .sort(byLevelXP).slice(0, 20) }
     ];
     list.innerHTML = sections.map(s => {
       const open = !!peoplesSectionOpen[s.id];
