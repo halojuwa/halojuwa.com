@@ -122,6 +122,12 @@ function roleBadge(role, large) {
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
+// Founder has unlimited coins: the stored balance only ever goes UP
+// (winnings, house fees, bonuses, admin adds) and is never debited
+// for bets, gifts or transfers out. Displays show "∞" after it.
+const creditsLabel = (balance, role) =>
+  "🪙 " + (Number(balance) || 0) + (role === "founder" ? " ∞" : "");
+const myCreditsLabel = () => creditsLabel(me && me.credits, me && me.role);
 function requireFounder() {
   if (isFounder()) return true;
   toast("Founder access only 👑");
@@ -380,7 +386,7 @@ function renderMe() {
   $("me-avatar").style.background = (me.color || "#2a3460") + "55";
   $("me-username").innerHTML = esc(me.username) + roleBadge(me.role);
   $("me-level").textContent = "Lv " + lvl;
-  $("me-credits").textContent = "🪙 " + (me.credits || 0);
+  $("me-credits").textContent = myCreditsLabel();
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
   const bonusBtn = $("daily-bonus-btn");
@@ -411,6 +417,10 @@ async function addXP(amount, announceRoomId) {
   }
 }
 async function changeCredits(delta) {
+  // Unlimited founder coins: spending never lowers the founder balance.
+  // (Callers that refund a failed spend must skip the refund for the
+  // founder, since nothing was taken — see confirmTransfer.)
+  if (delta < 0 && isFounder()) { renderMe(); return me.credits || 0; }
   const newBal = Math.max(0, (me.credits || 0) + delta);
   me.credits = newBal; // keep local copy in sync for back-to-back debit/credit
   await db.ref("users/" + myUid).update({ credits: newBal });
@@ -613,7 +623,7 @@ function openGiftPicker(target) {
   $("gift-title").textContent = giftTarget
     ? "Send a gift to " + giftTarget.username
     : "Send a gift in " + (currentRoom ? currentRoom.name : "chat");
-  $("gift-balance").textContent = "🪙 " + (me.credits || 0);
+  $("gift-balance").textContent = myCreditsLabel();
   $("gift-grid").innerHTML = GIFTS.map(g => `
     <button class="gift-item" data-gift="${g.id}">
       <div class="g-emoji">${g.emoji}</div>
@@ -627,7 +637,7 @@ function openGiftPicker(target) {
 
 async function sendGift(gift) {
   if (!ensureNotBanned()) return;
-  if ((me.credits || 0) < gift.price) {
+  if (!isFounder() && (me.credits || 0) < gift.price) {
     toast("Not enough credits for " + gift.name + " 🪙");
     return;
   }
@@ -965,7 +975,7 @@ function renderProfile() {
   $("profile-stats").innerHTML = `
     <span><b>${levelFromXP(me.xp)}</b>Level</span>
     <span><b>${me.xp || 0}</b>XP</span>
-    <span><b>🪙 ${me.credits || 0}</b>Credits</span>
+    <span><b>${creditsLabel(me.credits, me.role)}</b>Credits</span>
     <span><b>${me.giftsReceived || 0}</b>Gifts</span>
     <span><b>${Object.keys(me.friends || {}).length}</b>Friends</span>`;
   renderHouseFeesTotal();
@@ -1034,7 +1044,7 @@ const gameState = {
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function updateBalanceDisplays() {
-  const bal = "🪙 " + ((me && me.credits) || 0);
+  const bal = myCreditsLabel();
   ["gift-balance", "games-balance", "transfer-balance"].forEach(id => {
     const el = $(id);
     if (el) el.textContent = bal;
@@ -1090,7 +1100,7 @@ async function playGame(game, animate, outcomeFn) {
   if (gameBusy) return;
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
   const bet = gameState[game].bet;
-  if ((me.credits || 0) < bet) {
+  if (!isFounder() && (me.credits || 0) < bet) {
     gameError("Not enough credits — you need 🪙 " + bet +
       " but have 🪙 " + (me.credits || 0) + ". Claim your daily bonus or spin!");
     return;
@@ -1354,7 +1364,7 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
   const state = {
     gameId, type, hostUid, hostName: hostPlayer.name,
     bet, pot: bet, phase: "joining", round: 1,
-    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts } },
+    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts, betPaid: hostPlayer.role === "founder" ? 0 : bet } },
     phaseEndsAt: ts + BOT_JOIN_MS, createdAt: ts, lastActionAt: ts,
     winner: null, winners: [], pendingWinners: null, cancelled: false,
     eventSeq: (carry && carry.eventSeq) || 0,
@@ -1370,7 +1380,7 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
 function joinBotGameState(input, uid, player, ts) {
   if (!input || input.phase !== "joining" || input.players[uid]) return null;
   const state = botClone(input);
-  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts };
+  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts, betPaid: player.role === "founder" ? 0 : state.bet };
   state.pot = (state.pot || 0) + state.bet;
   state.lastActionAt = ts;
   const count = Object.keys(state.players).length;
@@ -1430,7 +1440,10 @@ function cancelBotGameState(state, ts, reason) {
   state.winners = [];
   state.pendingWinners = null;
   botPlayerEntries(state).forEach(p =>
-    addBotPayout(state, p.uid, state.bet, 0, "refund", ts));
+    // Refund only what was actually deducted — the founder plays free
+    // (betPaid 0). Legacy entries without betPaid paid the full bet.
+    addBotPayout(state, p.uid,
+      p.betPaid != null ? p.betPaid : state.bet, 0, "refund", ts));
   addBotEvent(state, "🤖 " + (reason || "Not enough players") +
     " — " + botGameTitle(state.type) + " cancelled and bets refunded.", ts, "cancel");
   return state;
@@ -1642,7 +1655,7 @@ async function startBotGame(uiType, betOverride) {
   if (!BOT_BETS.includes(bet)) return botError("Choose a bet: 10, 25, 50, 100 or 250 credits.");
   if (botGame && botGame.phase !== "finished")
     return botError("A " + botGameTitle(botGame.type) + " game is already running in this room.");
-  if ((me.credits || 0) < bet)
+  if (!isFounder() && (me.credits || 0) < bet)
     return botError("Not enough credits — you need 🪙 " + bet + " but have 🪙 " + (me.credits || 0) + ".");
 
   const roomId = currentRoom.id;
@@ -1653,16 +1666,21 @@ async function startBotGame(uiType, betOverride) {
   botError("");
   renderBotGames();
   try {
-    debited = await debitCreditsOnce(bet, "debit_" + gameId);
-    if (!debited) return botError("Not enough credits to start this game.");
+    // Founder plays free: pot still includes the bet, balance untouched.
+    debited = isFounder() ? false
+      : await debitCreditsOnce(bet, "debit_" + gameId);
+    if (!isFounder() && !debited)
+      return botError("Not enough credits to start this game.");
     const result = await botGameRef(roomId).transaction((current) => {
       if (current && current.phase !== "finished") return;
       return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current);
     });
     committed = result.committed;
     if (!committed) {
-      await creditUserOnce(myUid, bet, 0, "refund_" + gameId);
-      return botError("A bot game is already running in this room. Your bet was refunded.");
+      if (debited)
+        await creditUserOnce(myUid, bet, 0, "refund_" + gameId);
+      return botError("A bot game is already running in this room." +
+        (debited ? " Your bet was refunded." : ""));
     }
     selectGameTab(uiType);
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
@@ -1698,17 +1716,21 @@ async function joinBotGame() {
     if (game.players && game.players[myUid])
       return botError("You already joined this game.");
     bet = game.bet;
-    if ((me.credits || 0) < bet)
+    if (!isFounder() && (me.credits || 0) < bet)
       return botError("Not enough credits — joining needs 🪙 " + bet + ".");
     attemptId = game.gameId + "_join_" + myUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
-    debited = await debitCreditsOnce(bet, "debit_" + attemptId);
-    if (!debited) return botError("Not enough credits to join this game.");
+    debited = isFounder() ? false
+      : await debitCreditsOnce(bet, "debit_" + attemptId);
+    if (!isFounder() && !debited)
+      return botError("Not enough credits to join this game.");
     const result = await botGameRef(roomId).transaction((current) =>
       joinBotGameState(current, myUid, botPlayerSnapshot(), now()));
     committed = result.committed;
     if (!committed) {
-      await creditUserOnce(myUid, bet, 0, "refund_" + attemptId);
-      return botError("Could not join — the game may have started. Your bet was refunded.");
+      if (debited)
+        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId);
+      return botError("Could not join — the game may have started." +
+        (debited ? " Your bet was refunded." : ""));
     }
     selectGameTab(game.type === "cricket" ? "cricketbot" : "lowcard");
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
@@ -2112,7 +2134,7 @@ function renderAdminUsers() {
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"} · ${esc(u.country || "")}</span>
       </span>
-      <span class="admin-user-balance">🪙 ${Number(u.credits) || 0}<span>credits</span></span>
+      <span class="admin-user-balance">${creditsLabel(u.credits, u.role)}<span>credits</span></span>
     </button>`).join("")
     : `<p class="empty-note">No users found.</p>`;
   document.querySelectorAll("[data-admin-user]").forEach(el =>
@@ -2144,7 +2166,7 @@ function renderAdminSelected() {
     esc(target.username) + roleBadge(target.role) +
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
   $("admin-selected-meta").textContent =
-    `Level ${levelFromXP(target.xp)} · 🪙 ${Number(target.credits) || 0} credits · ` +
+    `Level ${levelFromXP(target.xp)} · ${creditsLabel(target.credits, target.role)} credits · ` +
     `${target.online ? "online" : "offline"} · ${target.country || ""}`;
   const protectedTarget = target.uid === myUid || target.role === "founder";
   const roleBtn = $("admin-role-btn");
@@ -2154,7 +2176,8 @@ function renderAdminSelected() {
   banBtn.textContent = target.banned ? "✅ Unban user" : "🚫 Ban user";
   banBtn.disabled = adminBusy || protectedTarget;
   $("admin-add-coins-btn").disabled = adminBusy;
-  $("admin-remove-coins-btn").disabled = adminBusy;
+  // Founder balance never decreases (unlimited coins).
+  $("admin-remove-coins-btn").disabled = adminBusy || target.role === "founder";
 }
 async function writeAdminLog(action, target, amount) {
   await db.ref("adminLogs").push({
@@ -2173,6 +2196,8 @@ async function adminChangeCoins(direction) {
   const amount = Math.floor(Number($("admin-coin-amount").value));
   if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
     return adminError("Enter a coin amount between 1 and 1,000,000.");
+  if (direction < 0 && target.role === "founder")
+    return adminError("The founder has unlimited coins ∞ — the balance cannot decrease.");
   if (direction < 0 && !window.confirm(
       "Remove " + amount + " coins from " + target.username + "?"))
     return;
@@ -2356,7 +2381,7 @@ async function confirmTransfer() {
   const amount = Math.floor(Number($("transfer-amount").value));
   if (!Number.isFinite(amount) || amount < 10 || amount > 10000)
     return transferError("Enter an amount between 10 and 10,000 credits.");
-  if ((me.credits || 0) < amount)
+  if (!isFounder() && (me.credits || 0) < amount)
     return transferError("Not enough credits — you have 🪙 " + (me.credits || 0) + ".");
   // Two-step confirm: first tap arms, second tap sends.
   if (transferArmedAmount !== amount) {
@@ -2375,7 +2400,8 @@ async function confirmTransfer() {
       await db.ref("users/" + target.uid + "/credits")
         .transaction(v => (v || 0) + amount);
     } catch (e) {
-      await changeCredits(amount); // refund if crediting them failed
+      // Refund if crediting them failed — founder was never deducted.
+      if (!isFounder()) await changeCredits(amount);
       throw e;
     }
     await db.ref("transfers").push({
