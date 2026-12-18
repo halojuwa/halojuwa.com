@@ -134,6 +134,9 @@ function roleBadge(role, large) {
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
+// Staff = founder (owner) or admin. Only staff may rename/delete
+// custom rooms, and only staff see Create Room in the ☰ menu.
+const isStaff = () => !!(me && (me.role === "founder" || me.role === "admin"));
 // Founder has unlimited coins: the stored balance only ever goes UP
 // (winnings, house fees, bonuses, admin adds) and is never debited
 // for bets, gifts or transfers out. Displays show "∞" after it.
@@ -404,15 +407,20 @@ async function enterApp(user) {
     Object.keys(customRooms).forEach(watchRoomCount);
     if (currentRoom && currentRoom.custom) {
       if (!customRooms[currentRoom.id]) {
-        // The room was deleted while we were inside it.
-        toast("This room was deleted by its owner.");
+        // The room was deleted (by staff) while we were inside it.
+        toast("This room was deleted by Admin/Owner staff.");
         showView("home");
         return;
       }
       currentRoom = normalizeCustomRoom(currentRoom.id, customRooms[currentRoom.id]);
+      // Reflect a staff rename immediately in the room header.
+      $("room-title").innerHTML = esc(currentRoom.icon + " " + currentRoom.name) +
+        (currentRoom.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
       $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(currentRoom));
     }
     if (!$("view-home").classList.contains("hidden")) renderRoomList();
+    if (isFounder() && !$("admin-modal").classList.contains("hidden"))
+      renderAdminRooms();
   });
   showView("home");
   renderMe();
@@ -488,6 +496,8 @@ function renderMenuUser() {
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role);
   $("menu-user-meta").textContent = "Lv " + lvl + " · " + myCreditsLabel();
   $("menu-admin-item").classList.toggle("hidden", !isFounder());
+  // Normal users create rooms from Home only, not from the menu.
+  $("menu-create-room-item").classList.toggle("hidden", !isStaff());
   $("menu-bonus-label").textContent =
     me.lastDailyBonus === todayStr() ? "Daily Bonus claimed ✓" : "Daily Bonus +200";
   $("menu-spin-label").textContent =
@@ -515,7 +525,9 @@ function menuAction(action) {
   if (["home", "peoples", "feed", "friends", "profile"].includes(action)) {
     showView(action);
   } else if (action === "create-room") {
-    openCreateRoom();
+    // Menu entry is staff-only; normal users use the Home button.
+    if (isStaff()) openCreateRoom();
+    else { showView("home"); toast("➕ Create your room from the Home screen"); }
   } else if (action === "coin-history") {
     openCoinHistory();
   } else if (action === "leaderboard") {
@@ -691,11 +703,16 @@ function renderRoomList() {
   list.querySelectorAll("[data-room]").forEach(el =>
     el.addEventListener("click", () =>
       openRoom(rooms.find(r => r.id === el.dataset.room))));
-  const createBtn = $("create-room-btn");
-  if (createBtn)
-    createBtn.textContent = isFounder()
-      ? "➕ Create Official Room 👑 (free)"
-      : "➕ Create Room · 🪙 500";
+  const createTitle = $("create-room-title");
+  const createSub = $("create-room-sub");
+  if (createTitle && createSub) {
+    createTitle.textContent = isFounder()
+      ? "➕ Create Official Room 👑"
+      : "➕ Create your own chatroom";
+    createSub.textContent = isFounder()
+      ? "Free for founder · unlimited rooms"
+      : "500 coins · up to 5 rooms";
+  }
 }
 function renderHome() {
   renderMe();
@@ -726,8 +743,10 @@ function renderHome() {
    messages, botgame, topic, kicked, muted) lives under
    rooms/{roomId}/ exactly like the default rooms, so every room
    feature works in them. Founder-created rooms are OFFICIAL.
-   Room owner (and the founder in ANY room) can set topic, kick and
-   mute; owner/founder can delete a custom room. Client-enforced. */
+   Room owner can set topic, kick and mute in their own room;
+   staff (founder/admin) can moderate ANY room. Owners can NOT
+   rename or delete their room — only founder/admin staff can.
+   Client-enforced. */
 const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
 const ROOM_CREATE_COST = 500;
 const MAX_USER_ROOMS = 5;
@@ -740,7 +759,7 @@ const MUTE_MS = 10 * 60 * 1000;
 
 function canModerateRoom(room) {
   if (!me || !room) return false;
-  if (isFounder()) return true;
+  if (isStaff()) return true;
   return !!(room.custom && room.ownerUid === myUid);
 }
 function createRoomError(msg) {
@@ -759,6 +778,8 @@ function openCreateRoom() {
       ". Your balance: " + myCreditsLabel();
   $("cr-create-btn").textContent = isFounder()
     ? "👑 Create Official Room" : "Create Room · 🪙 " + ROOM_CREATE_COST;
+  // Normal users (incl. room owners) cannot rename/delete later.
+  $("cr-note").classList.toggle("hidden", isStaff());
   $("cr-emoji-grid").innerHTML = ROOM_EMOJIS.map(e =>
     `<button type="button" data-room-emoji="${e}" class="${e === pickedRoomEmoji ? "selected" : ""}">${e}</button>`).join("");
   $("cr-emoji-grid").querySelectorAll("[data-room-emoji]").forEach(btn =>
@@ -786,7 +807,7 @@ async function createRoom() {
       const snap = await db.ref("customRooms").once("value");
       const existing = snap.exists() ? snap.val() : {};
       if (myRoomCount(existing) >= MAX_USER_ROOMS)
-        return createRoomError("You can create up to 5 rooms. Delete one to create another.");
+        return createRoomError("You already have 5 rooms (maximum). Contact Admin/Owner staff if you need a room removed.");
       if ((me.credits || 0) < ROOM_CREATE_COST)
         return createRoomError("Not enough credits — creating a room needs 🪙 " +
           ROOM_CREATE_COST + " but you have 🪙 " + (me.credits || 0) + ".");
@@ -856,6 +877,10 @@ function modTarget(uid) {
     toast("👑 The founder cannot be kicked or muted.");
     return null;
   }
+  if (target.role === "admin" && !isFounder()) {
+    toast("⭐ Admin staff cannot be kicked or muted.");
+    return null;
+  }
   return target;
 }
 async function kickRoomUser(uid) {
@@ -889,26 +914,61 @@ async function muteRoomUser(uid) {
     toast("🔇 Muted " + target.username + " for 10 minutes");
   } catch (e) { toast("Mute failed. Try again."); }
 }
-async function deleteCurrentRoom() {
-  if (!currentRoom || !currentRoom.custom) return;
-  if (!isFounder() && currentRoom.ownerUid !== myUid) return;
-  if (!window.confirm("Delete room \"" + currentRoom.name +
+// Rename/delete are STAFF-ONLY (founder/admin). Room owners keep
+// topic/kick/mute in their own room but cannot rename or delete it.
+async function staffRenameRoom(roomId) {
+  if (!isStaff() || !customRooms[roomId]) return false;
+  const meta = customRooms[roomId];
+  const nameInput = window.prompt("New room name:", meta.name || "");
+  if (nameInput === null) return false;
+  const name = nameInput.trim();
+  if (name.length < 3 || name.length > 30) {
+    toast("Room name must be 3–30 characters.");
+    return false;
+  }
+  const descInput = window.prompt(
+    "Room description (optional):", meta.desc || "");
+  const desc = descInput === null ? (meta.desc || "") : descInput.trim();
+  if (desc.length > 80) {
+    toast("Description must be 80 characters or less.");
+    return false;
+  }
+  try {
+    await db.ref("customRooms/" + roomId).update({ name, desc });
+    customRooms[roomId] = { ...meta, name, desc };
+    db.ref("rooms/" + roomId + "/messages").push({
+      system: true, ts: now(),
+      text: "✏️ This room was renamed to \"" + name + "\" by " +
+        me.username + " (staff)."
+    }).catch(() => {});
+    writeAdminLog("rename_room",
+      { uid: meta.ownerUid || "", username: name }, 0).catch(() => {});
+    toast("✏️ Room renamed: " + name);
+    return true;
+  } catch (e) { toast("Rename failed. Try again."); return false; }
+}
+async function staffDeleteRoom(roomId) {
+  if (!isStaff() || !customRooms[roomId]) return false;
+  const meta = customRooms[roomId];
+  if (!window.confirm("Delete room \"" + (meta.name || roomId) +
       "\"? Everyone inside will be returned home. This cannot be undone."))
-    return;
-  const roomId = currentRoom.id;
-  const roomName = currentRoom.name;
+    return false;
   try {
     await db.ref("customRooms/" + roomId).remove();
     delete customRooms[roomId];
-    showView("home");
-    toast("🗑 Room deleted: " + roomName);
+    if (currentRoom && currentRoom.id === roomId) showView("home");
+    toast("🗑 Room deleted: " + (meta.name || roomId));
     db.ref("rooms/" + roomId).remove().catch(() => {});
-  } catch (e) { toast("Delete failed. Try again."); }
+    writeAdminLog("delete_room",
+      { uid: meta.ownerUid || "", username: meta.name || roomId }, 0)
+      .catch(() => {});
+    return true;
+  } catch (e) { toast("Delete failed. Try again."); return false; }
 }
 function updateMuteUI() {
   const input = $("room-input");
   if (!input) return;
-  const left = minutesLeft(currentMutedUntil, now());
+  const left = isStaff() ? 0 : minutesLeft(currentMutedUntil, now());
   input.placeholder = left > 0
     ? "🔇 You are muted (" + left + " min left)"
     : "Type a message…";
@@ -940,7 +1000,7 @@ async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
   openingRoom = true;
   try {
-    if (!isFounder()) {
+    if (!isStaff()) {
       const kickSnap = await db.ref(
         "rooms/" + room.id + "/kicked/" + myUid).once("value");
       const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
@@ -1006,7 +1066,7 @@ async function openRoom(room) {
     updateMuteUI();
   });
   listen(db.ref("rooms/" + room.id + "/kicked/" + myUid), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id || isFounder()) return;
+    if (!currentRoom || currentRoom.id !== room.id || isStaff()) return;
     const kickedAt = snap.exists() ? Number(snap.val()) || 0 : 0;
     if (kickedAt > roomEnteredAt && now() - kickedAt < KICK_BAN_MS) {
       toast("👢 You were kicked from " + room.name +
@@ -1026,8 +1086,9 @@ function renderRoomUsers() {
     html += `<div class="room-admin-bar">
       <span class="admin-bar-title">⚙️ Room admin${currentRoom.official ? " · 👑 Official room" : ""}</span>
       <button type="button" class="btn-soft" id="room-topic-btn">📌 Set topic</button>
-      ${currentRoom.custom
-        ? '<button type="button" class="btn-soft danger-soft" id="room-delete-btn">🗑 Delete room</button>'
+      ${currentRoom.custom && isStaff()
+        ? '<button type="button" class="btn-soft" id="room-rename-btn">✏️ Rename room</button>' +
+          '<button type="button" class="btn-soft danger-soft" id="room-delete-btn">🗑 Delete room</button>'
         : ""}
     </div>`;
   }
@@ -1036,7 +1097,8 @@ function renderRoomUsers() {
     const chip = `<button class="user-chip" data-user="${uid}">
         ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
-    if (!moderate || uid === myUid || u.role === "founder") return chip;
+    if (!moderate || uid === myUid || u.role === "founder" ||
+        (u.role === "admin" && !isFounder())) return chip;
     return `<span class="user-chip-wrap">${chip}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
@@ -1046,8 +1108,12 @@ function renderRoomUsers() {
   bindUserRows(panel);
   const topicBtn = $("room-topic-btn");
   if (topicBtn) topicBtn.addEventListener("click", setRoomTopic);
+  const renameBtn = $("room-rename-btn");
+  if (renameBtn) renameBtn.addEventListener("click", () =>
+    staffRenameRoom(currentRoom.id).then(() => renderRoomUsers()));
   const deleteBtn = $("room-delete-btn");
-  if (deleteBtn) deleteBtn.addEventListener("click", deleteCurrentRoom);
+  if (deleteBtn) deleteBtn.addEventListener("click", () =>
+    staffDeleteRoom(currentRoom.id));
   panel.querySelectorAll("[data-kick]").forEach(btn =>
     btn.addEventListener("click", () => kickRoomUser(btn.dataset.kick)));
   panel.querySelectorAll("[data-mute]").forEach(btn =>
@@ -1082,7 +1148,7 @@ async function sendRoomMessage() {
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !currentRoom) return;
-  if (currentMutedUntil > now()) {
+  if (currentMutedUntil > now() && !isStaff()) {
     toast("🔇 You are muted in this room. " +
       minutesLeft(currentMutedUntil, now()) + " min left.");
     updateMuteUI();
@@ -2682,6 +2748,7 @@ async function loadAdminData() {
     if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
     renderAdminUsers();
     renderAdminSelected();
+    renderAdminRooms();
     renderAdminFees(fees.slice(0, 20));
     renderAdminLogs(logs);
   } catch (e) {
@@ -2899,6 +2966,46 @@ async function adminBroadcast() {
     setAdminBusy(false);
   }
 }
+// All custom rooms with staff Rename/Delete (founder panel only;
+// owners themselves cannot rename or delete their room).
+function renderAdminRooms() {
+  const list = $("admin-rooms-list");
+  if (!list || !requireFounder()) return;
+  const rooms = Object.keys(customRooms)
+    .map(id => normalizeCustomRoom(id, customRooms[id]))
+    .sort((a, b) =>
+      ((b.official ? 1 : 0) - (a.official ? 1 : 0)) ||
+      ((b.createdAt || 0) - (a.createdAt || 0)));
+  list.innerHTML = rooms.length ? rooms.map(room => `
+    <div class="admin-room-row">
+      <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
+      <span class="card-info">
+        <span class="card-name">${esc(room.name)}${room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : ""}</span>
+        <span class="card-sub">by ${esc(room.ownerName || "unknown")} · ${roomCounts[room.id] || 0} online${room.desc ? " · " + esc(room.desc) : ""}</span>
+      </span>
+      <span class="admin-room-actions">
+        <button type="button" class="btn-soft" data-admin-rename-room="${esc(room.id)}">✏️ Rename</button>
+        <button type="button" class="btn-soft danger-soft" data-admin-delete-room="${esc(room.id)}">🗑 Delete</button>
+      </span>
+    </div>`).join("")
+    : `<p class="empty-note">No custom rooms yet.</p>`;
+  list.querySelectorAll("[data-admin-rename-room]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      if (adminBusy) return;
+      if (await staffRenameRoom(btn.dataset.adminRenameRoom)) {
+        renderAdminRooms();
+        loadAdminData();
+      }
+    }));
+  list.querySelectorAll("[data-admin-delete-room]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      if (adminBusy) return;
+      if (await staffDeleteRoom(btn.dataset.adminDeleteRoom)) {
+        renderAdminRooms();
+        loadAdminData();
+      }
+    }));
+}
 function renderAdminFees(fees) {
   $("admin-fees-list").innerHTML = fees.length ? fees.map(f => `
     <div class="admin-record">
@@ -2917,7 +3024,9 @@ function adminActionLabel(action) {
     remove_admin: "⭐ Removed admin",
     ban_user: "🚫 Banned user",
     unban_user: "✅ Unbanned user",
-    broadcast: "📢 Broadcast"
+    broadcast: "📢 Broadcast",
+    rename_room: "✏️ Renamed room",
+    delete_room: "🗑 Deleted room"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
