@@ -180,12 +180,12 @@ const fmtDate = (ts) => new Date(ts).toLocaleDateString([], { year: "numeric", m
 const pmKey = (a, b) => [a, b].sort().join("__");
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, ms) {
   const t = $("toast");
   t.textContent = msg;
   t.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), ms || 2600);
 }
 const loading = (on) => $("loading").classList.toggle("hidden", !on);
 // Two-tap inline confirm: window.confirm is unreliable in some
@@ -333,6 +333,107 @@ const PROMOTION_FROM_ROLES = {
 };
 const canApplyForRole = (type, role) =>
   (PROMOTION_FROM_ROLES[type] || []).includes(role || null);
+
+/* ---- Decision marking + safe status claim ----
+   Marking text shown to approver (toast + Recent decisions) and
+   applicant (PM + notification) after approve/decline, e.g.
+   "✅ APPROVED — kushma is now 🧭 MT (Mentor), approved by
+   🎓 HMT gaurav · 🪙 7,000,000 stock given". */
+const approverLabel = (role, name) => {
+  const info = ROLE_INFO[role];
+  return (info ? info.icon + " " + info.short + " " : "") +
+    (name || "approver");
+};
+function roleDecisionMarking(name, type, approve, amount, byRole, byName) {
+  const info = ROLE_INFO[type] || { icon: "🎖️", short: "", label: type };
+  const rolePart = info.icon + " " + info.short + " (" + info.label + ")";
+  return approve
+    ? "✅ APPROVED — " + name + " is now " + rolePart +
+      ", approved by " + approverLabel(byRole, byName) +
+      " · 🪙 " + fmtCredits(amount) + " stock given"
+    : "❌ DECLINED — " + name + " " + rolePart +
+      " application declined by " + approverLabel(byRole, byName);
+}
+function stockDecisionMarking(name, sellerRole, approve, amount, byRole, byName) {
+  const info = ROLE_INFO[sellerRole];
+  const who = name + (info ? " " + info.icon + " " + info.short : "");
+  return approve
+    ? "✅ APPROVED — 🪙 " + fmtCredits(amount) + " stock given to " +
+      who + ", approved by " + approverLabel(byRole, byName)
+    : "❌ DECLINED — " + who + " stock request 🪙 " +
+      fmtCredits(amount) + " declined by " +
+      approverLabel(byRole, byName);
+}
+// Recent-decisions card from a decided application/stock record.
+function decisionRecordMarking(kind, rec) {
+  const approve = rec.status === "approved";
+  const byRole = rec.decidedByRole || "";
+  const byName = rec.decidedByName ||
+    (byRole ? "" : "Owner/Admin");
+  if (kind === "role") {
+    const type = applicationTypeRole(rec);
+    const amount = Number(rec.stockGivenCredits) ||
+      roleEntryStockCredits(type);
+    return roleDecisionMarking(rec.username || "user", type,
+      approve, amount, byRole, byName);
+  }
+  return stockDecisionMarking(
+    rec.sellerName || rec.merchantName || "seller", rec.sellerRole,
+    approve, Number(rec.amount) || 0, byRole, byName);
+}
+function renderRecentDecisions(elId, apps, stockReqs) {
+  const el = $(elId);
+  if (!el) return;
+  const decided = [];
+  (apps || []).forEach(a => {
+    if (a && (a.status === "approved" || a.status === "rejected"))
+      decided.push({ kind: "role", rec: a, ts: a.decidedAt || a.ts || 0 });
+  });
+  (stockReqs || []).forEach(r => {
+    if (r && (r.status === "approved" || r.status === "rejected"))
+      decided.push({ kind: "stock", rec: r, ts: r.decidedAt || r.ts || 0 });
+  });
+  decided.sort((a, b) => b.ts - a.ts);
+  el.innerHTML = decided.length
+    ? decided.slice(0, 10).map(d => `
+      <div class="decision-card ${d.rec.status === "approved" ? "approved" : "declined"}">
+        <div class="decision-marking">${esc(decisionRecordMarking(d.kind, d.rec))}</div>
+        <div class="card-sub">${d.ts ? fmtDate(d.ts) + " · " + fmtTime(d.ts) : ""}</div>
+      </div>`).join("")
+    : `<p class="empty-note">No decisions yet. Approved / declined applications and stock requests will be marked here.</p>`;
+}
+/* Safe status claim (pending -> approved/rejected/...).
+   BUG FIXED: a bare transaction whose update fn returns undefined
+   for any non-"pending" value ABORTS on the stale local cache
+   (null before first sync, or the optimistic "approved" left by a
+   previous claim that was rolled back to pending after an
+   insufficient-stock failure) without ever checking the server —
+   falsely reporting "already decided" while the record is still
+   pending. Fix: prime the cache with a server read first, only
+   claim when the server really says "pending", treat a null
+   update-fn value as the stale cache it is, and retry once after
+   re-reading if an abort still leaves the record pending. */
+const decisionInFlight = new Set();
+async function claimStatus(path, fromStatus, toStatus) {
+  const ref = db.ref(path);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const snap = await ref.once("value").catch(() => null);
+    const current = snap && snap.exists() ? snap.val() : null;
+    if (current !== fromStatus)
+      return { committed: false, current };
+    const result = await ref.transaction(cur =>
+      (cur === fromStatus || cur === null) ? toStatus : undefined)
+      .catch(() => ({ committed: false }));
+    if (result.committed) return { committed: true, current: toStatus };
+    // Aborted: loop re-reads the server value; retry only if it is
+    // genuinely still claimable, else report the real status.
+  }
+  const snap = await ref.once("value").catch(() => null);
+  return { committed: false,
+    current: snap && snap.exists() ? snap.val() : null };
+}
+const claimPendingStatus = (path, toStatus) =>
+  claimStatus(path, "pending", toStatus);
 const applicationTypeRole = (app) =>
   app && ROLE_CASH_NPR[app.type] != null ? app.type : "merchant";
 const nextPromotionRole = () => !me ? null
@@ -2610,6 +2711,35 @@ const gameState = {
   slot:    { bet: 25 }
 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/* Custom bet: every game has chips + a custom amount input.
+   Any integer amount from MIN_BET up to the player's balance. */
+const MIN_BET = 10;
+const GAME_PLAY_BUTTONS = {
+  lowcard: ["lowcard-start-btn", "🃏 Start LowCard"],
+  cricketbot: ["cricketbot-start-btn", "🏏 Start Cricket Bot"],
+  ludo: ["ludo-start-btn", "🏁 Start Ludo"],
+  dice: ["dice-play-btn", "🎲 Roll Dice"],
+  cricket: ["cricket-play-btn", "🏏 Bat!"],
+  lucky: ["lucky-play-btn", "🍀 Draw Number"],
+  slot: ["slot-play-btn", "🎰 Spin Slot"]
+};
+const validBetAmount = (amount) =>
+  Number.isInteger(amount) && amount >= MIN_BET;
+// Read + validate the custom bet input for a game. Returns the
+// amount, or null (after showing the error) when invalid.
+function readCustomBet(game) {
+  const input = $(game + "-custom-bet");
+  const amount = input ? Math.floor(Number(input.value))
+    : gameState[game].bet;
+  if (!validBetAmount(amount)) {
+    gameError("Enter a custom bet of at least 🪙 " + MIN_BET +
+      " credits (whole number).");
+    if (input) input.focus();
+    return null;
+  }
+  gameState[game].bet = amount;
+  return amount;
+}
 
 function updateBalanceDisplays() {
   const bal = myCreditsLabel();
@@ -2625,13 +2755,25 @@ function gameError(msg) {
 }
 function setGameBusy(busy) {
   gameBusy = busy;
-  document.querySelectorAll("#games-modal button:not(.modal-close)")
+  document.querySelectorAll(
+    "#games-modal button:not(.modal-close), #games-modal input")
     .forEach(b => { b.disabled = busy; });
 }
 function renderGameSelections() {
   document.querySelectorAll("[data-game-bet]").forEach(chip =>
     chip.classList.toggle("selected",
       gameState[chip.dataset.gameBet].bet === Number(chip.dataset.amount)));
+  // Chips set the custom input; typing updates the bet + button.
+  // Never overwrite the input while the user is typing in it.
+  Object.keys(GAME_PLAY_BUTTONS).forEach(game => {
+    const input = $(game + "-custom-bet");
+    if (input && document.activeElement !== input)
+      input.value = gameState[game].bet;
+    const [btnId, label] = GAME_PLAY_BUTTONS[game];
+    const btn = $(btnId);
+    if (btn) btn.textContent =
+      label + " · 🪙 " + fmtCredits(gameState[game].bet);
+  });
   document.querySelectorAll("[data-dice-guess]").forEach(chip =>
     chip.classList.toggle("selected", gameState.dice.guess === chip.dataset.diceGuess));
   document.querySelectorAll("[data-lucky-number]").forEach(chip =>
@@ -2697,10 +2839,12 @@ async function playGame(game, animate, outcomeFn) {
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
   if (!isGameEnabledInRoom(currentRoom, game))
     return gameError(gamesBlockedMessage(currentRoom));
-  const bet = gameState[game].bet;
+  const bet = readCustomBet(game);
+  if (bet === null) return;
   if ((me.credits || 0) < bet) {
-    gameError("Not enough credits — you need 🪙 " + bet +
-      " but have 🪙 " + (me.credits || 0) + ". Claim your daily bonus or spin!");
+    gameError("Not enough credits — you need 🪙 " + fmtCredits(bet) +
+      " but have 🪙 " + fmtCredits(me.credits) +
+      ". Lower your custom bet, claim your daily bonus or spin!");
     return;
   }
   const roomId = currentRoom.id;
@@ -3463,12 +3607,18 @@ async function startBotGame(uiType, betOverride) {
   if (!isGameEnabledInRoom(currentRoom, uiType))
     return botError(gamesBlockedMessage(currentRoom));
   const type = botTypeFromUi(uiType);
-  const bet = Number(betOverride || gameState[uiType].bet);
-  if (!BOT_BETS.includes(bet)) return botError("Choose a bet: 10, 25, 50, 100 or 250 credits.");
+  const bet = betOverride != null
+    ? Math.floor(Number(betOverride)) : readCustomBet(uiType);
+  if (bet === null) return;
+  if (!validBetAmount(bet))
+    return botError("Bet must be a whole amount of at least 🪙 " +
+      MIN_BET + " credits — type any custom amount.");
+  gameState[uiType].bet = bet;
   if (botGame && botGame.phase !== "finished")
     return botError("A " + botGameTitle(botGame.type) + " game is already running in this room.");
   if ((me.credits || 0) < bet)
-    return botError("Not enough credits — you need 🪙 " + bet + " but have 🪙 " + (me.credits || 0) + ".");
+    return botError("Not enough credits — you need 🪙 " +
+      fmtCredits(bet) + " but have 🪙 " + fmtCredits(me.credits) + ".");
 
   const roomId = currentRoom.id;
   const gameId = type + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
@@ -3628,10 +3778,12 @@ async function handleBotCommand(text) {
       return true;
     }
     const bet = start[2] ? Number(start[2]) : gameState[uiType].bet;
-    if (!BOT_BETS.includes(bet)) {
-      toast("Bet must be 10, 25, 50, 100 or 250 credits.");
+    if (!validBetAmount(bet)) {
+      toast("Bet must be at least 🪙 " + MIN_BET +
+        " credits — any custom amount works, e.g. !start lowcard 777");
       return true;
     }
+    gameState[uiType].bet = bet;
     $("games-modal").classList.remove("hidden");
     renderGameSelections();
     selectGameTab(uiType);
@@ -3898,7 +4050,7 @@ function renderBotGames() {
       joinBtn.disabled = botBusy || gameBusy || !isThisGame ||
         botGame.phase !== "joining" || !!myPlayer;
       joinBtn.textContent = isThisGame && botGame.phase === "joining" && !myPlayer
-        ? "➕ Join for 🪙 " + botGame.bet
+        ? "➕ Join for 🪙 " + fmtCredits(botGame.bet)
         : myPlayer && isThisGame ? "✅ Joined" : "➕ Join Game";
     }
     if (drawBtn) {
@@ -3912,6 +4064,8 @@ function renderBotGames() {
     document.querySelectorAll('[data-game-bet="' + uiType + '"]').forEach(chip => {
       chip.disabled = botBusy || gameBusy || active;
     });
+    const betInput = $(uiType + "-custom-bet");
+    if (betInput) betInput.disabled = botBusy || gameBusy || active;
   });
   updateBalanceDisplays();
 }
@@ -3981,18 +4135,20 @@ async function loadAdminData() {
     $("admin-stat-rooms").textContent =
       allRoomIds().reduce((sum, id) => sum + (roomCounts[id] || 0), 0);
 
-    adminStockRequests = [];
+    const allStockRequests = [];
     reqSnap.forEach(child =>
-      adminStockRequests.push({ id: child.key, ...child.val() }));
-    adminStockRequests = adminStockRequests
+      allStockRequests.push({ id: child.key, ...child.val() }));
+    adminStockRequests = allStockRequests
       .filter(r => isLivePending(r))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    adminMerchantApplications = [];
+    const allApplications = [];
     appSnap.forEach(child =>
-      adminMerchantApplications.push({ id: child.key, ...child.val() }));
-    adminMerchantApplications = adminMerchantApplications
+      allApplications.push({ id: child.key, ...child.val() }));
+    adminMerchantApplications = allApplications
       .filter(a => isLivePending(a))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    renderRecentDecisions("admin-recent-decisions",
+      allApplications, allStockRequests);
     if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
     renderAdminUsers();
     renderAdminSelected();
@@ -4278,17 +4434,34 @@ async function decideStockRequest(requestId, approve, btn) {
   if (!twoTapConfirm(btn, approve
       ? "⚠️ Tap again to approve 🪙 " + fmtCredits(amount) + " stock"
       : "⚠️ Tap again to reject")) return;
+  const lockKey = "stock:" + requestId;
+  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
+  decisionInFlight.add(lockKey);
   toast("Processing…");
   setAdminBusy(true);
   adminError("");
+  let claimed = false;
   try {
     // Claim the request first so a double-tap cannot grant twice.
-    const claim = await db.ref("stockRequests/" + requestId + "/status")
-      .transaction(cur => cur === "pending"
-        ? (approve ? "approved" : "rejected") : undefined);
-    if (!claim.committed) throw new Error("already decided");
+    const claim = await claimPendingStatus(
+      "stockRequests/" + requestId + "/status",
+      approve ? "approved" : "rejected");
+    if (!claim.committed) {
+      adminError(claim.current === "pending"
+        ? "Could not decide the request. Please tap again."
+        : "Request was already " + (claim.current || "decided") +
+          ". It has been removed from the list.");
+      if (claim.current !== "pending") {
+        adminStockRequests =
+          adminStockRequests.filter(r => r.id !== requestId);
+        renderAdminStockRequests();
+      }
+      return;
+    }
+    claimed = true;
     await db.ref("stockRequests/" + requestId).update({
-      decidedBy: myUid, decidedAt: now()
+      decidedBy: myUid, decidedByName: me.username,
+      decidedByRole: me.role || "", decidedAt: now()
     });
     if (approve) {
       const result = await db.ref(
@@ -4301,21 +4474,24 @@ async function decideStockRequest(requestId, approve, btn) {
     }
     await writeAdminLog(approve ? "approve_stock" : "reject_stock",
       { uid: req.merchantUid, username: (req.sellerName || req.merchantName || "merchant") }, amount);
-    notifyUser(req.merchantUid, approve ? "✅" : "✕",
-      approve ? "Stock request approved" : "Stock request rejected",
-      approve
-        ? "Owner approved 🪙 " + amount + " coin stock for you"
-        : "Owner rejected your 🪙 " + amount + " stock request",
-      "stock_decision");
-    toast(approve
-      ? "✅ Stock approved for " + (req.sellerName || req.merchantName || "merchant")
-      : "✕ Stock request rejected");
+    const marking = stockDecisionMarking(
+      req.sellerName || req.merchantName || "merchant", req.sellerRole,
+      approve, amount, me.role, me.username);
+    notifyUser(req.merchantUid, approve ? "✅" : "❌",
+      approve ? "Stock request approved" : "Stock request declined",
+      marking, "stock_decision");
+    sendDirectPM(req.merchantUid, marking).catch(() => {});
+    toast(marking, 6000);
     adminStockRequests = adminStockRequests.filter(r => r.id !== requestId);
     renderAdminStockRequests();
     await loadAdminDataAfterAction();
   } catch (e) {
+    if (claimed)
+      await db.ref("stockRequests/" + requestId + "/status")
+        .set("pending").catch(() => {});
     adminError("Could not decide the request. Refresh and try again.");
   } finally {
+    decisionInFlight.delete(lockKey);
     setAdminBusy(false);
   }
 }
@@ -4568,8 +4744,8 @@ function expiryTimeLeftLabel(rec) {
   return "⏰ expires in " + h + "h " + m + "m if no action";
 }
 async function expireOneRecord(path, rec, onExpired) {
-  const claim = await db.ref(path + "/" + rec.id + "/status")
-    .transaction(cur => cur === "pending" ? "expired" : undefined);
+  const claim = await claimPendingStatus(
+    path + "/" + rec.id + "/status", "expired");
   if (!claim.committed) return false;
   await db.ref(path + "/" + rec.id).update({
     decidedAt: now(), expireReason: "no_action_24h",
@@ -4673,9 +4849,8 @@ async function submitRoleApplication(type, message, target) {
 // Applicant cancels own pending application so they can choose a
 // different upline. Transactional claim pending -> cancelled.
 async function cancelMyRoleApplication(applicationId) {
-  const claim = await db.ref(
-    "merchantApplications/" + applicationId + "/status")
-    .transaction(cur => cur === "pending" ? "cancelled" : undefined);
+  const claim = await claimPendingStatus(
+    "merchantApplications/" + applicationId + "/status", "cancelled");
   if (!claim.committed) return false;
   await db.ref("merchantApplications/" + applicationId).update({
     cancelledAt: now()
@@ -5022,6 +5197,11 @@ function renderMerchantRoleApplications() {
 // Transactional credit adjust. With requireSufficient, aborts
 // (committed=false) when the balance cannot cover a debit.
 async function adjustUserCredits(uid, delta, requireSufficient) {
+  // Prime the local cache: an unprimed transaction update fn sees
+  // null first and a requireSufficient abort would fire on the
+  // stale 0 instead of the real balance.
+  await db.ref("users/" + uid + "/credits").once("value")
+    .catch(() => null);
   const result = await db.ref("users/" + uid + "/credits")
     .transaction(cur => {
       const balance = Number(cur) || 0;
@@ -5035,6 +5215,8 @@ async function adjustUserCredits(uid, delta, requireSufficient) {
 }
 // Same, for merchantStock (selling stock).
 async function adjustUserStock(uid, delta, requireSufficient) {
+  await db.ref("users/" + uid + "/merchantStock").once("value")
+    .catch(() => null); // prime cache (see adjustUserCredits)
   const result = await db.ref("users/" + uid + "/merchantStock")
     .transaction(cur => {
       const stock = Number(cur) || 0;
@@ -5096,13 +5278,15 @@ async function decideRoleApplicationCore(app, approve) {
   if (approve && !canApplyForRole(type, applicant.role || null)) {
     // Stale application (role changed since applying, e.g. already
     // promoted): decline + remove it instead of leaving it stuck.
-    const claim = await db.ref(
-      "merchantApplications/" + app.id + "/status")
-      .transaction(cur => cur === "pending" ? "rejected" : undefined)
-      .catch(() => ({ committed: false }));
+    const claim = await claimPendingStatus(
+      "merchantApplications/" + app.id + "/status", "rejected");
     if (!claim.committed)
-      return { removed: true,
-        error: "Application was already decided. It has been removed from the list." };
+      return claim.current === "pending"
+        ? { removed: false, error: "Could not decide the " +
+            "application. Please tap again." }
+        : { removed: true, error: "Application was already " +
+            (claim.current || "decided") +
+            ". It has been removed from the list." };
     await db.ref("merchantApplications/" + app.id).update({
       decidedBy: myUid, decidedByName: me.username,
       decidedByRole: me.role || "", decidedAt: now(),
@@ -5111,10 +5295,13 @@ async function decideRoleApplicationCore(app, approve) {
     await writeAdminLog("decline_role",
       { uid: app.uid, username: applicantName }, 0,
       roleName(type) + " · role changed").catch(() => {});
-    notifyUser(app.uid, "🎖️", "Application closed",
-      "Your " + roleName(type) + " application was closed because " +
-      "your role changed. No credits were deducted.", "role_decision");
-    return { removed: true, error: "❌ Declined: " + applicantName +
+    const marking = roleDecisionMarking(applicantName, type, false,
+      amount, me.role, me.username);
+    notifyUser(app.uid, "❌", "Application declined",
+      marking + " — your role changed, so it no longer applies. " +
+      "No credits were deducted.", "role_decision");
+    return { removed: true, marking, error: marking + " — " +
+      applicantName +
       " is now " +
       (applicant.role ? roleName(applicant.role) : "a normal user") +
       ", so this " + roleName(type) +
@@ -5130,14 +5317,19 @@ async function decideRoleApplicationCore(app, approve) {
     deducted = null;
   };
   try {
-    // Claim first so a double-tap / second approver cannot decide twice.
-    const claim = await db.ref(
-      "merchantApplications/" + app.id + "/status")
-      .transaction(cur => cur === "pending"
-        ? (approve ? "approved" : "rejected") : undefined);
+    // Claim first so a double-tap / second approver cannot decide
+    // twice. claimPendingStatus primes + re-reads, so a stale
+    // local cache can no longer fake an "already decided".
+    const claim = await claimPendingStatus(
+      "merchantApplications/" + app.id + "/status",
+      approve ? "approved" : "rejected");
     if (!claim.committed)
-      return { removed: true,
-        error: "Application was already decided. It has been removed from the list." };
+      return claim.current === "pending"
+        ? { removed: false, error: "Could not decide the " +
+            "application. Please tap again." }
+        : { removed: true, error: "Application was already " +
+            (claim.current || "decided") +
+            ". It has been removed from the list." };
     claimed = true;
     if (approve) {
       // Deduct from the approver: Owner credits, seller stock.
@@ -5199,9 +5391,10 @@ async function decideRoleApplicationCore(app, approve) {
       approve ? amount : 0,
       roleName(type) + (approve
         ? " · stock given " + roleStockLabel(type) : "")).catch(() => {});
+    const marking = roleDecisionMarking(applicantName, type, approve,
+      amount, me.role, me.username);
     await sendDirectPM(app.uid, approve
-      ? "🎉 Congratulations! " + me.username + " approved you as " +
-        roleName(type) + ". " + roleStockLabel(type) +
+      ? marking + "\n🎉 Congratulations! " + roleStockLabel(type) +
         " was added to your Merchant Panel. You are tagged under " +
         me.username + "." +
         (type === "merchant"
@@ -5213,23 +5406,13 @@ async function decideRoleApplicationCore(app, approve) {
             : " You are now Head Mentor (HMT), top seller role. " +
               "Open ☰ Menu → Merchant Panel to sell and guide your " +
               "sellers. Your ID is now black in chatrooms.")
-      : "🎖️ Your " + roleName(type) + " application was not " +
-        "approved this time. No credits were deducted. Stay active " +
+      : marking + "\nNo credits were deducted. Stay active " +
         "in HeyChum and you can apply again later.")
       .catch(() => {});
-    notifyUser(app.uid, approve ? "🎉" : "🎖️",
-      approve ? "Application approved" : "Application not approved",
-      approve
-        ? me.username + " approved you as " + roleName(type) +
-          ". " + roleStockLabel(type) +
-          " was added to your Merchant Panel."
-        : "Your " + roleName(type) +
-          " application was not approved. No credits were deducted.",
-      "role_decision");
-    return { removed: true, toast: approve
-      ? "✅ " + applicantName + " is now " + roleName(type) +
-        " — 🪙 " + fmtCredits(amount) + " stock given from you"
-      : "✕ " + roleName(type) + " application rejected" };
+    notifyUser(app.uid, approve ? "✅" : "❌",
+      approve ? "Application approved" : "Application declined",
+      marking, "role_decision");
+    return { removed: true, marking, toast: marking };
   } catch (e) {
     if (roleGranted) {
       // Stock given + role granted: never roll back into a free role.
@@ -5259,6 +5442,9 @@ async function decideMerchantApplication(applicationId, approve, btn) {
         fmtCredits(roleEntryStockCredits(type)) +
         " stock from your credits"
       : "⚠️ Tap again to reject")) return;
+  const lockKey = "app:" + applicationId;
+  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
+  decisionInFlight.add(lockKey);
   toast("Processing…");
   setAdminBusy(true);
   adminError("");
@@ -5267,10 +5453,11 @@ async function decideMerchantApplication(applicationId, approve, btn) {
     if (result.removed) removeMerchantApplicationLocally(applicationId);
     await loadAdminDataAfterAction();
     if (result.error) adminError(result.error);
-    if (result.toast) toast(result.toast);
+    if (result.toast) toast(result.toast, 6000);
   } catch (e) {
     adminError("Could not decide the application. Refresh and try again.");
   } finally {
+    decisionInFlight.delete(lockKey);
     setAdminBusy(false);
   }
 }
@@ -5288,6 +5475,9 @@ async function decideDownlineRoleApplication(applicationId, approve, btn) {
         fmtCredits(roleEntryStockCredits(type)) +
         " stock from your stock"
       : "⚠️ Tap again to reject")) return;
+  const lockKey = "app:" + applicationId;
+  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
+  decisionInFlight.add(lockKey);
   toast("Processing…");
   merchantError("");
   setMerchantBusy(true);
@@ -5298,10 +5488,11 @@ async function decideDownlineRoleApplication(applicationId, approve, btn) {
     merchantBusy = false;
     await loadMerchantData();
     if (result.error) { merchantError(result.error); toast(result.error); }
-    if (result.toast) toast(result.toast);
+    if (result.toast) toast(result.toast, 6000);
   } catch (e) {
     merchantError("Could not decide the application. Refresh and try again.");
   } finally {
+    decisionInFlight.delete(lockKey);
     setMerchantBusy(false);
   }
 }
@@ -5429,8 +5620,8 @@ async function resolveReport(report, note, context, btn) {
   showError("");
   try {
     // Claim first so Owner/Admin cannot resolve/PM twice.
-    const claim = await db.ref("reports/" + report.id + "/status")
-      .transaction(cur => cur === "open" ? "resolved" : undefined);
+    const claim = await claimStatus(
+      "reports/" + report.id + "/status", "open", "resolved");
     if (!claim.committed) throw new Error("already resolved");
     await db.ref("reports/" + report.id).update({
       resolvedBy: myUid, resolvedByName: me.username,
@@ -5908,17 +6099,33 @@ async function decideDownlineStockRequest(requestId, approve, btn) {
   if (!twoTapConfirm(btn, approve
       ? "⚠️ Tap again: send 🪙 " + fmtCredits(amount) + " from your stock"
       : "⚠️ Tap again to reject")) return;
+  const lockKey = "stock:" + requestId;
+  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
+  decisionInFlight.add(lockKey);
   toast("Processing…");
   merchantError("");
   setMerchantBusy(true);
   let claimed = false, deducted = false;
   try {
-    const claim = await db.ref("stockRequests/" + requestId + "/status")
-      .transaction(cur => cur === "pending"
-        ? (approve ? "approved" : "rejected") : undefined);
-    if (!claim.committed) throw new Error("already decided");
+    const claim = await claimPendingStatus(
+      "stockRequests/" + requestId + "/status",
+      approve ? "approved" : "rejected");
+    if (!claim.committed) {
+      merchantError(claim.current === "pending"
+        ? "Could not decide the request. Please tap again."
+        : "Request was already " + (claim.current || "decided") +
+          ". It has been removed from the list.");
+      if (claim.current !== "pending") {
+        merchantDownlineRequests =
+          merchantDownlineRequests.filter(r => r.id !== requestId);
+        renderMerchantDownline();
+      }
+      return;
+    }
     claimed = true;
     if (approve) {
+      await db.ref("users/" + myUid + "/merchantStock")
+        .once("value").catch(() => null); // prime cache
       const ded = await db.ref("users/" + myUid + "/merchantStock")
         .transaction(cur => {
           const stock = Number(cur) || 0;
@@ -5967,17 +6174,13 @@ async function decideDownlineStockRequest(requestId, approve, btn) {
       decidedBy: myUid, decidedByName: me.username,
       decidedByRole: me.role || "", decidedAt: now()
     }).catch(() => {});
-    notifyUser(req.merchantUid, approve ? "✅" : "✕",
-      approve ? "Stock request approved" : "Stock request rejected",
-      approve
-        ? me.username + " approved 🪙 " + fmtCredits(amount) +
-          " coin stock for you"
-        : me.username + " rejected your 🪙 " + fmtCredits(amount) +
-          " stock request",
-      "stock_decision");
-    toast(approve
-      ? "✅ Stock sent to " + name
-      : "✕ Stock request rejected");
+    const marking = stockDecisionMarking(name, req.sellerRole,
+      approve, amount, me.role, me.username);
+    notifyUser(req.merchantUid, approve ? "✅" : "❌",
+      approve ? "Stock request approved" : "Stock request declined",
+      marking, "stock_decision");
+    sendDirectPM(req.merchantUid, marking).catch(() => {});
+    toast(marking, 6000);
     merchantDownlineRequests =
       merchantDownlineRequests.filter(r => r.id !== requestId);
     renderMerchantDownline();
@@ -5989,6 +6192,7 @@ async function decideDownlineStockRequest(requestId, approve, btn) {
         .set("pending").catch(() => {});
     merchantError("Could not decide the request. Refresh and try again.");
   } finally {
+    decisionInFlight.delete(lockKey);
     setMerchantBusy(false);
   }
 }
@@ -6050,6 +6254,13 @@ async function loadMerchantData() {
         ? "⏳ " + pending + " stock request(s) and " + pendingApps +
           " role application(s) waiting — approve them in the Owner Panel."
         : "Approve stock requests, role applications and add stock in the Owner Panel.";
+      const founderApps = [], founderReqs = [];
+      appSnap.forEach(child =>
+        founderApps.push({ id: child.key, ...child.val() }));
+      reqSnap.forEach(child =>
+        founderReqs.push({ id: child.key, ...child.val() }));
+      renderRecentDecisions("merchant-recent-decisions",
+        founderApps, founderReqs);
       $("merchant-list").innerHTML = merchants.length
         ? merchants.map(u => `
         <div class="admin-room-row">
@@ -6083,21 +6294,34 @@ async function loadMerchantData() {
         : Promise.resolve(null)
     ]);
     merchantDownlineRequests = [];
+    const allDownlineReqs = [];
     if (downSnap) downSnap.forEach(child => {
       const r = { id: child.key, ...child.val() };
+      allDownlineReqs.push(r);
       if (isLivePending(r) && r.merchantUid !== myUid &&
           canApproveStockFor(r.sellerRole, me.role))
         merchantDownlineRequests.push(r);
     });
     merchantDownlineRequests.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     merchantRoleApplications = [];
+    const allRoleApps = [];
     if (roleAppSnap) roleAppSnap.forEach(child => {
       const a = { id: child.key, ...child.val() };
+      allRoleApps.push(a);
       if (isLivePending(a) && a.uid !== myUid &&
           canDecideRoleApplication(a))
         merchantRoleApplications.push(a);
     });
     merchantRoleApplications.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    // Recent decisions: ones I decided / was targeted by, plus my
+    // own application + stock-request outcomes.
+    const myDecisionApps = allRoleApps.filter(a =>
+      a.decidedBy === myUid || a.targetUid === myUid);
+    const myDecisionReqs = allDownlineReqs.filter(r =>
+      r.decidedBy === myUid);
+    renderRecentDecisions("merchant-recent-decisions",
+      [...myDecisionApps, ...(myApps || [])],
+      myDecisionReqs);
     const fresh = meSnap.exists() ? meSnap.val() : {};
     if (me) {
       me.credits = Number(fresh.credits) || 0;
@@ -6131,6 +6355,9 @@ async function loadMerchantData() {
     const reqs = [];
     reqSnap.forEach(child => reqs.push({ id: child.key, ...child.val() }));
     reqs.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    renderRecentDecisions("merchant-recent-decisions",
+      [...myDecisionApps, ...(myApps || [])],
+      [...myDecisionReqs, ...reqs]);
     $("merchant-requests-list").innerHTML = reqs.length
       ? reqs.slice(0, 10).map(r => `
       <div class="admin-record">
@@ -6172,6 +6399,8 @@ async function merchantSell() {
     if (!window.confirm("Sell 🪙 " + amount + " coins to " +
         buyer.username + " from your stock?")) return;
     // Deduct stock first (abort if not enough), then credit buyer.
+    await db.ref("users/" + myUid + "/merchantStock")
+      .once("value").catch(() => null); // prime cache
     const stockResult = await db.ref("users/" + myUid + "/merchantStock")
       .transaction(cur => {
         const stock = Number(cur) || 0;
@@ -6750,6 +6979,13 @@ function init() {
   document.querySelectorAll("[data-game-bet]").forEach(chip =>
     chip.addEventListener("click", () => {
       gameState[chip.dataset.gameBet].bet = Number(chip.dataset.amount);
+      renderGameSelections();
+    }));
+  document.querySelectorAll("[data-custom-bet]").forEach(input =>
+    input.addEventListener("input", () => {
+      const amount = Math.floor(Number(input.value));
+      if (validBetAmount(amount))
+        gameState[input.dataset.customBet].bet = amount;
       renderGameSelections();
     }));
   document.querySelectorAll("[data-dice-guess]").forEach(chip =>

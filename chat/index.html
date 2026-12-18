@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218aq">
+<link rel="stylesheet" href="styles.css?v=20261218ar">
 </head>
 <body>
 
@@ -360,6 +360,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the pot (5% bot fee).</p>
       <label class="field-label">Start a LowCard game — bet per player</label>
       <div class="bet-row" id="lowcard-bets"><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="lowcard-custom-bet">Custom bet 🪙</label><input id="lowcard-custom-bet" class="field custom-bet-input" data-custom-bet="lowcard" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
       <button id="lowcard-start-btn" class="btn-primary game-play-btn">🃏 Start LowCard</button>
       <div id="lowcard-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -373,6 +374,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the pot (5% bot fee).</p>
       <label class="field-label">Start a Cricket Bot game — bet per player</label>
       <div class="bet-row" id="cricketbot-bets"><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="cricketbot-custom-bet">Custom bet 🪙</label><input id="cricketbot-custom-bet" class="field custom-bet-input" data-custom-bet="cricketbot" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
       <button id="cricketbot-start-btn" class="btn-primary game-play-btn">🏏 Start Cricket Bot</button>
       <div id="cricketbot-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -386,6 +388,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot race: everyone pays the same bet, the bot auto-rolls in turns, and the first token to reach <b>52</b> wins the pot (5% bot fee). Rolling a <b>6</b> gives an extra turn, landing on a rival <b>captures</b> them back to start, and the finish needs an exact roll (overshoot bounces back).</p>
       <label class="field-label">Start a Ludo game — bet per player</label>
       <div class="bet-row" id="ludo-bets"><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="ludo-custom-bet">Custom bet 🪙</label><input id="ludo-custom-bet" class="field custom-bet-input" data-custom-bet="ludo" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
       <button id="ludo-start-btn" class="btn-primary game-play-btn">🏁 Start Ludo</button>
       <div id="ludo-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -398,6 +401,7 @@
       <div id="dice-stage" class="game-stage">🎲</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="dice-bets"><button type="button" class="bet-chip" data-game-bet="dice" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="100">🪙 100</button></div>
+      <div class="custom-bet-row"><label for="dice-custom-bet">Custom bet 🪙</label><input id="dice-custom-bet" class="field custom-bet-input" data-custom-bet="dice" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
       <label class="field-label">Your guess</label>
       <div class="bet-row" id="dice-guess-row">
         <button type="button" class="bet-chip choice-chip" data-dice-guess="low">Low (1–3)</button>
@@ -411,6 +415,7 @@
       <div id="cricket-stage" class="game-stage">🏏</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="cricket-bets"><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="100">🪙 100</button></div>
+      <div class="custom-bet-row"><label for="cricket-custom-bet">Custom bet 🪙</label><input id="cricket-custom-bet" class="field custom-bet-input" data-custom-bet="cricket" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
       <p class="game-payouts">SIX = <b>3×</b> · FOUR = <b>2×</b> · 2–3 runs = <b>1.5×</b> · 1 run = bet back · 0 / OUT = lose</p>
       <button id="cricket-play-btn" class="btn-primary game-play-btn">🏏 Bat!</button>
     </section>
@@ -419,6 +424,7 @@
       <div id="lucky-stage" class="game-stage">🍀</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="lucky-bets"><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="100">🪙 100</button></div>
+      <div class="custom-bet-row"><label for="lucky-custom-bet">Custom bet 🪙</label><input id="lucky-custom-bet" class="field custom-bet-input" data-custom-bet="lucky" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
       <label class="field-label">Pick your lucky number</label>
       <div class="bet-row lucky-numbers" id="lucky-numbers"></div>
       <p class="game-payouts">Exact number = <b>8×</b> · Off by one = bet back</p>
@@ -433,6 +439,7 @@
       </div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="slot-bets"><button type="button" class="bet-chip" data-game-bet="slot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="100">🪙 100</button></div>
+      <div class="custom-bet-row"><label for="slot-custom-bet">Custom bet 🪙</label><input id="slot-custom-bet" class="field custom-bet-input" data-custom-bet="slot" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
       <p class="game-payouts">7️⃣7️⃣7️⃣ = <b>50× JACKPOT</b> · 💎💎💎 = <b>25×</b> · ⭐⭐⭐ = <b>15×</b> · Three of a kind = <b>10×</b> · Pair of ⭐/💎/7️⃣ = <b>2×</b> · Other pair = <b>bet back</b></p>
       <button id="slot-play-btn" class="btn-primary game-play-btn">🎰 Spin Slot</button>
     </section>
@@ -606,6 +613,9 @@
     <h4 class="admin-heading">🏪 Merchant stock requests</h4>
     <div id="admin-stock-requests-list" class="admin-list"></div>
 
+    <h4 class="admin-heading">🧾 Recent decisions</h4>
+    <div id="admin-recent-decisions" class="admin-list compact"></div>
+
     <h4 class="admin-heading">📋 User Problems</h4>
     <div id="owner-reports-list" class="admin-list"></div>
 
@@ -732,6 +742,9 @@
         <p class="auth-sub">Cash is paid to you outside the app. Approving deducts credits stock from YOUR stock into the applicant's stock. Not enough stock? Top up first — the application stays pending.</p>
         <div id="merchant-role-apps-list" class="admin-list compact"></div>
       </div>
+
+      <h4 class="admin-heading">🧾 Recent decisions</h4>
+      <div id="merchant-recent-decisions" class="admin-list compact"></div>
 
       <h4 class="admin-heading">🧾 Sales history</h4>
       <div id="merchant-sales-list" class="admin-list compact"></div>
@@ -864,7 +877,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.18aq</b></p>
+    <p class="about-line">Version <b>2026.12.18ar</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -877,6 +890,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218aq"></script>
+<script src="app.js?v=20261218ar"></script>
 </body>
 </html>
