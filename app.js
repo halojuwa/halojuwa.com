@@ -125,6 +125,8 @@ let bannedHandling = false;
 let myProfileRef = null;
 let customRooms = {};       // roomId -> customRooms/{roomId} meta
 let customRoomsLoaded = false;
+let favRooms = {};          // roomId -> true (users/{uid}/favRooms)
+let favRoomsRef = null;     // live favorites listener
 let watchedRoomCounts = {}; // roomId -> true (presence count listener attached)
 let lastRoomUsers = {};     // uid -> presence entry in current room
 let currentRoomTopic = "";
@@ -1022,6 +1024,14 @@ async function enterApp(user) {
     if (isAdmin() && !$("admin-panel-modal").classList.contains("hidden"))
       renderAdminPanelRooms();
   });
+  // My favorite rooms (quick entry from the Chatrooms tab).
+  if (favRoomsRef) favRoomsRef.off();
+  favRoomsRef = db.ref("users/" + myUid + "/favRooms");
+  favRoomsRef.on("value", (s) => {
+    favRooms = (s.exists() && typeof s.val() === "object") ? s.val() : {};
+    if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
+    refreshRoomMoreSheet();
+  });
   renderMe();
   // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
   // restoringView stops the intermediate navigation overwriting it.
@@ -1042,6 +1052,8 @@ function leaveApp() {
   botGame = null;
   botGameRoomId = null;
   if (myProfileRef) { myProfileRef.off(); myProfileRef = null; }
+  if (favRoomsRef) { favRoomsRef.off(); favRoomsRef = null; }
+  favRooms = {};
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
   myNotifications = [];
   pmNotifyAt = {};
@@ -1422,22 +1434,59 @@ function watchRoomCount(roomId) {
   watchedRoomCounts[roomId] = true;
   db.ref("rooms/" + roomId + "/presence").on("value", (s) => {
     roomCounts[roomId] = s.exists() ? Object.keys(s.val()).length : 0;
-    const el = $("room-count-" + roomId);
-    if (el) el.textContent = roomCounts[roomId] + " online";
+    // A favorited room's card appears twice (Favorites + its home
+    // section), so update every count label for this room.
+    document.querySelectorAll('[data-room-count="' + roomId + '"]')
+      .forEach(el => { el.textContent = roomCounts[roomId] + " online"; });
     if (currentRoom && currentRoom.id === roomId)
       $("room-online").textContent = roomCounts[roomId] + " online";
   });
 }
-function roomCardHTML(room) {
+/* Favorite rooms: users/{uid}/favRooms/{roomId} = true, kept
+   live in favRooms. Any room can be favorited (official game,
+   country, official custom, anyone's personal room) for quick
+   entry from the top of the Chatrooms tab. */
+function isFavRoom(roomId) {
+  return !!(favRooms && favRooms[roomId]);
+}
+async function toggleFavRoom(roomId) {
+  if (!myUid || !roomId) return;
+  const wasFav = isFavRoom(roomId);
+  // Optimistic update; the live listener confirms from the DB.
+  if (wasFav) delete favRooms[roomId];
+  else favRooms[roomId] = true;
+  renderRoomList();
+  refreshRoomMoreSheet();
+  try {
+    const ref = db.ref("users/" + myUid + "/favRooms/" + roomId);
+    if (wasFav) await ref.remove();
+    else await ref.set(true);
+    toast(wasFav ? "☆ Removed from favorites" : "⭐ Added to favorites");
+  } catch (e) {
+    toast("Could not update favorites. Try again.");
+  }
+}
+function roomTypeLabel(room) {
+  if (room.kind === "game") return "🎮 Official Game";
+  if (room.kind === "country") return "🌍 Country";
+  if (room.official) return "👑 Official";
+  if (room.ownerUid && room.ownerUid === myUid) return "🏠 My room";
+  return "🏠 Personal";
+}
+function roomCardHTML(room, showType) {
+  const fav = isFavRoom(room.id);
   return `
-    <button class="room-card${room.official ? " official" : ""}" data-room="${esc(room.id)}">
-      <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
-      <span class="room-info">
-        <span class="room-name">${esc(room.name)}${room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : ""}</span>
-        <span class="room-desc">${esc(room.desc || (room.custom ? "by " + room.ownerName : ""))}${room.custom && !room.official && room.desc ? " · by " + esc(room.ownerName) : ""}</span>
-      </span>
-      <span class="room-online" id="room-count-${esc(room.id)}">${roomCounts[room.id] || 0} online</span>
-    </button>`;
+    <div class="room-card${room.official ? " official" : ""}">
+      <button type="button" class="room-card-main" data-room="${esc(room.id)}">
+        <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
+        <span class="room-info">
+          <span class="room-name">${esc(room.name)}${room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : ""}${showType ? `<span class="room-type-label">${roomTypeLabel(room)}</span>` : ""}</span>
+          <span class="room-desc">${esc(room.desc || (room.custom ? "by " + room.ownerName : ""))}${room.custom && !room.official && room.desc ? " · by " + esc(room.ownerName) : ""}</span>
+        </span>
+        <span class="room-online" data-room-count="${esc(room.id)}">${roomCounts[room.id] || 0} online</span>
+      </button>
+      <button type="button" class="room-fav-btn${fav ? " is-fav" : ""}" data-fav-room="${esc(room.id)}" aria-label="${fav ? "Remove" : "Add"} ${esc(room.name)} ${fav ? "from" : "to"} favorites" title="${fav ? "Remove favorite" : "Add to favorites"}">${fav ? "⭐" : "☆"}</button>
+    </div>`;
 }
 function renderRoomList() {
   const list = $("room-list");
@@ -1447,34 +1496,63 @@ function renderRoomList() {
   const customs = Object.keys(customRooms || {})
     .map(id => normalizeCustomRoom(id, customRooms[id]));
   const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
-  const sections = [
-    ["🎮 Official Game Rooms", GAME_ROOMS],
-    ["🌍 Country Rooms", COUNTRY_ROOMS],
-    ["👑 Official Rooms", customs.filter(r => r.official).sort(byNewest)],
-    ["🏠 Personal Rooms", customs.filter(r => !r.official).sort(byNewest)]
-  ];
-  const matches = (room) => !q ||
-    (room.name || "").toLowerCase().includes(q) ||
-    (room.desc || "").toLowerCase().includes(q) ||
-    (room.ownerName || "").toLowerCase().includes(q);
-  let shownTotal = 0;
-  list.innerHTML = sections.map(([title, rooms]) => {
-    const shown = rooms.filter(matches);
-    shownTotal += shown.length;
-    if (!shown.length) {
-      // Personal section keeps an empty hint (unless searching).
-      if (!q && title.startsWith("🏠"))
-        return `<h3 class="room-section-title">${title}</h3>
-          <p class="empty-note room-section-empty">No personal rooms yet — create your own above! 🏠</p>`;
-      return "";
-    }
-    return `<h3 class="room-section-title">${title}</h3>` +
-      shown.map(roomCardHTML).join("");
-  }).join("") || `<p class="empty-note">No rooms match "${esc(q)}".</p>`;
   const rooms = allRooms();
+  // Auto-clean favorites pointing at deleted rooms (display and
+  // DB) once the custom-rooms list has actually loaded.
+  if (customRoomsLoaded && myUid) {
+    const known = new Set(rooms.map(r => r.id));
+    Object.keys(favRooms || {}).forEach(id => {
+      if (favRooms[id] && !known.has(id)) {
+        delete favRooms[id];
+        db.ref("users/" + myUid + "/favRooms/" + id).remove().catch(() => {});
+      }
+    });
+  }
+  const sectionHTML = (title, shown, emptyHint, showType) =>
+    `<h3 class="room-section-title">${title}</h3>` +
+    (shown.length
+      ? shown.map(room => roomCardHTML(room, showType)).join("")
+      : `<p class="empty-note room-section-empty">${emptyHint}</p>`);
+  if (q) {
+    // Search finds ANY room by name/owner (incl. other users'
+    // personal rooms) so it can be entered or favorited.
+    const shown = rooms.filter(room =>
+      (room.name || "").toLowerCase().includes(q) ||
+      (room.desc || "").toLowerCase().includes(q) ||
+      (room.ownerName || "").toLowerCase().includes(q));
+    list.innerHTML = shown.length
+      ? sectionHTML("🔍 Search results (" + shown.length + ")", shown, "", true)
+      : `<p class="empty-note">No rooms match "${esc(q)}".</p>`;
+  } else {
+    // Personal rooms are private in the listing: "My Personal
+    // Rooms" shows only rooms I own. Other users' personal
+    // rooms appear only via search (or my favorites).
+    const sections = [
+      ["⭐ My Favorites", rooms.filter(r => isFavRoom(r.id)),
+        "No favorites yet — tap ☆ on any room to add it here for quick entry ⭐", true],
+      ["🎮 Official Game Rooms", GAME_ROOMS, "", false],
+      ["🌍 Country Rooms", COUNTRY_ROOMS, "", false],
+      ["👑 Official Rooms", customs.filter(r => r.official).sort(byNewest), "", false],
+      ["🏠 My Personal Rooms",
+        customs.filter(r => !r.official && r.ownerUid === myUid).sort(byNewest),
+        isFounder()
+          ? "Your rooms are official — they show under 👑 Official Rooms above."
+          : "No personal rooms yet — create your own above! 🏠", false]
+    ];
+    list.innerHTML = sections
+      .filter(([title, shown]) => shown.length || title.startsWith("⭐") || title.startsWith("🏠"))
+      .map(([title, shown, emptyHint, showType]) =>
+        sectionHTML(title, shown, emptyHint, showType))
+      .join("");
+  }
   list.querySelectorAll("[data-room]").forEach(el =>
     el.addEventListener("click", () =>
       openRoom(rooms.find(r => r.id === el.dataset.room))));
+  list.querySelectorAll("[data-fav-room]").forEach(el =>
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleFavRoom(el.dataset.favRoom);
+    }));
   const createTitle = $("create-room-title");
   const createSub = $("create-room-sub");
   if (createTitle && createSub) {
@@ -6791,6 +6869,11 @@ function toggleEmojiPanel(barId, messagesId) {
   }
 }
 function refreshRoomMoreSheet() {
+  const favBtn = $("room-more-fav-btn");
+  if (favBtn)
+    favBtn.textContent = (currentRoom && isFavRoom(currentRoom.id))
+      ? "☆ Remove favorite"
+      : "⭐ Add to favorites";
   const gamesBtn = $("room-more-games-btn");
   if (gamesBtn)
     gamesBtn.classList.toggle("hidden", !canEditRoomGames(currentRoom));
@@ -7034,6 +7117,10 @@ function init() {
     closeChatPanels();
     if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
     else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
+  });
+  $("room-more-fav-btn").addEventListener("click", () => {
+    // Keep the sheet open so the label flips in place.
+    if (currentRoom) toggleFavRoom(currentRoom.id);
   });
   $("room-more-games-btn").addEventListener("click", () => {
     closeChatPanels();
