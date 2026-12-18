@@ -21,9 +21,10 @@ const db = firebase.database();
 /* ---------------- Static data ---------------- */
 /* Room structure (owner direction 2026-12-18): country rooms +
    official game rooms only as defaults. Each official game room
-   allows ONLY its own game. Country rooms allow all games.
-   Personal (custom) rooms carry the owner's game preference at
-   customRooms/{id}/games. */
+   allows ONLY its own game. Country rooms have NO games by
+   default; only Owner/Admin can enable games there, stored at
+   roomSettings/{roomId}/games. Personal (custom) rooms carry
+   the owner's game preference at customRooms/{id}/games. */
 const GAME_DEFS = {
   lowcard:    { label: "🃏 LowCard" },
   cricketbot: { label: "🏏 Cricket Bot" },
@@ -61,13 +62,21 @@ const GAME_ROOMS = [
   { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" }
 ];
 const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
+// Owner/Admin game switches for country rooms, live from
+// roomSettings/{roomId}/games (no entry = games off).
+let roomSettings = {};    // roomId -> { games: {key: bool} }
 // Which games may be played in a room. Official game room: only
-// its game. Personal room: owner's preference (legacy rooms with
-// no preference saved keep all games). Country/official custom
-// rooms without a preference: all games.
+// its game. Country room: only games Owner/Admin enabled in
+// roomSettings (default none). Personal room: owner's preference
+// (legacy rooms with no preference saved keep all games).
 function roomGames(room) {
   if (!room) return [];
   if (room.kind === "game" && room.game) return [room.game];
+  if (room.kind === "country") {
+    const g = roomSettings[room.id] && roomSettings[room.id].games;
+    return (g && typeof g === "object")
+      ? ALL_GAME_KEYS.filter(k => g[k]) : [];
+  }
   if (room.custom && room.games && typeof room.games === "object")
     return ALL_GAME_KEYS.filter(k => room.games[k]);
   return [...ALL_GAME_KEYS];
@@ -1032,6 +1041,15 @@ async function enterApp(user) {
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     refreshRoomMoreSheet();
   });
+  // Country-room game switches (Owner/Admin controlled), live so
+  // enabling/disabling a game applies to everyone in the room.
+  db.ref("roomSettings").on("value", (s) => {
+    roomSettings = (s.exists() && typeof s.val() === "object") ? s.val() : {};
+    refreshRoomMoreSheet();
+    if (currentRoom && currentRoom.kind === "country" &&
+        !$("games-modal").classList.contains("hidden") && !gameBusy)
+      openGames();
+  });
   renderMe();
   // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
   // restoringView stops the intermediate navigation overwriting it.
@@ -1488,6 +1506,25 @@ function roomCardHTML(room, showType) {
       <button type="button" class="room-fav-btn${fav ? " is-fav" : ""}" data-fav-room="${esc(room.id)}" aria-label="${fav ? "Remove" : "Add"} ${esc(room.name)} ${fav ? "from" : "to"} favorites" title="${fav ? "Remove favorite" : "Add to favorites"}">${fav ? "⭐" : "☆"}</button>
     </div>`;
 }
+/* Chatrooms section collapse state (▾ expanded / ▸ minimized),
+   remembered per device in localStorage. Search results are
+   always expanded. */
+const ROOM_SECTIONS_KEY = "heychum_room_sections_collapsed";
+let roomSectionCollapsed = (() => {
+  try {
+    const raw = localStorage.getItem(ROOM_SECTIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch (e) { return {}; }
+})();
+function toggleRoomSection(id) {
+  roomSectionCollapsed[id] = !roomSectionCollapsed[id];
+  try {
+    localStorage.setItem(ROOM_SECTIONS_KEY,
+      JSON.stringify(roomSectionCollapsed));
+  } catch (e) { /* ignore */ }
+  renderRoomList();
+}
 function renderRoomList() {
   const list = $("room-list");
   if (!list) return;
@@ -1508,11 +1545,21 @@ function renderRoomList() {
       }
     });
   }
-  const sectionHTML = (title, shown, emptyHint, showType) =>
-    `<h3 class="room-section-title">${title}</h3>` +
-    (shown.length
+  const sectionHTML = (title, shown, emptyHint, showType, sectionId) => {
+    const body = shown.length
       ? shown.map(room => roomCardHTML(room, showType)).join("")
-      : `<p class="empty-note room-section-empty">${emptyHint}</p>`);
+      : `<p class="empty-note room-section-empty">${emptyHint}</p>`;
+    if (!sectionId)
+      return `<h3 class="room-section-title">${title}</h3>` + body;
+    const collapsed = !!roomSectionCollapsed[sectionId];
+    return `<button type="button" class="room-section-head"
+        data-room-section="${sectionId}" aria-expanded="${!collapsed}"
+        title="${collapsed ? "Expand" : "Minimize"}">
+        <span class="room-section-title">${title}</span>
+        <span class="room-section-count">${shown.length}</span>
+        <span class="room-section-chevron">${collapsed ? "▸" : "▾"}</span>
+      </button>` + (collapsed ? "" : body);
+  };
   if (q) {
     // Search finds ANY room by name/owner (incl. other users'
     // personal rooms) so it can be entered or favorited.
@@ -1528,23 +1575,28 @@ function renderRoomList() {
     // Rooms" shows only rooms I own. Other users' personal
     // rooms appear only via search (or my favorites).
     const sections = [
-      ["⭐ My Favorites", rooms.filter(r => isFavRoom(r.id)),
+      ["favorites", "⭐ My Favorites", rooms.filter(r => isFavRoom(r.id)),
         "No favorites yet — tap ☆ on any room to add it here for quick entry ⭐", true],
-      ["🎮 Official Game Rooms", GAME_ROOMS, "", false],
-      ["🌍 Country Rooms", COUNTRY_ROOMS, "", false],
-      ["👑 Official Rooms", customs.filter(r => r.official).sort(byNewest), "", false],
-      ["🏠 My Personal Rooms",
+      ["game", "🎮 Official Game Rooms", GAME_ROOMS, "", false],
+      ["country", "🌍 Country Rooms", COUNTRY_ROOMS, "", false],
+      ["official", "👑 Official Rooms",
+        customs.filter(r => r.official).sort(byNewest), "", false],
+      ["personal", "🏠 My Personal Rooms",
         customs.filter(r => !r.official && r.ownerUid === myUid).sort(byNewest),
         isFounder()
           ? "Your rooms are official — they show under 👑 Official Rooms above."
           : "No personal rooms yet — create your own above! 🏠", false]
     ];
     list.innerHTML = sections
-      .filter(([title, shown]) => shown.length || title.startsWith("⭐") || title.startsWith("🏠"))
-      .map(([title, shown, emptyHint, showType]) =>
-        sectionHTML(title, shown, emptyHint, showType))
+      .filter(([id, title, shown]) =>
+        shown.length || id === "favorites" || id === "personal")
+      .map(([id, title, shown, emptyHint, showType]) =>
+        sectionHTML(title, shown, emptyHint, showType, id))
       .join("");
   }
+  list.querySelectorAll("[data-room-section]").forEach(el =>
+    el.addEventListener("click", () =>
+      toggleRoomSection(el.dataset.roomSection)));
   list.querySelectorAll("[data-room]").forEach(el =>
     el.addEventListener("click", () =>
       openRoom(rooms.find(r => r.id === el.dataset.room))));
@@ -1702,15 +1754,20 @@ async function createRoom() {
   }
 }
 /* Room game preference: personal/official custom room owner (or
-   staff) chooses which game bots are allowed in the room. */
+   staff) chooses which game bots are allowed in the room.
+   Country rooms: Owner/Admin only, saved to
+   roomSettings/{roomId}/games. Official game rooms are fixed. */
 let roomGamesBusy = false;
 function canEditRoomGames(room) {
-  return !!(room && room.custom &&
-    (isStaff() || room.ownerUid === myUid));
+  if (!room) return false;
+  if (room.kind === "country") return isStaff();
+  return !!(room.custom && (isStaff() || room.ownerUid === myUid));
 }
 function openRoomGames() {
   if (!currentRoom || !canEditRoomGames(currentRoom))
-    return toast("Only the room owner or staff can change room games.");
+    return toast(currentRoom && currentRoom.kind === "country"
+      ? "Only Owner/Admin can change games in country rooms."
+      : "Only the room owner or staff can change room games.");
   const enabled = roomGames(currentRoom);
   $("room-games-sub").textContent =
     "Choose which games can be played in " + currentRoom.name + ".";
@@ -1731,10 +1788,16 @@ async function saveRoomGames() {
   roomGamesBusy = true;
   $("room-games-save-btn").disabled = true;
   try {
-    await db.ref("customRooms/" + currentRoom.id + "/games").set(games);
-    if (customRooms[currentRoom.id])
-      customRooms[currentRoom.id] = { ...customRooms[currentRoom.id], games };
-    currentRoom = { ...currentRoom, games };
+    if (currentRoom.kind === "country") {
+      await db.ref("roomSettings/" + currentRoom.id + "/games").set(games);
+      roomSettings[currentRoom.id] =
+        { ...(roomSettings[currentRoom.id] || {}), games };
+    } else {
+      await db.ref("customRooms/" + currentRoom.id + "/games").set(games);
+      if (customRooms[currentRoom.id])
+        customRooms[currentRoom.id] = { ...customRooms[currentRoom.id], games };
+      currentRoom = { ...currentRoom, games };
+    }
     $("room-games-modal").classList.add("hidden");
     const on = ALL_GAME_KEYS.filter(k => games[k]);
     toast(on.length
@@ -1963,15 +2026,22 @@ async function openRoom(room) {
   $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(room));
   updateMuteUI();
   $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
-  $("room-messages").innerHTML = "";
+  // No past history: only messages sent after entry are shown.
+  $("room-messages").innerHTML =
+    '<div class="system-msg">💬 Messages before you joined are not shown.</div>';
   $("room-users-panel").classList.add("hidden");
   closeChatPanels();
   popChatBar("room-chat-bar");
   joinRoomPresence(room);
 
-  const msgsRef = db.ref("rooms/" + room.id + "/messages").limitToLast(80);
+  const joinTs = roomEnteredAt;
+  const msgsRef = db.ref("rooms/" + room.id + "/messages")
+    .orderByChild("ts").startAt(joinTs).limitToLast(200);
   listen(msgsRef, "child_added", (snap) => {
-    renderRoomMessage(snap.val());
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    const m = snap.val();
+    if (!m || !(Number(m.ts) >= joinTs)) return;
+    renderRoomMessage(m);
     scrollBottom($("room-messages"));
   });
   const botRef = db.ref("rooms/" + room.id + "/botgame");
@@ -2883,14 +2953,19 @@ function openGames() {
   const enabled = roomGames(currentRoom);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.classList.toggle("hidden", !enabled.includes(tab.dataset.gameTab)));
-  $("games-off-note").classList.toggle("hidden", enabled.length > 0);
+  const offNote = $("games-off-note");
+  offNote.textContent = "🎮 Games are off in this room." +
+    (isStaff() && currentRoom.kind === "country"
+      ? " Owner/Admin: More → 🎮 Room Games to enable games here."
+      : "");
+  offNote.classList.toggle("hidden", enabled.length > 0);
   const note = $("games-room-note");
   if (currentRoom.kind === "game") {
     note.textContent = "👑 Official room — only " +
       GAME_DEFS[currentRoom.game].label + " can be played here.";
     note.classList.remove("hidden");
-  } else if (currentRoom.custom && enabled.length &&
-      enabled.length < ALL_GAME_KEYS.length) {
+  } else if ((currentRoom.custom || currentRoom.kind === "country") &&
+      enabled.length && enabled.length < ALL_GAME_KEYS.length) {
     note.textContent = "🎮 This room allows: " +
       enabled.map(k => GAME_DEFS[k].label).join(", ") + ".";
     note.classList.remove("hidden");
