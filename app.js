@@ -3535,17 +3535,37 @@ async function adminBroadcast() {
     setAdminBusy(false);
   }
 }
-// All custom rooms with Rename/Delete (Owner Panel list;
-// owners themselves cannot rename or delete their room).
+// Room search match for the Owner/Admin panel Rooms sections:
+// room name or owner username, case-insensitive.
+function roomMatchesSearch(room, q) {
+  return !q ||
+    (room.name || "").toLowerCase().includes(q) ||
+    (room.ownerName || "").toLowerCase().includes(q);
+}
+// Owner Panel rooms: official rooms only by default; searching
+// finds ALL custom rooms (name/owner) so any user room can be
+// renamed/deleted (owners themselves cannot rename/delete).
 function renderAdminRooms() {
   const list = $("admin-rooms-list");
   if (!list || !requireFounder()) return;
+  const searchEl = $("admin-rooms-search");
+  const q = searchEl ? searchEl.value.trim().toLowerCase() : "";
   const rooms = Object.keys(customRooms)
     .map(id => normalizeCustomRoom(id, customRooms[id]))
     .sort((a, b) =>
       ((b.official ? 1 : 0) - (a.official ? 1 : 0)) ||
       ((b.createdAt || 0) - (a.createdAt || 0)));
-  list.innerHTML = rooms.length ? rooms.map(room => `
+  const official = rooms.filter(room => room.official);
+  const shown = q
+    ? rooms.filter(room => roomMatchesSearch(room, q))
+    : official;
+  $("admin-rooms-heading").textContent = q
+    ? "🔍 Search results (" + shown.length + ")"
+    : "🏠 Official Rooms (" + official.length + ")";
+  $("admin-rooms-sub").textContent = q
+    ? "Searching all rooms. Clear the search to see official rooms only."
+    : "Showing official rooms only. Search to find any room to rename/delete.";
+  list.innerHTML = shown.length ? shown.map(room => `
     <div class="admin-room-row">
       <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
       <span class="card-info">
@@ -3559,7 +3579,7 @@ function renderAdminRooms() {
         <button type="button" class="btn-soft danger-soft" data-admin-delete-room="${esc(room.id)}">🗑 Delete</button>
       </span>
     </div>`).join("")
-    : `<p class="empty-note">No custom rooms yet.</p>`;
+    : `<p class="empty-note">${q ? "No rooms match." : "No official rooms yet."}</p>`;
   list.querySelectorAll("[data-admin-enter-room]").forEach(btn =>
     btn.addEventListener("click", () => {
       const room = rooms.find(r => r.id === btn.dataset.adminEnterRoom);
@@ -4394,24 +4414,37 @@ function adminPanelRoomRow(room) {
 }
 function renderAdminPanelRooms() {
   if (!isAdmin()) return;
+  const list = $("admin-panel-rooms-list");
+  if (!list) return;
+  const searchEl = $("admin-panel-rooms-search");
+  const q = searchEl ? searchEl.value.trim().toLowerCase() : "";
   const rooms = allRooms();
+  // Default: official rooms only (default HeyChum rooms count as
+  // official, as before). Searching finds ALL rooms — every
+  // custom room by name/owner, defaults by name — so any user
+  // room can be renamed/deleted via search.
   const official = rooms.filter(room => !room.custom || room.official);
-  const userRooms = rooms.filter(room => room.custom && !room.official);
-  $("admin-panel-official-rooms").innerHTML = official.length
-    ? official.map(adminPanelRoomRow).join("")
-    : `<p class="empty-note">No official rooms yet.</p>`;
-  $("admin-panel-user-rooms").innerHTML = userRooms.length
-    ? userRooms.map(adminPanelRoomRow).join("")
-    : `<p class="empty-note">No user rooms yet.</p>`;
+  const shown = q
+    ? rooms.filter(room => roomMatchesSearch(room, q))
+    : official;
+  $("admin-panel-rooms-heading").textContent = q
+    ? "🔍 Search results (" + shown.length + ")"
+    : "🏠 Official Rooms (" + official.length + ")";
+  $("admin-panel-rooms-sub").textContent = q
+    ? "Searching all rooms. Clear the search to see official rooms only."
+    : "Showing official rooms only. Search to find any room to rename/delete.";
+  list.innerHTML = shown.length
+    ? shown.map(adminPanelRoomRow).join("")
+    : `<p class="empty-note">${q ? "No rooms match." : "No official rooms yet."}</p>`;
   const byId = (id) => rooms.find(room => room.id === id);
-  document.querySelectorAll("[data-admin-panel-enter]").forEach(btn =>
+  list.querySelectorAll("[data-admin-panel-enter]").forEach(btn =>
     btn.addEventListener("click", () => {
       const room = byId(btn.dataset.adminPanelEnter);
       if (!room) return;
       $("admin-panel-modal").classList.add("hidden");
       openRoom(room);
     }));
-  document.querySelectorAll("[data-admin-panel-topic]").forEach(btn =>
+  list.querySelectorAll("[data-admin-panel-topic]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (adminPanelBusy) return;
       if (await setRoomTopicById(byId(btn.dataset.adminPanelTopic))) {
@@ -4419,7 +4452,7 @@ function renderAdminPanelRooms() {
         await loadAdminPanelData();
       }
     }));
-  document.querySelectorAll("[data-admin-panel-rename]").forEach(btn =>
+  list.querySelectorAll("[data-admin-panel-rename]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (adminPanelBusy) return;
       if (await staffRenameRoom(btn.dataset.adminPanelRename)) {
@@ -4428,7 +4461,7 @@ function renderAdminPanelRooms() {
         await loadAdminPanelData();
       }
     }));
-  document.querySelectorAll("[data-admin-panel-delete]").forEach(btn =>
+  list.querySelectorAll("[data-admin-panel-delete]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (adminPanelBusy) return;
       if (await staffDeleteRoom(btn.dataset.adminPanelDelete, btn)) {
@@ -5506,6 +5539,9 @@ function init() {
   $("admin-search").addEventListener("input", () => {
     if (requireFounder()) renderAdminUsers();
   });
+  $("admin-rooms-search").addEventListener("input", () => {
+    if (requireFounder()) renderAdminRooms();
+  });
   document.querySelectorAll("[data-admin-amount]").forEach(chip =>
     chip.addEventListener("click", () => {
       if (!requireFounder()) return;
@@ -5524,6 +5560,7 @@ function init() {
   $("admin-panel-open-btn").addEventListener("click", openAdminRoomPanel);
   $("admin-panel-refresh-btn").addEventListener("click", loadAdminPanelData);
   $("admin-panel-search").addEventListener("input", renderAdminPanelUsers);
+  $("admin-panel-rooms-search").addEventListener("input", renderAdminPanelRooms);
   $("admin-panel-broadcast-btn").addEventListener("click", adminPanelBroadcast);
   $("staff-open-btn").addEventListener("click", openStaffPanel);
   $("merchant-open-btn").addEventListener("click", openMerchantPanel);
