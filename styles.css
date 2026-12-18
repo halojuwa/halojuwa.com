@@ -819,3 +819,62 @@ textarea.field { font-family: inherit; resize: none; }
 .notif-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pink); flex: none; }
 .menu-badge { margin-left: auto; background: var(--red); color: #fff; font-size: 11px; font-weight: 800; min-width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
 .menu-badge.hidden { display: none; }
+
+/* Panel mobile overflow fix (Owner/Admin/Staff/Merchant) */
+html, body { overflow-x: hidden; max-width: 100%; }
+.modal, .modal-card, .admin-card { max-width: 100%; overflow-x: hidden; box-sizing: border-box; }
+.modal-card *, .admin-card * { box-sizing: border-box; }
+.admin-list, .admin-selected, .report-row, .admin-record { max-width: 100%; min-width: 0; }
+.admin-room-row, .admin-user-row, .card-row, .room-card {
+  flex-wrap: wrap; max-width: 100%; min-width: 0;
+}
+.admin-room-row .card-info, .admin-user-row .card-info,
+.card-row .card-info, .room-card .room-info {
+  flex: 1 1 140px; min-width: 0;
+}
+.admin-room-row .card-name, .admin-room-row .card-sub,
+.admin-user-row .card-name, .admin-user-row .card-sub {
+  display: block; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.admin-room-actions {
+  flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px;
+  justify-content: flex-start; min-width: 0; max-width: 100%;
+}
+.admin-room-actions .btn-soft {
+  flex: 1 1 auto; min-width: 0; padding: 8px 10px;
+  font-size: 12.5px; white-space: nowrap;
+}
+.admin-room-actions:empty { display: none; }
+.admin-user-balance { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.report-row, .admin-record { overflow-wrap: anywhere; word-break: break-word; }
+.report-row .card-name, .report-row .card-sub {
+  display: block; white-space: normal; overflow: visible;
+  text-overflow: clip; overflow-wrap: anywhere; line-height: 1.45;
+}
+.report-head { flex-wrap: wrap; min-width: 0; }
+.report-head .card-name { flex: 1 1 160px; min-width: 0; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.report-actions .btn-soft {
+  flex: 1 1 140px; min-width: 140px; max-width: 100%;
+  padding: 11px 10px; white-space: normal; overflow-wrap: anywhere;
+}
+.admin-actions { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.admin-actions .btn-soft { min-width: 0; overflow-wrap: anywhere; }
+.admin-selected-head { flex-wrap: wrap; min-width: 0; }
+.admin-selected-head .card-info { flex: 1 1 140px; min-width: 0; }
+.admin-record .card-sub { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .modal-card { padding-left: 16px; padding-right: 16px; }
+  .admin-room-row, .admin-user-row { gap: 8px; padding: 10px; }
+  .admin-room-row .room-icon { width: 44px; height: 44px; font-size: 23px; }
+  .admin-room-actions .btn-soft { flex: 1 1 22%; padding: 8px 6px; font-size: 12px; }
+  .report-actions .btn-soft { flex-basis: 140px; }
+  .admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.card-actions { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.card-actions .btn-soft { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+@media (max-width: 480px) {
+  .card-row .card-actions { flex: 1 1 100%; }
+  .card-row .card-actions .btn-soft { flex: 1 1 30%; padding: 9px 6px; font-size: 12.5px; }
+}
