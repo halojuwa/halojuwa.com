@@ -101,6 +101,13 @@ function avatarHTML(user, cls) {
     ? `<span class="online-dot${user.online ? "" : " off"}"></span>` : "";
   return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${esc(emoji)}${dot}</div>`;
 }
+function roleBadge(role, large) {
+  if (role === "founder")
+    return `<span class="role-badge founder${large ? " large" : ""}">👑 Founder</span>`;
+  if (role === "admin")
+    return `<span class="role-badge admin${large ? " large" : ""}">⭐ Admin</span>`;
+  return "";
+}
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 
 /* ---------------- Auth screens ---------------- */
@@ -307,7 +314,7 @@ function renderMe() {
   const lvl = levelFromXP(me.xp);
   $("me-avatar").textContent = me.avatar || "😀";
   $("me-avatar").style.background = (me.color || "#2a3460") + "55";
-  $("me-username").textContent = me.username;
+  $("me-username").innerHTML = esc(me.username) + roleBadge(me.role);
   $("me-level").textContent = "Lv " + lvl;
   $("me-credits").textContent = "🪙 " + (me.credits || 0);
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
@@ -375,7 +382,7 @@ function renderHome() {
         <span style="font-weight:900;width:26px;text-align:center">${["🥇","🥈","🥉"][i] || (i + 1)}</span>
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)} ${flagOf(u.country)}</span>
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.xp || 0} XP</span>
         </span>
         <span class="room-online">${u.online ? "● online" : ""}</span>
@@ -391,7 +398,7 @@ function joinRoomPresence(room) {
   ref.onDisconnect().remove();
   ref.set({
     username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), ts: now()
+    level: levelFromXP(me.xp), role: me.role || "", ts: now()
   });
 }
 function leaveRoom() {
@@ -423,7 +430,7 @@ function openRoom(room) {
     panel.innerHTML = Object.keys(users).map(uid => {
       const u = users[uid];
       return `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${esc(u.username)} <span class="level-badge">Lv ${u.level || 1}</span>
+        ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
     }).join("") || `<span class="card-sub">Nobody here yet</span>`;
     bindUserRows(panel);
@@ -446,7 +453,7 @@ function renderRoomMessage(m) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username)}${roleBadge(m.role)}<span class="level-badge">Lv ${m.level || 1}</span></div>
       <div class="msg-text">${esc(m.text)}</div>
       <div class="msg-time">${fmtTime(m.ts)}</div>
     </div>`;
@@ -461,7 +468,7 @@ async function sendRoomMessage() {
   input.value = "";
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), text, ts: now()
+    level: levelFromXP(me.xp), role: me.role || "", text, ts: now()
   });
   addXP(5, currentRoom.id);
 }
@@ -550,7 +557,7 @@ function drawPeoples() {
     <button class="card-row" data-user="${u.uid}">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+        <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
@@ -570,7 +577,7 @@ async function openUserModal(uid) {
   }
   modalUser = { uid, ...u };
   $("um-avatar").outerHTML = avatarHTML(u, "huge").replace('class="avatar', 'id="um-avatar" class="avatar');
-  $("um-username").textContent = u.username + " " + flagOf(u.country);
+  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + " " + flagOf(u.country);
   $("um-meta").textContent =
     `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
   $("um-bio").textContent = u.bio || "";
@@ -589,7 +596,7 @@ async function openUserModal(uid) {
 async function sendFriendRequest() {
   if (!modalUser) return;
   await db.ref("friendRequests/" + modalUser.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, ts: now()
+    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", ts: now()
   });
   toast("Friend request sent to " + modalUser.username + " 🤝");
   $("um-friend-btn").textContent = "Request sent ✓";
@@ -606,7 +613,7 @@ function renderFriends() {
       <div class="card-row">
         ${avatarHTML(reqs[uid])}
         <span class="card-info">
-          <span class="card-name">${esc(reqs[uid].username)}</span>
+          <span class="card-name">${esc(reqs[uid].username)}${roleBadge(reqs[uid].role)}</span>
           <span class="card-sub">wants to be your friend</span>
         </span>
         <span class="card-actions">
@@ -630,7 +637,7 @@ function renderFriends() {
       return `<button class="card-row" data-pm="${uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)} ${flagOf(u.country)}</span>
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "online" : "offline"}</span>
         </span>
         <span>💬</span>
@@ -647,7 +654,7 @@ function renderFriends() {
       <button class="card-row" data-pm="${uid}">
         ${avatarHTML(threads[uid])}
         <span class="card-info">
-          <span class="card-name">${esc(threads[uid].username)}</span>
+          <span class="card-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}</span>
           <span class="card-sub">${esc(threads[uid].last || "")}</span>
         </span>
         <span class="card-sub">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
@@ -673,13 +680,13 @@ async function openPM(uid) {
     if (!snap.exists()) return toast("User not found.");
     u = snap.val();
   }
-  currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp) };
+  currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
   $("user-modal").classList.add("hidden");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
   $("tab-bar").classList.add("hidden");
   if (currentRoom) leaveRoom();
   detachAll();
-  $("pm-title").textContent = u.username;
+  $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role);
   $("pm-sub").textContent = u.online ? "🟢 online" : "offline";
   $("pm-messages").innerHTML = "";
   const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
@@ -691,6 +698,7 @@ async function openPM(uid) {
     div.innerHTML = `
       ${avatarHTML(m)}
       <div class="msg-body">
+        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username || "")}${roleBadge(m.role)}</div>
         <div class="msg-text">${esc(m.text)}</div>
         <div class="msg-time">${fmtTime(m.ts)}</div>
       </div>`;
@@ -705,14 +713,14 @@ async function sendPM() {
   const text = input.value.trim();
   if (!text || !currentPM) return;
   input.value = "";
-  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, text, ts: now() };
+  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", text, ts: now() };
   await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
   await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
-    username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color,
+    username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "",
     last: "You: " + text, ts: now()
   });
   await db.ref("pmThreads/" + currentPM.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, last: text, ts: now()
+    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", last: text, ts: now()
   });
   addXP(2);
 }
@@ -732,7 +740,7 @@ function renderFeed() {
         <div class="post-head">
           <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
           <span class="card-info">
-            <span class="card-name">${esc(p.username)} <span class="level-badge">Lv ${p.level || 1}</span></span>
+            <span class="card-name">${esc(p.username)}${roleBadge(p.role)} <span class="level-badge">Lv ${p.level || 1}</span></span>
             <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
           </span>
         </div>
@@ -758,7 +766,7 @@ async function createPost() {
   input.value = "";
   await db.ref("posts").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), text, ts: now(), likes: {}, comments: {}
+    level: levelFromXP(me.xp), role: me.role || "", text, ts: now(), likes: {}, comments: {}
   });
   addXP(10);
   toast("Posted! 📰");
@@ -782,7 +790,7 @@ function openComments(postId) {
     div.className = "comment";
     div.innerHTML = `${avatarHTML(c)}
       <div class="comment-body">
-        <div class="msg-name">${esc(c.username)}</div>
+        <div class="msg-name">${esc(c.username)}${roleBadge(c.role)}</div>
         <div class="msg-text">${esc(c.text)}</div>
         <div class="msg-time">${fmtTime(c.ts)}</div>
       </div>`;
@@ -800,7 +808,7 @@ async function sendComment() {
   if (!text || !commentsPostId) return;
   input.value = "";
   await db.ref("posts/" + commentsPostId + "/comments").push({
-    uid: myUid, username: me.username, avatar: me.avatar, color: me.color, text, ts: now()
+    uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", text, ts: now()
   });
   addXP(3);
 }
@@ -813,6 +821,7 @@ function renderProfile() {
   $("profile-avatar").outerHTML =
     avatarHTML({ ...me, online: undefined }, "huge").replace('class="avatar', 'id="profile-avatar" class="avatar');
   $("profile-username").textContent = me.username + " " + flagOf(me.country);
+  $("profile-badge").innerHTML = roleBadge(me.role, true);
   $("profile-meta").textContent =
     `${me.gender || ""} · ${me.country || ""} · Joined ${fmtDate(me.createdAt || now())}`;
   $("profile-xp-fill").style.width = xpProgress(me.xp) + "%";
