@@ -316,9 +316,14 @@ const canApproveRoleFor = (type, approverRole) =>
    Only that upline — or the Owner — may decide it. Legacy
    untargeted applications stay decidable by any eligible upline
    (and the Owner sees/decides all). */
+// Owner is NOT a choose-upline option for Merchant/Mentor —
+// applicants pick a Mentor/HMT; the Owner still sees/decides
+// every application from the Owner Panel and can assign any
+// role there. Only the Mentor → HMT promotion targets the
+// Owner directly (HMT is by direct contact with the Owner).
 const UPLINE_CHOICE_ROLES = {
-  merchant: ["mentor", "head_mentor", "founder"],
-  mentor: ["head_mentor", "founder"],
+  merchant: ["mentor", "head_mentor"],
+  mentor: ["head_mentor"],
   head_mentor: ["founder"]
 };
 const applicationTargetedToMe = (app) =>
@@ -4961,6 +4966,10 @@ function becomeMerchantError(msg) {
   const el = $("become-merchant-error");
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
+  // The error line sits above the upline lists, far from the
+  // tapped Apply button — scroll it into view so a failed tap
+  // never looks like a dead button.
+  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 async function loadMyMerchantApplications() {
   const snap = await db.ref("merchantApplications")
@@ -4993,14 +5002,22 @@ async function submitRoleApplication(type, message, target) {
     status: "pending", ts: now()
   });
   if (target && target.uid) {
-    notifyUser(target.uid, "🎖️", "Role application for you",
-      me.username + " applied to you for " + roleName(type) +
-      " — approving gives " + roleStockLabel(type) + " from you",
-      "role_application");
-    if (target.role !== "founder") notifyOwner("🎖️",
+    // Automatically alert the chosen HMT/MT: notification + PM,
+    // so the application is impossible to miss. Best-effort —
+    // the application itself is already saved above.
+    const info = ROLE_INFO[type] || { icon: "🎖️", short: "" };
+    const appliedMsg = "📩 " + me.username + " applied to become " +
+      info.icon + " " + info.short + " under you — open Merchant " +
+      "Panel to approve/decline";
+    notifyUser(target.uid, "📩", "New role application",
+      appliedMsg, "role_application");
+    sendDirectPM(target.uid, appliedMsg).catch(() => {});
+    if (target.role !== "founder") notifyOwner("📩",
       "Role application",
       me.username + " applied to " + (target.username || "upline") +
-      " for " + roleName(type), "role_application");
+      " for " + roleName(type) +
+      " — you can also decide it in the Owner Panel",
+      "role_application");
   } else {
     notifyRoleApprovers(type);
   }
@@ -5029,7 +5046,10 @@ async function loadUplineCandidates(type) {
   }
   const roles = UPLINE_CHOICE_ROLES[type] || [];
   return uplineCandidatesCache.users
-    .filter(u => u.uid !== myUid && roles.includes(u.role))
+    .filter(u => u.uid !== myUid && roles.includes(u.role) &&
+      // Belt-and-braces: never list the Owner as a Merchant/
+      // Mentor upline choice, whatever the role table says.
+      !(u.role === "founder" && type !== "head_mentor"))
     .sort((a, b) => (roleRank(a.role) - roleRank(b.role)) ||
       ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) ||
@@ -5074,7 +5094,8 @@ async function renderUplineChooser(listId, type, pending, onApply) {
     }, btn)));
 }
 // Normal (blue/U) users: choose-upline apply — 🏪 Merchant via a
-// chosen Mentor/HMT/Owner, or 🧭 Mentor via a chosen HMT/Owner.
+// chosen Mentor/HMT, or 🧭 Mentor via a chosen HMT. The Owner is
+// never a choice here (Owner Panel assign/decide is unchanged).
 // Credit stock amount shown; NPR cash amount never shown.
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
@@ -5145,35 +5166,62 @@ async function openBecomeMerchant() {
   renderUplineChooser("become-mentor-uplines", "mentor",
     pending, submitMerchantApplication);
 }
+// Single tap applies immediately. (This used to be two-tap
+// confirm; users read the first tap doing nothing visible as
+// "Apply button cannot be clicked".) Busy state + status card +
+// toast make the tap's effect obvious; every guard speaks up
+// instead of returning silently.
 async function submitMerchantApplication(type, target, btn) {
-  if (!me || !isNormalUser() || becomeMerchantBusy ||
-      !ensureNotBanned()) return;
-  if (type !== "merchant" && type !== "mentor") return;
-  if (!target || !target.uid) return;
-  if (btn && !twoTapConfirm(btn, "⚠️ Tap again: apply to " +
-      (target.username || "upline"))) return;
+  if (becomeMerchantBusy) { toast("⏳ Please wait…"); return; }
+  if (!me || !isNormalUser()) {
+    toast("❌ Only normal users can apply here");
+    return;
+  }
+  if (!ensureNotBanned()) return;
+  if ((type !== "merchant" && type !== "mentor") ||
+      !target || !target.uid) {
+    becomeMerchantError("❌ Could not read that upline. Close and reopen this page, then tap Apply again.");
+    toast("❌ Could not send application");
+    return;
+  }
   const message = $("become-merchant-message").value;
   becomeMerchantBusy = true;
   document.querySelectorAll("#become-merchant-modal .upline-apply-btn")
     .forEach(b => { b.disabled = true; });
+  if (btn) btn.textContent = "⏳ Applying…";
   becomeMerchantError("");
-  toast("Sending application…");
+  const statusEl = $("become-merchant-status");
+  statusEl.classList.remove("hidden");
+  statusEl.textContent = "⏳ Sending your " + roleName(type) +
+    " application to " + (target.username || "your upline") + "…";
+  statusEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  toast("⏳ Sending application to " +
+    (target.username || "your upline") + "…");
   try {
     const sent = await submitRoleApplication(type, message, target);
     if (!sent) {
-      becomeMerchantError("⏳ You already have a pending application. Cancel it first to choose another upline.");
-      toast("⏳ Already have a pending application");
-      await openBecomeMerchant();
+      toast("⏳ Already have a pending application", 4000);
+      becomeMerchantBusy = false;
+      await openBecomeMerchant(); // status card shows the pending one
       return;
     }
     $("become-merchant-message").value = "";
-    toast(roleName(type) + " application sent to " +
-      (target.username || "your upline") + "!");
-    await openBecomeMerchant();
+    toast("✅ " + roleName(type) + " application sent to " +
+      (target.username || "your upline") +
+      " — they have been notified!", 4500);
+    becomeMerchantBusy = false;
+    await openBecomeMerchant(); // status card flips to ⏳ Pending
   } catch (e) {
-    becomeMerchantError("Could not send your application. Check your connection and try again.");
-    toast("❌ Could not send application");
-    await openBecomeMerchant();
+    // Do NOT reopen here: openBecomeMerchant clears the error
+    // line, which hid this failure. Re-enable and show it.
+    becomeMerchantError("❌ Could not send your application. Check your connection and tap Apply again.");
+    toast("❌ Could not send application — tap Apply again", 4000);
+    statusEl.textContent = "Choose your upline below and tap Apply. " +
+      "Your upline will contact you and explain how it works.";
+    document.querySelectorAll(
+      "#become-merchant-modal .upline-apply-btn")
+      .forEach(b => { b.disabled = false; });
+    if (btn) btn.textContent = "Apply";
   } finally {
     becomeMerchantBusy = false;
   }
@@ -5259,34 +5307,46 @@ function renderMerchantPromotion(myApps) {
   renderUplineChooser("merchant-promotion-uplines", type, pending,
     submitPromotionApplication);
 }
+// Single tap applies immediately (same fix as the Become page:
+// two-tap read as a dead Apply button).
 async function submitPromotionApplication(type, target, btn) {
   if (!me || !ensureNotBanned()) return;
-  if (merchantBusy) { toast("Please wait…"); return; }
+  if (merchantBusy) { toast("⏳ Please wait…"); return; }
   type = type || nextPromotionRole();
-  if (!type || type === "merchant" || !target || !target.uid) return;
-  if (btn && !twoTapConfirm(btn, "⚠️ Tap again: apply to " +
-      (target.username || "upline"))) return;
+  if (!type || type === "merchant" || !target || !target.uid) {
+    merchantError("❌ Could not read that upline. Reopen the Merchant Panel and tap Apply again.");
+    return;
+  }
   merchantError("");
-  setMerchantBusy(true);
-  toast("Sending application…");
+  setMerchantBusy(true); // disables every panel button incl. Apply
+  if (btn) btn.textContent = "⏳ Applying…";
+  const statusEl = $("merchant-promotion-status");
+  if (statusEl) {
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "⏳ Sending your " + roleName(type) +
+      " application to " + (target.username || "your upline") + "…";
+  }
+  toast("⏳ Sending application to " +
+    (target.username || "your upline") + "…");
   try {
     const sent = await submitRoleApplication(
       type, $("merchant-promotion-message").value, target);
     if (!sent) {
-      merchantError("⏳ You already have a pending application. Cancel it first to choose another upline.");
-      toast("⏳ Already have a pending application");
+      toast("⏳ Already have a pending application", 4000);
       merchantBusy = false;
-      await loadMerchantData();
+      await loadMerchantData(); // status card shows the pending one
       return;
     }
     $("merchant-promotion-message").value = "";
-    toast(roleName(type) + " application sent to " +
-      (target.username || "your upline") + "!");
+    toast("✅ " + roleName(type) + " application sent to " +
+      (target.username || "your upline") +
+      " — they have been notified!", 4500);
     merchantBusy = false;
-    await loadMerchantData();
+    await loadMerchantData(); // status card flips to ⏳ Pending
   } catch (e) {
-    merchantError("Could not send your application. Check your connection and try again.");
-    toast("❌ Could not send application");
+    merchantError("❌ Could not send your application. Check your connection and tap Apply again.");
+    if (btn) btn.textContent = "Apply";
+    if (statusEl) statusEl.classList.add("hidden");
   } finally {
     setMerchantBusy(false);
   }
