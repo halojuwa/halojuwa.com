@@ -362,6 +362,52 @@ async function changeCredits(delta) {
   return newBal;
 }
 
+/* ---------------- House fees (paid to the founder) ----------------
+   Bot-game 5% fees and solo-game lost bets go to the founder account
+   (username "chum") instead of disappearing. Credits use the same
+   per-user ledger as bot payouts (creditUserOnce), and each fee is
+   recorded under houseFees/{ledgerKey} — a deterministic child key
+   rather than push(), so a retried settlement can never double-pay
+   or double-record. */
+let founderUidCache = null;
+async function resolveFounderUid() {
+  if (founderUidCache) return founderUidCache;
+  const snap = await db.ref("usernames/chum").once("value");
+  const val = snap.exists() ? snap.val() : null;
+  founderUidCache = (val && val.uid) || null; // only cache a hit
+  return founderUidCache;
+}
+async function recordHouseFee(key, entry) {
+  await db.ref("houseFees/" + key).transaction((cur) => cur || entry);
+}
+// Credit a house fee to the founder + record it. Returns false when
+// there is no founder account (fee skipped) or crediting failed.
+async function creditHouseFee(amount, ledgerKey, entry) {
+  if (!amount || amount <= 0) return false;
+  const founderUid = await resolveFounderUid();
+  if (!founderUid) return false;
+  const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey);
+  if (!paid) return false;
+  await recordHouseFee(ledgerKey, { ...entry, fee: amount, ts: entry.ts || now() });
+  return true;
+}
+// Solo games: a lost bet is house income. Best-effort — a fee failure
+// must never break the game itself. Founder losing solo = no transfer.
+async function paySoloHouseFee(game, lost, bet, roomId) {
+  try {
+    if (!me || me.role === "founder") return;
+    const founderUid = await resolveFounderUid();
+    if (!founderUid || founderUid === myUid) return;
+    const ts = now();
+    const key = "solo_" + myUid + "_" + ts + "_" +
+      Math.random().toString(36).slice(2, 8);
+    await creditHouseFee(lost, key, {
+      gameId: key, type: "solo-" + game, pot: bet, ts, roomId,
+      uid: myUid, username: me.username
+    });
+  } catch (e) { /* ignore: game result already stands */ }
+}
+
 async function claimDailyBonus() {
   if (!me || me.lastDailyBonus === todayStr()) return;
   await db.ref("users/" + myUid).update({
@@ -860,6 +906,7 @@ function renderProfile() {
     <span><b>🪙 ${me.credits || 0}</b>Credits</span>
     <span><b>${me.giftsReceived || 0}</b>Gifts</span>
     <span><b>${Object.keys(me.friends || {}).length}</b>Friends</span>`;
+  renderHouseFeesTotal();
   $("profile-bio").value = me.bio || "";
   $("avatar-picker").innerHTML = AVATARS.map(a =>
     `<button data-avatar="${a}" class="${a === pickedAvatar ? "selected" : ""}">${a}</button>`).join("");
@@ -877,6 +924,29 @@ function renderProfile() {
       document.querySelectorAll("[data-color]").forEach(b =>
         b.classList.toggle("selected", b.dataset.color === pickedColor));
     }));
+}
+
+// Founder only: total house fees earned (sum of last 500 records).
+async function renderHouseFeesTotal() {
+  const el = $("profile-house-fees");
+  if (!el) return;
+  if (!me || me.role !== "founder") {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.classList.remove("hidden");
+  el.textContent = "🏦 House fees earned: …";
+  try {
+    const snap = await db.ref("houseFees")
+      .orderByChild("ts").limitToLast(500).once("value");
+    let total = 0;
+    snap.forEach(child => { total += (child.val() && child.val().fee) || 0; });
+    if (me && me.role === "founder")
+      el.textContent = "🏦 House fees earned: " + total;
+  } catch (e) {
+    el.textContent = "🏦 House fees earned: —";
+  }
 }
 
 async function saveProfile() {
@@ -971,6 +1041,9 @@ async function playGame(game, animate, outcomeFn) {
     await animate();
     const outcome = outcomeFn(bet);
     if (outcome.payout > 0) await changeCredits(outcome.payout);
+    // Whatever part of the bet was lost is house income for the founder.
+    if (outcome.payout < bet)
+      await paySoloHouseFee(game, bet - outcome.payout, bet, roomId);
     updateBalanceDisplays();
     await announceGame(roomId, outcome.announce);
     $("games-result").textContent = outcome.result;
@@ -1163,14 +1236,21 @@ function addBotEvent(state, text, ts, kind) {
   });
   return id;
 }
-function addBotPayout(state, uid, amount, xp, reason, ts) {
-  if (!uid || amount <= 0) return;
+function addBotPayout(state, uid, amount, xp, reason, ts, extra) {
+  if (amount <= 0) return;
+  // House-fee payouts have no uid yet: the founder is resolved from
+  // usernames/chum at settlement time. Their id is deterministic per
+  // game, so the fee can only ever be queued (and paid) once.
+  if (!uid && reason !== "housefee") return;
   state.pendingPayouts = state.pendingPayouts || {};
-  const id = state.gameId + "_" + reason + "_" + uid;
+  const id = reason === "housefee"
+    ? state.gameId + "_housefee"
+    : state.gameId + "_" + reason + "_" + uid;
   if (!state.pendingPayouts[id]) {
     state.pendingPayouts[id] = {
-      id, uid, amount, xp: xp || 0, reason, gameId: state.gameId,
-      done: false, createdAt: ts, claimedBy: "", claimedAt: 0
+      id, uid: uid || "", amount, xp: xp || 0, reason, gameId: state.gameId,
+      done: false, createdAt: ts, claimedBy: "", claimedAt: 0,
+      ...(extra || {})
     };
   }
 }
@@ -1259,13 +1339,21 @@ function finishBotGameState(state, winnerUids, ts) {
     addBotEvent(state, "🤖 " + botGameTitle(state.type) + " finished with no winner.", ts, "finish");
     return state;
   }
-  const prizePool = Math.floor((state.pot || 0) * 0.95);
+  const pot = state.pot || 0;
+  const prizePool = Math.floor(pot * 0.95);
   const share = Math.floor(prizePool / winners.length);
+  // The 5% house fee (plus any split rounding remainder) goes to the
+  // founder instead of disappearing — even if the founder won.
+  const fee = pot - share * winners.length;
+  state.houseFee = fee;
   winners.forEach(uid => addBotPayout(state, uid, share, 20, "winner", ts));
+  if (fee > 0) addBotPayout(state, "", fee, 0, "housefee", ts,
+    { pot, gameType: state.type });
   const names = botNames(winners.map(uid => ({ name: state.players[uid].name })));
-  addBotEvent(state, winners.length === 1
+  addBotEvent(state, (winners.length === 1
     ? "🤖 🏆 " + names + " wins " + share + " credits!"
-    : "🤖 🏆 " + names + " split the pot and win " + share + " credits each!",
+    : "🤖 🏆 " + names + " split the pot and win " + share + " credits each!") +
+    (fee > 0 ? " 🏦 House fee " + fee + " credits." : ""),
     ts, "finish");
   return state;
 }
@@ -1696,8 +1784,22 @@ async function processBotGameQueues(roomId) {
     for (const payout of payouts) {
       if (!await claimBotQueueItem(roomId, "pendingPayouts", payout.id, "done")) continue;
       try {
-        const paid = await creditUserOnce(
-          payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id);
+        let paid;
+        if (payout.reason === "housefee") {
+          // Resolve the founder now; no founder account = fee skipped.
+          // Ledger key fee_{gameId} makes retries idempotent.
+          const founderUid = await resolveFounderUid();
+          paid = !founderUid || await creditHouseFee(
+            payout.amount, "fee_" + payout.gameId, {
+              gameId: payout.gameId,
+              type: payout.gameType || game.type,
+              pot: payout.pot != null ? payout.pot : (game.pot || 0),
+              ts: payout.createdAt || now(), roomId
+            });
+        } else {
+          paid = await creditUserOnce(
+            payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id);
+        }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
         else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
       } catch (e) {
