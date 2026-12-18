@@ -116,6 +116,7 @@ function authError(elId, msg) {
   const el = $(elId);
   el.textContent = msg;
   el.classList.toggle("hidden", !msg);
+  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 function friendlyAuthError(e) {
   const code = (e && e.code) || "";
@@ -128,7 +129,7 @@ function friendlyAuthError(e) {
   if (code.includes("too-many-requests")) return "Too many tries. Please wait a bit and try again.";
   if (code.includes("network")) return "Network problem. Check your connection and try again.";
   if (code.includes("operation-not-allowed")) return "Sign-up is not enabled yet. Please try again later.";
-  return "Something went wrong. Please try again.";
+  return "Something went wrong (" + (code || "unknown") + "). Please screenshot this and send it to us.";
 }
 
 async function doSignup() {
