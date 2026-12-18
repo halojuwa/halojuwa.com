@@ -109,6 +109,56 @@ const COUNTRIES = [
 ];
 const flagOf = (country) => (COUNTRIES.find(c => c[0] === country) || ["","🌍"])[1];
 
+/* Welcome + referral (owner direction 2026-12-18): every NEW user
+   starts with 30,000 credits. Referral code = username; link
+   https://halojuwa.com/?ref={username}. With a valid referral,
+   after the new user verifies email BOTH get +20,000 (new user
+   total 50,000), unlimited referrals, referrer must be email-
+   verified (grandfathered pre-verification accounts count).
+   Daily Bonus is gone — bonus is registration-only; Daily Spin
+   stays daily. No retroactive rewards for existing users. */
+const WELCOME_CREDITS = 30000;
+const REFERRAL_REWARD_CREDITS = 20000;
+const REFERRAL_SINCE = 1797602400000; // 2026-12-18 23:00 JST deploy
+// REFERRAL_PURE_START
+function normalizeReferralCode(raw) {
+  const code = String(raw == null ? "" : raw).trim().toLowerCase()
+    .replace(/^@+/, "");
+  return /^[a-z0-9_]{3,20}$/.test(code) ? code : "";
+}
+function referralLinkFor(username) {
+  return "https://halojuwa.com/?ref=" +
+    encodeURIComponent(String(username || "").toLowerCase());
+}
+function profileEmailVerified(profile, verificationSince) {
+  if (!profile) return false;
+  if (profile.emailVerified === true) return true;
+  // Grandfathered: created before verification existed, no flag.
+  return profile.emailVerified === undefined &&
+    (profile.createdAt || 0) < verificationSince;
+}
+// Decide a referral reward. Returns {eligible, reason} where
+// reason: ok | no_code | invalid | self | referrer_unverified.
+function referralDecision(opts) {
+  const code = normalizeReferralCode(opts && opts.code);
+  if (!code) return { eligible: false, reason: "no_code" };
+  if (code === String((opts && opts.username) || "").toLowerCase())
+    return { eligible: false, reason: "self" };
+  if (!opts.referrerUid) return { eligible: false, reason: "invalid" };
+  if (opts.referrerUid === opts.uid)
+    return { eligible: false, reason: "self" };
+  if (!profileEmailVerified(opts.referrerProfile, opts.verificationSince))
+    return { eligible: false, reason: "referrer_unverified" };
+  return { eligible: true, reason: "ok" };
+}
+function referralTotals(records) {
+  const list = Array.isArray(records) ? records : [];
+  const rewarded = list.filter(r => r && r.rewarded).length;
+  return { joined: list.length, rewarded,
+    earned: rewarded * REFERRAL_REWARD_CREDITS };
+}
+// REFERRAL_PURE_END
+
 /* ---------------- State ---------------- */
 let me = null;            // my profile object (users/{uid})
 let myUid = null;
@@ -635,7 +685,7 @@ async function openNotification(id) {
     showView("friends");
   } else if (type === "pm") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
-  } else if (["gift", "credits", "merchant_buy"].includes(type)) {
+  } else if (["gift", "credits", "merchant_buy", "referral"].includes(type)) {
     openCoinHistory();
   } else if (type === "role_application" || type === "stock_request" ||
              type === "problem_report") {
@@ -670,12 +720,12 @@ const COIN_HISTORY_FILTERS = {
   fees: ["house_fee"],
   gifts: ["gift_sent", "gift_received"],
   transfers: ["transfer_in", "transfer_out"],
-  bonus: ["signup", "daily", "spin"],
+  bonus: ["signup", "daily", "spin", "referral"],
   admin: ["admin_add", "admin_remove"],
   merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee"]
 };
 const COIN_HISTORY_ICONS = {
-  signup: "🎉", daily: "🎁", spin: "🎡", game_solo: "🎮", game_bot: "🃏",
+  signup: "🎉", daily: "🎁", spin: "🎡", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
@@ -856,7 +906,7 @@ async function doSignup() {
   const gender = $("su-gender").value;
   const country = $("su-country").value;
   const dob = $("su-dob").value;
-  const referral = $("su-referral").value.trim().toLowerCase();
+  const referral = normalizeReferralCode($("su-referral").value);
 
   if (!/^[a-z0-9_]{3,20}$/.test(username))
     return authError("signup-error", "Username must be 3–20 characters: letters, numbers or _ only.");
@@ -879,20 +929,41 @@ async function doSignup() {
       loading(false);
       return authError("signup-error", "That username is already taken. Try another one.");
     }
+    // Resolve the referral code (= referrer's username) BEFORE
+    // creating the account. Invalid/self code: signup still works
+    // with the plain 30,000 welcome bonus, just no referral reward.
+    let referrerUid = "", referrerName = "";
+    if (referral && referral !== username) {
+      try {
+        const refSnap = await db.ref("usernames/" + referral).once("value");
+        if (refSnap.exists() && refSnap.val().uid) {
+          referrerUid = refSnap.val().uid;
+          referrerName = referral;
+        }
+      } catch (e) { /* claim re-resolves from profile.referral */ }
+    }
     const cred = await auth.createUserWithEmailAndPassword(email, password);
     const uid = cred.user.uid;
     const profile = {
       username, email, gender, country, dob, referral: referral || "",
       avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)],
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
-      bio: "", xp: 0, level: 1, credits: 500,
+      bio: "", xp: 0, level: 1, credits: WELCOME_CREDITS,
       giftsReceived: 0, friends: {}, emailVerified: false,
       createdAt: now(), lastSeen: now(), online: true,
-      lastDailyBonus: "", lastSpin: ""
+      lastSpin: ""
     };
     await db.ref("users/" + uid).set(profile);
     await db.ref("usernames/" + username).set({ uid, email });
-    recordCoinHistory(uid, 500, "signup", "🎉 Welcome bonus", { balanceAfter: 500 });
+    recordCoinHistory(uid, WELCOME_CREDITS, "signup", "🎁 Welcome bonus",
+      { balanceAfter: WELCOME_CREDITS });
+    if (referrerUid && referrerUid !== uid) {
+      // Pending referral record; rewarded flips true (and both
+      // +20,000s pay out) once this user verifies their email.
+      db.ref("referrals/" + uid).set({
+        referrerUid, referrerName, username, ts: now(), rewarded: false
+      }).catch(() => {});
+    }
     // Email verification gate: Firebase free tier sends a LINK
     // (not a numeric code). enterApp also gates on this, so an
     // unverified new account cannot reach the app.
@@ -964,14 +1035,16 @@ async function enterApp(user) {
     const base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase() || "user";
     me = {
       username: base, email: user.email || "", gender: "Other", country: "Nepal", dob: "",
-      referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1, credits: 500,
+      referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1,
+      credits: WELCOME_CREDITS,
       giftsReceived: 0, friends: {}, emailVerified: !!user.emailVerified,
       createdAt: now(), lastSeen: now(), online: true,
-      lastDailyBonus: "", lastSpin: ""
+      lastSpin: ""
     };
     await db.ref("users/" + myUid).set(me);
     await db.ref("usernames/" + base).set({ uid: myUid, email: user.email || "" });
-    recordCoinHistory(myUid, 500, "signup", "🎉 Welcome bonus", { balanceAfter: 500 });
+    recordCoinHistory(myUid, WELCOME_CREDITS, "signup", "🎁 Welcome bonus",
+      { balanceAfter: WELCOME_CREDITS });
   } else {
     me = snap.val();
   }
@@ -993,6 +1066,10 @@ async function enterApp(user) {
   }
   verifyUser = null;
   bannedHandling = false;
+  // Referral reward pays out once the new user is email-verified
+  // (this point is past the verification gate). Fire-and-forget:
+  // idempotent via users/{uid}/referralRewardClaimed.
+  maybeClaimReferralReward(user).catch(() => {});
   $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
@@ -1095,6 +1172,7 @@ function leaveApp() {
   $("merchant-modal").classList.add("hidden");
   $("become-merchant-modal").classList.add("hidden");
   $("help-modal").classList.add("hidden");
+  $("referral-modal").classList.add("hidden");
   $("menu-drawer").classList.remove("open");
   $("menu-overlay").classList.remove("show");
   $("menu-overlay").classList.add("hidden");
@@ -1123,6 +1201,7 @@ const RESTORABLE_PANELS = [
   ["help-modal", "help"], ["become-merchant-modal", "become"],
   ["merchant-modal", "merchant"], ["staff-modal", "staff"],
   ["admin-panel-modal", "admin"], ["admin-modal", "owner"],
+  ["referral-modal", "invite"],
   ["about-modal", "about"]
 ];
 function openRestorablePanel() {
@@ -1194,6 +1273,7 @@ async function restoreViewState() {
     case "help": openHelp(); break;
     case "coin-history": openCoinHistory(); break;
     case "spin": openSpin(); break;
+    case "invite": openReferral(); break;
     case "about": $("about-modal").classList.remove("hidden"); break;
     case "leaderboard":
       if (currentViewName !== "feed") showView("feed");
@@ -1234,12 +1314,8 @@ function renderMe() {
   $("me-credits").textContent = myCreditsLabel();
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
-  const bonusBtn = $("daily-bonus-btn");
-  const claimed = me.lastDailyBonus === todayStr();
-  bonusBtn.disabled = claimed;
-  bonusBtn.textContent = claimed ? "🎁 Bonus claimed ✓" : "🎁 Daily bonus +200";
   const spinBtn = $("spin-open-btn");
-  spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin";
+  spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin Rewards";
   $("admin-open-btn").classList.toggle("hidden", !isFounder());
   if (!isFounder()) $("admin-modal").classList.add("hidden");
   $("admin-panel-open-btn").classList.toggle("hidden", !isAdmin());
@@ -1272,8 +1348,6 @@ function renderMenuUser() {
   $("menu-become-merchant-item").classList.toggle("hidden", !isNormalUser());
   // Normal users create rooms from the Chatrooms tab only, not from the menu.
   $("menu-create-room-item").classList.toggle("hidden", !isStaff());
-  $("menu-bonus-label").textContent =
-    me.lastDailyBonus === todayStr() ? "Daily Bonus claimed ✓" : "Daily Bonus +200";
   $("menu-spin-label").textContent =
     me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
 }
@@ -1310,10 +1384,8 @@ function menuAction(action) {
     setTimeout(() => $("leaderboard").scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   } else if (action === "spin") {
     openSpin();
-  } else if (action === "daily-bonus") {
-    if (me && me.lastDailyBonus === todayStr())
-      toast("🎁 Daily bonus already claimed — come back tomorrow!");
-    else claimDailyBonus();
+  } else if (action === "invite-friends") {
+    openReferral();
   } else if (action === "send-credits") {
     showView("peoples");
     toast("💸 Tap a person, then choose Send Credits");
@@ -1418,14 +1490,155 @@ async function paySoloHouseFee(game, lost, bet, roomId) {
   } catch (e) { /* ignore: game result already stands */ }
 }
 
-async function claimDailyBonus() {
-  if (!me || me.lastDailyBonus === todayStr()) return;
-  const newBal = (me.credits || 0) + 200;
-  await db.ref("users/" + myUid).update({
-    credits: newBal, lastDailyBonus: todayStr()
+/* ---------------- Invite Friends (referral) ----------------
+   Code = my username, link https://halojuwa.com/?ref={username}.
+   New user signs up with the code (or link auto-fills it), gets
+   30,000 welcome; after they verify email BOTH get +20,000.
+   Unlimited referrals. Record: referrals/{newUid}
+   {referrerUid, referrerName, username, ts, rewarded}. */
+async function maybeClaimReferralReward(user) {
+  if (!me || !myUid || me.referralRewardClaimed) return;
+  // No retroactive rewards: only accounts created with this system.
+  if ((me.createdAt || 0) < REFERRAL_SINCE) return;
+  // New user must have verified their email first.
+  if (!(user && user.emailVerified) && me.emailVerified !== true) return;
+  const code = normalizeReferralCode(me.referral);
+  if (!code) return;
+  // Resolve referrer (signup record first, else usernames lookup).
+  let referrerUid = "", referrerName = code, record = null;
+  try {
+    const recSnap = await db.ref("referrals/" + myUid).once("value");
+    if (recSnap.exists()) {
+      record = recSnap.val();
+      referrerUid = record.referrerUid || "";
+      referrerName = record.referrerName || code;
+      if (record.rewarded) return;
+    }
+    if (!referrerUid) {
+      const nameSnap = await db.ref("usernames/" + code).once("value");
+      if (nameSnap.exists()) referrerUid = nameSnap.val().uid || "";
+    }
+  } catch (e) { return; /* retry next login */ }
+  let referrerProfile = null;
+  if (referrerUid && referrerUid !== myUid) {
+    try {
+      const pSnap = await db.ref("users/" + referrerUid).once("value");
+      referrerProfile = pSnap.exists() ? pSnap.val() : null;
+      if (referrerProfile && referrerProfile.username)
+        referrerName = referrerProfile.username;
+    } catch (e) { return; /* retry next login */ }
+  }
+  const decision = referralDecision({
+    code, username: me.username, uid: myUid, referrerUid,
+    referrerProfile, verificationSince: EMAIL_VERIFICATION_SINCE
   });
-  recordCoinHistory(myUid, 200, "daily", "🎁 Daily bonus", { balanceAfter: newBal });
-  toast("+200 credits! Come back tomorrow 🎁");
+  if (!decision.eligible) {
+    // Invalid/self code can never pay: mark claimed so we stop
+    // re-checking. Referrer not verified yet: leave unclaimed so
+    // a later login pays out once they verify.
+    if (decision.reason === "invalid" || decision.reason === "self") {
+      me.referralRewardClaimed = true;
+      db.ref("users/" + myUid + "/referralRewardClaimed").set(true)
+        .catch(() => {});
+    }
+    return;
+  }
+  // Idempotent claim: exactly one tab/login wins the flag, so the
+  // +20,000s can never pay twice.
+  const claim = await claimStatus(
+    "users/" + myUid + "/referralRewardClaimed", null, true);
+  if (!claim.committed) return;
+  me.referralRewardClaimed = true;
+  const amount = REFERRAL_REWARD_CREDITS;
+  const mine = await adjustUserCredits(myUid, amount, false);
+  recordCoinHistory(myUid, amount, "referral",
+    "🎁 Referral bonus — invited by " + referrerName,
+    { balanceAfter: mine.after });
+  const theirs = await adjustUserCredits(referrerUid, amount, false);
+  recordCoinHistory(referrerUid, amount, "referral",
+    "🎁 Referral reward — " + me.username + " joined",
+    { balanceAfter: theirs.after });
+  await db.ref("referrals/" + myUid).update({
+    referrerUid, referrerName, username: me.username,
+    ts: (record && record.ts) || now(), rewarded: true, rewardedAt: now()
+  }).catch(() => {});
+  // Notifications both sides (notifyUser skips self, so push mine
+  // directly).
+  db.ref("users/" + myUid + "/notifications").push({
+    icon: "🎁", title: "Referral bonus +" + fmtCredits(amount),
+    body: "You and " + referrerName + " both got 🪙 " +
+      fmtCredits(amount) + " credits. Invite friends to earn more!",
+    ts: now(), read: false, type: "referral",
+    fromUid: referrerUid, fromName: referrerName
+  }).catch(() => {});
+  notifyUser(referrerUid, "🎁",
+    "Referral reward +" + fmtCredits(amount),
+    me.username + " joined with your code and verified email — " +
+    "you got 🪙 " + fmtCredits(amount) + " credits!", "referral");
+  toast("🎁 Referral bonus! +🪙 " + fmtCredits(amount) +
+    " credits — you and " + referrerName + " both earned.", 4500);
+}
+function openReferral() {
+  if (!me) return;
+  const code = (me.username || "").toLowerCase();
+  $("referral-code").textContent = code;
+  $("referral-link").value = referralLinkFor(code);
+  $("referral-modal").classList.remove("hidden");
+  saveViewState();
+  loadReferralStats();
+}
+async function loadReferralStats() {
+  const listEl = $("referral-list");
+  listEl.innerHTML = `<p class="empty-note">Loading…</p>`;
+  try {
+    const snap = await db.ref("referrals")
+      .orderByChild("referrerUid").equalTo(myUid).once("value");
+    const records = [];
+    snap.forEach(child => records.push(child.val()));
+    records.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const totals = referralTotals(records);
+    $("referral-count").textContent = totals.joined;
+    $("referral-earned").textContent = "🪙 " + fmtCredits(totals.earned);
+    listEl.innerHTML = records.length ? records.map(r => `
+      <div class="card-row">
+        <div class="card-info">
+          <div class="card-name">${esc(r.username || "user")}</div>
+          <div class="card-sub">${r.ts ? "Joined " + fmtDate(r.ts) : ""}</div>
+        </div>
+        <span class="referral-status${r.rewarded ? " done" : ""}">${
+          r.rewarded ? "+🪙 " + fmtCredits(REFERRAL_REWARD_CREDITS) + " ✓"
+                     : "⏳ waiting email verify"}</span>
+      </div>`).join("")
+      : `<p class="empty-note">No friends joined yet — share your link! 🎁</p>`;
+  } catch (e) {
+    listEl.innerHTML =
+      `<p class="empty-note">Could not load your referrals. Try again.</p>`;
+  }
+}
+async function copyReferralLink() {
+  const link = $("referral-link").value;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("🔗 Invite link copied!");
+  } catch (e) {
+    const input = $("referral-link");
+    input.focus(); input.select();
+    try { document.execCommand("copy"); toast("🔗 Invite link copied!"); }
+    catch (e2) { toast("Copy this link: " + link, 4500); }
+  }
+}
+async function shareReferralLink() {
+  const link = $("referral-link").value;
+  const text = "Join me on HeyChum! 🎁 Sign up with my code " +
+    (me ? me.username : "") + " — you get 🪙 " +
+    fmtCredits(WELCOME_CREDITS + REFERRAL_REWARD_CREDITS) +
+    " credits free:";
+  if (navigator.share) {
+    try { await navigator.share({ title: "HeyChum", text, url: link }); }
+    catch (e) { /* user cancelled the share sheet */ }
+  } else {
+    copyReferralLink();
+  }
 }
 
 /* ---------------- Home ---------------- */
@@ -2853,7 +3066,7 @@ function renderCoinHistory() {
       </span>
     </div>`;
   }).join("")
-    : `<p class="empty-note">No coin history here yet. Play a game, claim your daily bonus or spin to get started! 🪙</p>`;
+    : `<p class="empty-note">No coin history here yet. Play a game, invite friends or spin to get started! 🪙</p>`;
 }
 
 /* ---------------- Room mini-games ---------------- */
@@ -3006,7 +3219,7 @@ async function playGame(game, animate, outcomeFn) {
   if ((me.credits || 0) < bet) {
     gameError("Not enough credits — you need 🪙 " + fmtCredits(bet) +
       " but have 🪙 " + fmtCredits(me.credits) +
-      ". Lower your custom bet, claim your daily bonus or spin!");
+      ". Lower your custom bet, invite friends or spin!");
     return;
   }
   const roomId = currentRoom.id;
@@ -7163,6 +7376,19 @@ function pmChatAction(action, btn) {
 /* ---------------- Init & bindings ---------------- */
 function init() {
   fillCountries();
+  // Invite link https://halojuwa.com/?ref={username}: auto-fill
+  // the signup referral field and land on the signup form.
+  try {
+    const refCode = normalizeReferralCode(
+      new URLSearchParams(window.location.search).get("ref"));
+    if (refCode) {
+      $("su-referral").value = refCode;
+      showAuth("signup");
+      toast("🎁 Invited by " + refCode + " — sign up and verify " +
+        "your email to get +🪙 " + fmtCredits(REFERRAL_REWARD_CREDITS) +
+        " bonus credits!", 4500);
+    }
+  } catch (e) { /* no ref param */ }
   buildEmojiBar("room-emoji-bar", "room-input");
   buildEmojiBar("pm-emoji-bar", "pm-input");
 
@@ -7229,8 +7455,13 @@ function init() {
   });
 
   document.querySelectorAll("[data-home-link]").forEach(btn =>
-    btn.addEventListener("click", () => showView(btn.dataset.homeLink)));
-  $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
+    btn.addEventListener("click", () => {
+      if (btn.dataset.homeLink === "invite") openReferral();
+      else showView(btn.dataset.homeLink);
+    }));
+  $("refer-open-btn").addEventListener("click", openReferral);
+  $("referral-copy-btn").addEventListener("click", copyReferralLink);
+  $("referral-share-btn").addEventListener("click", shareReferralLink);
   $("create-room-btn").addEventListener("click", openCreateRoom);
   $("room-search").addEventListener("input", renderRoomList);
   $("cr-create-btn").addEventListener("click", createRoom);
