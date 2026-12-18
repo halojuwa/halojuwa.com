@@ -878,3 +878,9 @@ html, body { overflow-x: hidden; max-width: 100%; }
   .card-row .card-actions { flex: 1 1 100%; }
   .card-row .card-actions .btn-soft { flex: 1 1 30%; padding: 9px 6px; font-size: 12.5px; }
 }
+
+/* Two-tap inline confirm armed state */
+.confirm-armed {
+  background: #b91c1c !important; color: #fff !important;
+  outline: 2px solid #fca5a5; outline-offset: 1px;
+}
