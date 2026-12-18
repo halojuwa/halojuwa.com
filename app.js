@@ -155,12 +155,33 @@ const ROLE_INFO = {
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
 const roleName = (role) => ROLE_INFO[role]
   ? ROLE_INFO[role].icon + " " + ROLE_INFO[role].label : "no role";
-/* Role entry prices. Official rate: 1 NPR = 500 credits.
-   Promotion ladder by application (fee auto-deducted in credits
-   from the applicant and paid to the Owner on approval):
-   normal user → 🏪 Merchant → 🧭 Mentor → 🎓 Head Mentor (HMT).
-   Owner direct-assign stays free (Owner's gift). */
-const CREDITS_PER_NPR = 500;
+/* Wholesale price chain (credits per 1 NPR). Private business
+   rates — NOT shown in panels/public text; only used for each
+   seller's own calculator hints in their Merchant Panel forms.
+   Owner → HMT 500 · HMT → Mentor 350 · Mentor → Merchant 200 ·
+   Merchant → User (retail) 150. Profit = difference per level.
+   BUY rate = rate a role buys stock from its upline;
+   SELL rate = rate a role sells downline / to users. */
+const WHOLESALE_BUY_RATES = { head_mentor: 500, mentor: 350, merchant: 200 };
+const WHOLESALE_SELL_RATES = { head_mentor: 350, mentor: 200, merchant: 150 };
+const buyRateForRole = (role) => WHOLESALE_BUY_RATES[role] || 0;
+const sellRateForRole = (role) => WHOLESALE_SELL_RATES[role] || 0;
+// Who may approve a stock request from each seller role (upline).
+// Founder (Owner) approves anyone and mints stock; Mentor/HMT
+// approvers pay from their OWN merchantStock.
+const STOCK_APPROVER_ROLES = {
+  merchant: ["mentor", "head_mentor"],
+  mentor: ["head_mentor"],
+  head_mentor: []
+};
+const canApproveStockFor = (requesterRole, approverRole) =>
+  approverRole === "founder" ||
+  (STOCK_APPROVER_ROLES[requesterRole] || []).includes(approverRole);
+/* Role entry fees (credits). Promotion ladder by application
+   (fee auto-deducted in credits from the applicant and paid to
+   the Owner on approval): normal user → 🏪 Merchant → 🧭 Mentor
+   → 🎓 Head Mentor (HMT). Owner direct-assign stays free. */
+const CREDITS_PER_NPR = 500; // only for fee derivation below
 const ROLE_ENTRY_FEES_NPR = {
   merchant: 2500,       // 1,250,000 credits
   mentor: 20000,        // 10,000,000 credits
@@ -169,9 +190,9 @@ const ROLE_ENTRY_FEES_NPR = {
 const roleEntryFeeCredits = (role) =>
   (ROLE_ENTRY_FEES_NPR[role] || 0) * CREDITS_PER_NPR;
 const fmtCredits = (n) => (Number(n) || 0).toLocaleString("en-US");
+// Fee shown in credits only — no NPR price display in panels.
 const roleFeeLabel = (role) => ROLE_ENTRY_FEES_NPR[role]
-  ? fmtCredits(ROLE_ENTRY_FEES_NPR[role]) + " NPR = " +
-    fmtCredits(roleEntryFeeCredits(role)) + " credits"
+  ? "🪙 " + fmtCredits(roleEntryFeeCredits(role)) + " credits"
   : "";
 // Which current role may apply for each promotion. Legacy
 // applications without a type field are merchant applications.
@@ -1526,7 +1547,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 M · " + esc(u.merchantPriceNote || "1 NPR = 500 credits") : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) && u.merchantPriceNote ? " · 🏪 M · " + esc(u.merchantPriceNote) : isSellerRole(u.role) ? " · 🏪 M" : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -1552,7 +1573,7 @@ async function openUserModal(uid) {
   const merchantBox = $("um-merchant");
   if (isSellerRole(u.role)) {
     merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ")" +
-      " — " + esc(u.merchantPriceNote || "1 NPR = 500 credits") +
+      (u.merchantPriceNote ? " — " + esc(u.merchantPriceNote) : "") +
       "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
     merchantBox.classList.remove("hidden");
     $("um-buy-btn").classList.remove("hidden");
@@ -3320,7 +3341,7 @@ function renderAdminStockRequests() {
     <div class="admin-room-row">
       <span class="room-icon" style="background:#7c2d12">🏪</span>
       <span class="card-info">
-        <span class="card-name">${esc(r.sellerName || r.merchantName || "merchant")}</span>
+        <span class="card-name">${esc(r.sellerName || r.merchantName || "merchant")}${roleBadge(r.sellerRole)}</span>
         <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""}</span>
       </span>
       <span class="admin-room-actions">
@@ -3568,9 +3589,9 @@ function renderAdminLogs(logs) {
    merchantApplications/{pushId} {uid, username, type, fromRole,
    message, feeNpr, feeCredits, status: pending|approved|rejected,
    ts}. Legacy records without type are merchant applications.
-   Ladder: normal user → 🏪 Merchant (2,500 NPR) → 🧭 Mentor
-   (20,000 NPR) → 🎓 Head Mentor/HMT (100,000 NPR), at
-   1 NPR = 500 credits. One pending application per user across
+   Ladder: normal user → 🏪 Merchant → 🧭 Mentor → 🎓 Head
+   Mentor/HMT. Fees in credits only. One pending application
+   per user across
    all types. On Owner approval the entry fee is auto-deducted in
    credits from the applicant and paid to the Owner; insufficient
    balance DECLINES the application (status rejected, applicant may
@@ -3815,18 +3836,16 @@ async function declineRoleApplication(app, type, balance, alreadyClaimed) {
   }).catch(() => {});
   await writeAdminLog("decline_role",
     { uid: app.uid, username: applicantName }, 0,
-    roleName(type) + " · need " + fmtCredits(fee) + " credits (" +
-    fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR), balance 🪙 " +
+    roleName(type) + " · need " + fmtCredits(fee) +
+    " credits, balance 🪙 " +
     fmtCredits(balance)).catch(() => {});
   notifyUser(app.uid, "❌", "Application declined",
     "Your " + roleName(type) + " application was declined: need " +
-    fmtCredits(fee) + " credits (" +
-    fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR), your balance is " +
+    fmtCredits(fee) + " credits, your balance is " +
     fmtCredits(balance) + ". Top up and apply again.", "role_decision");
   await sendDirectPM(app.uid,
     "❌ Application declined: need " + fmtCredits(fee) +
-    " credits (" + fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
-    " NPR), your balance is " + fmtCredits(balance) +
+    " credits, your balance is " + fmtCredits(balance) +
     ". Top up and apply again.").catch(() => {});
   return true;
 }
@@ -3905,9 +3924,8 @@ async function decideMerchantApplication(applicationId, approve) {
         claimed = false; // decision recorded; nothing to roll back
         if (!declined) throw new Error("decline failed");
         adminError("❌ Declined: " + applicantName +
-          " no longer has " + fmtCredits(fee) + " credits (" +
-          fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
-          " NPR); balance is 🪙 " + fmtCredits(deducted.after) +
+          " no longer has " + fmtCredits(fee) +
+          " credits; balance is 🪙 " + fmtCredits(deducted.after) +
           ". Application declined; they can top up and apply again.");
         toast("❌ " + roleName(type) + " application declined " +
           "(not enough credits)");
@@ -3949,9 +3967,9 @@ async function decideMerchantApplication(applicationId, approve) {
         roleName(type) + ". Entry fee " + roleFeeLabel(type) +
         " was auto-deducted from your credits and paid to the Owner." +
         (type === "merchant"
-          ? " Open ☰ Menu → Merchant Panel, set your retail price " +
-            "(official rate 1 NPR = 500 credits), and request " +
-            "coin stock from the Owner to start selling. Stock is " +
+          ? " Open ☰ Menu → Merchant Panel, set your price note, " +
+            "and request coin stock from your upline to start " +
+            "selling. Stock is " +
             "bought separately from the entry fee."
           : type === "mentor"
             ? " Keep selling from ☰ Menu → Merchant Panel. Your ID " +
@@ -4463,11 +4481,166 @@ function renderStaffUsers() {
     }));
 }
 /* ---------------- Merchant Panel (coin retail) ------------------
-   Head Mentor, Mentor and Merchant are all sellers. Mig33 model:
-   seller buys coin stock in bulk from the Owner, sells to users at
-   their own retail price, keeps the profit. Stock keeps the legacy
-   users/{uid}/merchantStock path and is separate from personal
-   credits. Founder view lists all sellers. */
+   Head Mentor, Mentor and Merchant are all sellers in a wholesale
+   chain: stock requests go to the UPLINE (Merchant → Mentor/HMT/
+   Owner, Mentor → HMT/Owner, HMT → Owner). Approving Mentor/HMT
+   pay from their OWN merchantStock; the Owner mints. Rates are
+   private (own calculator hints only, never panel price text).
+   Stock keeps the legacy users/{uid}/merchantStock path. */
+let merchantDownlineRequests = [];
+const fmtNpr = (credits, rate) => rate
+  ? (Math.round((credits / rate) * 100) / 100).toLocaleString("en-US")
+  : "0";
+// Private calculator hints inside the seller's own forms only.
+function updateMerchantCalcs() {
+  if (!me || !isSeller()) return;
+  const sellAmt = Math.floor(Number($("merchant-sell-amount").value)) || 0;
+  const sellRate = sellRateForRole(me.role);
+  $("merchant-sell-calc").textContent = sellAmt > 0 && sellRate
+    ? "🧮 Your calc: 🪙 " + fmtCredits(sellAmt) + " at your rate " +
+      sellRate + " credits/NPR = " + fmtNpr(sellAmt, sellRate) + " NPR"
+    : "";
+  const reqAmt = Math.floor(Number($("merchant-request-amount").value)) || 0;
+  const buyRate = buyRateForRole(me.role);
+  $("merchant-request-calc").textContent = reqAmt > 0 && buyRate
+    ? "🧮 Your calc: 🪙 " + fmtCredits(reqAmt) + " at your rate " +
+      buyRate + " credits/NPR = " + fmtNpr(reqAmt, buyRate) + " NPR"
+    : "";
+}
+async function notifyStockUpline(requesterRole, amount) {
+  // Best effort: notify every upline approver + Owner (capped).
+  try {
+    const snap = await db.ref("users").limitToLast(500).once("value");
+    const targets = [];
+    snap.forEach(child => {
+      const u = child.val();
+      if (u && child.key !== myUid &&
+          canApproveStockFor(requesterRole, u.role))
+        targets.push(child.key);
+    });
+    await Promise.all(targets.slice(0, 50).map(uid =>
+      notifyUser(uid, "📦", "Stock request from downline",
+        me.username + " (" + roleName(requesterRole) +
+        ") requests 🪙 " + fmtCredits(amount) + " coin stock",
+        "stock_request")));
+  } catch (e) { /* request itself already saved */ }
+}
+function renderMerchantDownline() {
+  const wrap = $("merchant-downline-wrap");
+  const list = $("merchant-downline-list");
+  if (!wrap || !list) return;
+  const show = isMentor() || isHeadMentor();
+  wrap.classList.toggle("hidden", !show);
+  if (!show) return;
+  list.innerHTML = merchantDownlineRequests.length
+    ? merchantDownlineRequests.map(r => `
+    <div class="admin-room-row">
+      <span class="room-icon" style="background:#7c2d12">🏪</span>
+      <span class="card-info">
+        <span class="card-name">${esc(r.sellerName || r.merchantName || "seller")}${roleBadge(r.sellerRole)}</span>
+        <span class="card-sub">requests 🪙 ${fmtCredits(r.amount)} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · paid from your stock</span>
+      </span>
+      <span class="admin-room-actions">
+        <button type="button" class="btn-soft" data-downline-approve="${esc(r.id)}">✅ Approve</button>
+        <button type="button" class="btn-soft danger-soft" data-downline-reject="${esc(r.id)}">✕ Reject</button>
+      </span>
+    </div>`).join("")
+    : `<p class="empty-note">No stock requests from your downline.</p>`;
+  list.querySelectorAll("[data-downline-approve]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideDownlineStockRequest(btn.dataset.downlineApprove, true)));
+  list.querySelectorAll("[data-downline-reject]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideDownlineStockRequest(btn.dataset.downlineReject, false)));
+}
+async function decideDownlineStockRequest(requestId, approve) {
+  if (!(isMentor() || isHeadMentor()) || merchantBusy) return;
+  const req = merchantDownlineRequests.find(r => r.id === requestId);
+  if (!req || !canApproveStockFor(req.sellerRole, me.role)) return;
+  const amount = Number(req.amount) || 0;
+  const name = req.sellerName || req.merchantName || "seller";
+  if (!window.confirm(approve
+      ? "Approve 🪙 " + fmtCredits(amount) + " stock for " + name +
+        "? It is deducted from YOUR stock."
+      : "Reject stock request from " + name + "?")) return;
+  merchantError("");
+  setMerchantBusy(true);
+  let claimed = false, deducted = false;
+  try {
+    const claim = await db.ref("stockRequests/" + requestId + "/status")
+      .transaction(cur => cur === "pending"
+        ? (approve ? "approved" : "rejected") : undefined);
+    if (!claim.committed) throw new Error("already decided");
+    claimed = true;
+    if (approve) {
+      const ded = await db.ref("users/" + myUid + "/merchantStock")
+        .transaction(cur => {
+          const stock = Number(cur) || 0;
+          return stock >= amount ? stock - amount : undefined;
+        });
+      if (!ded.committed) {
+        // Not enough own stock: put the request back to pending so
+        // another upline (or the Owner) can still approve it.
+        await db.ref("stockRequests/" + requestId + "/status")
+          .set("pending").catch(() => {});
+        claimed = false;
+        merchantError("Not enough stock in your account to approve 🪙 " +
+          fmtCredits(amount) + ". Request your own top-up first.");
+        merchantBusy = false;
+        await loadMerchantData();
+        return;
+      }
+      deducted = true;
+      const myAfter = Number(ded.snapshot.val()) || 0;
+      if (me) me.merchantStock = myAfter;
+      let after;
+      try {
+        const res = await db.ref(
+          "users/" + req.merchantUid + "/merchantStock")
+          .transaction(cur => (Number(cur) || 0) + amount);
+        after = Number(res.snapshot.val()) || 0;
+      } catch (e) {
+        await db.ref("users/" + myUid + "/merchantStock")
+          .transaction(cur => (Number(cur) || 0) + amount)
+          .catch(() => {});
+        deducted = false;
+        throw e;
+      }
+      recordCoinHistory(myUid, 0, "merchant_stock",
+        "📦 Stock supplied to downline " + name + ": -" +
+        fmtCredits(amount) + " stock (now " + fmtCredits(myAfter) + ")",
+        { allowZero: true });
+      recordCoinHistory(req.merchantUid, 0, "merchant_stock",
+        "🏪 Stock approved by " + me.username + ": +" +
+        fmtCredits(amount) + " stock (now " + fmtCredits(after) + ")",
+        { allowZero: true });
+    }
+    await db.ref("stockRequests/" + requestId).update({
+      decidedBy: myUid, decidedByName: me.username,
+      decidedByRole: me.role || "", decidedAt: now()
+    }).catch(() => {});
+    notifyUser(req.merchantUid, approve ? "✅" : "✕",
+      approve ? "Stock request approved" : "Stock request rejected",
+      approve
+        ? me.username + " approved 🪙 " + fmtCredits(amount) +
+          " coin stock for you"
+        : me.username + " rejected your 🪙 " + fmtCredits(amount) +
+          " stock request",
+      "stock_decision");
+    toast(approve
+      ? "✅ Stock sent to " + name
+      : "✕ Stock request rejected");
+    merchantBusy = false;
+    await loadMerchantData();
+  } catch (e) {
+    if (claimed && !deducted)
+      await db.ref("stockRequests/" + requestId + "/status")
+        .set("pending").catch(() => {});
+    merchantError("Could not decide the request. Refresh and try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
 function merchantError(msg) {
   const el = $("merchant-error");
   el.textContent = msg || "";
@@ -4526,14 +4699,27 @@ async function loadMerchantData() {
     }
     $("merchant-founder").classList.add("hidden");
     $("merchant-own").classList.remove("hidden");
-    const [meSnap, salesSnap, reqSnap, myApps] = await Promise.all([
+    const [meSnap, salesSnap, reqSnap, myApps, downSnap] =
+      await Promise.all([
       db.ref("users/" + myUid).once("value"),
       db.ref("sales").orderByChild("merchantUid").equalTo(myUid)
         .once("value"),
       db.ref("stockRequests").orderByChild("merchantUid").equalTo(myUid)
         .once("value"),
-      loadMyMerchantApplications().catch(() => [])
+      loadMyMerchantApplications().catch(() => []),
+      (isMentor() || isHeadMentor())
+        ? db.ref("stockRequests").orderByChild("ts").limitToLast(50)
+            .once("value")
+        : Promise.resolve(null)
     ]);
+    merchantDownlineRequests = [];
+    if (downSnap) downSnap.forEach(child => {
+      const r = { id: child.key, ...child.val() };
+      if (r.status === "pending" && r.merchantUid !== myUid &&
+          canApproveStockFor(r.sellerRole, me.role))
+        merchantDownlineRequests.push(r);
+    });
+    merchantDownlineRequests.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     const fresh = meSnap.exists() ? meSnap.val() : {};
     if (me) {
       me.credits = Number(fresh.credits) || 0;
@@ -4541,20 +4727,24 @@ async function loadMerchantData() {
       me.merchantPriceNote = fresh.merchantPriceNote || "";
     }
     renderMerchantPromotion(myApps);
-    $("merchant-stock").textContent = "🪙 " + (Number(fresh.merchantStock) || 0);
+    renderMerchantDownline();
+    updateMerchantCalcs();
+    $("merchant-stock").textContent =
+      "🪙 " + fmtCredits(fresh.merchantStock);
     $("merchant-price-input").value = fresh.merchantPriceNote || "";
     const sales = [];
     salesSnap.forEach(child => sales.push({ id: child.key, ...child.val() }));
     sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $("merchant-total-sold").textContent =
-      "🪙 " + sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+      "🪙 " + fmtCredits(
+        sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0));
     $("merchant-sales-list").innerHTML = sales.length
       ? sales.slice(0, 50).map(x => `
       <div class="admin-record">
         <b>🪙 ${Number(x.amount) || 0}</b> → ${esc(x.buyerName || "user")}
         <div class="card-sub">${x.ts ? fmtDate(x.ts) + " · " + fmtTime(x.ts) : ""}</div>
       </div>`).join("")
-      : `<p class="empty-note">No sales yet. Share your price and sell!</p>`;
+      : `<p class="empty-note">No sales yet. Sell coins to users!</p>`;
     const reqs = [];
     reqSnap.forEach(child => reqs.push({ id: child.key, ...child.val() }));
     reqs.sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -4562,7 +4752,7 @@ async function loadMerchantData() {
       ? reqs.slice(0, 10).map(r => `
       <div class="admin-record">
         <b>🪙 ${Number(r.amount) || 0}</b> stock —
-        ${r.status === "pending" ? "⏳ waiting for Owner"
+        ${r.status === "pending" ? "⏳ waiting for upline"
           : r.status === "approved" ? "✅ approved" : "✕ rejected"}
         <div class="card-sub">${r.ts ? fmtDate(r.ts) + " · " + fmtTime(r.ts) : ""}</div>
       </div>`).join("")
@@ -4602,7 +4792,7 @@ async function merchantSell() {
         return stock >= amount ? stock - amount : undefined;
       });
     if (!stockResult.committed)
-      return merchantError("Not enough stock. Request a top-up from the Owner.");
+      return merchantError("Not enough stock. Request a top-up from your upline.");
     const stockAfter = Number(stockResult.snapshot.val()) || 0;
     let buyerAfter;
     try {
@@ -4673,16 +4863,18 @@ async function merchantRequestStock() {
       if (child.val() && child.val().status === "pending") hasPending = true;
     });
     if (hasPending)
-      return merchantError("You already have a pending request. Wait for the Owner.");
+      return merchantError("You already have a pending request. Wait for your upline.");
+    const buyRate = buyRateForRole(me.role);
     await db.ref("stockRequests").push({
       merchantUid: myUid, merchantName: me.username,
       sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
-      amount, status: "pending", ts: now()
+      amount, rateCreditsPerNpr: buyRate,
+      nprAmount: buyRate ? Math.round(amount / buyRate * 100) / 100 : 0,
+      status: "pending", ts: now()
     });
-    notifyOwner("📦", "Stock request",
-      me.username + " requests 🪙 " + amount + " coin stock",
-      "stock_request");
-    toast("⏳ Stock request sent to the Owner: 🪙 " + amount);
+    notifyStockUpline(me.role, amount);
+    toast("⏳ Stock request sent to your upline: 🪙 " +
+      fmtCredits(amount));
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
@@ -5154,6 +5346,8 @@ function init() {
   $("merchant-refresh-btn").addEventListener("click", loadMerchantData);
   $("merchant-sell-btn").addEventListener("click", merchantSell);
   $("merchant-request-btn").addEventListener("click", merchantRequestStock);
+  $("merchant-sell-amount").addEventListener("input", updateMerchantCalcs);
+  $("merchant-request-amount").addEventListener("input", updateMerchantCalcs);
   $("merchant-price-btn").addEventListener("click", merchantSavePrice);
   $("merchant-promotion-btn").addEventListener("click", submitPromotionApplication);
   $("merchant-admin-btn").addEventListener("click", () => {
