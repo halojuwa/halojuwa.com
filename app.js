@@ -1975,9 +1975,8 @@ function leaveApp() {
   $("become-merchant-modal").classList.add("hidden");
   $("help-modal").classList.add("hidden");
   $("referral-modal").classList.add("hidden");
-  $("menu-drawer").classList.remove("open");
-  $("menu-overlay").classList.remove("show");
-  $("menu-overlay").classList.add("hidden");
+  $("view-menu").classList.add("hidden");
+  menuReturnView = "feed";
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
@@ -1995,8 +1994,8 @@ function leaveApp() {
 /* ---------------- Refresh restore ----------------
    Persist current view (tab / room / PM / panel) so a page refresh
    returns to the same place instead of the login/feed screen.
-   Transient UI (games, emoji picker, confirm-armed, menu drawer)
-   is never saved. Cleared on logout and on ban. */
+   Transient UI (games, emoji picker, confirm-armed) is never
+   saved. Cleared on logout and on ban. */
 const VIEW_STATE_KEY = "heychum_view_state_v1";
 const RESTORABLE_PANELS = [
   ["spin-modal", "spin"], ["coin-history-modal", "coin-history"],
@@ -2046,7 +2045,7 @@ function hideSplash() {
 }
 async function restoreViewState() {
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2085,7 +2084,7 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu"];
 function showView(name) {
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
@@ -2103,6 +2102,7 @@ function showView(name) {
   if (name === "friends") renderFriends();
   if (name === "notifications") renderNotifications();
   if (name === "profile") renderProfile();
+  if (name === "menu") renderMenuUser();
   saveViewState();
 }
 
@@ -2133,7 +2133,7 @@ function renderMe() {
   renderMenuUser();
 }
 
-/* ---------------- Main menu drawer ---------------- */
+/* ---------------- Main menu page ---------------- */
 function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
@@ -2153,30 +2153,27 @@ function renderMenuUser() {
   $("menu-spin-label").textContent =
     me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
 }
-/* Menu drawer open/close is ALSO bound by a tiny inline script
-   in index.html that runs before Firebase/app.js, so the ☰
-   button works even if app.js init or a CDN script fails.
-   app.js only adds renderMenuUser() on top of that toggle. */
+/* The menu is a full page view (view-menu), opened by the header
+   ☰ button. A tiny inline script in index.html also toggles the
+   view sections directly as a fallback if app.js/CDN fails; open
+   is idempotent so inline + onclick + this handler firing for one
+   tap can never toggle it shut. Back/✕ returns to the view the
+   user came from. */
+let menuReturnView = "feed";
 function openMenu() {
-  try { renderMenuUser(); } catch (e) { /* drawer still opens */ }
-  if (window.__hcMenu) { window.__hcMenu.open(); return; }
-  const overlay = $("menu-overlay"), drawer = $("menu-drawer");
-  overlay.classList.remove("hidden");
-  void overlay.offsetWidth;
-  overlay.classList.add("show");
-  drawer.classList.add("open");
-  drawer.setAttribute("aria-hidden", "false");
+  if (currentViewName !== "menu") {
+    menuReturnView = ["room", "pm"].includes(currentViewName)
+      ? "feed" : currentViewName;
+  }
+  try { renderMenuUser(); } catch (e) { /* page still opens */ }
+  showView("menu");
+  window.scrollTo(0, 0);
 }
 function closeMenu() {
-  if (window.__hcMenu) { window.__hcMenu.close(); return; }
-  const overlay = $("menu-overlay"), drawer = $("menu-drawer");
-  overlay.classList.remove("show");
-  drawer.classList.remove("open");
-  drawer.setAttribute("aria-hidden", "true");
-  setTimeout(() => {
-    if (!drawer.classList.contains("open"))
-      overlay.classList.add("hidden");
-  }, 260);
+  if (currentViewName !== "menu") return;
+  const back = VIEWS.includes(menuReturnView) && menuReturnView !== "menu"
+    ? menuReturnView : "feed";
+  showView(back);
 }
 function menuAction(action) {
   closeMenu();
@@ -8377,15 +8374,11 @@ function init() {
   // Menu + DOB bind FIRST: if anything later in init throws, the
   // ☰ button and signup dropdowns must still work for every role.
   fillDobSelects();
-  // ☰ button itself is bound inline in index.html (before
-  // Firebase/app.js) so it can never be dead. Here we only
-  // refresh the drawer user card whenever it opens.
-  $("menu-btn").addEventListener("click", () => {
-    try { renderMenuUser(); } catch (e) { /* ignore */ }
-  }, true);
-  $("menu-tab-btn").addEventListener("click", () => {
-    try { renderMenuUser(); } catch (e) { /* ignore */ }
-  }, true);
+  // Header ☰ opens the full menu page. An inline fallback in
+  // index.html toggles the same view sections if app.js fails.
+  $("menu-btn").addEventListener("click", openMenu);
+  $("menu-back-btn").addEventListener("click", closeMenu);
+  $("menu-close-btn").addEventListener("click", closeMenu);
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
   $("header-credits").addEventListener("click", openCoinHistory);
   $("menu-user-coins").addEventListener("click", (e) => {
