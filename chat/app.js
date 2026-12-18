@@ -93,6 +93,8 @@ let adminPanelBusy = false;
 let ownerReports = [];     // open user problems (owner panel)
 let staffReports = [];     // open user problems (staff panel)
 let helpBusy = false;
+let becomeMerchantBusy = false;
+let adminMerchantApplications = []; // pending merchant applications (owner panel)
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -179,6 +181,9 @@ const isStaff = () => !!(me &&
 // Rename/delete custom rooms stays founder/admin only (mentors and
 // room owners cannot).
 const canRenameDeleteRooms = () => isFounder() || isAdmin();
+// Normal users (no role) see "Become a Merchant" instead of the
+// Merchant Panel.
+const isNormalUser = () => !!(me && !me.role);
 // Founder coins behave like everyone else's: bets, gifts and
 // transfers deduct normally. When the balance runs low the founder
 // reloads via the Owner Panel ("Reload my coins" / add-coins).
@@ -453,7 +458,7 @@ async function enterApp(user) {
       if (!customRooms[currentRoom.id]) {
         // The room was deleted (by staff) while we were inside it.
         toast("This room was deleted by Admin/Owner staff.");
-        showView("home");
+        showView("chatrooms");
         return;
       }
       currentRoom = normalizeCustomRoom(currentRoom.id, customRooms[currentRoom.id]);
@@ -462,7 +467,7 @@ async function enterApp(user) {
         (currentRoom.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
       $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(currentRoom));
     }
-    if (!$("view-home").classList.contains("hidden")) renderRoomList();
+    if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderAdminRooms();
     if (isAdmin() && !$("admin-panel-modal").classList.contains("hidden"))
@@ -486,6 +491,7 @@ function leaveApp() {
   $("admin-panel-modal").classList.add("hidden");
   $("staff-modal").classList.add("hidden");
   $("merchant-modal").classList.add("hidden");
+  $("become-merchant-modal").classList.add("hidden");
   $("help-modal").classList.add("hidden");
   $("menu-drawer").classList.remove("open");
   $("menu-overlay").classList.remove("show");
@@ -499,7 +505,7 @@ function leaveApp() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["home", "room", "peoples", "feed", "friends", "pm", "profile"];
+const VIEWS = ["home", "chatrooms", "room", "peoples", "feed", "friends", "pm", "profile"];
 function showView(name) {
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
   document.querySelectorAll("#tab-bar .tab").forEach(t =>
@@ -511,6 +517,7 @@ function showView(name) {
   if (name !== "pm") currentPM = null;
   detachAll();
   if (name === "home") renderHome();
+  if (name === "chatrooms") renderChatrooms();
   if (name === "peoples") renderPeoples();
   if (name === "feed") renderFeed();
   if (name === "friends") renderFriends();
@@ -542,6 +549,9 @@ function renderMe() {
   $("merchant-open-btn").classList.toggle("hidden", !canUseSellerPanel());
   if (!canUseSellerPanel())
     $("merchant-modal").classList.add("hidden");
+  $("become-merchant-open-btn").classList.toggle("hidden", !isNormalUser());
+  if (!isNormalUser())
+    $("become-merchant-modal").classList.add("hidden");
   renderMenuUser();
 }
 
@@ -559,7 +569,8 @@ function renderMenuUser() {
   $("menu-admin-panel-item").classList.toggle("hidden", !isAdmin());
   $("menu-staff-item").classList.toggle("hidden", !isMentorStaff());
   $("menu-seller-item").classList.toggle("hidden", !canUseSellerPanel());
-  // Normal users create rooms from Home only, not from the menu.
+  $("menu-become-merchant-item").classList.toggle("hidden", !isNormalUser());
+  // Normal users create rooms from the Chatrooms tab only, not from the menu.
   $("menu-create-room-item").classList.toggle("hidden", !isStaff());
   $("menu-bonus-label").textContent =
     me.lastDailyBonus === todayStr() ? "Daily Bonus claimed ✓" : "Daily Bonus +200";
@@ -585,12 +596,12 @@ function closeMenu() {
 }
 function menuAction(action) {
   closeMenu();
-  if (["home", "peoples", "feed", "friends", "profile"].includes(action)) {
+  if (["home", "chatrooms", "peoples", "feed", "friends", "profile"].includes(action)) {
     showView(action);
   } else if (action === "create-room") {
-    // Menu entry is staff-only; normal users use the Home button.
+    // Menu entry is staff-only; normal users use the Chatrooms tab.
     if (isStaff()) openCreateRoom();
-    else { showView("home"); toast("➕ Create your room from the Home screen"); }
+    else { showView("chatrooms"); toast("➕ Create your room from the Chatrooms tab"); }
   } else if (action === "coin-history") {
     openCoinHistory();
   } else if (action === "leaderboard") {
@@ -613,6 +624,8 @@ function menuAction(action) {
     if (isMentorStaff()) openStaffPanel();
   } else if (action === "seller-panel") {
     if (canUseSellerPanel()) openMerchantPanel();
+  } else if (action === "become-merchant") {
+    if (isNormalUser()) openBecomeMerchant();
   } else if (action === "help") {
     openHelp();
   } else if (action === "about") {
@@ -773,12 +786,15 @@ function renderRoomList() {
       : "➕ Create your own chatroom";
     createSub.textContent = isFounder()
       ? "Free for founder · no room limit"
-      : "500 coins · up to 5 rooms";
+      : "Free · up to 5 rooms";
   }
+}
+function renderChatrooms() {
+  renderMe();
+  renderRoomList();
 }
 function renderHome() {
   renderMe();
-  renderRoomList();
   // Leaderboard: top 10 by XP
   const ref = db.ref("users").orderByChild("xp").limitToLast(10);
   listen(ref, "value", (snap) => {
@@ -810,7 +826,6 @@ function renderHome() {
    moderate ANY room. Owners and mentors can NOT rename or delete
    rooms — only founder/admin can. Client-enforced. */
 const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
-const ROOM_CREATE_COST = 500;
 const MAX_USER_ROOMS = 5;
 function myRoomCount(roomsMap) {
   return Object.values(roomsMap || customRooms)
@@ -835,11 +850,10 @@ function openCreateRoom() {
   $("cr-cost").textContent = isFounder()
     ? "👑 Founder rooms are OFFICIAL and free to create. Rooms: " +
       myRoomCount() + " (no limit)"
-    : "Creating a room costs 🪙 " + ROOM_CREATE_COST +
-      " credits. Rooms: " + myRoomCount() + "/" + MAX_USER_ROOMS +
-      ". Your balance: " + myCreditsLabel();
+    : "Creating a room is FREE. Rooms: " + myRoomCount() + "/" +
+      MAX_USER_ROOMS + ".";
   $("cr-create-btn").textContent = isFounder()
-    ? "👑 Create Official Room" : "Create Room · 🪙 " + ROOM_CREATE_COST;
+    ? "👑 Create Official Room" : "Create Room · Free";
   // Normal users (incl. room owners) cannot rename/delete later.
   $("cr-note").classList.toggle("hidden", canRenameDeleteRooms());
   $("cr-emoji-grid").innerHTML = ROOM_EMOJIS.map(e =>
@@ -863,16 +877,12 @@ async function createRoom() {
   createRoomBusy = true;
   $("cr-create-btn").disabled = true;
   createRoomError("");
-  let charged = false;
   try {
     if (!isFounder()) {
       const snap = await db.ref("customRooms").once("value");
       const existing = snap.exists() ? snap.val() : {};
       if (myRoomCount(existing) >= MAX_USER_ROOMS)
-        return createRoomError("You already have 5 rooms (maximum). Contact Admin/Owner staff if you need a room removed.");
-      if ((me.credits || 0) < ROOM_CREATE_COST)
-        return createRoomError("Not enough credits — creating a room needs 🪙 " +
-          ROOM_CREATE_COST + " but you have 🪙 " + (me.credits || 0) + ".");
+        return createRoomError("You already have 5 rooms (maximum). Contact Staff or Owner if you need a room removed.");
     }
     const roomId = slugifyRoomName(name) + "-" +
       Math.random().toString(36).slice(2, 8);
@@ -882,23 +892,12 @@ async function createRoom() {
       ownerUid: myUid, ownerName: me.username,
       ownerRole: me.role || "", official: isFounder(), createdAt: now()
     };
-    if (!isFounder()) {
-      await changeCredits(-ROOM_CREATE_COST, "room_create",
-        "🏠 Created room: " + name);
-      charged = true;
-    }
-    try {
-      await db.ref("customRooms/" + roomId).set(meta);
-    } catch (e) {
-      if (charged)
-        await changeCredits(ROOM_CREATE_COST, "refund",
-          "↩️ Refund: room creation failed");
-      throw e;
-    }
-    if (isFounder())
-      recordCoinHistory(myUid, 0, "room_create",
-        "👑 Created official room: " + name + " (free)",
-        { balanceAfter: me.credits || 0, allowZero: true });
+    await db.ref("customRooms/" + roomId).set(meta);
+    recordCoinHistory(myUid, 0, "room_create",
+      isFounder()
+        ? "👑 Created official room: " + name + " (free)"
+        : "🏠 Created room: " + name + " (free)",
+      { balanceAfter: me.credits || 0, allowZero: true });
     customRooms[roomId] = meta;
     watchRoomCount(roomId);
     $("create-room-modal").classList.add("hidden");
@@ -1049,7 +1048,7 @@ async function staffDeleteRoom(roomId) {
   try {
     await db.ref("customRooms/" + roomId).remove();
     delete customRooms[roomId];
-    if (currentRoom && currentRoom.id === roomId) showView("home");
+    if (currentRoom && currentRoom.id === roomId) showView("chatrooms");
     toast("🗑 Room deleted: " + (meta.name || roomId));
     db.ref("rooms/" + roomId).remove().catch(() => {});
     writeAdminLog("delete_room",
@@ -1167,7 +1166,7 @@ async function openRoom(room) {
     if (kickedAt > roomEnteredAt && now() - kickedAt < KICK_BAN_MS) {
       toast("👢 You were kicked from " + room.name +
         ". You can re-enter in 10 minutes.");
-      showView("home");
+      showView("chatrooms");
     }
   });
   $("room-input").focus();
@@ -2824,12 +2823,13 @@ async function loadAdminData() {
   setAdminBusy(true);
   adminError("");
   try {
-    const [usersSnap, feesSnap, logsSnap, reqSnap, reports] =
+    const [usersSnap, feesSnap, logsSnap, reqSnap, appSnap, reports] =
       await Promise.all([
         db.ref("users").once("value"),
         db.ref("houseFees").orderByChild("ts").limitToLast(500).once("value"),
         db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value"),
         db.ref("stockRequests").orderByChild("ts").limitToLast(50).once("value"),
+        db.ref("merchantApplications").orderByChild("ts").limitToLast(50).once("value"),
         loadOpenReports()
       ]);
     if (!requireFounder()) return;
@@ -2857,11 +2857,18 @@ async function loadAdminData() {
     adminStockRequests = adminStockRequests
       .filter(r => r.status === "pending")
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    adminMerchantApplications = [];
+    appSnap.forEach(child =>
+      adminMerchantApplications.push({ id: child.key, ...child.val() }));
+    adminMerchantApplications = adminMerchantApplications
+      .filter(a => a.status === "pending")
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
     renderAdminUsers();
     renderAdminSelected();
     ownerReports = reports;
     renderAdminRooms();
+    renderMerchantApplications();
     renderAdminStockRequests();
     renderReports("owner-reports-list", ownerReports, "owner");
     renderAdminFees(fees.slice(0, 20));
@@ -3301,7 +3308,9 @@ function adminActionLabel(action) {
     set_topic: "📌 Set room topic",
     kick_user: "👢 Kicked user",
     mute_user: "🔇 Muted user",
-    resolve_report: "✅ Solved user problem"
+    resolve_report: "✅ Solved user problem",
+    approve_merchant: "🏪 Approved merchant application",
+    reject_merchant: "✕ Rejected merchant application"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
@@ -3317,6 +3326,163 @@ function renderAdminLogs(logs) {
 }
 
 
+
+
+/* ---------------- Become a Merchant ----------------
+   Normal users (no role) apply at
+   merchantApplications/{pushId} {uid, username, message,
+   status: pending|approved|rejected, ts}. One pending application
+   at a time. The Owner approves/rejects in the Owner Panel;
+   approval grants the merchant role and PMs the user. */
+function becomeMerchantError(msg) {
+  const el = $("become-merchant-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+async function loadMyMerchantApplications() {
+  const snap = await db.ref("merchantApplications")
+    .orderByChild("uid").equalTo(myUid).once("value");
+  const apps = [];
+  snap.forEach(child => apps.push({ id: child.key, ...child.val() }));
+  return apps.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
+async function openBecomeMerchant() {
+  if (!me || !isNormalUser() || !ensureNotBanned()) return;
+  becomeMerchantError("");
+  $("become-merchant-modal").classList.remove("hidden");
+  const statusEl = $("become-merchant-status");
+  const applyBtn = $("become-merchant-apply-btn");
+  statusEl.classList.remove("hidden");
+  statusEl.textContent = "⏳ Checking your application status…";
+  applyBtn.disabled = true;
+  try {
+    const apps = await loadMyMerchantApplications();
+    if (!isNormalUser()) return;
+    const latest = apps[0];
+    if (latest && latest.status === "pending") {
+      statusEl.textContent = "⏳ Application pending — the Owner is " +
+        "reviewing it. You will get a private chat when it is decided.";
+      applyBtn.disabled = true;
+      applyBtn.textContent = "⏳ Application pending";
+    } else if (latest && latest.status === "rejected") {
+      statusEl.textContent = "✕ Your last application was not approved. " +
+        "You can apply again below.";
+      applyBtn.disabled = false;
+      applyBtn.textContent = "🏪 Apply to become Merchant";
+    } else {
+      statusEl.classList.add("hidden");
+      statusEl.textContent = "";
+      applyBtn.disabled = false;
+      applyBtn.textContent = "🏪 Apply to become Merchant";
+    }
+  } catch (e) {
+    statusEl.classList.add("hidden");
+    applyBtn.disabled = false;
+    becomeMerchantError("Could not check your application status. You can still apply below.");
+  }
+}
+async function submitMerchantApplication() {
+  if (!me || !isNormalUser() || becomeMerchantBusy ||
+      !ensureNotBanned()) return;
+  const message = $("become-merchant-message").value.trim().slice(0, 300);
+  becomeMerchantBusy = true;
+  $("become-merchant-apply-btn").disabled = true;
+  becomeMerchantError("");
+  try {
+    // Re-check fresh so a second pending application cannot slip in.
+    const apps = await loadMyMerchantApplications();
+    if (apps.some(a => a.status === "pending")) {
+      becomeMerchantError("⏳ You already have a pending application. Please wait for the Owner's decision.");
+      await openBecomeMerchant();
+      return;
+    }
+    await db.ref("merchantApplications").push({
+      uid: myUid, username: me.username, message,
+      status: "pending", ts: now()
+    });
+    $("become-merchant-message").value = "";
+    toast("🏪 Merchant application sent to the Owner!");
+    await openBecomeMerchant();
+  } catch (e) {
+    becomeMerchantError("Could not send your application. Check your connection and try again.");
+    $("become-merchant-apply-btn").disabled = false;
+  } finally {
+    becomeMerchantBusy = false;
+  }
+}
+function renderMerchantApplications() {
+  const list = $("admin-merchant-applications-list");
+  if (!list || !requireFounder()) return;
+  list.innerHTML = adminMerchantApplications.length
+    ? adminMerchantApplications.map(a => `
+    <div class="report-row">
+      <div class="report-head">
+        <span class="card-name">🏪 ${esc(a.username || "user")}</span>
+        <span class="report-category">⏳ pending</span>
+      </div>
+      <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""}</div>
+      ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
+      <div class="report-actions">
+        <button type="button" class="btn-soft" data-merchant-app-approve="${esc(a.id)}">✅ Approve — make Merchant</button>
+        <button type="button" class="btn-soft danger-soft" data-merchant-app-reject="${esc(a.id)}">✕ Reject</button>
+      </div>
+    </div>`).join("")
+    : `<p class="empty-note">No pending merchant applications.</p>`;
+  list.querySelectorAll("[data-merchant-app-approve]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideMerchantApplication(btn.dataset.merchantAppApprove, true)));
+  list.querySelectorAll("[data-merchant-app-reject]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideMerchantApplication(btn.dataset.merchantAppReject, false)));
+}
+async function decideMerchantApplication(applicationId, approve) {
+  if (!requireFounder() || adminBusy) return;
+  const app = adminMerchantApplications.find(a => a.id === applicationId);
+  if (!app) return;
+  const applicant = adminUsers[app.uid] || {};
+  if (approve && applicant.role)
+    return adminError((app.username || "This user") + " already has the " +
+      roleName(applicant.role) + " role. Refresh the panel.");
+  if (!window.confirm(approve
+      ? "Approve " + (app.username || "user") + " as 🏪 Merchant?"
+      : "Reject merchant application from " + (app.username || "user") + "?"))
+    return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    // Claim first so a double-tap cannot decide twice.
+    const claim = await db.ref(
+      "merchantApplications/" + applicationId + "/status")
+      .transaction(cur => cur === "pending"
+        ? (approve ? "approved" : "rejected") : undefined);
+    if (!claim.committed) throw new Error("already decided");
+    await db.ref("merchantApplications/" + applicationId).update({
+      decidedBy: myUid, decidedByName: me.username, decidedAt: now()
+    });
+    if (approve)
+      await setUserRole(
+        { uid: app.uid, username: app.username || "user", role: null },
+        "merchant");
+    await writeAdminLog(
+      approve ? "approve_merchant" : "reject_merchant",
+      { uid: app.uid, username: app.username || "user" }, 0);
+    await sendDirectPM(app.uid, approve
+      ? "🎉 Congratulations! The Owner approved you as a 🏪 Merchant. " +
+        "Open ☰ Menu → Merchant Panel, set your retail price, and " +
+        "request coin stock from the Owner to start selling."
+      : "🏪 Your merchant application was not approved this time. " +
+        "Stay active in HeyChum and you can apply again later.")
+      .catch(() => {});
+    toast(approve
+      ? "🏪 " + (app.username || "User") + " is now a Merchant"
+      : "✕ Merchant application rejected");
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Could not decide the application. Refresh and try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
 
 /* ---------------- Help / user problems ----------------
    Any user can report a problem to reports/{pushId}. Owner, Head
@@ -4354,6 +4520,8 @@ function init() {
     if (e.key === "Escape") closeMenu();
   });
 
+  document.querySelectorAll("[data-home-link]").forEach(btn =>
+    btn.addEventListener("click", () => showView(btn.dataset.homeLink)));
   $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
   $("create-room-btn").addEventListener("click", openCreateRoom);
   $("cr-create-btn").addEventListener("click", createRoom);
@@ -4422,7 +4590,7 @@ function init() {
     if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
     else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
   });
-  $("room-more-leave-btn").addEventListener("click", () => showView("home"));
+  $("room-more-leave-btn").addEventListener("click", () => showView("chatrooms"));
   $("pm-more-friend-btn").addEventListener("click", sendFriendRequestFromPM);
   $("pm-more-close-btn").addEventListener("click", () => showView("friends"));
   // Tap outside closes the emoji panel / More sheet.
@@ -4490,6 +4658,8 @@ function init() {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();
   });
+  $("become-merchant-open-btn").addEventListener("click", openBecomeMerchant);
+  $("become-merchant-apply-btn").addEventListener("click", submitMerchantApplication);
   $("help-open-btn").addEventListener("click", openHelp);
   $("help-submit-btn").addEventListener("click", submitHelpReport);
   $("um-buy-btn").addEventListener("click", () => {
