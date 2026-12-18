@@ -162,10 +162,13 @@ function referralTotals(records) {
 /* Seller renewal + tags/trail (owner direction 2026-12-18):
    HMT/MT/Merchant keep their role by earning points in a 30-day
    cycle (from roleSince). Minimum 300 pts to renew; below that
-   at cycle end the role is removed (stock kept/frozen). Buyers
-   are tagged under their seller for 30 days; a tagged user's
-   gift spending + game bets pay 2% trail commission into the
-   tagger's stock. HeyChum's own tiers/design, scaled small. */
+   at cycle end the role is removed (stock kept/frozen).
+   Tagging chain (owner correction 2026-12-19): HMT tags Mentor,
+   Mentor tags Merchant, Merchant tags blue (normal) user; HMT
+   is tagged under the Owner/app system. A stock sale only tags
+   a blue buyer under a Merchant seller — never seller-to-seller.
+   A tagged user's gift spending + game bets pay 2% trail to
+   their tagger (stock; Owner gets credits). */
 // RENEWAL_PURE_START
 const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
 const RENEWAL_MIN_POINTS = 300;
@@ -242,20 +245,47 @@ function tierColourClass(role, points) {
   if (pts >= 300) return "id-tier-purple";
   return "";
 }
-// Which tags must be (re)created from my sales records: every
-// stock sale tags its buyer under the seller for 30 days, even
-// when the buyer is a seller/HMT. A newer tag by another seller
-// is never stolen; an existing tag of mine that already covers
-// the latest sale is left alone (idempotent backfill).
-function planTagBackfill(sales, existingTags, sellerUid, sellerName, at) {
+/* Tagging chain: HMT -> Mentor -> Merchant -> blue user, and
+   HMT -> Owner/app system. Trail flows UP one level: blue
+   spending pays their Merchant, Merchant pays their Mentor,
+   Mentor pays their HMT, HMT pays the Owner. */
+const CHAIN_RANK = { merchant: 1, mentor: 2, head_mentor: 3,
+  founder: 4 };
+const chainRank = (role) => CHAIN_RANK[role] || 0;
+const isBlueUserRole = (role) => !role;
+// Who must tag a user of this role (null = nobody: admin etc.).
+function expectedTaggerRole(taggedRole) {
+  if (!taggedRole) return "merchant"; // blue user under Merchant
+  return { merchant: "mentor", mentor: "head_mentor",
+    head_mentor: "founder" }[taggedRole] || null;
+}
+const isChainTag = (taggedRole, taggerRole) =>
+  !!taggerRole && expectedTaggerRole(taggedRole) === taggerRole;
+// A stock sale creates a tag ONLY for a blue buyer buying from
+// a Merchant. Seller-to-seller sales never tag (their chain tag
+// comes from role approval / upline, not from a sale).
+const saleCreatesTag = (sellerRole, buyerRole) =>
+  sellerRole === "merchant" && isBlueUserRole(buyerRole);
+// Which blue-buyer tags must be (re)created from my sales
+// records. buyerRoles must prove the buyer is blue (no role);
+// unknown/seller buyers are skipped, so a sale like Kushma
+// (Mentor) -> Gaurav (HMT) can never create a tag. A newer tag
+// by another Merchant is never stolen; an existing tag of mine
+// covering the latest sale is left alone (idempotent).
+function planTagBackfill(sales, existingTags, sellerUid, sellerName,
+    at, buyerRoles, sellerRole) {
+  if (sellerRole && sellerRole !== "merchant") return [];
   const latest = {};
-  for (const s of sales || []) {
-    if (!s || !s.buyerUid || s.buyerUid === sellerUid) continue;
-    if ((s.sellerUid || s.merchantUid) !== sellerUid) continue;
-    const ts = Number(s.ts) || 0;
+  for (const sale of sales || []) {
+    if (!sale || !sale.buyerUid || sale.buyerUid === sellerUid)
+      continue;
+    if ((sale.sellerUid || sale.merchantUid) !== sellerUid) continue;
+    if (!buyerRoles || !isBlueUserRole(buyerRoles[sale.buyerUid]) ||
+        !(sale.buyerUid in buyerRoles)) continue;
+    const ts = Number(sale.ts) || 0;
     if (!ts || ts > at || at - ts > TAG_MS) continue;
-    if (!latest[s.buyerUid] || ts > latest[s.buyerUid].ts)
-      latest[s.buyerUid] = { ...s, ts };
+    if (!latest[sale.buyerUid] || ts > latest[sale.buyerUid].ts)
+      latest[sale.buyerUid] = { ...sale, ts };
   }
   const plan = [];
   for (const buyerUid of Object.keys(latest)) {
@@ -270,6 +300,7 @@ function planTagBackfill(sales, existingTags, sellerUid, sellerName, at) {
       tagIsActive(cur, at);
     plan.push({ buyerUid, tag: {
       sellerUid, sellerName: sellerName || "",
+      sellerRole: "merchant", buyerRole: "", kind: "sale",
       buyerName: sale.buyerName || (cur && cur.buyerName) || "",
       taggedAt: keep ? (cur.taggedAt || sale.ts) : sale.ts,
       expiresAt,
@@ -277,6 +308,58 @@ function planTagBackfill(sales, existingTags, sellerUid, sellerName, at) {
     } });
   }
   return plan;
+}
+// Chain tags to (re)create from uplineUid: my direct downline
+// sellers (Mentor under HMT, Merchant under Mentor, HMT under
+// Owner). Idempotent: an active tag of mine is left alone; a
+// missing/expired/wrong-tagger tag is rebuilt for 30 days.
+function planChainTagBackfill(users, existingTags, taggerUid,
+    taggerName, taggerRole, at) {
+  const plan = [];
+  for (const u of users || []) {
+    if (!u || !u.uid || u.uid === taggerUid) continue;
+    if (u.uplineUid !== taggerUid) continue;
+    if (!isChainTag(u.role, taggerRole)) continue;
+    const cur = existingTags && existingTags[u.uid];
+    if (cur && cur.sellerUid === taggerUid && tagIsActive(cur, at))
+      continue;
+    const keep = cur && cur.sellerUid === taggerUid;
+    plan.push({ buyerUid: u.uid, tag: {
+      sellerUid: taggerUid, sellerName: taggerName || "",
+      sellerRole: taggerRole, buyerRole: u.role, kind: "chain",
+      buyerName: u.username || (cur && cur.buyerName) || "",
+      taggedAt: keep && cur.taggedAt ? cur.taggedAt
+        : Math.min(at, Number(u.roleSince) || at),
+      expiresAt: at + TAG_MS,
+      spending: keep ? (Number(cur.spending) || 0) : 0
+    } });
+  }
+  return plan;
+}
+// My tags that break the chain and must be deleted: tagged user
+// is not one level below me, or is a seller whose upline is
+// someone else (e.g. Kushma's panel showing Gaurav the HMT).
+// Unknown profiles are kept (cannot prove them wrong).
+function planWrongTagCleanup(myTags, usersByUid, myUid, myRole) {
+  const remove = [];
+  for (const t of myTags || []) {
+    if (!t || t.sellerUid !== myUid) continue;
+    const buyerUid = t.buyerUid;
+    if (!buyerUid || buyerUid === myUid) { remove.push(buyerUid); continue; }
+    const buyer = usersByUid && usersByUid[buyerUid];
+    if (!buyer) continue;
+    if (!isChainTag(buyer.role || "", myRole)) { remove.push(buyerUid); continue; }
+    if (chainRank(buyer.role) >= 1 && buyer.uplineUid &&
+        buyer.uplineUid !== myUid) remove.push(buyerUid);
+  }
+  return remove;
+}
+// Display filter: only my chain downline + my blue buyers.
+function filterMyChainTags(myTags, usersByUid, myUid, myRole) {
+  const wrong = new Set(planWrongTagCleanup(myTags, usersByUid,
+    myUid, myRole));
+  return (myTags || []).filter(t =>
+    t && t.sellerUid === myUid && !wrong.has(t.buyerUid));
 }
 const cyclePointsOf = (cycle) =>
   cycle ? renewalTaskPoints(cycle.tasks).total : 0;
@@ -872,103 +955,235 @@ async function awardCycleTask(uid, taskKey, delta) {
     }
   } catch (e) { /* best effort */ }
 }
-// Tag a buyer under their seller for 30 days (re-sale renews).
-// Every stock sale tags — buyer may be a normal user, Merchant,
-// Mentor or HMT. Spending carries over only while the same tag
-// is active. Awaited by the sale path (the old fire-and-forget
-// call raced the panel reload, so the tag looked missing) and
-// returns whether the tag landed.
+// Write one tag record (tags/{taggedUid}); spending carries
+// over only while the same tagger's tag is active.
+async function writeTagRecord(taggedUid, fields) {
+  const ref = db.ref("tags/" + taggedUid);
+  const snap = await ref.once("value").catch(() => null);
+  const cur = snap && snap.exists() ? snap.val() : null;
+  const keep = cur && cur.sellerUid === fields.sellerUid &&
+    tagIsActive(cur, now());
+  await ref.set({
+    ...fields,
+    taggedAt: keep && cur.taggedAt ? cur.taggedAt
+      : (fields.taggedAt || now()),
+    expiresAt: fields.expiresAt || now() + TAG_MS,
+    spending: keep ? (Number(cur.spending) || 0)
+      : (Number(fields.spending) || 0)
+  });
+  return true;
+}
+// Sale tag: ONLY a blue (normal) buyer buying from a Merchant
+// is tagged, for 30 days (re-sale renews). Seller-to-seller
+// sales never tag — their tag is the chain tag from approval.
+// Returns true when tagged OR correctly skipped; false only on
+// a real write failure (so the sale path can warn).
 async function tagBuyerUnderSeller(buyerUid, buyerName,
-    sellerUid, sellerName) {
+    sellerUid, sellerName, buyerRole, sellerRole) {
   try {
     const sUid = sellerUid || myUid;
-    if (!buyerUid || buyerUid === sUid || !sUid) return false;
-    if (sUid === myUid && !isSeller()) return false;
-    const ref = db.ref("tags/" + buyerUid);
-    const snap = await ref.once("value").catch(() => null);
-    const cur = snap && snap.exists() ? snap.val() : null;
-    const keepSpending = cur && cur.sellerUid === sUid &&
-      tagIsActive(cur, now());
-    await ref.set({
-      sellerUid: sUid,
-      sellerName: sellerName || (me ? me.username : ""),
-      buyerName: buyerName || "",
-      taggedAt: keepSpending ? (cur.taggedAt || now()) : now(),
-      expiresAt: now() + TAG_MS,
-      spending: keepSpending ? (Number(cur.spending) || 0) : 0
+    if (!buyerUid || buyerUid === sUid || !sUid) return true;
+    const sRole = sellerRole ||
+      (sUid === myUid && me ? me.role : "");
+    if (!saleCreatesTag(sRole, buyerRole || "")) return true;
+    return await writeTagRecord(buyerUid, {
+      sellerUid: sUid, sellerName: sellerName || "",
+      sellerRole: "merchant", buyerRole: "", kind: "sale",
+      buyerName: buyerName || ""
     });
-    return true;
   } catch (e) { return false; }
 }
-// Backfill tags missing from sales records (last 30 days) when
-// the Merchant Panel opens. Idempotent: planTagBackfill only
-// returns tags that are missing/short, so repeat opens write
-// nothing. Returns the merged tag list for display.
+// Chain tag from role approval/grant: Mentor under HMT,
+// Merchant under Mentor, HMT under Owner. No-op off-chain.
+async function tagSellerUnderUpline(taggedUid, taggedName,
+    taggedRole, uplineUid, uplineName, uplineRole) {
+  try {
+    if (!taggedUid || !uplineUid || taggedUid === uplineUid)
+      return false;
+    if (!isChainTag(taggedRole, uplineRole)) return false;
+    return await writeTagRecord(taggedUid, {
+      sellerUid: uplineUid, sellerName: uplineName || "",
+      sellerRole: uplineRole, buyerRole: taggedRole,
+      kind: "chain", buyerName: taggedName || ""
+    });
+  } catch (e) { return false; }
+}
+// Make sure a seller's own chain tag under their upline exists
+// (backfill for existing sellers like Kushma under Gaurav;
+// HMT with no upline tags under the Owner/app system). An
+// active correct tag is left alone unless force (renewal).
+async function ensureChainTagForSeller(uid, profile, force) {
+  try {
+    if (!uid || !profile || !isSellerRole(profile.role)) return;
+    let uplineUid = profile.uplineUid || "";
+    let uplineName = profile.uplineName || "";
+    let uplineRole = profile.uplineRole || "";
+    if (!uplineUid && profile.role === "head_mentor") {
+      uplineUid = await resolveFounderUid().catch(() => null) || "";
+      uplineRole = "founder";
+    }
+    if (!uplineUid || uplineUid === uid) return;
+    if (!uplineRole || !uplineName) {
+      const snap = await db.ref("users/" + uplineUid)
+        .once("value").catch(() => null);
+      if (snap && snap.exists()) {
+        uplineRole = uplineRole || snap.val().role || "";
+        uplineName = uplineName || snap.val().username || "";
+      }
+    }
+    if (!isChainTag(profile.role, uplineRole)) return;
+    const snap = await db.ref("tags/" + uid).once("value")
+      .catch(() => null);
+    const cur = snap && snap.exists() ? snap.val() : null;
+    if (!force && cur && cur.sellerUid === uplineUid &&
+        tagIsActive(cur, now())) return;
+    await writeTagRecord(uid, {
+      sellerUid: uplineUid, sellerName: uplineName,
+      sellerRole: uplineRole, buyerRole: profile.role,
+      kind: "chain", buyerName: profile.username || ""
+    });
+  } catch (e) { /* best effort; panel open retries */ }
+}
+// Panel-open tag reconcile, chain-correct and idempotent:
+// 1) delete my wrong tags (buyer not one level below me, or a
+//    seller whose upline is someone else — e.g. Kushma showing
+//    Gaurav), 2) backfill my chain downline from uplineUid
+//    (Gaurav's panel gains Kushma), 3) backfill blue-buyer sale
+//    tags only. Returns my displayable tags.
 async function backfillMyTags(sales, myTags) {
   const existing = {};
   for (const t of myTags || []) existing[t.buyerUid] = t;
-  // Also check buyers I sold to whose tag may belong to another
-  // seller now, so a newer tag is never stolen.
-  const buyerUids = [...new Set((sales || [])
-    .filter(s => s && s.buyerUid && s.buyerUid !== myUid &&
-      (s.sellerUid || s.merchantUid) === myUid)
-    .map(s => s.buyerUid))].filter(uid => !existing[uid]);
-  await Promise.all(buyerUids.map(async uid => {
-    const snap = await db.ref("tags/" + uid).once("value")
+  // Profiles needed to judge chain correctness: my tagged
+  // users, my sale buyers, and my direct downline sellers.
+  const usersByUid = {};
+  const wanted = new Set(Object.keys(existing));
+  for (const sale of sales || [])
+    if (sale && sale.buyerUid) wanted.add(sale.buyerUid);
+  const downSnap = await db.ref("users")
+    .orderByChild("uplineUid").equalTo(myUid).once("value")
+    .catch(() => null);
+  const downline = [];
+  if (downSnap) downSnap.forEach(child => {
+    const u = { uid: child.key, ...child.val() };
+    downline.push(u);
+    usersByUid[u.uid] = u;
+    wanted.delete(u.uid);
+  });
+  await Promise.all([...wanted].slice(0, 100).map(async uid => {
+    const snap = await db.ref("users/" + uid).once("value")
       .catch(() => null);
-    if (snap && snap.exists()) existing[uid] = snap.val();
+    if (snap && snap.exists())
+      usersByUid[uid] = { uid, ...snap.val() };
   }));
-  const plan = planTagBackfill(sales, existing, myUid,
-    me ? me.username : "", now());
-  for (const { buyerUid, tag } of plan) {
+  // 1) Clean wrong tags.
+  const wrong = planWrongTagCleanup(myTags, usersByUid, myUid,
+    me ? me.role : "");
+  for (const uid of wrong) {
+    await db.ref("tags/" + uid).remove().catch(() => {});
+    delete existing[uid];
+  }
+  // Also drop a wrong tag on ME (someone below me tagged me,
+  // e.g. Kushma -> Gaurav): if my tagger is not my chain
+  // upline, remove it; ensureChainTagForSeller rebuilds right.
+  const myTagSnap = await db.ref("tags/" + myUid).once("value")
+    .catch(() => null);
+  if (myTagSnap && myTagSnap.exists() && me) {
+    const t = myTagSnap.val();
+    const tagger = usersByUid[t.sellerUid] ||
+      (await db.ref("users/" + t.sellerUid).once("value")
+        .catch(() => null));
+    const taggerRole = t.sellerRole ||
+      (tagger && tagger.val ? (tagger.val() || {}).role
+        : tagger && tagger.role) || "";
+    if (!isChainTag(me.role, taggerRole) ||
+        (me.uplineUid && t.sellerUid !== me.uplineUid &&
+         !(me.role === "head_mentor" && taggerRole === "founder")))
+      await db.ref("tags/" + myUid).remove().catch(() => {});
+  }
+  if (me) await ensureChainTagForSeller(myUid, me);
+  // 2) Chain downline backfill from uplineUid.
+  const chainPlan = planChainTagBackfill(downline, existing,
+    myUid, me ? me.username : "", me ? me.role : "", now());
+  for (const { buyerUid, tag } of chainPlan) {
     await db.ref("tags/" + buyerUid).set(tag).catch(() => {});
     existing[buyerUid] = tag;
   }
-  return Object.keys(existing)
+  // 3) Blue-buyer sale backfill (Merchant sellers only).
+  const buyerRoles = {};
+  for (const uid of Object.keys(usersByUid))
+    buyerRoles[uid] = usersByUid[uid].role || "";
+  const salePlan = planTagBackfill(sales, existing, myUid,
+    me ? me.username : "", now(), buyerRoles,
+    me ? me.role : "");
+  for (const { buyerUid, tag } of salePlan) {
+    await db.ref("tags/" + buyerUid).set(tag).catch(() => {});
+    existing[buyerUid] = tag;
+  }
+  const merged = Object.keys(existing)
     .filter(uid => existing[uid].sellerUid === myUid)
     .map(uid => ({ buyerUid: uid, ...existing[uid] }));
+  return filterMyChainTags(merged, usersByUid, myUid,
+    me ? me.role : "");
 }
 // A tagged user's gift spending / game bet pays 2% trail
-// commission into the tagger's STOCK (minted by the system, like
-// house fees in reverse). Called once per spend event from the
-// gift/game paths. Seller notification throttled to once a day;
-// every commission still lands in coin history + panel stats.
+// commission UP one chain level: blue -> Merchant, Merchant ->
+// Mentor, Mentor -> HMT (into stock), HMT -> Owner/app system
+// (into Owner credits). Minted by the system, like house fees
+// in reverse. Off-chain legacy tags pay nothing and are
+// removed. Notification throttled to once a day; every
+// commission still lands in coin history + panel stats.
 async function payTrailCommission(spendAmount, kindLabel) {
   try {
     const spend = Math.floor(Number(spendAmount) || 0);
-    if (!myUid || spend <= 0) return;
+    if (!myUid || spend <= 0 || !me) return;
+    if (me.role === "founder" || me.role === "admin") return;
     const snap = await db.ref("tags/" + myUid).once("value");
     if (!snap.exists()) return;
     const tag = snap.val();
     if (!tagIsActive(tag, now()) || tag.sellerUid === myUid) return;
-    await db.ref("tags/" + myUid + "/spending")
-      .transaction(cur => (Number(cur) || 0) + spend).catch(() => {});
-    const commission = trailCommissionFor(spend);
-    if (commission <= 0) return;
     const sellerSnap = await db.ref("users/" + tag.sellerUid)
       .once("value").catch(() => null);
     const seller = sellerSnap && sellerSnap.exists()
       ? sellerSnap.val() : null;
-    if (!seller || !isSellerRole(seller.role)) return;
-    const credited = await adjustUserStock(tag.sellerUid, commission,
-      false);
+    if (!seller) return;
+    const taggerIsOwner = seller.role === "founder";
+    // Chain check: tagger must be exactly one level above me,
+    // and (for sellers) my recorded upline when one is set.
+    if (!isChainTag(me.role || "", seller.role) ||
+        (chainRank(me.role) >= 1 && me.uplineUid &&
+         tag.sellerUid !== me.uplineUid &&
+         !(me.role === "head_mentor" && taggerIsOwner))) {
+      await db.ref("tags/" + myUid).remove().catch(() => {});
+      return;
+    }
+    await db.ref("tags/" + myUid + "/spending")
+      .transaction(cur => (Number(cur) || 0) + spend).catch(() => {});
+    const commission = trailCommissionFor(spend);
+    if (commission <= 0) return;
+    const credited = taggerIsOwner
+      ? await adjustUserCredits(tag.sellerUid, commission, false)
+      : await adjustUserStock(tag.sellerUid, commission, false);
     if (!credited.committed) return;
     recordCoinHistory(tag.sellerUid, commission, "trail",
-      "🏷️ Trail commission — " + (me ? me.username : "user") +
+      "🏷️ Trail commission — " + me.username +
       " " + kindLabel + " 🪙 " + fmtCredits(spend),
       { balanceAfter: credited.after });
     await db.ref("users/" + tag.sellerUid + "/trailAllTime")
       .transaction(cur => (Number(cur) || 0) + commission)
       .catch(() => {});
-    await awardCycleTask(tag.sellerUid, "trailCommission", commission);
-    const lastNotify = seller.cycle &&
-      Number(seller.cycle.lastTrailNotifyAt) || 0;
+    if (!taggerIsOwner)
+      await awardCycleTask(tag.sellerUid, "trailCommission",
+        commission);
+    const lastNotify = Number(seller.lastTrailNotifyAt) ||
+      (seller.cycle && Number(seller.cycle.lastTrailNotifyAt)) || 0;
     if (now() - lastNotify > 24 * 60 * 60 * 1000) {
       await db.ref("users/" + tag.sellerUid +
-        "/cycle/lastTrailNotifyAt").set(now()).catch(() => {});
+        (taggerIsOwner ? "/lastTrailNotifyAt"
+          : "/cycle/lastTrailNotifyAt")).set(now()).catch(() => {});
       notifyUser(tag.sellerUid, "🏷️", "Trail commission earned",
         "Your tagged users are spending — trail commission is " +
-        "added to your stock. See Merchant Panel → Tags & Trail.",
+        "added to your " + (taggerIsOwner ? "credits" : "stock") +
+        ". See Merchant Panel → Tags & Trail.",
         "renewal");
     }
   } catch (e) { /* best effort */ }
@@ -1003,9 +1218,11 @@ async function checkSellerRenewal(uid, knownProfile) {
         me.cycle = updates.cycle;
         if (!me.roleSince) me.roleSince = start;
       }
+      await ensureChainTagForSeller(uid, profile);
       return;
     }
     if (decision.action === "active") {
+      await ensureChainTagForSeller(uid, profile);
       if (decision.warn) {
         const flag = decision.warn === 1 ? "warn1" : "warn7";
         await db.ref("users/" + uid + "/cycle/" + flag).set(true)
@@ -1044,6 +1261,8 @@ async function checkSellerRenewal(uid, knownProfile) {
     if (renewed) {
       await db.ref("users/" + uid + "/roleSince").set(now())
         .catch(() => {});
+      // Renewal renews the 30-day chain tag under the upline.
+      await ensureChainTagForSeller(uid, profile, true);
       const tier = tierForPoints(decision.points);
       const body = "✅ Role renewed! You earned " + decision.points +
         " points (" + tier.icon + " " + tier.label + ") — your " +
@@ -1063,6 +1282,7 @@ async function checkSellerRenewal(uid, knownProfile) {
     // until a role is granted again, which starts a fresh cycle).
     await db.ref("users/" + uid + "/role").transaction(cur =>
       isSellerRole(cur) ? null : cur).catch(() => {});
+    await db.ref("tags/" + uid).remove().catch(() => {});
     const body = "❌ Your " + roleName(profile.role) +
       " role was removed: " + decision.points + " / " +
       RENEWAL_MIN_POINTS + " points in the 30-day cycle. Your " +
@@ -5236,13 +5456,26 @@ async function setUserRole(target, role, detailSuffix) {
     throw new Error("protected role");
   // Seller grant/promotion starts a fresh 30-day renewal cycle;
   // removal clears roleSince (stock + old cycle record kept).
-  if (isSellerRole(role))
+  if (isSellerRole(role)) {
     await db.ref("users/" + target.uid).update({
       roleSince: now(), cycle: freshCycle(now())
     }).catch(() => {});
-  else
+    // Chain tag: only when I am exactly one level above the
+    // granted role (HMT->Mentor, Mentor->Merchant, Owner->HMT).
+    // Application approval re-tags under the targeted upline.
+    if (me && isChainTag(role, me.role)) {
+      await db.ref("users/" + target.uid).update({
+        uplineUid: myUid, uplineName: me.username,
+        uplineRole: me.role || ""
+      }).catch(() => {});
+      await tagSellerUnderUpline(target.uid, target.username,
+        role, myUid, me.username, me.role);
+    }
+  } else {
     await db.ref("users/" + target.uid + "/roleSince").remove()
       .catch(() => {});
+    await db.ref("tags/" + target.uid).remove().catch(() => {});
+  }
   await writeAdminLog("set_role", target, 0,
     (target.role ? roleName(target.role) : "no role") +
     " → " + (role ? roleName(role) : "no role") +
@@ -6436,7 +6669,7 @@ async function decideRoleApplicationCore(app, approve) {
       " application no longer applies. It has been removed." };
   }
   let claimed = false, deducted = null, credited = null,
-    roleGranted = false;
+    roleGranted = false, tagger = null;
   const refundApprover = async () => {
     if (!deducted || !deducted.committed) return;
     if (isFounder()) await adjustUserCredits(myUid, amount, false)
@@ -6486,11 +6719,23 @@ async function decideRoleApplicationCore(app, approve) {
         type, "(application, 🪙 " + fmtCredits(amount) +
           " stock given by " + me.username + ")");
       roleGranted = true;
-      // Tag the applicant under their upline (the approver).
+      // Chain tag: applicant under their upline — the targeted
+      // HMT/Mentor when the Owner decides for them, else the
+      // approver (Mentor under HMT, Merchant under Mentor,
+      // HMT under Owner). Off-chain approvers create no tag.
+      if (app.targetUid && isChainTag(type, app.targetRole))
+        tagger = { uid: app.targetUid,
+          name: app.targetName || "", role: app.targetRole };
+      else if (isChainTag(type, me.role))
+        tagger = { uid: myUid, name: me.username, role: me.role };
       await db.ref("users/" + app.uid).update({
-        uplineUid: myUid, uplineName: me.username,
-        uplineRole: me.role || ""
+        uplineUid: tagger ? tagger.uid : myUid,
+        uplineName: tagger ? tagger.name : me.username,
+        uplineRole: tagger ? tagger.role : (me.role || "")
       }).catch(() => {});
+      if (tagger)
+        await tagSellerUnderUpline(app.uid, applicantName, type,
+          tagger.uid, tagger.name, tagger.role);
       if (me) {
         if (isFounder()) me.credits = deducted.after;
         else me.merchantStock = deducted.after;
@@ -6524,7 +6769,7 @@ async function decideRoleApplicationCore(app, approve) {
     await sendDirectPM(app.uid, approve
       ? marking + "\n🎉 Congratulations! " + roleStockLabel(type) +
         " was added to your Merchant Panel. You are tagged under " +
-        me.username + "." +
+        (tagger ? tagger.name : me.username) + "." +
         (type === "merchant"
           ? " Open ☰ Menu → Merchant Panel " +
             "and start selling coins to users."
@@ -7364,13 +7609,13 @@ function renderRenewalPanel(profile, tags) {
         <span class="room-icon" style="background:#5b2333">🏷️</span>
         <span class="card-info">
           <span class="card-name">${esc(t.buyerName || "user")}</span>
-          <span class="card-sub">Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : ""} · ${live
+          <span class="card-sub">${t.kind === "chain" ? "Downline · " : t.buyerRole ? "" : "Blue user · "}Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : ""} · ${live
             ? "Expires " + fmtDate(t.expiresAt)
             : "Expired " + fmtDate(t.expiresAt)} · spent 🪙 ${fmtCredits(t.spending)}</span>
         </span>
       </div>`;
     }).join("")
-    : `<p class="empty-note">No tagged users yet — sell coins to a user and they are tagged under you for 30 days. Their gift + game spending pays you 2% trail commission into your stock.</p>`;
+    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your stock.</p>`;
 }
 async function loadMerchantData() {
   if (merchantBusy) return;
@@ -7577,7 +7822,8 @@ async function merchantSell() {
       "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
     const tagged = await tagBuyerUnderSeller(buyerUid,
-      buyer.username, myUid, me.username);
+      buyer.username, myUid, me.username, buyer.role || "",
+      me.role || "");
     if (!tagged)
       toast("⚠️ Sale done, but tagging " + buyer.username +
         " failed — it will repair when you reopen the panel.");
