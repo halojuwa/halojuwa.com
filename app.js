@@ -19,14 +19,63 @@ const auth = firebase.auth();
 const db = firebase.database();
 
 /* ---------------- Static data ---------------- */
-const ROOMS = [
-  { id: "global",  name: "Global Lounge", icon: "🌍", color: "#3b2d6b", desc: "Everyone welcome — say hello!" },
-  { id: "nepal",   name: "Nepal",         icon: "🇳🇵", color: "#5b2333", desc: "Namaste! Nepali friends here" },
-  { id: "japan",   name: "Japan",         icon: "🇯🇵", color: "#5b2a4a", desc: "Life in Japan, work & study" },
-  { id: "friends", name: "Make Friends",  icon: "🤝", color: "#1e4634", desc: "New here? Find your people" },
-  { id: "music",   name: "Music",         icon: "🎵", color: "#1e3a5f", desc: "Songs, singers & playlists" },
-  { id: "games",   name: "Games",         icon: "🎮", color: "#57451a", desc: "Gamers corner — squad up" }
+/* Room structure (owner direction 2026-12-18): country rooms +
+   official game rooms only as defaults. Each official game room
+   allows ONLY its own game. Country rooms allow all games.
+   Personal (custom) rooms carry the owner's game preference at
+   customRooms/{id}/games. */
+const GAME_DEFS = {
+  lowcard:    { label: "🃏 LowCard" },
+  cricketbot: { label: "🏏 Cricket Bot" },
+  dice:       { label: "🎲 Dice" },
+  cricket:    { label: "🏏 Cricket Solo" },
+  lucky:      { label: "🍀 Lucky Number" },
+  slot:       { label: "🎰 Slot" }
+};
+const ALL_GAME_KEYS = Object.keys(GAME_DEFS);
+// New personal rooms start with LowCard + Cricket Bot on.
+const DEFAULT_ROOM_GAMES = {
+  lowcard: true, cricketbot: true, dice: false,
+  cricket: false, lucky: false, slot: false
+};
+const COUNTRY_ROOMS = [
+  { id: "nepal",     name: "Nepal",     icon: "🇳🇵", color: "#5b2333", kind: "country", desc: "Namaste! Nepali friends here" },
+  { id: "japan",     name: "Japan",     icon: "🇯🇵", color: "#5b2a4a", kind: "country", desc: "Life in Japan, work & study" },
+  { id: "india",     name: "India",     icon: "🇮🇳", color: "#5b3a1e", kind: "country", desc: "Namaste! Indian friends here" },
+  { id: "usa",       name: "USA",       icon: "🇺🇸", color: "#1e3a5f", kind: "country", desc: "Friends in the USA" },
+  { id: "uk",        name: "UK",        icon: "🇬🇧", color: "#2d2a5b", kind: "country", desc: "Friends in the United Kingdom" },
+  { id: "australia", name: "Australia", icon: "🇦🇺", color: "#14532d", kind: "country", desc: "Friends in Australia" },
+  { id: "korea",     name: "Korea",     icon: "🇰🇷", color: "#4a2a5b", kind: "country", desc: "Friends in Korea" },
+  { id: "malaysia",  name: "Malaysia",  icon: "🇲🇾", color: "#5b1e2e", kind: "country", desc: "Friends in Malaysia" },
+  { id: "qatar",     name: "Qatar",     icon: "🇶🇦", color: "#5b2333", kind: "country", desc: "Friends in Qatar" },
+  { id: "uae",       name: "UAE",       icon: "🇦🇪", color: "#1e4634", kind: "country", desc: "Friends in the UAE" }
 ];
+const GAME_ROOMS = [
+  { id: "game-lowcard",        name: "LowCard Room",        icon: "🃏", color: "#57451a", kind: "game", game: "lowcard",    official: true, desc: "Official · LowCard only" },
+  { id: "game-cricket",        name: "Cricket Room",        icon: "🏏", color: "#14532d", kind: "game", game: "cricketbot", official: true, desc: "Official · Cricket Bot only" },
+  { id: "game-dice",           name: "Dice Room",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "Official · Dice only" },
+  { id: "game-single-cricket", name: "Single Cricket Room", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "Official · Cricket Solo only" },
+  { id: "game-slot",           name: "Slot Room",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "Official · Slot only" }
+];
+const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
+// Which games may be played in a room. Official game room: only
+// its game. Personal room: owner's preference (legacy rooms with
+// no preference saved keep all games). Country/official custom
+// rooms without a preference: all games.
+function roomGames(room) {
+  if (!room) return [];
+  if (room.kind === "game" && room.game) return [room.game];
+  if (room.custom && room.games && typeof room.games === "object")
+    return ALL_GAME_KEYS.filter(k => room.games[k]);
+  return [...ALL_GAME_KEYS];
+}
+const isGameEnabledInRoom = (room, key) => roomGames(room).includes(key);
+function gamesBlockedMessage(room) {
+  const enabled = roomGames(room);
+  if (!enabled.length) return "🎮 Games are off in this room.";
+  return "🚫 Only " + enabled.map(k => GAME_DEFS[k].label).join(", ") +
+    " can be played in this room.";
+}
 const GIFTS = [
   { id: "rose",    emoji: "🌹", name: "Rose",    price: 10 },
   { id: "coffee",  emoji: "☕", name: "Coffee",  price: 15 },
@@ -1197,7 +1246,8 @@ async function creditHouseFee(amount, ledgerKey, entry) {
   if (!founderUid) return false;
   const feeSource = {
     lowcard: "LowCard", cricket: "Cricket Bot",
-    "solo-dice": "Dice", "solo-cricket": "Cricket Solo", "solo-lucky": "Lucky Number"
+    "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
+    "solo-lucky": "Lucky Number", "solo-slot": "Slot"
   }[entry.type] || entry.type || "game";
   const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey,
     { type: "house_fee", label: "🏦 House fee (" + feeSource + ")" });
@@ -1240,11 +1290,13 @@ function normalizeCustomRoom(id, meta) {
     color: meta.color || "#3b2d6b", desc: meta.desc || "",
     ownerUid: meta.ownerUid || "", ownerName: meta.ownerName || "",
     ownerRole: meta.ownerRole || "", official: !!meta.official,
+    games: (meta.games && typeof meta.games === "object") ? meta.games : null,
+    kind: meta.official ? "official" : "personal",
     custom: true, createdAt: meta.createdAt || 0
   };
 }
-// Official (founder) rooms pinned first, then the default 6, then
-// user-created rooms newest first.
+// Official game rooms, country rooms, founder official rooms,
+// then personal rooms newest first.
 function allRooms() {
   const customs = Object.keys(customRooms)
     .map(id => normalizeCustomRoom(id, customRooms[id]));
@@ -1252,7 +1304,7 @@ function allRooms() {
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const userRooms = customs.filter(r => !r.official)
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return [...official, ...ROOMS, ...userRooms];
+  return [...GAME_ROOMS, ...COUNTRY_ROOMS, ...official, ...userRooms];
 }
 function allRoomIds() {
   return [...ROOMS.map(r => r.id), ...Object.keys(customRooms)];
@@ -1268,11 +1320,8 @@ function watchRoomCount(roomId) {
       $("room-online").textContent = roomCounts[roomId] + " online";
   });
 }
-function renderRoomList() {
-  const list = $("room-list");
-  if (!list) return;
-  const rooms = allRooms();
-  list.innerHTML = rooms.map(room => `
+function roomCardHTML(room) {
+  return `
     <button class="room-card${room.official ? " official" : ""}" data-room="${esc(room.id)}">
       <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
       <span class="room-info">
@@ -1280,7 +1329,41 @@ function renderRoomList() {
         <span class="room-desc">${esc(room.desc || (room.custom ? "by " + room.ownerName : ""))}${room.custom && !room.official && room.desc ? " · by " + esc(room.ownerName) : ""}</span>
       </span>
       <span class="room-online" id="room-count-${esc(room.id)}">${roomCounts[room.id] || 0} online</span>
-    </button>`).join("");
+    </button>`;
+}
+function renderRoomList() {
+  const list = $("room-list");
+  if (!list) return;
+  const searchEl = $("room-search");
+  const q = searchEl ? searchEl.value.trim().toLowerCase() : "";
+  const customs = Object.keys(customRooms || {})
+    .map(id => normalizeCustomRoom(id, customRooms[id]));
+  const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+  const sections = [
+    ["🎮 Official Game Rooms", GAME_ROOMS],
+    ["🌍 Country Rooms", COUNTRY_ROOMS],
+    ["👑 Official Rooms", customs.filter(r => r.official).sort(byNewest)],
+    ["🏠 Personal Rooms", customs.filter(r => !r.official).sort(byNewest)]
+  ];
+  const matches = (room) => !q ||
+    (room.name || "").toLowerCase().includes(q) ||
+    (room.desc || "").toLowerCase().includes(q) ||
+    (room.ownerName || "").toLowerCase().includes(q);
+  let shownTotal = 0;
+  list.innerHTML = sections.map(([title, rooms]) => {
+    const shown = rooms.filter(matches);
+    shownTotal += shown.length;
+    if (!shown.length) {
+      // Personal section keeps an empty hint (unless searching).
+      if (!q && title.startsWith("🏠"))
+        return `<h3 class="room-section-title">${title}</h3>
+          <p class="empty-note room-section-empty">No personal rooms yet — create your own above! 🏠</p>`;
+      return "";
+    }
+    return `<h3 class="room-section-title">${title}</h3>` +
+      shown.map(roomCardHTML).join("");
+  }).join("") || `<p class="empty-note">No rooms match "${esc(q)}".</p>`;
+  const rooms = allRooms();
   list.querySelectorAll("[data-room]").forEach(el =>
     el.addEventListener("click", () =>
       openRoom(rooms.find(r => r.id === el.dataset.room))));
@@ -1364,6 +1447,9 @@ function openCreateRoom() {
     ? "👑 Create Official Room" : "Create Room · Free";
   // Normal users (incl. room owners) cannot rename/delete later.
   $("cr-note").classList.toggle("hidden", canRenameDeleteRooms());
+  document.querySelectorAll("[data-cr-game]").forEach(box => {
+    box.checked = !!DEFAULT_ROOM_GAMES[box.dataset.crGame];
+  });
   $("cr-emoji-grid").innerHTML = ROOM_EMOJIS.map(e =>
     `<button type="button" data-room-emoji="${e}" class="${e === pickedRoomEmoji ? "selected" : ""}">${e}</button>`).join("");
   $("cr-emoji-grid").querySelectorAll("[data-room-emoji]").forEach(btn =>
@@ -1394,11 +1480,18 @@ async function createRoom() {
     }
     const roomId = slugifyRoomName(name) + "-" +
       Math.random().toString(36).slice(2, 8);
+    const games = {};
+    ALL_GAME_KEYS.forEach(k => { games[k] = false; });
+    document.querySelectorAll("[data-cr-game]").forEach(box => {
+      if (ALL_GAME_KEYS.includes(box.dataset.crGame))
+        games[box.dataset.crGame] = !!box.checked;
+    });
     const meta = {
       name, emoji: pickedRoomEmoji, desc,
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
       ownerUid: myUid, ownerName: me.username,
-      ownerRole: me.role || "", official: isFounder(), createdAt: now()
+      ownerRole: me.role || "", official: isFounder(), createdAt: now(),
+      games
     };
     await db.ref("customRooms/" + roomId).set(meta);
     recordCoinHistory(myUid, 0, "room_create",
@@ -1420,6 +1513,54 @@ async function createRoom() {
   } finally {
     createRoomBusy = false;
     $("cr-create-btn").disabled = false;
+  }
+}
+/* Room game preference: personal/official custom room owner (or
+   staff) chooses which game bots are allowed in the room. */
+let roomGamesBusy = false;
+function canEditRoomGames(room) {
+  return !!(room && room.custom &&
+    (isStaff() || room.ownerUid === myUid));
+}
+function openRoomGames() {
+  if (!currentRoom || !canEditRoomGames(currentRoom))
+    return toast("Only the room owner or staff can change room games.");
+  const enabled = roomGames(currentRoom);
+  $("room-games-sub").textContent =
+    "Choose which games can be played in " + currentRoom.name + ".";
+  document.querySelectorAll("[data-room-game]").forEach(box => {
+    box.checked = enabled.includes(box.dataset.roomGame);
+  });
+  $("room-games-error").classList.add("hidden");
+  $("room-games-modal").classList.remove("hidden");
+}
+async function saveRoomGames() {
+  if (!currentRoom || !canEditRoomGames(currentRoom) || roomGamesBusy) return;
+  const games = {};
+  ALL_GAME_KEYS.forEach(k => { games[k] = false; });
+  document.querySelectorAll("[data-room-game]").forEach(box => {
+    if (ALL_GAME_KEYS.includes(box.dataset.roomGame))
+      games[box.dataset.roomGame] = !!box.checked;
+  });
+  roomGamesBusy = true;
+  $("room-games-save-btn").disabled = true;
+  try {
+    await db.ref("customRooms/" + currentRoom.id + "/games").set(games);
+    if (customRooms[currentRoom.id])
+      customRooms[currentRoom.id] = { ...customRooms[currentRoom.id], games };
+    currentRoom = { ...currentRoom, games };
+    $("room-games-modal").classList.add("hidden");
+    const on = ALL_GAME_KEYS.filter(k => games[k]);
+    toast(on.length
+      ? "🎮 Room games: " + on.map(k => GAME_DEFS[k].label).join(", ")
+      : "🎮 Games are off in this room.");
+  } catch (e) {
+    const err = $("room-games-error");
+    err.textContent = "Could not save room games. Please try again.";
+    err.classList.remove("hidden");
+  } finally {
+    roomGamesBusy = false;
+    $("room-games-save-btn").disabled = false;
   }
 }
 async function setRoomTopicById(room) {
@@ -2461,7 +2602,8 @@ const gameState = {
   cricketbot: { bet: 50 },
   dice:    { bet: 25, guess: "high" },
   cricket: { bet: 25 },
-  lucky:   { bet: 25, number: 7 }
+  lucky:   { bet: 25, number: 7 },
+  slot:    { bet: 25 }
 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -2493,9 +2635,18 @@ function renderGameSelections() {
   updateBalanceDisplays();
 }
 function selectGameTab(name) {
+  const enabled = roomGames(currentRoom);
+  if (!enabled.length) {
+    document.querySelectorAll("[data-game-tab]").forEach(tab =>
+      tab.classList.remove("active"));
+    ALL_GAME_KEYS.forEach(g => $("game-" + g).classList.add("hidden"));
+    gameError("");
+    return;
+  }
+  if (!enabled.includes(name)) name = enabled[0];
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.classList.toggle("active", tab.dataset.gameTab === name));
-  ["lowcard", "cricketbot", "dice", "cricket", "lucky"].forEach(g =>
+  ALL_GAME_KEYS.forEach(g =>
     $("game-" + g).classList.toggle("hidden", g !== name));
   gameError("");
 }
@@ -2504,10 +2655,29 @@ function openGames() {
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
   $("games-result").textContent = "";
   gameError("");
+  const enabled = roomGames(currentRoom);
+  document.querySelectorAll("[data-game-tab]").forEach(tab =>
+    tab.classList.toggle("hidden", !enabled.includes(tab.dataset.gameTab)));
+  $("games-off-note").classList.toggle("hidden", enabled.length > 0);
+  const note = $("games-room-note");
+  if (currentRoom.kind === "game") {
+    note.textContent = "👑 Official room — only " +
+      GAME_DEFS[currentRoom.game].label + " can be played here.";
+    note.classList.remove("hidden");
+  } else if (currentRoom.custom && enabled.length &&
+      enabled.length < ALL_GAME_KEYS.length) {
+    note.textContent = "🎮 This room allows: " +
+      enabled.map(k => GAME_DEFS[k].label).join(", ") + ".";
+    note.classList.remove("hidden");
+  } else {
+    note.classList.add("hidden");
+  }
   renderGameSelections();
   renderBotGames();
-  selectGameTab(botGame && botGame.phase !== "finished"
-    ? (botGame.type === "cricket" ? "cricketbot" : "lowcard") : "lowcard");
+  const running = botGame && botGame.phase !== "finished"
+    ? (botGame.type === "cricket" ? "cricketbot" : "lowcard") : null;
+  selectGameTab(running && enabled.includes(running)
+    ? running : (enabled[0] || "lowcard"));
   $("games-modal").classList.remove("hidden");
 }
 async function announceGame(roomId, text) {
@@ -2521,6 +2691,8 @@ async function announceGame(roomId, text) {
 async function playGame(game, animate, outcomeFn) {
   if (gameBusy) return;
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
+  if (!isGameEnabledInRoom(currentRoom, game))
+    return gameError(gamesBlockedMessage(currentRoom));
   const bet = gameState[game].bet;
   if ((me.credits || 0) < bet) {
     gameError("Not enough credits — you need 🪙 " + bet +
@@ -2533,7 +2705,7 @@ async function playGame(game, animate, outcomeFn) {
   $("games-result").textContent = "";
   try {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
-      lucky: "🎰 Lucky Number" }[game] || "🎮 Game";
+      lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
     await changeCredits(-bet, "game_solo", soloLabel + " bet");
     updateBalanceDisplays();
     await animate();
@@ -2652,33 +2824,111 @@ async function playLucky() {
   await playGame("lucky", async () => {
     stage.classList.add("drawing");
     const cycler = setInterval(() =>
-      { stage.textContent = "🎰 " + (1 + Math.floor(Math.random() * 10)); }, 90);
+      { stage.textContent = "🍀 " + (1 + Math.floor(Math.random() * 10)); }, 90);
     await sleep(950);
     clearInterval(cycler);
     stage.classList.remove("drawing");
   }, (bet) => {
     const drawn = 1 + Math.floor(Math.random() * 10);
     const pick = gameState.lucky.number;
-    stage.textContent = "🎰 " + drawn;
+    stage.textContent = "🍀 " + drawn;
     if (drawn === pick) {
       const payout = bet * 8;
       return {
         payout,
-        announce: "🎰 " + me.username + " picked " + pick + " — exact match! Won " + payout + " credits!",
-        result: "🎰 Exact match " + drawn + "! You won " + payout + " credits! 🎉"
+        announce: "🍀 " + me.username + " picked " + pick + " — exact match! Won " + payout + " credits!",
+        result: "🍀 Exact match " + drawn + "! You won " + payout + " credits! 🎉"
       };
     }
     if (Math.abs(drawn - pick) === 1) return {
       payout: bet,
-      announce: "🎰 " + me.username + " picked " + pick + ", drawn " + drawn +
+      announce: "🍀 " + me.username + " picked " + pick + ", drawn " + drawn +
         " — so close! Got their " + bet + " credits back.",
-      result: "🎰 Drawn " + drawn + " — off by one, your " + bet + " credits back."
+      result: "🍀 Drawn " + drawn + " — off by one, your " + bet + " credits back."
     };
     return {
       payout: 0,
-      announce: "🎰 " + me.username + " picked " + pick + ", drawn " + drawn +
+      announce: "🍀 " + me.username + " picked " + pick + ", drawn " + drawn +
         " and lost " + bet + " credits.",
-      result: "🎰 Drawn " + drawn + " — lost " + bet + " credits."
+      result: "🍀 Drawn " + drawn + " — lost " + bet + " credits."
+    };
+  });
+}
+
+
+/* ---------------- Slot (solo) ----------------
+   3 reels, weighted symbols. Payouts (total credited back):
+   7️⃣7️⃣7️⃣ = 50x JACKPOT · 💎💎💎 = 25x · ⭐⭐⭐ = 15x ·
+   any other three of a kind = 10x · pair of ⭐/💎/7️⃣ = 2x ·
+   any other pair = bet back (1x). Exact RTP ≈ 87.7%. */
+const SLOT_SYMBOLS = [
+  ["🍒", 25], ["🍋", 22], ["🍇", 20], ["🔔", 15],
+  ["⭐", 10], ["💎", 5], ["7️⃣", 3]
+];
+function randomSlotSymbol() {
+  const total = SLOT_SYMBOLS.reduce((sum, [, w]) => sum + w, 0);
+  let r = Math.random() * total;
+  for (const [symbol, weight] of SLOT_SYMBOLS) {
+    if (r < weight) return symbol;
+    r -= weight;
+  }
+  return SLOT_SYMBOLS[0][0];
+}
+function slotPayout(reels, bet) {
+  const [a, b, c] = reels;
+  if (a === b && b === c) {
+    const mult = a === "7️⃣" ? 50 : a === "💎" ? 25 : a === "⭐" ? 15 : 10;
+    return { mult, payout: bet * mult, jackpot: a === "7️⃣" };
+  }
+  if (a === b || b === c || a === c) {
+    const pairSymbol = a === b || a === c ? a : b;
+    const mult = ["⭐", "💎", "7️⃣"].includes(pairSymbol) ? 2 : 1;
+    return { mult, payout: bet * mult, jackpot: false };
+  }
+  return { mult: 0, payout: 0, jackpot: false };
+}
+async function playSlot() {
+  const reels = [randomSlotSymbol(), randomSlotSymbol(), randomSlotSymbol()];
+  const reelEls = [$("slot-reel-1"), $("slot-reel-2"), $("slot-reel-3")];
+  await playGame("slot", async () => {
+    const cyclers = reelEls.map((el, i) => {
+      el.classList.add("spinning");
+      return setInterval(() => {
+        el.textContent = SLOT_SYMBOLS[
+          Math.floor(Math.random() * SLOT_SYMBOLS.length)][0];
+      }, 80 + i * 20);
+    });
+    // Reels stop one by one, left to right.
+    for (let i = 0; i < 3; i++) {
+      await sleep(550);
+      clearInterval(cyclers[i]);
+      reelEls[i].classList.remove("spinning");
+      reelEls[i].textContent = reels[i];
+    }
+  }, (bet) => {
+    const { mult, payout, jackpot } = slotPayout(reels, bet);
+    const shown = reels.join(" ");
+    if (jackpot) return {
+      payout,
+      announce: "🎰 JACKPOT! " + me.username + " hit " + shown +
+        " and won " + payout + " credits (50×)! 🎉",
+      result: "🎰 JACKPOT! " + shown + " — you won " + payout +
+        " credits (50×)! 🎉"
+    };
+    if (payout > 0) return {
+      payout,
+      announce: "🎰 " + me.username + " spun " + shown + (mult === 1
+        ? " and got their bet back."
+        : " and won " + payout + " credits (" + mult + "×)!"),
+      result: "🎰 " + shown + (mult === 1
+        ? " — pair! Bet back (" + payout + " credits)."
+        : " — you won " + payout + " credits (" + mult + "×)! 🎉")
+    };
+    return {
+      payout: 0,
+      announce: "🎰 " + me.username + " spun " + shown + " and lost " +
+        bet + " credits.",
+      result: "🎰 " + shown + " — unlucky, lost " + bet + " credits."
     };
   });
 }
@@ -3100,6 +3350,8 @@ function botError(msg) {
 async function startBotGame(uiType, betOverride) {
   if (botBusy || gameBusy) return;
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  if (!isGameEnabledInRoom(currentRoom, uiType))
+    return botError(gamesBlockedMessage(currentRoom));
   const type = uiType === "cricketbot" ? "cricket" : "lowcard";
   const bet = Number(betOverride || gameState[uiType].bet);
   if (!BOT_BETS.includes(bet)) return botError("Choose a bet: 10, 25, 50, 100 or 250 credits.");
@@ -3169,6 +3421,9 @@ async function joinBotGame() {
     const game = snap.exists() ? snap.val() : null;
     if (!game || game.phase !== "joining")
       return botError("No bot game is open for joining right now.");
+    if (!isGameEnabledInRoom(currentRoom,
+        game.type === "cricket" ? "cricketbot" : "lowcard"))
+      return botError(gamesBlockedMessage(currentRoom));
     if (game.players && game.players[myUid])
       return botError("You already joined this game.");
     bet = game.bet;
@@ -3244,11 +3499,24 @@ async function drawBotCard() {
 
 async function handleBotCommand(text) {
   const clean = text.trim().toLowerCase().replace(/\s+/g, " ");
-  if (clean === "!j" || clean === "!join") { joinBotGame(); return true; }
+  if (clean === "!j" || clean === "!join") {
+    const uiType = botGame && botGame.type === "cricket"
+      ? "cricketbot" : "lowcard";
+    if (botGame && botGame.phase === "joining" &&
+        !isGameEnabledInRoom(currentRoom, uiType)) {
+      toast(gamesBlockedMessage(currentRoom));
+      return true;
+    }
+    joinBotGame(); return true;
+  }
   if (clean === "!d" || clean === "!draw") { drawBotCard(); return true; }
   const start = clean.match(/^!start (lowcard|cricket)(?: (\d+))?$/);
   if (start) {
     const uiType = start[1] === "cricket" ? "cricketbot" : "lowcard";
+    if (!isGameEnabledInRoom(currentRoom, uiType)) {
+      toast(gamesBlockedMessage(currentRoom));
+      return true;
+    }
     const bet = start[2] ? Number(start[2]) : gameState[uiType].bet;
     if (!BOT_BETS.includes(bet)) {
       toast("Bet must be 10, 25, 50, 100 or 250 credits.");
@@ -6155,6 +6423,9 @@ function toggleEmojiPanel(barId, messagesId) {
   }
 }
 function refreshRoomMoreSheet() {
+  const gamesBtn = $("room-more-games-btn");
+  if (gamesBtn)
+    gamesBtn.classList.toggle("hidden", !canEditRoomGames(currentRoom));
   const btn = $("room-more-topic-btn");
   if (currentRoom && canModerateRoom(currentRoom)) {
     btn.textContent = currentRoomTopic
@@ -6319,6 +6590,7 @@ function init() {
     btn.addEventListener("click", () => showView(btn.dataset.homeLink)));
   $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
   $("create-room-btn").addEventListener("click", openCreateRoom);
+  $("room-search").addEventListener("input", renderRoomList);
   $("cr-create-btn").addEventListener("click", createRoom);
   $("cr-name").addEventListener("keydown", (e) => { if (e.key === "Enter") createRoom(); });
   $("room-admin-btn").addEventListener("click", () => {
@@ -6369,6 +6641,7 @@ function init() {
   $("dice-play-btn").addEventListener("click", playDice);
   $("cricket-play-btn").addEventListener("click", playCricket);
   $("lucky-play-btn").addEventListener("click", playLucky);
+  $("slot-play-btn").addEventListener("click", playSlot);
   $("room-users-btn").addEventListener("click", () => $("room-users-panel").classList.toggle("hidden"));
 
   $("pm-send-btn").addEventListener("click", sendPM);
@@ -6385,6 +6658,11 @@ function init() {
     if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
     else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
   });
+  $("room-more-games-btn").addEventListener("click", () => {
+    closeChatPanels();
+    openRoomGames();
+  });
+  $("room-games-save-btn").addEventListener("click", saveRoomGames);
   $("room-more-leave-btn").addEventListener("click", () => showView("chatrooms"));
   $("pm-more-friend-btn").addEventListener("click", sendFriendRequestFromPM);
   $("pm-more-close-btn").addEventListener("click", () => showView("friends"));
