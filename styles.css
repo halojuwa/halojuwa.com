@@ -127,6 +127,13 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .me-name { font-size: 21px; font-weight: 800; color: #fff; }
 .me-meta { color: #ffe3ee; font-size: 14px; margin: 4px 0 8px; display: flex; gap: 10px; align-items: center; }
 .level-badge { background: rgba(0,0,0,.28); color: #ffd54d; font-weight: 800; font-size: 12.5px; padding: 2px 9px; border-radius: 999px; }
+.role-badge { display: inline-block; vertical-align: middle; margin-left: 6px; font-weight: 800; font-size: 11px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.role-badge.founder { background: linear-gradient(135deg, #ffe082, #ffb300); color: #4a2c00; box-shadow: 0 1px 6px rgba(255,179,0,.45); }
+.role-badge.admin { background: linear-gradient(135deg, #a78bfa, #7c3aed); color: #fff; box-shadow: 0 1px 6px rgba(124,58,237,.45); }
+.role-badge.large { font-size: 14px; padding: 4px 14px; margin: 6px 0 2px; }
+#profile-badge { text-align: center; }
+#profile-badge:empty { display: none; }
+.msg-name .role-badge { font-size: 10px; padding: 0 7px; margin-left: 5px; }
 .xp-bar { height: 8px; background: rgba(0,0,0,.3); border-radius: 999px; overflow: hidden; }
 .xp-bar > div { height: 100%; width: 0; background: #ffd54d; border-radius: 999px; transition: width .4s; }
 .xp-bar.wide { background: var(--field); margin: 14px 0; }
