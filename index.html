@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218u">
+<link rel="stylesheet" href="styles.css?v=20261218v">
 </head>
 <body>
 
@@ -486,7 +486,7 @@
         <button id="admin-remove-coins-btn" class="btn-soft danger-soft">➖ Remove coins</button>
         <button id="admin-ban-btn" class="btn-soft danger-soft">🚫 Ban user</button>
       </div>
-      <label class="field-label">Staff role (one role per user)</label>
+      <label class="field-label">Role (one role per user — Admin is staff; Merchant / Mentor / HMT are seller users)</label>
       <div class="admin-role-row">
         <button type="button" class="btn-soft" data-admin-role="admin">⭐ Admin</button>
         <button type="button" class="btn-soft" data-admin-role="head_mentor">🎓 Head Mentor</button>
@@ -551,7 +551,7 @@
     <button id="admin-panel-broadcast-btn" class="btn-primary">📢 Send to all rooms</button>
 
     <h4 class="admin-heading">👥 Users</h4>
-    <p class="auth-sub">Admins may ban/unban normal users only — never staff or the Owner.</p>
+    <p class="auth-sub">Admins may ban/unban users (sellers included) — never the Owner or another Admin.</p>
     <input id="admin-panel-search" class="field" type="text" placeholder="🔍 Search username…">
     <div id="admin-panel-users-list" class="admin-list"></div>
 
@@ -560,12 +560,12 @@
   </div>
 </div>
 
-<!-- Staff panel (head mentor / mentor) -->
+<!-- Staff panel (admin only; staff = Owner + Admin) -->
 <div id="staff-modal" class="modal admin-modal hidden">
   <div class="modal-card admin-card">
     <button class="modal-close" data-close="staff-modal">✕</button>
     <h3>🛡️ Staff Panel</h3>
-    <p class="auth-sub">🛡️ Official Staff — helps the Owner, supervises Admins, solves user problems.</p>
+    <p class="auth-sub">🛡️ Official Staff — Owner &amp; Admin only. Solve user problems and watch the supervision log. Head Mentor / Mentor / Merchant are seller users, not staff.</p>
     <p id="staff-role-line" class="auth-sub"></p>
     <p id="staff-error" class="form-error hidden"></p>
     <div class="admin-stats">
@@ -581,7 +581,7 @@
     <h4 class="admin-heading">👥 Users — help by PM</h4>
     <input id="staff-search" class="field" type="text" placeholder="🔍 Search username…">
     <div id="staff-users-list" class="admin-list"></div>
-    <h4 class="admin-heading">👀 Supervision — recent admin/staff actions</h4>
+    <h4 class="admin-heading">👀 Supervision — recent Owner/Admin actions</h4>
     <div id="staff-logs-list" class="admin-list compact"></div>
   </div>
 </div>
@@ -650,7 +650,7 @@
     <p class="merchant-req"><b>🎖️ Promotion ladder &amp; entry prices</b><br>
       🏪 Merchant — <b>2,500 NPR = 1,250,000 credits</b><br>
       🧭 Mentor — <b>20,000 NPR = 10,000,000 credits</b> (Merchant applies)<br>
-      🎓 Head Mentor (HMT) — <b>100,000 NPR = 50,000,000 credits</b> (Mentor applies, direct contact with Staff/Owner only)<br>
+      🎓 Head Mentor (HMT) — <b>100,000 NPR = 50,000,000 credits</b> (Mentor applies, direct contact with the Owner only)<br>
       The entry fee is <b>auto-deducted from your credits and paid to the Owner</b> when your application is approved. Coin stock is bought separately after that.</p>
     <p class="merchant-req"><b>How it works</b><br>
       1️⃣ Apply below — the Owner reviews your application.<br>
@@ -675,7 +675,7 @@
   <div class="modal-card">
     <button class="modal-close" data-close="help-modal">✕</button>
     <h3>🆘 Help / Report Problem</h3>
-    <p class="auth-sub">Tell the staff team what happened. A Head Mentor, Mentor or the Owner will solve it and reply by private chat.</p>
+    <p class="auth-sub">Tell the staff what happened. The Owner or an Admin will solve it and reply by private chat.</p>
     <label class="field-label" for="help-category">Category</label>
     <select id="help-category" class="field">
       <option value="Coins">🪙 Coins</option>
@@ -749,7 +749,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.18u</b></p>
+    <p class="about-line">Version <b>2026.12.18v</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -762,6 +762,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218u"></script>
+<script src="app.js?v=20261218v"></script>
 </body>
 </html>
