@@ -66,6 +66,11 @@ let botBusy = false;
 let botProcessBusy = false;
 let botTransitionBusy = false;
 let botFinishedToastId = "";
+let adminUsers = {};      // uid -> profile, loaded only in founder panel
+let adminSelectedUid = null;
+let adminBusy = false;
+let bannedHandling = false;
+let myProfileRef = null;
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -116,6 +121,39 @@ function roleBadge(role, large) {
   return "";
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
+const isFounder = () => !!(me && me.role === "founder");
+function requireFounder() {
+  if (isFounder()) return true;
+  toast("Founder access only 👑");
+  const modal = $("admin-modal");
+  if (modal) modal.classList.add("hidden");
+  return false;
+}
+async function handleBannedAccount() {
+  if (bannedHandling) return;
+  bannedHandling = true;
+  const uid = myUid;
+  try {
+    if (uid) {
+      await Promise.all(ROOMS.map(room =>
+        db.ref("rooms/" + room.id + "/presence/" + uid).remove().catch(() => {})));
+      await db.ref("users/" + uid).update({ online: false, lastSeen: now() });
+    }
+  } catch (e) { /* still sign out below */ }
+  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  detachAll();
+  $("admin-modal").classList.add("hidden");
+  $("app-screen").classList.add("hidden");
+  $("banned-screen").classList.remove("hidden");
+  try { await auth.signOut(); } catch (e) { /* banned screen remains visible */ }
+}
+function ensureNotBanned() {
+  if (me && me.banned) {
+    handleBannedAccount();
+    return false;
+  }
+  return true;
+}
 
 /* ---------------- Auth screens ---------------- */
 function fillCountries() {
@@ -263,12 +301,24 @@ async function enterApp(user) {
     me = snap.val();
   }
   me.friends = me.friends || {};
+  if (me.banned) {
+    await handleBannedAccount();
+    return;
+  }
+  bannedHandling = false;
+  $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
   setupPresence();
   // Keep my profile fresh (credits/xp/friends change from many places)
-  db.ref("users/" + myUid).on("value", (s) => {
-    if (s.exists()) { me = s.val(); me.friends = me.friends || {}; renderMe(); }
+  myProfileRef = db.ref("users/" + myUid);
+  myProfileRef.on("value", (s) => {
+    if (!s.exists()) return;
+    me = s.val();
+    me.friends = me.friends || {};
+    if (me.banned) { handleBannedAccount(); return; }
+    renderMe();
+    if (!isFounder()) $("admin-modal").classList.add("hidden");
   });
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
@@ -295,6 +345,10 @@ function leaveApp() {
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
   botGameRoomId = null;
+  if (myProfileRef) { myProfileRef.off(); myProfileRef = null; }
+  adminUsers = {};
+  adminSelectedUid = null;
+  $("admin-modal").classList.add("hidden");
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
   $("app-screen").classList.add("hidden");
@@ -335,6 +389,8 @@ function renderMe() {
   bonusBtn.textContent = claimed ? "🎁 Bonus claimed ✓" : "🎁 Daily bonus +200";
   const spinBtn = $("spin-open-btn");
   spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin";
+  $("admin-open-btn").classList.toggle("hidden", !isFounder());
+  if (!isFounder()) $("admin-modal").classList.add("hidden");
 }
 
 /* ---------------- XP & credits ---------------- */
@@ -470,6 +526,7 @@ function leaveRoom() {
 }
 
 function openRoom(room) {
+  if (!ensureNotBanned()) return;
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
   botGameRoomId = room.id;
@@ -536,6 +593,7 @@ function renderRoomMessage(m) {
 }
 
 async function sendRoomMessage() {
+  if (!ensureNotBanned()) return;
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !currentRoom) return;
@@ -568,6 +626,7 @@ function openGiftPicker(target) {
 }
 
 async function sendGift(gift) {
+  if (!ensureNotBanned()) return;
   if ((me.credits || 0) < gift.price) {
     toast("Not enough credits for " + gift.name + " 🪙");
     return;
@@ -669,7 +728,7 @@ async function openUserModal(uid) {
 }
 
 async function sendFriendRequest() {
-  if (!modalUser) return;
+  if (!ensureNotBanned() || !modalUser) return;
   await db.ref("friendRequests/" + modalUser.uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", ts: now()
   });
@@ -784,6 +843,7 @@ async function openPM(uid) {
 }
 
 async function sendPM() {
+  if (!ensureNotBanned()) return;
   const input = $("pm-input");
   const text = input.value.trim();
   if (!text || !currentPM) return;
@@ -835,6 +895,7 @@ function renderFeed() {
 }
 
 async function createPost() {
+  if (!ensureNotBanned()) return;
   const input = $("feed-input");
   const text = input.value.trim();
   if (!text) return toast("Write something first ✍️");
@@ -878,6 +939,7 @@ function openComments(postId) {
 }
 
 async function sendComment() {
+  if (!ensureNotBanned()) return;
   const input = $("comment-input");
   const text = input.value.trim();
   if (!text || !commentsPostId) return;
@@ -907,6 +969,7 @@ function renderProfile() {
     <span><b>${me.giftsReceived || 0}</b>Gifts</span>
     <span><b>${Object.keys(me.friends || {}).length}</b>Friends</span>`;
   renderHouseFeesTotal();
+  $("admin-open-btn").classList.toggle("hidden", !isFounder());
   $("profile-bio").value = me.bio || "";
   $("avatar-picker").innerHTML = AVATARS.map(a =>
     `<button data-avatar="${a}" class="${a === pickedAvatar ? "selected" : ""}">${a}</button>`).join("");
@@ -1005,6 +1068,7 @@ function selectGameTab(name) {
   gameError("");
 }
 function openGames() {
+  if (!ensureNotBanned()) return;
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
   $("games-result").textContent = "";
   gameError("");
@@ -1965,6 +2029,303 @@ function renderBotGames() {
 }
 
 
+
+/* ---------------- Founder admin panel ----------------
+   The button and every action below are guarded by me.role ===
+   "founder". This is a client-side guard only until RTDB rules are
+   hardened server-side. */
+function adminError(msg) {
+  const el = $("admin-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function setAdminBusy(busy) {
+  adminBusy = busy;
+  document.querySelectorAll("#admin-modal button:not(.modal-close)")
+    .forEach(btn => { btn.disabled = busy; });
+  if (!busy) renderAdminSelected();
+}
+async function openAdminPanel() {
+  if (!requireFounder()) return;
+  adminError("");
+  $("admin-modal").classList.remove("hidden");
+  await loadAdminData();
+}
+async function loadAdminData() {
+  if (!requireFounder() || adminBusy) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const [usersSnap, feesSnap, logsSnap] = await Promise.all([
+      db.ref("users").once("value"),
+      db.ref("houseFees").orderByChild("ts").limitToLast(500).once("value"),
+      db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value")
+    ]);
+    if (!requireFounder()) return;
+    adminUsers = usersSnap.exists() ? usersSnap.val() : {};
+    const users = Object.values(adminUsers).filter(u => u && u.username);
+    const fees = [];
+    feesSnap.forEach(child => fees.push({ id: child.key, ...child.val() }));
+    fees.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const logs = [];
+    logsSnap.forEach(child => logs.push({ id: child.key, ...child.val() }));
+    logs.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+    $("admin-stat-users").textContent = users.length;
+    $("admin-stat-online").textContent = users.filter(u => u.online).length;
+    $("admin-stat-coins").textContent =
+      "🪙 " + users.reduce((sum, u) => sum + (Number(u.credits) || 0), 0);
+    $("admin-stat-fees").textContent =
+      "🪙 " + fees.reduce((sum, f) => sum + (Number(f.fee) || 0), 0);
+    $("admin-stat-rooms").textContent =
+      ROOMS.reduce((sum, room) => sum + (roomCounts[room.id] || 0), 0);
+
+    if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
+    renderAdminUsers();
+    renderAdminSelected();
+    renderAdminFees(fees.slice(0, 20));
+    renderAdminLogs(logs);
+  } catch (e) {
+    adminError("Could not load admin data. Check your connection and refresh.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+function renderAdminUsers() {
+  if (!requireFounder()) return;
+  const q = $("admin-search").value.trim().toLowerCase();
+  const roleRank = (u) => u.role === "founder" ? 2 : u.role === "admin" ? 1 : 0;
+  const users = Object.keys(adminUsers)
+    .map(uid => ({ uid, ...adminUsers[uid] }))
+    .filter(u => u.username)
+    .filter(u => !q || u.username.toLowerCase().includes(q))
+    .sort((a, b) =>
+      (roleRank(b) - roleRank(a)) ||
+      ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      ((b.xp || 0) - (a.xp || 0)) ||
+      a.username.localeCompare(b.username));
+  $("admin-users-list").innerHTML = users.length ? users.map(u => `
+    <button type="button" class="admin-user-row${u.uid === adminSelectedUid ? " selected" : ""}" data-admin-user="${esc(u.uid)}">
+      ${avatarHTML(u)}
+      <span class="card-info">
+        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"} · ${esc(u.country || "")}</span>
+      </span>
+      <span class="admin-user-balance">🪙 ${Number(u.credits) || 0}<span>credits</span></span>
+    </button>`).join("")
+    : `<p class="empty-note">No users found.</p>`;
+  document.querySelectorAll("[data-admin-user]").forEach(el =>
+    el.addEventListener("click", () => selectAdminUser(el.dataset.adminUser)));
+}
+function selectAdminUser(uid) {
+  if (!requireFounder() || adminBusy) return;
+  adminSelectedUid = uid;
+  adminError("");
+  renderAdminUsers();
+  renderAdminSelected();
+  $("admin-selected").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+function adminTarget() {
+  return adminSelectedUid && adminUsers[adminSelectedUid]
+    ? { uid: adminSelectedUid, ...adminUsers[adminSelectedUid] }
+    : null;
+}
+function renderAdminSelected() {
+  const panel = $("admin-selected");
+  const target = adminTarget();
+  if (!target) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  $("admin-selected-avatar").innerHTML = avatarHTML(target);
+  $("admin-selected-name").innerHTML =
+    esc(target.username) + roleBadge(target.role) +
+    (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
+  $("admin-selected-meta").textContent =
+    `Level ${levelFromXP(target.xp)} · 🪙 ${Number(target.credits) || 0} credits · ` +
+    `${target.online ? "online" : "offline"} · ${target.country || ""}`;
+  const protectedTarget = target.uid === myUid || target.role === "founder";
+  const roleBtn = $("admin-role-btn");
+  roleBtn.textContent = target.role === "admin" ? "⭐ Remove Admin" : "⭐ Make Admin";
+  roleBtn.disabled = adminBusy || protectedTarget;
+  const banBtn = $("admin-ban-btn");
+  banBtn.textContent = target.banned ? "✅ Unban user" : "🚫 Ban user";
+  banBtn.disabled = adminBusy || protectedTarget;
+  $("admin-add-coins-btn").disabled = adminBusy;
+  $("admin-remove-coins-btn").disabled = adminBusy;
+}
+async function writeAdminLog(action, target, amount) {
+  await db.ref("adminLogs").push({
+    action,
+    adminUid: myUid,
+    targetUid: target ? target.uid : "",
+    targetName: target ? target.username : "",
+    amount: amount || 0,
+    ts: now()
+  });
+}
+async function adminChangeCoins(direction) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const amount = Math.floor(Number($("admin-coin-amount").value));
+  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
+    return adminError("Enter a coin amount between 1 and 1,000,000.");
+  if (direction < 0 && !window.confirm(
+      "Remove " + amount + " coins from " + target.username + "?"))
+    return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const before = Number(target.credits) || 0;
+    const result = await db.ref("users/" + target.uid + "/credits")
+      .transaction(cur => {
+        const balance = Number(cur) || 0;
+        return direction > 0
+          ? balance + amount
+          : Math.max(0, balance - amount);
+      });
+    if (!result.committed) throw new Error("transaction aborted");
+    const after = Number(result.snapshot.val()) || 0;
+    const actual = direction > 0 ? amount : Math.max(0, before - after);
+    await writeAdminLog(
+      direction > 0 ? "add_coins" : "remove_coins", target, actual);
+    toast(direction > 0
+      ? "➕ Added " + actual + " coins to " + target.username
+      : "➖ Removed " + actual + " coins from " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Coin change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function loadAdminDataAfterAction() {
+  // loadAdminData refuses to run while adminBusy, so release it first.
+  adminBusy = false;
+  await loadAdminData();
+  adminBusy = true; // caller's finally will release it
+}
+async function adminToggleRole() {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  if (target.uid === myUid || target.role === "founder")
+    return adminError("The founder role cannot be changed here.");
+  const makeAdmin = target.role !== "admin";
+  if (!window.confirm((makeAdmin ? "Make " : "Remove admin from ") +
+      target.username + "?")) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const desired = makeAdmin ? "admin" : null;
+    const result = await db.ref("users/" + target.uid + "/role")
+      .transaction(cur => cur === "founder" ? cur : desired);
+    if (!result.committed || result.snapshot.val() === "founder")
+      throw new Error("protected role");
+    await writeAdminLog(makeAdmin ? "make_admin" : "remove_admin", target, 0);
+    toast(makeAdmin
+      ? "⭐ " + target.username + " is now Admin"
+      : "⭐ Admin removed from " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Role change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminToggleBan() {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  if (target.uid === myUid || target.role === "founder")
+    return adminError("The founder account cannot be banned.");
+  const ban = !target.banned;
+  if (!window.confirm(ban
+      ? "Ban " + target.username + "? They will be signed out and cannot use HeyChum."
+      : "Unban " + target.username + "?")) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    await db.ref("users/" + target.uid).update({
+      banned: ban,
+      online: ban ? false : !!target.online,
+      lastSeen: now()
+    });
+    if (ban) {
+      await Promise.all(ROOMS.map(room =>
+        db.ref("rooms/" + room.id + "/presence/" + target.uid)
+          .remove().catch(() => {})));
+    }
+    await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
+    toast(ban ? "🚫 Banned " + target.username : "✅ Unbanned " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Ban change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminBroadcast() {
+  if (!requireFounder() || adminBusy) return;
+  const input = $("admin-broadcast-input");
+  const text = input.value.trim();
+  if (!text) return adminError("Write an announcement first.");
+  if (!window.confirm("Send this announcement to all " + ROOMS.length + " rooms?"))
+    return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const ts = now();
+    await Promise.all(ROOMS.map(room =>
+      db.ref("rooms/" + room.id + "/messages").push({
+        system: true, announcement: true, ts,
+        text: "📢 Announcement: " + text
+      })));
+    await writeAdminLog("broadcast", { uid: "", username: "All rooms" }, 0);
+    input.value = "";
+    toast("📢 Announcement sent to all rooms");
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Broadcast failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+function renderAdminFees(fees) {
+  $("admin-fees-list").innerHTML = fees.length ? fees.map(f => `
+    <div class="admin-record">
+      <b>🪙 ${Number(f.fee) || 0}</b> · ${esc(f.type || "house fee")}
+      ${f.username ? " · from " + esc(f.username) : ""}
+      ${f.pot ? " · pot 🪙 " + esc(f.pot) : ""}
+      <div class="card-sub">${f.ts ? fmtDate(f.ts) + " · " + fmtTime(f.ts) : ""}${f.roomId ? " · " + esc(f.roomId) : ""}</div>
+    </div>`).join("")
+    : `<p class="empty-note">No house fees yet.</p>`;
+}
+function adminActionLabel(action) {
+  return {
+    add_coins: "➕ Added coins",
+    remove_coins: "➖ Removed coins",
+    make_admin: "⭐ Made admin",
+    remove_admin: "⭐ Removed admin",
+    ban_user: "🚫 Banned user",
+    unban_user: "✅ Unbanned user",
+    broadcast: "📢 Broadcast"
+  }[action] || esc(action || "Admin action");
+}
+function renderAdminLogs(logs) {
+  $("admin-logs-list").innerHTML = logs.length ? logs.map(log => `
+    <div class="admin-record">
+      <b>${adminActionLabel(log.action)}</b>
+      ${log.targetName ? " · " + esc(log.targetName) : ""}
+      ${log.amount ? " · 🪙 " + esc(log.amount) : ""}
+      <div class="card-sub">${log.ts ? fmtDate(log.ts) + " · " + fmtTime(log.ts) : ""}</div>
+    </div>`).join("")
+    : `<p class="empty-note">No admin actions yet.</p>`;
+}
+
 /* ---------------- Credit transfer ---------------- */
 let transferBusy = false;
 let transferArmedAmount = null; // amount awaiting second-tap confirmation
@@ -1990,7 +2351,7 @@ function openTransfer() {
   $("transfer-modal").classList.remove("hidden");
 }
 async function confirmTransfer() {
-  if (transferBusy || !modalUser) return;
+  if (!ensureNotBanned() || transferBusy || !modalUser) return;
   const target = modalUser;
   const amount = Math.floor(Number($("transfer-amount").value));
   if (!Number.isFinite(amount) || amount < 10 || amount > 10000)
@@ -2182,6 +2543,27 @@ function init() {
     }));
 
   $("profile-save-btn").addEventListener("click", saveProfile);
+  $("admin-open-btn").addEventListener("click", openAdminPanel);
+  $("admin-refresh-btn").addEventListener("click", loadAdminData);
+  $("admin-search").addEventListener("input", () => {
+    if (requireFounder()) renderAdminUsers();
+  });
+  document.querySelectorAll("[data-admin-amount]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      if (!requireFounder()) return;
+      $("admin-coin-amount").value = chip.dataset.adminAmount;
+      adminError("");
+    }));
+  $("admin-add-coins-btn").addEventListener("click", () => adminChangeCoins(1));
+  $("admin-remove-coins-btn").addEventListener("click", () => adminChangeCoins(-1));
+  $("admin-role-btn").addEventListener("click", adminToggleRole);
+  $("admin-ban-btn").addEventListener("click", adminToggleBan);
+  $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
+  $("banned-ok-btn").addEventListener("click", () => {
+    $("banned-screen").classList.add("hidden");
+    bannedHandling = false;
+    showAuth("login");
+  });
   $("logout-btn").addEventListener("click", doLogout);
 
   auth.onAuthStateChanged((user) => {

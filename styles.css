@@ -405,3 +405,78 @@ textarea.field { font-family: inherit; resize: none; }
 .bot-actions .btn-soft { flex: 1; background: var(--field); color: var(--text); border: none; padding: 14px 8px; }
 .bot-actions .btn-soft:not(:disabled) { outline: 1.5px solid rgba(255,213,77,.45); }
 .bot-empty { color: var(--muted); font-size: 14px; line-height: 1.5; }
+
+/* Founder admin panel */
+.btn-admin {
+  width: 100%; margin-top: 14px; padding: 15px; border-radius: 999px;
+  background: linear-gradient(135deg, #ffe082, #ffb300); color: #4a2c00;
+  font-weight: 900; font-size: 16px; box-shadow: 0 10px 24px rgba(255,179,0,.28);
+}
+.admin-modal { align-items: stretch; z-index: 150; }
+.admin-card {
+  max-height: 100dvh; height: 100dvh; border-radius: 0; text-align: left;
+  padding-top: 24px;
+}
+.admin-card h3 { text-align: center; font-size: 24px; }
+.admin-card .auth-sub { text-align: center; }
+.admin-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 16px; }
+.admin-stat {
+  background: var(--card2); border: 1px solid rgba(255,213,77,.18);
+  border-radius: 16px; padding: 14px 12px; text-align: center;
+}
+.admin-stat:last-child { grid-column: 1 / -1; }
+.admin-stat b { display: block; color: #ffd54d; font-size: 21px; line-height: 1.2; word-break: break-word; }
+.admin-stat span { display: block; color: var(--muted); font-size: 12.5px; font-weight: 700; margin-top: 4px; }
+.admin-refresh {
+  width: 100%; margin-top: 12px; background: var(--field); color: var(--text);
+  border: none; padding: 12px;
+}
+.admin-heading { font-size: 18px; margin: 26px 0 12px; }
+.admin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.admin-list.compact { gap: 0; }
+.admin-user-row {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  background: var(--card2); border: 2px solid transparent; border-radius: 16px; padding: 10px 12px;
+}
+.admin-user-row.selected { border-color: #ffb300; }
+.admin-user-row .avatar { width: 42px; height: 42px; font-size: 22px; }
+.admin-user-balance { flex: none; color: #ffd54d; font-size: 13px; font-weight: 900; text-align: right; }
+.admin-user-balance span { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.banned-tag {
+  display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 8px;
+  border-radius: 999px; background: rgba(255,59,48,.2); color: #ff8a80;
+  font-size: 11px; font-weight: 900; white-space: nowrap;
+}
+.admin-selected {
+  margin-top: 16px; background: rgba(255,213,77,.07);
+  border: 1px solid rgba(255,213,77,.28); border-radius: 20px; padding: 16px;
+}
+.admin-selected-head { display: flex; align-items: center; gap: 12px; }
+.admin-selected-head .avatar { width: 54px; height: 54px; font-size: 29px; }
+.admin-quick { margin-top: 10px; }
+#admin-coin-amount { text-align: center; font-size: 20px; font-weight: 900; }
+.admin-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 14px; }
+.admin-actions .btn-soft {
+  background: var(--field); color: var(--text); border: none; padding: 13px 6px;
+}
+.admin-actions .danger-soft { background: rgba(255,59,48,.16); color: #ff8a80; }
+.admin-actions .btn-soft:disabled, .admin-refresh:disabled { opacity: .45; }
+.admin-record {
+  background: rgba(255,255,255,.04); border-radius: 13px; padding: 11px 12px;
+  margin-bottom: 8px; font-size: 13.5px; line-height: 1.45;
+}
+.admin-record b { color: #ffd54d; }
+.admin-record .card-sub { white-space: normal; }
+#admin-broadcast-input { font-family: inherit; resize: vertical; }
+#admin-error { text-align: left; }
+.banned-screen {
+  position: fixed; inset: 0; z-index: 400; background: var(--bg);
+  display: flex; align-items: center; justify-content: center; padding: 22px;
+}
+.banned-card {
+  width: 100%; max-width: 440px; background: var(--card); border-radius: 28px;
+  padding: 34px 26px; text-align: center; box-shadow: 0 18px 44px rgba(0,0,0,.45);
+}
+.banned-icon { font-size: 64px; margin-bottom: 14px; }
+.banned-card h2 { font-size: 25px; margin-bottom: 12px; }
+.banned-card p { color: var(--muted); line-height: 1.55; }

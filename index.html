@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218f">
+<link rel="stylesheet" href="styles.css?v=20261218g">
 </head>
 <body>
 
@@ -181,6 +181,7 @@
     <label class="field-label" for="profile-bio">Bio</label>
     <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
     <button id="profile-save-btn" class="btn-primary">Save profile</button>
+    <button id="admin-open-btn" class="btn-admin hidden">👑 Admin</button>
     <button id="logout-btn" class="btn-danger">Log out</button>
   </section>
 
@@ -342,12 +343,79 @@
   </div>
 </div>
 
+<!-- Founder admin panel (founder role only; also guarded in app.js) -->
+<div id="admin-modal" class="modal admin-modal hidden">
+  <div class="modal-card admin-card">
+    <button class="modal-close" data-close="admin-modal">✕</button>
+    <h3>👑 Founder Admin</h3>
+    <p class="auth-sub">Manage HeyChum members, coins and announcements.</p>
+    <p id="admin-error" class="form-error hidden"></p>
+
+    <div class="admin-stats">
+      <div class="admin-stat"><b id="admin-stat-users">—</b><span>Total users</span></div>
+      <div class="admin-stat"><b id="admin-stat-online">—</b><span>Online now</span></div>
+      <div class="admin-stat"><b id="admin-stat-coins">—</b><span>Coins in circulation</span></div>
+      <div class="admin-stat"><b id="admin-stat-fees">—</b><span>House fees earned</span></div>
+      <div class="admin-stat"><b id="admin-stat-rooms">—</b><span>In rooms now</span></div>
+    </div>
+    <button id="admin-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
+
+    <h4 class="admin-heading">Users</h4>
+    <input id="admin-search" class="field" type="text" placeholder="🔍 Search username…">
+    <div id="admin-users-list" class="admin-list"></div>
+
+    <section id="admin-selected" class="admin-selected hidden">
+      <div class="admin-selected-head">
+        <div id="admin-selected-avatar"></div>
+        <div class="card-info">
+          <div id="admin-selected-name" class="card-name">—</div>
+          <div id="admin-selected-meta" class="card-sub">—</div>
+        </div>
+      </div>
+      <label class="field-label" for="admin-coin-amount">Coin amount</label>
+      <input id="admin-coin-amount" class="field" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="500">
+      <div class="bet-row admin-quick">
+        <button type="button" class="bet-chip" data-admin-amount="100">🪙 100</button>
+        <button type="button" class="bet-chip" data-admin-amount="500">🪙 500</button>
+        <button type="button" class="bet-chip" data-admin-amount="1000">🪙 1,000</button>
+        <button type="button" class="bet-chip" data-admin-amount="5000">🪙 5,000</button>
+      </div>
+      <div class="admin-actions">
+        <button id="admin-add-coins-btn" class="btn-soft">➕ Add coins</button>
+        <button id="admin-remove-coins-btn" class="btn-soft danger-soft">➖ Remove coins</button>
+        <button id="admin-role-btn" class="btn-soft">⭐ Make Admin</button>
+        <button id="admin-ban-btn" class="btn-soft danger-soft">🚫 Ban user</button>
+      </div>
+    </section>
+
+    <h4 class="admin-heading">Broadcast announcement</h4>
+    <textarea id="admin-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
+    <button id="admin-broadcast-btn" class="btn-primary">📢 Send to all rooms</button>
+
+    <h4 class="admin-heading">Recent house fees</h4>
+    <div id="admin-fees-list" class="admin-list compact"></div>
+
+    <h4 class="admin-heading">Recent admin logs</h4>
+    <div id="admin-logs-list" class="admin-list compact"></div>
+  </div>
+</div>
+
+<!-- Banned account screen -->
+<div id="banned-screen" class="banned-screen hidden">
+  <div class="banned-card">
+    <div class="banned-icon">🚫</div>
+    <h2>Your account is banned</h2>
+    <p>You cannot use HeyChum with this account. If you think this is a mistake, contact support@halojuwa.com.</p>
+    <button id="banned-ok-btn" class="btn-primary">Back to sign in</button>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 <div id="loading" class="loading hidden"><div class="spinner"></div></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218f"></script>
+<script src="app.js?v=20261218g"></script>
 </body>
 </html>
