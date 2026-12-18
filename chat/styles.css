@@ -431,6 +431,9 @@ textarea.field { font-family: inherit; resize: none; }
   width: 100%; margin-top: 12px; background: var(--field); color: var(--text);
   border: none; padding: 12px;
 }
+.admin-reload { margin-top: 14px; }
+.admin-reload-label { font-weight: 900; font-size: 15px; color: #ffd54d; }
+.admin-reload .bet-chip:disabled { opacity: .45; }
 .admin-heading { font-size: 18px; margin: 26px 0 12px; }
 .admin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .admin-list.compact { gap: 0; }
@@ -580,7 +583,10 @@ textarea.field { font-family: inherit; resize: none; }
   font-weight: 800; font-size: 14px; color: #ffd54d;
   background: rgba(255,213,77,.12); border: 1px solid rgba(255,213,77,.35);
   padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  font-family: inherit; cursor: pointer;
+  transition: transform .12s ease, background .12s ease;
 }
+.header-credits:active { transform: scale(.94); background: rgba(255,213,77,.28); }
 .menu-overlay {
   position: fixed; inset: 0; z-index: 90;
   background: rgba(3,5,16,.62);
@@ -619,6 +625,12 @@ textarea.field { font-family: inherit; resize: none; }
 .menu-user-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .menu-username { font-size: 17px; font-weight: 900; overflow-wrap: anywhere; }
 .menu-user-meta { font-size: 13px; font-weight: 700; opacity: .92; }
+.menu-user-coins {
+  cursor: pointer; background: rgba(255,255,255,.22);
+  padding: 1px 9px; border-radius: 999px; white-space: nowrap;
+  transition: transform .12s ease, background .12s ease;
+}
+.menu-user-coins:active { transform: scale(.94); background: rgba(255,255,255,.38); }
 .menu-chevron { font-size: 24px; font-weight: 900; opacity: .85; }
 .menu-items { display: flex; flex-direction: column; gap: 3px; }
 .menu-item {
