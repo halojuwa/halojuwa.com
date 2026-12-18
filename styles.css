@@ -1056,3 +1056,17 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .decision-card.declined { background: rgba(231,76,60,.14); border-color: rgba(231,76,60,.55); }
 .decision-marking { font-weight: 700; line-height: 1.45; }
 .decision-card .card-sub { margin-top: 3px; }
+
+/* Pending application clarity card (top of Become page) */
+.merchant-status.pending-application-card {
+  border: 2px solid rgba(255,179,0,.85);
+  background: rgba(255,179,0,.2);
+  font-size: 16px; font-weight: 700; line-height: 1.55;
+  padding: 16px; margin: 12px 0;
+}
+.upline-pending-note {
+  background: rgba(255,179,0,.14); border: 1px solid rgba(255,179,0,.5);
+  color: #ffd54d; border-radius: 12px; padding: 10px 12px;
+  font-size: 14px; font-weight: 700; line-height: 1.45; margin: 8px 0;
+}
+.upline-apply-error { text-align: left; margin: 6px 0 10px; }
