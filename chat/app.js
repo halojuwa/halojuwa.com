@@ -162,13 +162,13 @@ function referralTotals(records) {
 /* Seller renewal + tags/trail (owner direction 2026-12-18):
    HMT/MT/Merchant keep their role by earning points in a 30-day
    cycle (from roleSince). Minimum 300 pts to renew; below that
-   at cycle end the role is removed (stock kept/frozen).
+   at cycle end the role is removed (coins kept/frozen).
    Tagging chain (owner correction 2026-12-19): HMT tags Mentor,
    Mentor tags Merchant, Merchant tags blue (normal) user; HMT
-   is tagged under the Owner/app system. A stock sale only tags
+   is tagged under the Owner/app system. A coin sale only tags
    a blue buyer under a Merchant seller — never seller-to-seller.
    A tagged user's gift spending + game bets pay 2% trail to
-   their tagger (stock; Owner gets credits). */
+   their tagger's coins (Owner too). */
 // RENEWAL_PURE_START
 const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
 const RENEWAL_MIN_POINTS = 300;
@@ -261,7 +261,7 @@ function expectedTaggerRole(taggedRole) {
 }
 const isChainTag = (taggedRole, taggerRole) =>
   !!taggerRole && expectedTaggerRole(taggedRole) === taggerRole;
-// A stock sale creates a tag ONLY for a blue buyer buying from
+// A coin sale creates a tag ONLY for a blue buyer buying from
 // a Merchant. Seller-to-seller sales never tag (their chain tag
 // comes from role approval / upline, not from a sale).
 const saleCreatesTag = (sellerRole, buyerRole) =>
@@ -432,7 +432,6 @@ let pmFriendRequestSentUid = null;
 let staffUsers = {};       // uid -> profile, loaded in staff panel
 let staffBusy = false;
 let merchantBusy = false;
-let adminStockRequests = []; // pending merchant stock requests (owner panel)
 let adminPanelUsers = {};  // uid -> profile, loaded in admin panel
 let adminPanelBusy = false;
 let ownerReports = [];     // open user problems (owner panel)
@@ -453,7 +452,7 @@ let verifyResendUntil = 0;    // resend cooldown end timestamp
 let sentFriendRequests = {};  // uid -> true, requests I sent this session
 let incomingFriendRequests = {}; // uid -> request, live from renderFriends
 let friendSearchToken = 0;    // guards async friend-search renders
-let expirySweepTimer = null;  // hourly 24h application/stock expiry sweep
+let expirySweepTimer = null;  // hourly 24h application expiry sweep
 let expirySweepRunning = false;
 
 /* ---------------- Helpers ---------------- */
@@ -541,50 +540,40 @@ const roleName = (role) => ROLE_INFO[role]
    seller's own calculator hints in their Merchant Panel forms.
    Owner → HMT 500 · HMT → Mentor 350 · Mentor → Merchant 200 ·
    Merchant → User (retail) 150. Profit = difference per level.
-   BUY rate = rate a role buys stock from its upline;
+   BUY rate = rate a role buys coins from its upline;
    SELL rate = rate a role sells downline / to users. */
 const WHOLESALE_BUY_RATES = { head_mentor: 500, mentor: 350, merchant: 200 };
 const WHOLESALE_SELL_RATES = { head_mentor: 350, mentor: 200, merchant: 150 };
 const buyRateForRole = (role) => WHOLESALE_BUY_RATES[role] || 0;
 const sellRateForRole = (role) => WHOLESALE_SELL_RATES[role] || 0;
-// Who may approve a stock request from each seller role (upline).
-// Founder (Owner) approves anyone and mints stock; Mentor/HMT
-// approvers pay from their OWN merchantStock.
-const STOCK_APPROVER_ROLES = {
-  merchant: ["mentor", "head_mentor"],
-  mentor: ["head_mentor"],
-  head_mentor: []
-};
-const canApproveStockFor = (requesterRole, approverRole) =>
-  approverRole === "founder" ||
-  (STOCK_APPROVER_ROLES[requesterRole] || []).includes(approverRole);
 /* Role payment model: the applicant pays CASH to their upline
-   OUTSIDE the app (bank/payment), and on approval credits stock
+   OUTSIDE the app (bank/payment), and on approval credits
    is deducted FROM THE APPROVER and given to the applicant's
-   merchantStock (selling stock, not personal balance). The
+   credits (single coin balance). The
    applicant needs NO credit balance. Entry: normal user →
    🏪 Merchant directly, or normal user → 🧭 Mentor directly
    through a Head Mentor; then Merchant → Mentor and
-   Mentor → 🎓 Head Mentor/HMT. Applicant-facing UI shows
-   the CREDIT stock amount only — never the NPR cash amount.
+   Mentor → 🎓 Head Mentor/HMT is contact-only (no in-app apply).
+   Applicant-facing UI shows
+   the CREDIT amount only — never the NPR cash amount.
    Approver source: Owner deducts personal credits; Mentor/HMT
-   approvers deduct their own merchantStock. Owner direct-assign
-   stays free (no stock given). */
+   approvers deduct their own credits. Owner direct-assign
+   stays free (no coins given). */
 const ROLE_CASH_NPR = {
   merchant: 2500, mentor: 20000, head_mentor: 100000
 };
-// Stock granted per role = cash × that role's buy rate.
-const roleEntryStockCredits = (role) =>
+// Coins granted per role = cash × that role's buy rate.
+const roleEntryCoins = (role) =>
   (ROLE_CASH_NPR[role] || 0) * buyRateForRole(role);
 const fmtCredits = (n) => (Number(n) || 0).toLocaleString("en-US");
-// Credit stock amount IS shown to applicants (Become page,
+// Credit amount IS shown to applicants (Become page,
 // promotion blocks, pending status, apply buttons, congrats).
 // The NPR cash amount is never shown in applicant-facing UI.
-const roleStockLabel = (role) => ROLE_CASH_NPR[role]
-  ? "🪙 " + fmtCredits(roleEntryStockCredits(role)) + " credits stock"
+const roleCoinsLabel = (role) => ROLE_CASH_NPR[role]
+  ? "🪙 " + fmtCredits(roleEntryCoins(role)) + " credits"
   : "";
 // Who may approve each role application (whoever approves pays
-// the stock). Founder (Owner) may approve any level.
+// the coins). Founder (Owner) may approve any level.
 const ROLE_APPROVER_ROLES = {
   merchant: ["mentor", "head_mentor"],
   mentor: ["head_mentor"],
@@ -602,14 +591,14 @@ const canApproveRoleFor = (type, approverRole) =>
 // choose ONLY a Mentor (MT) — never an HMT (gaurav is HMT, not a
 // Mentor, so he must not appear in the Merchant list) and never
 // the Owner. Mentor applicants choose ONLY a Head Mentor (HMT).
-// The Owner still sees/decides every application from the Owner
-// Panel and can assign any role there. Only the Mentor → HMT
-// promotion targets the Owner directly (HMT is by direct
-// contact with the Owner).
+// The Owner/chum is NEVER shown in any choose list and there is
+// no apply-to-Owner button: becoming HMT is info only — contact
+// Admin, Staff or Owner. The Owner still sees/decides every
+// application from the Owner Panel and can assign any role there.
 const UPLINE_CHOICE_ROLES = {
   merchant: ["mentor"],
   mentor: ["head_mentor"],
-  head_mentor: ["founder"]
+  head_mentor: []
 };
 const applicationTargetedToMe = (app) =>
   !app || !app.targetUid || app.targetUid === myUid || isFounder();
@@ -618,19 +607,20 @@ const canDecideRoleApplication = (app) =>
   applicationTargetedToMe(app);
 // Upline the applicant pays cash to / who reviews, for UI text.
 const roleUplineName = (type) => type === "merchant" ? "Mentor"
-  : type === "mentor" ? "Head Mentor (HMT)" : "Owner";
+  : "Head Mentor (HMT)";
 const roleApproversLabel = (type) => type === "merchant"
   ? "a Mentor or the Owner"
-  : type === "mentor" ? "a Head Mentor or the Owner" : "the Owner";
+  : "a Head Mentor or the Owner";
 // Which current roles may apply for each role. Normal (blue/U)
 // users may apply Merchant directly OR Mentor directly through
-// a Head Mentor; Merchants may apply Mentor; Mentors may apply
-// Head Mentor. Legacy applications without a type field are
+// a Head Mentor; Merchants may apply Mentor. Mentor -> HMT is
+// NOT an in-app application (contact Admin/Staff/Owner).
+// Legacy applications without a type field are
 // merchant applications.
 const PROMOTION_FROM_ROLES = {
   merchant: [null],
   mentor: [null, "merchant"],
-  head_mentor: ["mentor"]
+  head_mentor: []
 };
 const canApplyForRole = (type, role) =>
   (PROMOTION_FROM_ROLES[type] || []).includes(role || null);
@@ -639,7 +629,7 @@ const canApplyForRole = (type, role) =>
    Marking text shown to approver (toast + Recent decisions) and
    applicant (PM + notification) after approve/decline, e.g.
    "✅ APPROVED — kushma is now 🧭 MT (Mentor), approved by
-   🎓 HMT gaurav · 🪙 7,000,000 stock given". */
+   🎓 HMT gaurav · 🪙 7,000,000 coins given". */
 const approverLabel = (role, name) => {
   const info = ROLE_INFO[role];
   return (info ? info.icon + " " + info.short + " " : "") +
@@ -651,7 +641,7 @@ function roleDecisionMarking(name, type, approve, amount, byRole, byName) {
   return approve
     ? "✅ APPROVED — " + name + " is now " + rolePart +
       ", approved by " + approverLabel(byRole, byName) +
-      " · 🪙 " + fmtCredits(amount) + " stock given"
+      " · 🪙 " + fmtCredits(amount) + " coins given"
     : "❌ DECLINED — " + name + " " + rolePart +
       " application declined by " + approverLabel(byRole, byName);
 }
@@ -659,9 +649,9 @@ function stockDecisionMarking(name, sellerRole, approve, amount, byRole, byName)
   const info = ROLE_INFO[sellerRole];
   const who = name + (info ? " " + info.icon + " " + info.short : "");
   return approve
-    ? "✅ APPROVED — 🪙 " + fmtCredits(amount) + " stock given to " +
+    ? "✅ APPROVED — 🪙 " + fmtCredits(amount) + " coins given to " +
       who + ", approved by " + approverLabel(byRole, byName)
-    : "❌ DECLINED — " + who + " stock request 🪙 " +
+    : "❌ DECLINED — " + who + " coin request 🪙 " +
       fmtCredits(amount) + " declined by " +
       approverLabel(byRole, byName);
 }
@@ -674,7 +664,7 @@ function decisionRecordMarking(kind, rec) {
   if (kind === "role") {
     const type = applicationTypeRole(rec);
     const amount = Number(rec.stockGivenCredits) ||
-      roleEntryStockCredits(type);
+      roleEntryCoins(type);
     return roleDecisionMarking(rec.username || "user", type,
       approve, amount, byRole, byName);
   }
@@ -701,14 +691,14 @@ function renderRecentDecisions(elId, apps, stockReqs) {
         <div class="decision-marking">${esc(decisionRecordMarking(d.kind, d.rec))}</div>
         <div class="card-sub">${d.ts ? fmtDate(d.ts) + " · " + fmtTime(d.ts) : ""}</div>
       </div>`).join("")
-    : `<p class="empty-note">No decisions yet. Approved / declined applications and stock requests will be marked here.</p>`;
+    : `<p class="empty-note">No decisions yet. Approved / declined applications and coin requests will be marked here.</p>`;
 }
 /* Safe status claim (pending -> approved/rejected/...).
    BUG FIXED: a bare transaction whose update fn returns undefined
    for any non-"pending" value ABORTS on the stale local cache
    (null before first sync, or the optimistic "approved" left by a
    previous claim that was rolled back to pending after an
-   insufficient-stock failure) without ever checking the server —
+   insufficient-balance failure) without ever checking the server —
    falsely reporting "already decided" while the record is still
    pending. Fix: prime the cache with a server read first, only
    claim when the server really says "pending", treat a null
@@ -797,7 +787,7 @@ const isHeadMentor = () => !!(me && me.role === "head_mentor");
 const isMentor = () => !!(me && me.role === "mentor");
 const isMerchant = () => !!(me && me.role === "merchant");
 // Head Mentor, Mentor and Merchant are ALL coin sellers. Seller data
-// keeps the existing merchantStock/sales/stockRequests paths.
+// sales path kept; legacy merchantStock merged into coins.
 const SELLER_ROLES = ["head_mentor", "mentor", "merchant"];
 const isSellerRole = (role) => SELLER_ROLES.includes(role);
 const isSeller = () => !!(me && isSellerRole(me.role));
@@ -844,6 +834,57 @@ function recordCoinHistory(uid, amount, type, label, opts) {
   if (opts.balanceAfter != null) entry.balanceAfter = opts.balanceAfter;
   return db.ref("users/" + uid + "/coinHistory").push(entry)
     .then(() => {}).catch(() => {});
+}
+/* ---- Coins only: one-time stock -> coins migration ----
+   Stock was removed: there is ONE balance (credits) for games,
+   gifts, selling and approving. Any legacy merchantStock is
+   merged into credits exactly once per user: the whole user
+   node is transacted, stockMerged flag + zeroing merchantStock
+   happen in the same write as the credits increase, so two
+   tabs/logins can never double-merge. Runs on login and when
+   the Merchant Panel loads; also before a seller sells/approves
+   so their full balance is available. */
+const stockMergeInFlight = new Set();
+function planStockMerge(profile) {
+  const p = profile || {};
+  if (p.stockMerged) return { merge: false, amount: 0 };
+  const amount = Math.max(0, Math.floor(Number(p.merchantStock) || 0));
+  return { merge: true, amount,
+    creditsAfter: (Number(p.credits) || 0) + amount };
+}
+async function mergeStockIntoCoins(uid, knownProfile) {
+  if (!uid || stockMergeInFlight.has(uid)) return 0;
+  if (knownProfile && knownProfile.stockMerged &&
+      !(Number(knownProfile.merchantStock) > 0)) return 0;
+  stockMergeInFlight.add(uid);
+  try {
+    await db.ref("users/" + uid).once("value").catch(() => null);
+    let mergedAmount = 0, creditsAfter = null;
+    const result = await db.ref("users/" + uid).transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      if (cur.stockMerged) { mergedAmount = 0; return cur; }
+      const plan = planStockMerge(cur);
+      mergedAmount = plan.amount;
+      creditsAfter = plan.creditsAfter;
+      return { ...cur, credits: plan.creditsAfter,
+        merchantStock: 0, stockMerged: true, stockMergedAt: now() };
+    });
+    if (!result.committed || !mergedAmount) return 0;
+    const after = creditsAfter != null ? creditsAfter
+      : Number(result.snapshot.val() &&
+          result.snapshot.val().credits) || 0;
+    recordCoinHistory(uid, mergedAmount, "stock_merge",
+      "🏪 Stock merged into coins", { balanceAfter: after });
+    if (uid === myUid && me) {
+      me.credits = after; me.merchantStock = 0; me.stockMerged = true;
+      renderMe();
+      toast("🏪 Your selling stock (🪙 " + fmtCredits(mergedAmount) +
+        ") was merged into your coins. One balance now: 🪙 " +
+        fmtCredits(after), 5500);
+    }
+    return mergedAmount;
+  } catch (e) { return 0; /* next login/panel retries */ }
+  finally { stockMergeInFlight.delete(uid); }
 }
 /* ---------------- Notifications ----------------
    Stored at users/{uid}/notifications/{pushId}
@@ -1127,8 +1168,8 @@ async function backfillMyTags(sales, myTags) {
 }
 // A tagged user's gift spending / game bet pays 2% trail
 // commission UP one chain level: blue -> Merchant, Merchant ->
-// Mentor, Mentor -> HMT (into stock), HMT -> Owner/app system
-// (into Owner credits). Minted by the system, like house fees
+// Mentor, Mentor -> HMT, HMT -> Owner/app system — always
+// into the tagger's single coin balance (credits). Minted by the system, like house fees
 // in reverse. Off-chain legacy tags pay nothing and are
 // removed. Notification throttled to once a day; every
 // commission still lands in coin history + panel stats.
@@ -1160,9 +1201,8 @@ async function payTrailCommission(spendAmount, kindLabel) {
       .transaction(cur => (Number(cur) || 0) + spend).catch(() => {});
     const commission = trailCommissionFor(spend);
     if (commission <= 0) return;
-    const credited = taggerIsOwner
-      ? await adjustUserCredits(tag.sellerUid, commission, false)
-      : await adjustUserStock(tag.sellerUid, commission, false);
+    const credited = await adjustUserCredits(
+      tag.sellerUid, commission, false);
     if (!credited.committed) return;
     recordCoinHistory(tag.sellerUid, commission, "trail",
       "🏷️ Trail commission — " + me.username +
@@ -1182,7 +1222,7 @@ async function payTrailCommission(spendAmount, kindLabel) {
           : "/cycle/lastTrailNotifyAt")).set(now()).catch(() => {});
       notifyUser(tag.sellerUid, "🏷️", "Trail commission earned",
         "Your tagged users are spending — trail commission is " +
-        "added to your " + (taggerIsOwner ? "credits" : "stock") +
+        "added to your coins" +
         ". See Merchant Panel → Tags & Trail.",
         "renewal");
     }
@@ -1278,7 +1318,7 @@ async function checkSellerRenewal(uid, knownProfile) {
       }
       return;
     }
-    // Below minimum: role removed, stock kept (frozen — no panel
+    // Below minimum: role removed, coins kept (frozen — no panel
     // until a role is granted again, which starts a fresh cycle).
     await db.ref("users/" + uid + "/role").transaction(cur =>
       isSellerRole(cur) ? null : cur).catch(() => {});
@@ -1286,7 +1326,7 @@ async function checkSellerRenewal(uid, knownProfile) {
     const body = "❌ Your " + roleName(profile.role) +
       " role was removed: " + decision.points + " / " +
       RENEWAL_MIN_POINTS + " points in the 30-day cycle. Your " +
-      "stock is kept. You can apply again from Become a Seller.";
+      "coins are kept. You can apply again from Become a Seller.";
     if (uid === myUid) {
       if (me) me.role = null;
       notifySelf("❌", "Seller role removed", body, "renewal");
@@ -1300,12 +1340,12 @@ async function checkSellerRenewal(uid, knownProfile) {
       notifyOwner("❌", "Seller role removed (renewal)",
         name + " (" + roleName(profile.role) + ") earned only " +
         decision.points + " / " + RENEWAL_MIN_POINTS +
-        " points — role removed, stock kept.", "renewal");
+        " points — role removed, coins kept.", "renewal");
     else
       notifySelf("❌", "Seller role removed (renewal)",
         name + " (" + roleName(profile.role) + ") earned only " +
         decision.points + " / " + RENEWAL_MIN_POINTS +
-        " points — role removed, stock kept.", "renewal",
+        " points — role removed, coins kept.", "renewal",
         uid, name);
   } catch (e) { /* best effort; next sweep retries */ }
   finally { renewalSweepInFlight.delete(uid); }
@@ -1419,7 +1459,7 @@ const COIN_HISTORY_FILTERS = {
   bonus: ["signup", "daily", "spin", "referral"],
   admin: ["admin_add", "admin_remove"],
   merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee",
-    "stock_move", "trail"]
+    "stock_move", "stock_merge", "trail"]
 };
 const COIN_HISTORY_ICONS = {
   signup: "🎉", daily: "🎁", spin: "🎡", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
@@ -1427,7 +1467,7 @@ const COIN_HISTORY_ICONS = {
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
   merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪",
-  role_fee: "🎖️", stock_move: "🔄", trail: "🏷️"
+  role_fee: "🎖️", stock_move: "🔄", stock_merge: "🏪", trail: "🏷️"
 };
 // ROOM_PURE_START
 function slugifyRoomName(name) {
@@ -1821,6 +1861,8 @@ async function enterApp(user) {
   }
   verifyUser = null;
   bannedHandling = false;
+  // Coins only: merge any legacy selling stock into credits once.
+  await mergeStockIntoCoins(myUid, me).catch(() => {});
   // Referral reward pays out once the new user is email-verified
   // (this point is past the verification gate). Fire-and-forget:
   // idempotent via users/{uid}/referralRewardClaimed.
@@ -1899,7 +1941,7 @@ async function enterApp(user) {
   try { await restoreViewState(); }
   catch (e) { try { showView("feed"); } catch (e2) { /* ignore */ } }
   finally { restoringView = false; saveViewState(); }
-  // 24h expiry sweep for role applications + stock requests
+  // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
   expireOldApplications();
   if (expirySweepTimer) clearInterval(expirySweepTimer);
@@ -2111,32 +2153,29 @@ function renderMenuUser() {
   $("menu-spin-label").textContent =
     me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
 }
-let menuCloseTimer = null;
+/* Menu drawer open/close is ALSO bound by a tiny inline script
+   in index.html that runs before Firebase/app.js, so the ☰
+   button works even if app.js init or a CDN script fails.
+   app.js only adds renderMenuUser() on top of that toggle. */
 function openMenu() {
-  // Never let a render error or a pending close-timer leave the
-  // drawer shut / an invisible overlay eating every tap.
-  if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null; }
   try { renderMenuUser(); } catch (e) { /* drawer still opens */ }
+  if (window.__hcMenu) { window.__hcMenu.open(); return; }
   const overlay = $("menu-overlay"), drawer = $("menu-drawer");
   overlay.classList.remove("hidden");
-  // Force reflow so the slide/fade transition still runs, then open
-  // synchronously (no requestAnimationFrame dependency: a throttled
-  // rAF left the opacity-0 overlay covering the whole screen).
   void overlay.offsetWidth;
   overlay.classList.add("show");
   drawer.classList.add("open");
   drawer.setAttribute("aria-hidden", "false");
 }
 function closeMenu() {
+  if (window.__hcMenu) { window.__hcMenu.close(); return; }
   const overlay = $("menu-overlay"), drawer = $("menu-drawer");
   overlay.classList.remove("show");
   drawer.classList.remove("open");
   drawer.setAttribute("aria-hidden", "true");
-  if (menuCloseTimer) clearTimeout(menuCloseTimer);
-  menuCloseTimer = setTimeout(() => {
-    menuCloseTimer = null;
-    // Only hide if it was not reopened meanwhile.
-    if (!drawer.classList.contains("open")) overlay.classList.add("hidden");
+  setTimeout(() => {
+    if (!drawer.classList.contains("open"))
+      overlay.classList.add("hidden");
   }, 260);
 }
 function menuAction(action) {
@@ -5305,9 +5344,6 @@ async function loadAdminData() {
     const allStockRequests = [];
     reqSnap.forEach(child =>
       allStockRequests.push({ id: child.key, ...child.val() }));
-    adminStockRequests = allStockRequests
-      .filter(r => isLivePending(r))
-      .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     const allApplications = [];
     appSnap.forEach(child =>
       allApplications.push({ id: child.key, ...child.val() }));
@@ -5328,7 +5364,6 @@ async function loadAdminData() {
     ownerReports = reports;
     renderAdminRooms();
     renderMerchantApplications();
-    renderAdminStockRequests();
     renderReports("owner-reports-list", ownerReports, "owner");
     renderAdminFees(fees.slice(0, 20));
     renderAdminLogs(logs);
@@ -5419,15 +5454,6 @@ function renderAdminSelected() {
       (target.role || null) === r;
     btn.classList.toggle("selected", (target.role || null) === r);
   });
-  const stockRow = $("admin-stock-row");
-  if (isSellerRole(target.role)) {
-    stockRow.classList.remove("hidden");
-    $("admin-stock-meta").textContent =
-      "🏪 Merchant stock: 🪙 " + (Number(target.merchantStock) || 0);
-    $("admin-add-stock-btn").disabled = adminBusy;
-  } else {
-    stockRow.classList.add("hidden");
-  }
   const banBtn = $("admin-ban-btn");
   banBtn.textContent = target.banned ? "✅ Unban user" : "🚫 Ban user";
   banBtn.disabled = adminBusy || protectedTarget;
@@ -5455,7 +5481,7 @@ async function setUserRole(target, role, detailSuffix) {
   if (!result.committed || result.snapshot.val() === "founder")
     throw new Error("protected role");
   // Seller grant/promotion starts a fresh 30-day renewal cycle;
-  // removal clears roleSince (stock + old cycle record kept).
+  // removal clears roleSince (coins + old cycle record kept).
   if (isSellerRole(role)) {
     await db.ref("users/" + target.uid).update({
       roleSince: now(), cycle: freshCycle(now())
@@ -5569,130 +5595,6 @@ async function adminSetRole(role, btn) {
   } catch (e) {
     adminError("Role change failed. Please try again.");
   } finally {
-    setAdminBusy(false);
-  }
-}
-// Owner tops up any seller's stock directly (wholesale).
-async function adminAddStock() {
-  if (!requireFounder() || adminBusy) return;
-  const target = adminTarget();
-  if (!target || !isSellerRole(target.role))
-    return adminError("Select a merchant (Head Mentor, Mentor or Merchant) first.");
-  const amount = Math.floor(Number($("admin-coin-amount").value));
-  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
-    return adminError("Enter a stock amount between 1 and 1,000,000.");
-  if (!window.confirm("Add 🪙 " + amount + " merchant stock to " +
-      target.username + "?")) return;
-  setAdminBusy(true);
-  adminError("");
-  try {
-    const result = await db.ref("users/" + target.uid + "/merchantStock")
-      .transaction(cur => (Number(cur) || 0) + amount);
-    const after = Number(result.snapshot.val()) || 0;
-    recordCoinHistory(target.uid, 0, "merchant_stock",
-      "🏪 Stock top-up from Owner: +" + amount + " stock (now " + after + ")",
-      { allowZero: true });
-    await writeAdminLog("add_stock", target, amount);
-    toast("🏪 +" + amount + " stock for " + target.username +
-      " (now 🪙 " + after + ")");
-    await loadAdminDataAfterAction();
-  } catch (e) {
-    adminError("Stock top-up failed. Please try again.");
-  } finally {
-    setAdminBusy(false);
-  }
-}
-function renderAdminStockRequests() {
-  const list = $("admin-stock-requests-list");
-  if (!list || !requireFounder()) return;
-  list.innerHTML = adminStockRequests.length
-    ? adminStockRequests.map(r => `
-    <div class="admin-room-row">
-      <span class="room-icon" style="background:#7c2d12">🏪</span>
-      <span class="card-info">
-        <span class="card-name">${esc(r.sellerName || r.merchantName || "merchant")}${roleBadge(r.sellerRole)}</span>
-        <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · ${expiryTimeLeftLabel(r)}</span>
-      </span>
-      <span class="admin-room-actions">
-        <button type="button" class="btn-soft" data-stock-approve="${esc(r.id)}">✅ Approve</button>
-        <button type="button" class="btn-soft danger-soft" data-stock-reject="${esc(r.id)}">✕ Reject</button>
-      </span>
-    </div>`).join("")
-    : `<p class="empty-note">No pending stock requests.</p>`;
-  list.querySelectorAll("[data-stock-approve]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      decideStockRequest(btn.dataset.stockApprove, true, btn)));
-  list.querySelectorAll("[data-stock-reject]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      decideStockRequest(btn.dataset.stockReject, false, btn)));
-}
-async function decideStockRequest(requestId, approve, btn) {
-  if (!requireFounder()) return;
-  if (adminBusy) { toast("Please wait…"); return; }
-  const req = adminStockRequests.find(r => r.id === requestId);
-  if (!req) { toast("Request already decided — refreshing"); loadAdminData(); return; }
-  const amount = Number(req.amount) || 0;
-  if (!twoTapConfirm(btn, approve
-      ? "⚠️ Tap again to approve 🪙 " + fmtCredits(amount) + " stock"
-      : "⚠️ Tap again to reject")) return;
-  const lockKey = "stock:" + requestId;
-  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
-  decisionInFlight.add(lockKey);
-  toast("Processing…");
-  setAdminBusy(true);
-  adminError("");
-  let claimed = false;
-  try {
-    // Claim the request first so a double-tap cannot grant twice.
-    const claim = await claimPendingStatus(
-      "stockRequests/" + requestId + "/status",
-      approve ? "approved" : "rejected");
-    if (!claim.committed) {
-      adminError(claim.current === "pending"
-        ? "Could not decide the request. Please tap again."
-        : "Request was already " + (claim.current || "decided") +
-          ". It has been removed from the list.");
-      if (claim.current !== "pending") {
-        adminStockRequests =
-          adminStockRequests.filter(r => r.id !== requestId);
-        renderAdminStockRequests();
-      }
-      return;
-    }
-    claimed = true;
-    await db.ref("stockRequests/" + requestId).update({
-      decidedBy: myUid, decidedByName: me.username,
-      decidedByRole: me.role || "", decidedAt: now()
-    });
-    if (approve) {
-      const result = await db.ref(
-        "users/" + req.merchantUid + "/merchantStock")
-        .transaction(cur => (Number(cur) || 0) + amount);
-      const after = Number(result.snapshot.val()) || 0;
-      recordCoinHistory(req.merchantUid, 0, "merchant_stock",
-        "🏪 Stock request approved: +" + amount + " stock (now " + after + ")",
-        { allowZero: true });
-    }
-    await writeAdminLog(approve ? "approve_stock" : "reject_stock",
-      { uid: req.merchantUid, username: (req.sellerName || req.merchantName || "merchant") }, amount);
-    const marking = stockDecisionMarking(
-      req.sellerName || req.merchantName || "merchant", req.sellerRole,
-      approve, amount, me.role, me.username);
-    notifyUser(req.merchantUid, approve ? "✅" : "❌",
-      approve ? "Stock request approved" : "Stock request declined",
-      marking, "stock_decision");
-    sendDirectPM(req.merchantUid, marking).catch(() => {});
-    toast(marking, 6000);
-    adminStockRequests = adminStockRequests.filter(r => r.id !== requestId);
-    renderAdminStockRequests();
-    await loadAdminDataAfterAction();
-  } catch (e) {
-    if (claimed)
-      await db.ref("stockRequests/" + requestId + "/status")
-        .set("pending").catch(() => {});
-    adminError("Could not decide the request. Refresh and try again.");
-  } finally {
-    decisionInFlight.delete(lockKey);
     setAdminBusy(false);
   }
 }
@@ -5865,9 +5767,9 @@ function adminActionLabel(action) {
     make_admin: "⭐ Made admin",
     remove_admin: "⭐ Removed admin",
     set_role: "🎖️ Role change",
-    add_stock: "🏪 Added merchant stock",
-    approve_stock: "✅ Approved stock request",
-    reject_stock: "✕ Rejected stock request",
+    add_stock: "🏪 Added coins (legacy)",
+    approve_stock: "✅ Approved coin request",
+    reject_stock: "✕ Rejected coin request",
     ban_user: "🚫 Banned user",
     unban_user: "✅ Unbanned user",
     broadcast: "📢 Broadcast",
@@ -5879,7 +5781,7 @@ function adminActionLabel(action) {
     resolve_report: "✅ Solved user problem",
     approve_merchant: "🏪 Approved merchant application",
     reject_merchant: "✕ Rejected merchant application",
-    approve_role: "🎖️ Approved role application (stock given)",
+    approve_role: "🎖️ Approved role application (coins given)",
     reject_role: "✕ Rejected role application",
     decline_role: "❌ Declined role application (role changed)"
   }[action] || esc(action || "Admin action");
@@ -5911,15 +5813,16 @@ function renderAdminLogs(logs) {
    → 🧭 Mentor directly through HMT; Merchant → Mentor;
    Mentor → 🎓 Head Mentor/HMT. Cash is paid to the upline
    OUTSIDE the app;
-   on approval the approver's stock (Owner: personal credits) is
-   deducted and the applicant receives it as merchantStock — the
+   on approval the coin amount is deducted from the approver's
+   balance and added to the applicant's coins — the
    applicant needs no balance, and approver-insufficient leaves
    the application PENDING (never auto-declined). Routing:
    Merchant applications → Mentor/HMT/Owner, Mentor → HMT/Owner,
-   HMT → Owner only; whoever approves pays. One pending
+   HMT is contact-only (Admin/Staff/Owner, no in-app apply);
+   whoever approves pays. One pending
    application per user across all types. Owner direct-assign
    remains free. */
-/* ---- 24h expiry: pending role applications + stock requests ----
+/* ---- 24h expiry: pending role applications + coin requests ----
    No action within 24 hours -> automatically declined/expired and
    removed from both applicant/seller and approver pages. No server,
    so any signed-in client sweeps: on app enter, Become/Merchant/
@@ -5968,7 +5871,7 @@ function pendingApplicationText(pending) {
     (pending.targetName
       ? " Applied to " + pending.targetName + "."
       : " " + roleApproversLabel(pType) + " is reviewing it.") +
-    " On approval you receive " + roleStockLabel(pType) +
+    " On approval you receive " + roleCoinsLabel(pType) +
     " and are tagged under your upline. They will contact you; " +
     "you will get a private chat when it is decided. " +
     "Tap ✕ Cancel below to cancel and apply again.";
@@ -6042,9 +5945,9 @@ async function expireOldApplications() {
       const r = { id: child.key, ...child.val() };
       if (!isExpiredPending(r)) return;
       jobs.push(expireOneRecord("stockRequests", r, () => {
-        notifyUser(r.merchantUid, "⏰", "Stock request expired",
-          "Your 🪙 " + fmtCredits(r.amount) + " stock request " +
-          "expired after 24 hours with no action. You can request again.",
+        notifyUser(r.merchantUid, "⏰", "Coin request expired",
+          "Your 🪙 " + fmtCredits(r.amount) + " coin request " +
+          "expired after 24 hours with no action.",
           "stock_expired");
       }).then(done => { if (done) expired++; }));
     });
@@ -6073,6 +5976,8 @@ async function loadMyMerchantApplications() {
 // target (optional) = {uid, username, role} chosen upline: only
 // that upline (or the Owner) can then decide the application.
 async function submitRoleApplication(type, message, target) {
+  if (type === "head_mentor")
+    throw new Error("HMT is by contact only — Admin, Staff or Owner");
   if (!canApplyForRole(type, me.role || null))
     throw new Error("not eligible for " + type);
   // Re-check fresh so a second pending application (any type)
@@ -6089,7 +5994,7 @@ async function submitRoleApplication(type, message, target) {
     } : {}),
     message: String(message || "").trim().slice(0, 300),
     cashNpr: ROLE_CASH_NPR[type],
-    stockCredits: roleEntryStockCredits(type),
+    stockCredits: roleEntryCoins(type),
     status: "pending", ts: now()
   });
   const info = ROLE_INFO[type] || { icon: "🎖️", short: "", label: type };
@@ -6182,9 +6087,9 @@ async function loadUplineCandidates(type) {
   const roles = UPLINE_CHOICE_ROLES[type] || [];
   return uplineCandidatesCache.users
     .filter(u => u.uid !== myUid && roles.includes(u.role) &&
-      // Belt-and-braces: never list the Owner as a Merchant/
-      // Mentor upline choice, whatever the role table says.
-      !(u.role === "founder" && type !== "head_mentor"))
+      // Belt-and-braces: never list the Owner/chum in ANY
+      // choose list, whatever the role table says.
+      u.role !== "founder")
     .sort((a, b) => (roleRank(a.role) - roleRank(b.role)) ||
       ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) ||
@@ -6233,7 +6138,7 @@ async function renderUplineChooser(listId, type, pending, onApply) {
 // chosen Mentor (MT) only, or 🧭 Mentor via a chosen HMT only.
 // The Owner is never a choice here (Owner Panel assign/decide
 // is unchanged).
-// Credit stock amount shown; NPR cash amount never shown.
+// Credit amount shown; NPR cash amount never shown.
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
   becomeMerchantError("");
@@ -6369,7 +6274,7 @@ async function submitMerchantApplication(type, target, btn) {
   }
 }
 // Merchant Panel promotion block (Merchant → Mentor → HMT).
-// Credit stock amount shown; NPR cash amount never shown.
+// Credit amount shown; NPR cash amount never shown.
 function renderMerchantPromotion(myApps) {
   const info = $("merchant-promotion-info");
   const statusEl = $("merchant-promotion-status");
@@ -6419,24 +6324,28 @@ function renderMerchantPromotion(myApps) {
     return;
   }
   form.classList.remove("hidden");
+  if (type === "head_mentor") {
+    // Mentor -> HMT: info only, no choose list, no apply button,
+    // Owner/chum never shown.
+    info.innerHTML = "🎓 <b>To become Head Mentor, contact Admin, " +
+      "Staff or Owner.</b><br>Head Mentor (HMT) is the top seller " +
+      "role and is given by direct contact only — there is no " +
+      "apply button here. On approval you receive " +
+      roleCoinsLabel("head_mentor") + " in coins, supply Mentors " +
+      "and Merchants, guide your sellers, and earn profit at the " +
+      "top level. HMT ID shows black in chatrooms.";
+    form.classList.add("hidden");
+    return;
+  }
   if (type === "mentor") {
     info.innerHTML = "🧭 <b>Apply for Mentor — choose a Head Mentor</b> — " +
       "Mentors are higher seller users (not staff) with a red ID " +
       "in chatrooms. How it works: choose a Head Mentor below and " +
       "apply → they contact you → payment is arranged outside the " +
-      "app → on approval you receive " + roleStockLabel("mentor") +
+      "app → on approval you receive " + roleCoinsLabel("mentor") +
       " from them, are tagged under them, sell credits to users " +
       "and Merchants, guide your Merchants, and earn profit at " +
       "your level. No credit balance needed to apply.";
-  } else {
-    info.innerHTML = "🎓 <b>Become Head Mentor (HMT) — apply to the Owner</b> — " +
-      "HMT is by <b>direct contact with the Owner only</b>. Message " +
-      "the Owner first, then apply below. How it works: apply → the " +
-      "Owner contacts you → payment is arranged outside the app " +
-      "→ on approval you receive " + roleStockLabel("head_mentor") +
-      ", supply Mentors and Merchants, guide your sellers, and " +
-      "earn profit at the top level. HMT ID shows black in " +
-      "chatrooms. No credit balance needed to apply.";
   }
   renderUplineChooser("merchant-promotion-uplines", type, pending,
     submitPromotionApplication);
@@ -6447,6 +6356,10 @@ async function submitPromotionApplication(type, target, btn) {
   if (!me || !ensureNotBanned()) return;
   if (merchantBusy) { toast("⏳ Please wait…"); return; }
   type = type || nextPromotionRole();
+  if (type === "head_mentor") {
+    merchantError("🎓 To become Head Mentor, contact Admin, Staff or Owner.");
+    return;
+  }
   if (!type || type === "merchant" || !target || !target.uid) {
     merchantError("❌ Could not read that upline. Reopen the Merchant Panel and tap Apply again.");
     showApplyErrorNear(btn, "❌ Could not send application. Reopen the Merchant Panel and tap Apply again.");
@@ -6489,7 +6402,7 @@ async function submitPromotionApplication(type, target, btn) {
 }
 function roleApplicationCardHTML(a, approveAttr, rejectAttr, sourceLabel, haveAmount) {
   const type = applicationTypeRole(a);
-  const amount = roleEntryStockCredits(type);
+  const amount = roleEntryCoins(type);
   const short = haveAmount != null && haveAmount < amount;
   return `
     <div class="report-row">
@@ -6498,10 +6411,10 @@ function roleApplicationCardHTML(a, approveAttr, rejectAttr, sourceLabel, haveAm
         <span class="report-category">⏳ pending</span>
       </div>
       <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"}${a.targetName ? " · applied to " + esc(a.targetName) : ""} · ${expiryTimeLeftLabel(a)}</div>
-      <div class="card-sub">Approve gives: <b>${roleStockLabel(type)}</b> deducted from ${sourceLabel} → applicant's stock (cash paid to you outside the app)${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
+      <div class="card-sub">Approve gives: <b>${roleCoinsLabel(type)}</b> deducted from ${sourceLabel} → applicant's coins (cash paid to you outside the app)${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
-        <button type="button" class="btn-soft" ${approveAttr}="${esc(a.id)}">✅ Approve — give 🪙 ${fmtCredits(amount)} stock &amp; make ${ROLE_INFO[type].label}</button>
+        <button type="button" class="btn-soft" ${approveAttr}="${esc(a.id)}">✅ Approve — give 🪙 ${fmtCredits(amount)} coins &amp; make ${ROLE_INFO[type].label}</button>
         <button type="button" class="btn-soft danger-soft" ${rejectAttr}="${esc(a.id)}">✕ Reject</button>
       </div>
     </div>`;
@@ -6540,8 +6453,8 @@ function renderMerchantRoleApplications() {
   list.innerHTML = merchantRoleApplications.length
     ? merchantRoleApplications.map(a =>
         roleApplicationCardHTML(a, "data-role-app-approve",
-          "data-role-app-reject", "YOUR stock",
-          Number(me.merchantStock) || 0)).join("")
+          "data-role-app-reject", "YOUR coins",
+          Number(me.credits) || 0)).join("")
     : `<p class="empty-note">No role applications from your downline.</p>`;
   list.querySelectorAll("[data-role-app-approve]").forEach(btn =>
     btn.addEventListener("click", () =>
@@ -6569,21 +6482,6 @@ async function adjustUserCredits(uid, delta, requireSufficient) {
     after: Number(result.snapshot.val()) || 0
   };
 }
-// Same, for merchantStock (selling stock).
-async function adjustUserStock(uid, delta, requireSufficient) {
-  await db.ref("users/" + uid + "/merchantStock").once("value")
-    .catch(() => null); // prime cache (see adjustUserCredits)
-  const result = await db.ref("users/" + uid + "/merchantStock")
-    .transaction(cur => {
-      const stock = Number(cur) || 0;
-      if (requireSufficient && stock + delta < 0) return undefined;
-      return stock + delta;
-    });
-  return {
-    committed: result.committed,
-    after: Number(result.snapshot.val()) || 0
-  };
-}
 function removeMerchantApplicationLocally(applicationId) {
   adminMerchantApplications =
     adminMerchantApplications.filter(a => a.id !== applicationId);
@@ -6595,9 +6493,9 @@ function removeDownlineRoleApplicationLocally(applicationId) {
   renderMerchantRoleApplications();
 }
 // Core decision, shared by Owner Panel and Merchant Panel.
-// Cash was paid outside the app; on approval the stock amount is
+// Cash was paid outside the app; on approval the coin amount is
 // deducted from the APPROVER (Owner: personal credits, Mentor/
-// HMT: own merchantStock) into the applicant's merchantStock.
+// HMT: own credits) into the applicant's merchantStock.
 // Approver-insufficient leaves the application PENDING. Returns
 // {removed, error, toast} for the calling panel to display.
 async function decideRoleApplicationCore(app, approve) {
@@ -6608,7 +6506,7 @@ async function decideRoleApplicationCore(app, approve) {
         "action and has been removed. The applicant can apply again." };
   }
   const type = applicationTypeRole(app);
-  const amount = roleEntryStockCredits(type);
+  const amount = roleEntryCoins(type);
   const applicantName = app.username || "user";
   if (!canApproveRoleFor(type, me.role))
     return { removed: false, error: "You cannot approve " +
@@ -6672,9 +6570,7 @@ async function decideRoleApplicationCore(app, approve) {
     roleGranted = false, tagger = null;
   const refundApprover = async () => {
     if (!deducted || !deducted.committed) return;
-    if (isFounder()) await adjustUserCredits(myUid, amount, false)
-      .catch(() => {});
-    else await adjustUserStock(myUid, amount, false).catch(() => {});
+    await adjustUserCredits(myUid, amount, false).catch(() => {});
     deducted = null;
   };
   try {
@@ -6693,31 +6589,30 @@ async function decideRoleApplicationCore(app, approve) {
             ". It has been removed from the list." };
     claimed = true;
     if (approve) {
-      // Deduct from the approver: Owner credits, seller stock.
-      deducted = isFounder()
-        ? await adjustUserCredits(myUid, -amount, true)
-        : await adjustUserStock(myUid, -amount, true);
+      // Coins only: merge any legacy stock first, then deduct
+      // the amount from the approver's single coin balance.
+      await mergeStockIntoCoins(myUid, me).catch(() => {});
+      deducted = await adjustUserCredits(myUid, -amount, true);
       if (!deducted.committed) {
-        // Not enough: application STAYS pending until stock is moved in.
+        // Not enough: application STAYS pending until coins are topped up.
         await db.ref("merchantApplications/" + app.id + "/status")
           .set("pending").catch(() => {});
         claimed = false;
-        return { removed: false, error: (isFounder()
-          ? "Not enough credits — need 🪙 " + fmtCredits(amount) +
-            ", you have 🪙 " + fmtCredits(deducted.after) +
-            ". Reload your coins first (🔄 Reload buttons above)."
-          : "Not enough stock — need 🪙 " + fmtCredits(amount) +
-            ", you have 🪙 " + fmtCredits(deducted.after) +
-            ". Top up your stock first.") +
+        return { removed: false, error:
+          "Not enough coins — need 🪙 " + fmtCredits(amount) +
+          ", you have 🪙 " + fmtCredits(deducted.after) +
+          (isFounder()
+            ? ". Reload your coins first (🔄 Reload buttons above)."
+            : ". Top up your coins first.") +
           " Application stays pending." };
       }
-      credited = await adjustUserStock(app.uid, amount, false);
-      if (!credited.committed) throw new Error("stock credit failed");
+      credited = await adjustUserCredits(app.uid, amount, false);
+      if (!credited.committed) throw new Error("coin credit failed");
       await setUserRole(
         { uid: app.uid, username: applicantName,
           role: applicant.role || null },
         type, "(application, 🪙 " + fmtCredits(amount) +
-          " stock given by " + me.username + ")");
+          " coins given by " + me.username + ")");
       roleGranted = true;
       // Chain tag: applicant under their upline — the targeted
       // HMT/Mentor when the Owner decides for them, else the
@@ -6736,22 +6631,18 @@ async function decideRoleApplicationCore(app, approve) {
       if (tagger)
         await tagSellerUnderUpline(app.uid, applicantName, type,
           tagger.uid, tagger.name, tagger.role);
-      if (me) {
-        if (isFounder()) me.credits = deducted.after;
-        else me.merchantStock = deducted.after;
-        renderMe();
-      }
+      if (me) { me.credits = deducted.after; renderMe(); }
       recordCoinHistory(app.uid, amount, "role_fee",
         "🎖️ " + roleName(type) + " role: +" + fmtCredits(amount) +
-        " stock from " + me.username + " (cash paid outside app)",
+        " coins from " + me.username + " (cash paid outside app)",
         { balanceAfter: credited.after });
       recordCoinHistory(myUid, -amount, "role_fee",
         "🎖️ " + roleName(type) + " role: -" + fmtCredits(amount) +
-        (isFounder() ? " credits" : " stock") + " given to " +
+        " coins given to " +
         applicantName + " (cash received outside app)",
         { balanceAfter: deducted.after });
     }
-    // Record-keeping is best-effort once stock/role have moved.
+    // Record-keeping is best-effort once coins/role have moved.
     await db.ref("merchantApplications/" + app.id).update({
       decidedBy: myUid, decidedByName: me.username,
       decidedByRole: me.role || "", decidedAt: now(),
@@ -6763,11 +6654,11 @@ async function decideRoleApplicationCore(app, approve) {
       { uid: app.uid, username: applicantName },
       approve ? amount : 0,
       roleName(type) + (approve
-        ? " · stock given " + roleStockLabel(type) : "")).catch(() => {});
+        ? " · coins given " + roleCoinsLabel(type) : "")).catch(() => {});
     const marking = roleDecisionMarking(applicantName, type, approve,
       amount, me.role, me.username);
     await sendDirectPM(app.uid, approve
-      ? marking + "\n🎉 Congratulations! " + roleStockLabel(type) +
+      ? marking + "\n🎉 Congratulations! " + roleCoinsLabel(type) +
         " was added to your Merchant Panel. You are tagged under " +
         (tagger ? tagger.name : me.username) + "." +
         (type === "merchant"
@@ -6794,14 +6685,14 @@ async function decideRoleApplicationCore(app, approve) {
     return { removed: true, marking, toast: marking };
   } catch (e) {
     if (roleGranted) {
-      // Stock given + role granted: never roll back into a free role.
+      // Coins given + role granted: never roll back into a free role.
       return { removed: true, error: roleName(type) + " granted to " +
-        applicantName + " and stock given, but a final step " +
+        applicantName + " and coins given, but a final step " +
         "failed. Refresh the panel." };
     }
-    // Roll back stock + claim so nothing is half-applied.
+    // Roll back coins + claim so nothing is half-applied.
     if (credited && credited.committed)
-      await adjustUserStock(app.uid, -amount, false).catch(() => {});
+      await adjustUserCredits(app.uid, -amount, false).catch(() => {});
     await refundApprover();
     if (claimed)
       await db.ref("merchantApplications/" + app.id + "/status")
@@ -6818,8 +6709,8 @@ async function decideMerchantApplication(applicationId, approve, btn) {
   const type = applicationTypeRole(app);
   if (!twoTapConfirm(btn, approve
       ? "⚠️ Tap again: give 🪙 " +
-        fmtCredits(roleEntryStockCredits(type)) +
-        " stock from your credits"
+        fmtCredits(roleEntryCoins(type)) +
+        " coins from your balance"
       : "⚠️ Tap again to reject")) return;
   const lockKey = "app:" + applicationId;
   if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
@@ -6851,8 +6742,8 @@ async function decideDownlineRoleApplication(applicationId, approve, btn) {
   const type = applicationTypeRole(app);
   if (!twoTapConfirm(btn, approve
       ? "⚠️ Tap again: give 🪙 " +
-        fmtCredits(roleEntryStockCredits(type)) +
-        " stock from your stock"
+        fmtCredits(roleEntryCoins(type)) +
+        " coins from your balance"
       : "⚠️ Tap again to reject")) return;
   const lockKey = "app:" + applicationId;
   if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
@@ -7041,7 +6932,7 @@ async function resolveReport(report, note, context, btn) {
    Admins look after Official Rooms and manage all chatrooms:
    enter/topic/rename/delete, broadcast, and ban/unban users
    (sellers included — they are users, not staff; never the Owner
-   or another Admin). No coin minting, role assigning or stock
+   or another Admin). No coin minting or role assigning
    approval — those are Owner-only. Client-enforced. */
 function adminPanelError(msg) {
   const el = $("admin-panel-error");
@@ -7371,25 +7262,23 @@ function renderStaffUsers() {
 }
 /* ---------------- Merchant Panel (coin retail) ------------------
    Head Mentor, Mentor and Merchant are all sellers in a wholesale
-   chain: stock requests go to the UPLINE (Merchant → Mentor/HMT/
-   Owner, Mentor → HMT/Owner, HMT → Owner). Approving Mentor/HMT
-   pay from their OWN merchantStock; the Owner mints. Rates are
-   private (own calculator hints only, never panel price text).
-   Stock keeps the legacy users/{uid}/merchantStock path. */
+   chain, COINS ONLY (no stock): selling and approving deduct the
+   seller's single credit balance. Rates are private (own
+   calculator hints only, never panel price text). Legacy
+   merchantStock is merged into credits once (mergeStockIntoCoins). */
 const fmtNpr = (credits, rate) => rate
   ? (Math.round((credits / rate) * 100) / 100).toLocaleString("en-US")
   : "0";
-/* Merchant Panel tabs: 🏪 Stock (balance/sell/calculator/move/
-   sales) · 🪙 Credits (personal balance) · 🎯 Renewal & Tags.
-   Role applications + recent decisions stay above the tabs. */
-let merchantTab = "stock";
+/* Merchant Panel tabs (coins only, no stock): 🪙 Coins
+   (balance/calculator/sell/sales/history/MPIN) · 🎯 Renewal &
+   Tags. Role applications + recent decisions stay above tabs. */
+let merchantTab = "coins";
 function showMerchantTab(tab) {
-  merchantTab = ["stock", "credits", "renewal"].includes(tab)
-    ? tab : "stock";
+  merchantTab = ["coins", "renewal"].includes(tab) ? tab : "coins";
   document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
     btn.classList.toggle("active",
       btn.dataset.merchantTab === merchantTab));
-  ["stock", "credits", "renewal"].forEach(t =>
+  ["coins", "renewal"].forEach(t =>
     $("merchant-panel-" + t).classList.toggle("hidden",
       t !== merchantTab));
 }
@@ -7446,7 +7335,7 @@ function useCalculatorInSellForm() {
     " — enter the buyer username.");
   $("merchant-buyer-input").focus();
 }
-/* Coins flow DOWN the chain only: a seller cannot sell stock
+/* Coins flow DOWN the chain only: a seller cannot sell
    coins to their upline or to a higher-rank seller (Merchant →
    Mentor/HMT, Mentor → HMT blocked; Owner/Admin are above all).
    Normal users and downline/equal sellers are fine. */
@@ -7493,7 +7382,7 @@ function notifyRoleApprovers(type) {
     role => canApproveRoleFor(type, role),
     "🎖️", "Role application",
     me.username + " applied for " + roleName(type) +
-    " — approving gives " + roleStockLabel(type) + " from you",
+    " — approving gives " + roleCoinsLabel(type) + " from you",
     "role_application");
 }
 function merchantError(msg) {
@@ -7554,7 +7443,7 @@ function renderRenewalPanel(profile, tags) {
       <div><b>${tier.icon} ${tier.label}</b><span>tier now</span></div>
       <div><b>${next ? next.icon + " " + next.label : "🔴 Red"}</b><span>next tier</span></div>
     </div>
-    <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (stock kept).</p>`;
+    <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (coins kept).</p>`;
   const taskRows = [
     { icon: "🎁", label: "Send gifts in chatrooms",
       progress: "🪙 " + fmtCredits(giftsSentValueOf(tasks)) +
@@ -7615,11 +7504,13 @@ function renderRenewalPanel(profile, tags) {
         </span>
       </div>`;
     }).join("")
-    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your stock.</p>`;
+    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your coins.</p>`;
 }
 async function loadMerchantData() {
   if (merchantBusy) return;
   setMerchantBusy(true);
+  // Coins only: merge legacy stock before showing balances.
+  await mergeStockIntoCoins(myUid, me).catch(() => {});
   merchantError("");
   try {
     if (isFounder() && !isSeller()) {
@@ -7636,8 +7527,8 @@ async function loadMerchantData() {
       const merchants = Object.keys(users)
         .map(uid => ({ uid, ...users[uid] }))
         .filter(u => u.username && isSellerRole(u.role))
-        .sort((a, b) => (Number(b.merchantStock) || 0) -
-          (Number(a.merchantStock) || 0));
+        .sort((a, b) => (Number(b.credits) || 0) -
+          (Number(a.credits) || 0));
       let pendingApps = 0;
       appSnap.forEach(child => {
         if (isLivePending(child.val())) pendingApps++;
@@ -7645,7 +7536,7 @@ async function loadMerchantData() {
       $("merchant-founder-note").textContent = pendingApps
         ? "⏳ " + pendingApps +
           " role application(s) waiting — approve them in the Owner Panel."
-        : "Approve role applications and add stock in the Owner Panel.";
+        : "Approve role applications in the Owner Panel.";
       const founderApps = [], founderReqs = [];
       appSnap.forEach(child =>
         founderApps.push({ id: child.key, ...child.val() }));
@@ -7659,10 +7550,9 @@ async function loadMerchantData() {
           ${avatarHTML(u)}
           <span class="card-info">
             <span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
-            <span class="card-sub">stock 🪙 ${fmtCredits(u.merchantStock)}</span>
             <span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>
           </span>
-          <span class="admin-user-balance">${creditsLabel(u.credits)}<span>personal</span></span>
+          <span class="admin-user-balance">${creditsLabel(u.credits)}<span>coins</span></span>
         </div>`).join("")
         : `<p class="empty-note">No merchants yet. Assign Head Mentor, Mentor or Merchant in the Owner Panel.</p>`;
       return;
@@ -7703,7 +7593,7 @@ async function loadMerchantData() {
     });
     merchantRoleApplications.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     // Recent decisions: ones I decided / was targeted by, plus my
-    // own application + stock-request outcomes.
+    // own application + legacy coin-request outcomes.
     const myDecisionApps = allRoleApps.filter(a =>
       a.decidedBy === myUid || a.targetUid === myUid);
     const myDecisionReqs = allDownlineReqs.filter(r =>
@@ -7714,7 +7604,7 @@ async function loadMerchantData() {
     const fresh = meSnap.exists() ? meSnap.val() : {};
     if (me) {
       me.credits = Number(fresh.credits) || 0;
-      me.merchantStock = Number(fresh.merchantStock) || 0;
+      me.stockMerged = !!fresh.stockMerged;
       me.uplineUid = fresh.uplineUid || "";
       me.uplineName = fresh.uplineName || "";
       me.uplineRole = fresh.uplineRole || "";
@@ -7735,11 +7625,8 @@ async function loadMerchantData() {
     renderMerchantRoleApplications();
     setMerchantBusy(true); // sync disabled on freshly rendered buttons
     updateMerchantCalcs();
-    $("merchant-stock").textContent =
-      "🪙 " + fmtCredits(fresh.merchantStock);
     $("merchant-my-credits").textContent =
       "🪙 " + fmtCredits(fresh.credits);
-    updateMerchantMoveCalc();
     $("merchant-total-sold").textContent =
       "🪙 " + fmtCredits(
         sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0));
@@ -7785,39 +7672,35 @@ async function merchantSell() {
     const block = sellBlockReason(me.role, me.uplineUid, buyer);
     if (block) return merchantError(block);
     if (!window.confirm("Sell 🪙 " + amount + " coins to " +
-        buyer.username + " from your stock?")) return;
+        buyer.username + " from your coin balance?")) return;
     if (!(await requireMpin("sell 🪙 " + fmtCredits(amount) +
-        " stock coins to " + buyer.username))) return;
-    // Deduct stock first (abort if not enough), then credit buyer.
-    await db.ref("users/" + myUid + "/merchantStock")
-      .once("value").catch(() => null); // prime cache
-    const stockResult = await db.ref("users/" + myUid + "/merchantStock")
-      .transaction(cur => {
-        const stock = Number(cur) || 0;
-        return stock >= amount ? stock - amount : undefined;
-      });
-    if (!stockResult.committed)
-      return merchantError("Not enough stock. Move your credits to stock first (Stock tab).");
-    const stockAfter = Number(stockResult.snapshot.val()) || 0;
+        " coins to " + buyer.username))) return;
+    // Coins only: merge legacy stock, deduct seller credits
+    // first (abort if not enough), then credit buyer.
+    await mergeStockIntoCoins(myUid, me).catch(() => {});
+    const deducted = await adjustUserCredits(myUid, -amount, true);
+    if (!deducted.committed)
+      return merchantError("Not enough coins. You have 🪙 " +
+        fmtCredits(deducted.after) + " coins.");
+    const coinsAfter = deducted.after;
     let buyerAfter;
     try {
       const creditResult = await db.ref("users/" + buyerUid + "/credits")
         .transaction(cur => (Number(cur) || 0) + amount);
       buyerAfter = Number(creditResult.snapshot.val()) || 0;
     } catch (e) {
-      await db.ref("users/" + myUid + "/merchantStock")
-        .transaction(cur => (Number(cur) || 0) + amount).catch(() => {});
+      await adjustUserCredits(myUid, amount, false).catch(() => {});
       throw e;
     }
-    if (me) me.merchantStock = stockAfter;
+    if (me) { me.credits = coinsAfter; renderMe(); }
     await db.ref("sales").push({
       merchantUid: myUid, merchantName: me.username,
       sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
       buyerUid, buyerName: buyer.username, amount, ts: now()
     });
     recordCoinHistory(myUid, -amount, "merchant_sale",
-      "🏪 Sold coins to " + buyer.username + " (stock)",
-      { balanceAfter: stockAfter });
+      "🏪 Sold coins to " + buyer.username,
+      { balanceAfter: coinsAfter });
     recordCoinHistory(buyerUid, amount, "merchant_buy",
       "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
@@ -7850,7 +7733,7 @@ async function merchantSell() {
     } catch (e) { /* sale itself already succeeded */ }
     $("merchant-buyer-input").value = "";
     toast("🏪 Sold 🪙 " + amount + " to " + buyer.username +
-      " — stock left 🪙 " + stockAfter);
+      " — coins left 🪙 " + fmtCredits(coinsAfter));
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
@@ -7859,86 +7742,8 @@ async function merchantSell() {
     setMerchantBusy(false);
   }
 }
-/* Credits vs stock: credits are personal coins (games/gifts);
-   merchantStock is selling coins (sales + approving Mentor/
-   Merchant applications deduct stock, never credits). Sellers
-   may move their OWN credits into stock to manage their coins —
-   one-way only, stock never moves back to credits. */
-function validateCreditsToStockMove(amount, credits) {
-  if (!Number.isFinite(amount) || amount < 1)
-    return { ok: false, error: "Enter an amount of at least 1 coin." };
-  if (amount > (Number(credits) || 0))
-    return { ok: false, error: "Not enough credits. You have 🪙 " +
-      fmtCredits(credits) + " credits — enter that amount or less." };
-  return { ok: true };
-}
-function updateMerchantMoveCalc() {
-  const el = $("merchant-move-calc");
-  if (!el || !me) return;
-  const amount = Math.floor(Number($("merchant-move-amount").value));
-  if (!Number.isFinite(amount) || amount < 1) {
-    el.textContent = "You have 🪙 " + fmtCredits(me.credits) +
-      " credits · 🏪 stock 🪙 " + fmtCredits(me.merchantStock) + ".";
-    return;
-  }
-  const check = validateCreditsToStockMove(amount, me.credits);
-  el.textContent = check.ok
-    ? "After move: credits 🪙 " +
-      fmtCredits((Number(me.credits) || 0) - amount) +
-      " · stock 🪙 " +
-      fmtCredits((Number(me.merchantStock) || 0) + amount) + "."
-    : check.error;
-}
-async function merchantMoveCreditsToStock() {
-  if (!isSeller() || merchantBusy || !ensureNotBanned()) return;
-  const amount = Math.floor(Number($("merchant-move-amount").value));
-  const check = validateCreditsToStockMove(amount, me.credits);
-  if (!check.ok) return merchantError(check.error);
-  merchantError("");
-  if (!(await requireMpin("move 🪙 " + fmtCredits(amount) +
-      " credits to stock"))) return;
-  setMerchantBusy(true);
-  try {
-    // Deduct personal credits first (abort if not enough), then
-    // add the same amount to selling stock; refund on failure.
-    const deducted = await adjustUserCredits(myUid, -amount, true);
-    if (!deducted.committed)
-      return merchantError("Not enough credits. You have 🪙 " +
-        fmtCredits(me.credits) + " credits — enter that amount or less.");
-    let stockAfter;
-    try {
-      const credited = await adjustUserStock(myUid, amount, false);
-      stockAfter = credited.after;
-    } catch (e) {
-      await adjustUserCredits(myUid, amount, false).catch(() => {});
-      throw e;
-    }
-    if (me) {
-      me.credits = deducted.after;
-      me.merchantStock = stockAfter;
-    }
-    recordCoinHistory(myUid, -amount, "stock_move",
-      "🔄 Moved credits to stock", { balanceAfter: deducted.after });
-    recordCoinHistory(myUid, amount, "stock_move",
-      "🔄 Stock from my credits", { balanceAfter: stockAfter });
-    $("merchant-move-amount").value = "";
-    $("merchant-stock").textContent = "🪙 " + fmtCredits(stockAfter);
-    $("merchant-my-credits").textContent =
-      "🪙 " + fmtCredits(deducted.after);
-    updateMerchantMoveCalc();
-    renderMe();
-    toast("🔄 Moved 🪙 " + fmtCredits(amount) + " to stock — credits 🪙 " +
-      fmtCredits(deducted.after) + " · stock 🪙 " +
-      fmtCredits(stockAfter), 4500);
-  } catch (e) {
-    merchantError("Move failed. Please try again.");
-  } finally {
-    setMerchantBusy(false);
-  }
-}
 /* ---------------- MPIN security ----------------
-   Coin transfers (sell stock coins, send credits, move credits
-   to stock) require an MPIN. First time the user creates a
+   Coin transfers (sell coins, send credits) require an MPIN. First time the user creates a
    4-6 digit MPIN + security question/answer. ONLY SHA-256
    hash+salt is stored (users/{uid}/mpin) — never the plain PIN
    or answer. Correct entry unlocks transfers for 5 minutes.
@@ -8572,9 +8377,12 @@ function init() {
   // Menu + DOB bind FIRST: if anything later in init throws, the
   // ☰ button and signup dropdowns must still work for every role.
   fillDobSelects();
-  $("menu-btn").addEventListener("click", openMenu);
-  $("menu-close-btn").addEventListener("click", closeMenu);
-  $("menu-overlay").addEventListener("click", closeMenu);
+  // ☰ button itself is bound inline in index.html (before
+  // Firebase/app.js) so it can never be dead. Here we only
+  // refresh the drawer user card whenever it opens.
+  $("menu-btn").addEventListener("click", () => {
+    try { renderMenuUser(); } catch (e) { /* ignore */ }
+  }, true);
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
   $("header-credits").addEventListener("click", openCoinHistory);
   $("menu-user-coins").addEventListener("click", (e) => {
@@ -8589,9 +8397,6 @@ function init() {
   });
   document.querySelectorAll("[data-menu]").forEach(item =>
     item.addEventListener("click", () => menuAction(item.dataset.menu)));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
-  });
 
   fillCountries();
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
@@ -8813,7 +8618,6 @@ function init() {
   document.querySelectorAll("[data-admin-role]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminSetRole(btn.dataset.adminRole || null, btn)));
-  $("admin-add-stock-btn").addEventListener("click", adminAddStock);
   $("admin-panel-open-btn").addEventListener("click", openAdminRoomPanel);
   $("admin-panel-refresh-btn").addEventListener("click", loadAdminPanelData);
   $("admin-panel-search").addEventListener("input", renderAdminPanelUsers);
@@ -8854,13 +8658,6 @@ function init() {
     $(id).addEventListener("keydown", e => {
       if (e.key === "Enter") mpinSubmit();
     }));
-  $("merchant-move-btn").addEventListener("click",
-    merchantMoveCreditsToStock);
-  $("merchant-move-amount").addEventListener("input",
-    updateMerchantMoveCalc);
-  $("merchant-move-amount").addEventListener("keydown", e => {
-    if (e.key === "Enter") merchantMoveCreditsToStock();
-  });
   $("merchant-admin-btn").addEventListener("click", () => {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();
