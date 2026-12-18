@@ -5213,32 +5213,132 @@ async function confirmTransfer() {
 }
 
 /* ---------------- Daily Spin ---------------- */
-const SPIN_PRIZES = [10, 20, 30, 50, 50, 75, 100, 100, 150, 200, 300, 500];
+// Prizes 10,000-100,000, one free spin daily. Weighted odds:
+// 10k 30% · 15k 25% · 20k 18% · 25k 12% · 30k 8% · 50k 4% ·
+// 75k 2% · 100k JACKPOT 1%. Segment order matches wheel labels.
+const SPIN_SEGMENTS = [
+  { amount: 10000, weight: 30, label: "10K" },
+  { amount: 15000, weight: 25, label: "15K" },
+  { amount: 20000, weight: 18, label: "20K" },
+  { amount: 25000, weight: 12, label: "25K" },
+  { amount: 30000, weight: 8, label: "30K" },
+  { amount: 50000, weight: 4, label: "50K" },
+  { amount: 75000, weight: 2, label: "75K" },
+  { amount: 100000, weight: 1, label: "100K" }
+];
+let spinRotation = 0, spinBusy = false, spinBuilt = false;
+function buildSpinWheel() {
+  if (spinBuilt) return;
+  spinBuilt = true;
+  $("spin-labels").innerHTML = SPIN_SEGMENTS.map((s, i) =>
+    `<span class="spin-label${s.amount === 100000 ? " jackpot-label" : ""}" style="transform:translate(-50%,-50%) rotate(${i * 45}deg) translateY(-102px)">${s.label}</span>`
+  ).join("");
+}
+function pickSpinSegment() {
+  const total = SPIN_SEGMENTS.reduce((a, s) => a + s.weight, 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < SPIN_SEGMENTS.length; i++) {
+    r -= SPIN_SEGMENTS[i].weight;
+    if (r < 0) return i;
+  }
+  return 0;
+}
 function openSpin() {
-  $("spin-result").textContent = "";
+  buildSpinWheel();
   const used = me.lastSpin === todayStr();
-  $("spin-btn").disabled = used;
+  $("spin-jackpot").classList.add("hidden");
+  $("spin-confetti").innerHTML = "";
+  $("spin-result").className = "spin-result";
+  $("spin-result").textContent = used && me.lastSpinPrize
+    ? "🎉 Last win: 🪙 " + fmtCredits(me.lastSpinPrize) + " credits"
+    : "";
+  $("spin-counter").textContent = used && me.lastSpinPrize
+    ? "🪙 " + fmtCredits(me.lastSpinPrize)
+    : "🪙 10,000 – 100,000";
+  $("spin-btn").disabled = used || spinBusy;
   $("spin-btn").textContent = used ? "Come back tomorrow" : "Spin";
   $("spin-modal").classList.remove("hidden");
 }
+function spinCounterTick(finalAmount, durationMs) {
+  // Show amounts ticking above the wheel while it spins, slowing
+  // down and landing on the final amount.
+  const counter = $("spin-counter");
+  const start = Date.now();
+  let delay = 55;
+  (function tick() {
+    const elapsed = Date.now() - start;
+    if (elapsed >= durationMs) {
+      counter.textContent = "🪙 " + fmtCredits(finalAmount);
+      return;
+    }
+    const seg = SPIN_SEGMENTS[Math.floor(Math.random() * SPIN_SEGMENTS.length)];
+    counter.textContent = "🪙 " + fmtCredits(seg.amount);
+    counter.classList.remove("tick");
+    void counter.offsetWidth;
+    counter.classList.add("tick");
+    delay = Math.min(420, delay * 1.14);
+    setTimeout(tick, delay);
+  })();
+}
+function spinJackpotCelebration() {
+  $("spin-jackpot").classList.remove("hidden");
+  const box = $("spin-confetti");
+  const icons = ["🪙", "🎉", "⭐", "💰", "✨"];
+  box.innerHTML = Array.from({ length: 44 }, () => {
+    const left = Math.random() * 96;
+    const dur = 1.6 + Math.random() * 1.8;
+    const delay = Math.random() * 0.9;
+    const size = 18 + Math.random() * 20;
+    return `<span style="left:${left}%;font-size:${size}px;animation-duration:${dur}s;animation-delay:${delay}s">${icons[Math.floor(Math.random() * icons.length)]}</span>`;
+  }).join("");
+  setTimeout(() => { box.innerHTML = ""; }, 4600);
+}
 async function doSpin() {
-  if (me.lastSpin === todayStr()) return;
+  if (spinBusy || me.lastSpin === todayStr()) return;
+  spinBusy = true;
+  buildSpinWheel();
   $("spin-btn").disabled = true;
-  const wheel = $("spin-wheel");
-  wheel.classList.remove("spinning");
-  void wheel.offsetWidth; // restart animation
-  wheel.classList.add("spinning");
-  const prize = SPIN_PRIZES[Math.floor(Math.random() * SPIN_PRIZES.length)];
+  $("spin-btn").textContent = "Spinning…";
+  $("spin-result").textContent = "";
+  $("spin-jackpot").classList.add("hidden");
+  const idx = pickSpinSegment();
+  const prize = SPIN_SEGMENTS[idx].amount;
+  // Rotate ~5 full turns, landing the pointer (top) on segment idx.
+  const jitter = Math.random() * 28 - 14;
+  const targetMod = ((360 - idx * 45 + jitter) % 360 + 360) % 360;
+  const curMod = ((spinRotation % 360) + 360) % 360;
+  spinRotation += 1800 + ((targetMod - curMod + 360) % 360);
+  $("spin-wheel").style.transform = "rotate(" + spinRotation + "deg)";
+  spinCounterTick(prize, 3950);
   setTimeout(async () => {
-    const newBal = (me.credits || 0) + prize;
-    await db.ref("users/" + myUid).update({
-      credits: newBal, lastSpin: todayStr()
-    });
-    recordCoinHistory(myUid, prize, "spin", "🎡 Daily Spin prize",
-      { balanceAfter: newBal });
-    $("spin-result").textContent = "🎉 You won " + prize + " credits!";
-    $("spin-btn").textContent = "Come back tomorrow";
-  }, 1650);
+    try {
+      const newBal = (me.credits || 0) + prize;
+      await db.ref("users/" + myUid).update({
+        credits: newBal, lastSpin: todayStr(), lastSpinPrize: prize
+      });
+      me.credits = newBal;
+      me.lastSpin = todayStr();
+      me.lastSpinPrize = prize;
+      recordCoinHistory(myUid, prize, "spin",
+        prize === 100000 ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
+        { balanceAfter: newBal });
+      if (typeof renderMe === "function") renderMe();
+      const result = $("spin-result");
+      if (prize === 100000) {
+        spinJackpotCelebration();
+        result.className = "spin-result big";
+        result.textContent = "🎰 JACKPOT! You won 🪙 100,000 credits!";
+      } else {
+        result.textContent = "🎉 You won 🪙 " + fmtCredits(prize) + " credits!";
+      }
+    } catch (e) {
+      $("spin-result").textContent = "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
+    } finally {
+      spinBusy = false;
+      $("spin-btn").disabled = true;
+      $("spin-btn").textContent = "Come back tomorrow";
+    }
+  }, 4100);
 }
 
 /* ---------------- Emoji bars ---------------- */
