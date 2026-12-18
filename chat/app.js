@@ -99,6 +99,9 @@ let merchantRoleApplications = []; // pending role applications (mentor/HMT pane
 let myNotifications = [];  // latest notifications, newest first
 let notificationsRef = null; // live badge/list listener (survives view changes)
 let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle)
+let currentViewName = "feed"; // last view shown (for refresh restore)
+let restoringView = false;    // true while enterApp restores saved view
+let authResolved = false;     // first onAuthStateChanged callback seen
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -492,8 +495,10 @@ async function handleBannedAccount() {
   } catch (e) { /* still sign out below */ }
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   detachAll();
+  clearSavedViewState();
   $("admin-modal").classList.add("hidden");
   $("app-screen").classList.add("hidden");
+  hideSplash();
   $("banned-screen").classList.remove("hidden");
   try { await auth.signOut(); } catch (e) { /* banned screen remains visible */ }
 }
@@ -615,6 +620,7 @@ async function doLogin() {
 }
 
 async function doLogout() {
+  clearSavedViewState();
   try {
     if (myUid) await db.ref("users/" + myUid).update({ online: false, lastSeen: now() });
   } catch (e) { /* ignore */ }
@@ -661,6 +667,7 @@ async function enterApp(user) {
   $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
+  hideSplash();
   setupPresence();
   // Keep my profile fresh (credits/xp/friends change from many places)
   myProfileRef = db.ref("users/" + myUid);
@@ -705,8 +712,13 @@ async function enterApp(user) {
     if (isAdmin() && !$("admin-panel-modal").classList.contains("hidden"))
       renderAdminPanelRooms();
   });
-  showView("feed");
   renderMe();
+  // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
+  // restoringView stops the intermediate navigation overwriting it.
+  restoringView = true;
+  try { await restoreViewState(); }
+  catch (e) { try { showView("feed"); } catch (e2) { /* ignore */ } }
+  finally { restoringView = false; saveViewState(); }
 }
 
 function leaveApp() {
@@ -735,14 +747,108 @@ function leaveApp() {
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
+  currentViewName = "feed";
+  hideSplash();
   $("app-screen").classList.add("hidden");
   $("auth-screen").classList.remove("hidden");
   showAuth("login");
 }
 
+
+/* ---------------- Refresh restore ----------------
+   Persist current view (tab / room / PM / panel) so a page refresh
+   returns to the same place instead of the login/feed screen.
+   Transient UI (games, emoji picker, confirm-armed, menu drawer)
+   is never saved. Cleared on logout and on ban. */
+const VIEW_STATE_KEY = "heychum_view_state_v1";
+const RESTORABLE_PANELS = [
+  ["spin-modal", "spin"], ["coin-history-modal", "coin-history"],
+  ["help-modal", "help"], ["become-merchant-modal", "become"],
+  ["merchant-modal", "merchant"], ["staff-modal", "staff"],
+  ["admin-panel-modal", "admin"], ["admin-modal", "owner"],
+  ["about-modal", "about"]
+];
+function openRestorablePanel() {
+  for (const [id, key] of RESTORABLE_PANELS) {
+    const el = $(id);
+    if (el && !el.classList.contains("hidden")) return key;
+  }
+  return null;
+}
+function saveViewState(panelOverride) {
+  if (!me || !myUid || restoringView) return;
+  let view = currentViewName || "feed";
+  if (view === "room" && !currentRoom) view = "chatrooms";
+  if (view === "pm" && !currentPM) view = "friends";
+  const state = {
+    uid: myUid, view,
+    roomId: view === "room" && currentRoom ? currentRoom.id : null,
+    pmUid: view === "pm" && currentPM ? currentPM.uid : null,
+    panel: panelOverride !== undefined ? panelOverride : openRestorablePanel(),
+    ts: now()
+  };
+  try { localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(state)); }
+  catch (e) { /* private mode etc. — restore just won't happen */ }
+}
+function clearSavedViewState() {
+  try { localStorage.removeItem(VIEW_STATE_KEY); } catch (e) { /* ignore */ }
+}
+function readSavedViewState() {
+  try {
+    const raw = localStorage.getItem(VIEW_STATE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    if (!s || s.uid !== myUid) { clearSavedViewState(); return null; }
+    return s;
+  } catch (e) { return null; }
+}
+function hideSplash() {
+  const el = $("splash-screen");
+  if (el) el.classList.add("hidden");
+}
+async function restoreViewState() {
+  const s = readSavedViewState();
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile"];
+  if (!s) { showView("feed"); return; }
+  if (s.view === "room" && s.roomId) {
+    let room = ROOMS.find(r => r.id === s.roomId) || null;
+    if (!room) {
+      // Custom room: customRooms listener may not have loaded yet.
+      try {
+        const snap = await db.ref("customRooms/" + s.roomId).once("value");
+        if (snap.exists()) room = normalizeCustomRoom(s.roomId, snap.val());
+      } catch (e) { /* fall through to feed */ }
+    }
+    if (room) await openRoom(room);
+    if (!currentRoom) showView("feed"); // deleted room / kicked: fall back
+  } else if (s.view === "pm" && s.pmUid && s.pmUid !== myUid) {
+    await openPM(s.pmUid);
+    if (!currentPM) showView("feed"); // PM user gone: fall back
+  } else {
+    showView(tabs.includes(s.view) ? s.view : "feed");
+  }
+  // Reopen panel/modal on top, permission-checked (no toast on loss).
+  switch (s.panel) {
+    case "owner": if (isFounder()) openAdminPanel(); break;
+    case "admin": if (isAdmin()) openAdminRoomPanel(); break;
+    case "staff": if (canUseStaffPanel()) openStaffPanel(); break;
+    case "merchant": if (canUseSellerPanel()) openMerchantPanel(); break;
+    case "become": if (isNormalUser()) openBecomeMerchant(); break;
+    case "help": openHelp(); break;
+    case "coin-history": openCoinHistory(); break;
+    case "spin": openSpin(); break;
+    case "about": $("about-modal").classList.remove("hidden"); break;
+    case "leaderboard":
+      if (currentViewName !== "feed") showView("feed");
+      setTimeout(() => $("leaderboard").scrollIntoView({ block: "start" }), 150);
+      break;
+  }
+}
+
 /* ---------------- Navigation ---------------- */
 const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile"];
 function showView(name) {
+  currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
   document.querySelectorAll("#tab-bar .tab").forEach(t =>
     t.classList.toggle("active", t.dataset.tab === name));
@@ -758,6 +864,7 @@ function showView(name) {
   if (name === "friends") renderFriends();
   if (name === "notifications") renderNotifications();
   if (name === "profile") renderProfile();
+  saveViewState();
 }
 
 function renderMe() {
@@ -842,6 +949,7 @@ function menuAction(action) {
     openCoinHistory();
   } else if (action === "leaderboard") {
     showView("feed");
+    saveViewState("leaderboard");
     setTimeout(() => $("leaderboard").scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   } else if (action === "spin") {
     openSpin();
@@ -1349,6 +1457,7 @@ async function openRoom(room) {
   botGame = null;
   botGameRoomId = room.id;
   currentRoom = room;
+  currentViewName = "room";
   roomEnteredAt = now();
   currentRoomTopic = "";
   currentMutedUntil = 0;
@@ -1410,7 +1519,8 @@ async function openRoom(room) {
       showView("chatrooms");
     }
   });
-  $("room-input").focus();
+  if (!restoringView) $("room-input").focus();
+  saveViewState();
 }
 
 function renderRoomUsers() {
@@ -1736,6 +1846,7 @@ async function openPM(uid) {
     u = snap.val();
   }
   currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
+  currentViewName = "pm";
   if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
   $("user-modal").classList.add("hidden");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
@@ -1764,7 +1875,8 @@ async function openPM(uid) {
     $("pm-messages").appendChild(div);
     scrollBottom($("pm-messages"));
   });
-  $("pm-input").focus();
+  if (!restoringView) $("pm-input").focus();
+  saveViewState();
 }
 
 async function sendPM() {
@@ -1963,6 +2075,7 @@ async function openCoinHistory() {
     chip.classList.toggle("active", chip.dataset.historyFilter === "all"));
   $("history-list").innerHTML = `<p class="empty-note">Loading…</p>`;
   $("coin-history-modal").classList.remove("hidden");
+  saveViewState();
   try {
     const snap = await db.ref("users/" + myUid + "/coinHistory")
       .orderByChild("ts").limitToLast(100).once("value");
@@ -3086,6 +3199,7 @@ async function openAdminPanel() {
   adminBusy = false; // never let a stuck busy flag deaden the panel
   adminError("");
   $("admin-modal").classList.remove("hidden");
+  saveViewState();
   await loadAdminData();
 }
 async function loadAdminData() {
@@ -3712,6 +3826,7 @@ async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
   becomeMerchantError("");
   $("become-merchant-modal").classList.remove("hidden");
+  saveViewState();
   const statusEl = $("become-merchant-status");
   const applyBtn = $("become-merchant-apply-btn");
   const feeLine = "Pay " + roleCashLabel("merchant") +
@@ -4187,7 +4302,8 @@ function openHelp() {
   if (!me || !ensureNotBanned()) return;
   helpError("");
   $("help-modal").classList.remove("hidden");
-  $("help-message").focus();
+  saveViewState();
+  if (!restoringView) $("help-message").focus();
 }
 async function submitHelpReport() {
   if (!me || helpBusy || !ensureNotBanned()) return;
@@ -4355,6 +4471,7 @@ async function openAdminRoomPanel() {
   if (!isAdmin()) return;
   adminPanelError("");
   $("admin-panel-modal").classList.remove("hidden");
+  saveViewState();
   await loadAdminPanelData();
 }
 async function loadAdminPanelData() {
@@ -4574,6 +4691,7 @@ async function openStaffPanel() {
     " — Official Staff with the Owner: solve user problems, " +
     "watch the supervision log, help users by PM.";
   $("staff-modal").classList.remove("hidden");
+  saveViewState();
   await loadStaffData();
 }
 async function loadStaffData() {
@@ -4855,6 +4973,7 @@ async function openMerchantPanel() {
   if (!canUseSellerPanel()) return;
   merchantError("");
   $("merchant-modal").classList.remove("hidden");
+  saveViewState();
   await loadMerchantData();
 }
 async function loadMerchantData() {
@@ -5213,32 +5332,133 @@ async function confirmTransfer() {
 }
 
 /* ---------------- Daily Spin ---------------- */
-const SPIN_PRIZES = [10, 20, 30, 50, 50, 75, 100, 100, 150, 200, 300, 500];
+// Prizes 10,000-100,000, one free spin daily. Weighted odds:
+// 10k 30% · 15k 25% · 20k 18% · 25k 12% · 30k 8% · 50k 4% ·
+// 75k 2% · 100k JACKPOT 1%. Segment order matches wheel labels.
+const SPIN_SEGMENTS = [
+  { amount: 10000, weight: 30, label: "10K" },
+  { amount: 15000, weight: 25, label: "15K" },
+  { amount: 20000, weight: 18, label: "20K" },
+  { amount: 25000, weight: 12, label: "25K" },
+  { amount: 30000, weight: 8, label: "30K" },
+  { amount: 50000, weight: 4, label: "50K" },
+  { amount: 75000, weight: 2, label: "75K" },
+  { amount: 100000, weight: 1, label: "100K" }
+];
+let spinRotation = 0, spinBusy = false, spinBuilt = false;
+function buildSpinWheel() {
+  if (spinBuilt) return;
+  spinBuilt = true;
+  $("spin-labels").innerHTML = SPIN_SEGMENTS.map((s, i) =>
+    `<span class="spin-label${s.amount === 100000 ? " jackpot-label" : ""}" style="transform:translate(-50%,-50%) rotate(${i * 45}deg) translateY(-102px)">${s.label}</span>`
+  ).join("");
+}
+function pickSpinSegment() {
+  const total = SPIN_SEGMENTS.reduce((a, s) => a + s.weight, 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < SPIN_SEGMENTS.length; i++) {
+    r -= SPIN_SEGMENTS[i].weight;
+    if (r < 0) return i;
+  }
+  return 0;
+}
 function openSpin() {
-  $("spin-result").textContent = "";
+  buildSpinWheel();
   const used = me.lastSpin === todayStr();
-  $("spin-btn").disabled = used;
+  $("spin-jackpot").classList.add("hidden");
+  $("spin-confetti").innerHTML = "";
+  $("spin-result").className = "spin-result";
+  $("spin-result").textContent = used && me.lastSpinPrize
+    ? "🎉 Last win: 🪙 " + fmtCredits(me.lastSpinPrize) + " credits"
+    : "";
+  $("spin-counter").textContent = used && me.lastSpinPrize
+    ? "🪙 " + fmtCredits(me.lastSpinPrize)
+    : "🪙 10,000 – 100,000";
+  $("spin-btn").disabled = used || spinBusy;
   $("spin-btn").textContent = used ? "Come back tomorrow" : "Spin";
   $("spin-modal").classList.remove("hidden");
+  saveViewState();
+}
+function spinCounterTick(finalAmount, durationMs) {
+  // Show amounts ticking above the wheel while it spins, slowing
+  // down and landing on the final amount.
+  const counter = $("spin-counter");
+  const start = Date.now();
+  let delay = 55;
+  (function tick() {
+    const elapsed = Date.now() - start;
+    if (elapsed >= durationMs) {
+      counter.textContent = "🪙 " + fmtCredits(finalAmount);
+      return;
+    }
+    const seg = SPIN_SEGMENTS[Math.floor(Math.random() * SPIN_SEGMENTS.length)];
+    counter.textContent = "🪙 " + fmtCredits(seg.amount);
+    counter.classList.remove("tick");
+    void counter.offsetWidth;
+    counter.classList.add("tick");
+    delay = Math.min(420, delay * 1.14);
+    setTimeout(tick, delay);
+  })();
+}
+function spinJackpotCelebration() {
+  $("spin-jackpot").classList.remove("hidden");
+  const box = $("spin-confetti");
+  const icons = ["🪙", "🎉", "⭐", "💰", "✨"];
+  box.innerHTML = Array.from({ length: 44 }, () => {
+    const left = Math.random() * 96;
+    const dur = 1.6 + Math.random() * 1.8;
+    const delay = Math.random() * 0.9;
+    const size = 18 + Math.random() * 20;
+    return `<span style="left:${left}%;font-size:${size}px;animation-duration:${dur}s;animation-delay:${delay}s">${icons[Math.floor(Math.random() * icons.length)]}</span>`;
+  }).join("");
+  setTimeout(() => { box.innerHTML = ""; }, 4600);
 }
 async function doSpin() {
-  if (me.lastSpin === todayStr()) return;
+  if (spinBusy || me.lastSpin === todayStr()) return;
+  spinBusy = true;
+  buildSpinWheel();
   $("spin-btn").disabled = true;
-  const wheel = $("spin-wheel");
-  wheel.classList.remove("spinning");
-  void wheel.offsetWidth; // restart animation
-  wheel.classList.add("spinning");
-  const prize = SPIN_PRIZES[Math.floor(Math.random() * SPIN_PRIZES.length)];
+  $("spin-btn").textContent = "Spinning…";
+  $("spin-result").textContent = "";
+  $("spin-jackpot").classList.add("hidden");
+  const idx = pickSpinSegment();
+  const prize = SPIN_SEGMENTS[idx].amount;
+  // Rotate ~5 full turns, landing the pointer (top) on segment idx.
+  const jitter = Math.random() * 28 - 14;
+  const targetMod = ((360 - idx * 45 + jitter) % 360 + 360) % 360;
+  const curMod = ((spinRotation % 360) + 360) % 360;
+  spinRotation += 1800 + ((targetMod - curMod + 360) % 360);
+  $("spin-wheel").style.transform = "rotate(" + spinRotation + "deg)";
+  spinCounterTick(prize, 3950);
   setTimeout(async () => {
-    const newBal = (me.credits || 0) + prize;
-    await db.ref("users/" + myUid).update({
-      credits: newBal, lastSpin: todayStr()
-    });
-    recordCoinHistory(myUid, prize, "spin", "🎡 Daily Spin prize",
-      { balanceAfter: newBal });
-    $("spin-result").textContent = "🎉 You won " + prize + " credits!";
-    $("spin-btn").textContent = "Come back tomorrow";
-  }, 1650);
+    try {
+      const newBal = (me.credits || 0) + prize;
+      await db.ref("users/" + myUid).update({
+        credits: newBal, lastSpin: todayStr(), lastSpinPrize: prize
+      });
+      me.credits = newBal;
+      me.lastSpin = todayStr();
+      me.lastSpinPrize = prize;
+      recordCoinHistory(myUid, prize, "spin",
+        prize === 100000 ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
+        { balanceAfter: newBal });
+      if (typeof renderMe === "function") renderMe();
+      const result = $("spin-result");
+      if (prize === 100000) {
+        spinJackpotCelebration();
+        result.className = "spin-result big";
+        result.textContent = "🎰 JACKPOT! You won 🪙 100,000 credits!";
+      } else {
+        result.textContent = "🎉 You won 🪙 " + fmtCredits(prize) + " credits!";
+      }
+    } catch (e) {
+      $("spin-result").textContent = "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
+    } finally {
+      spinBusy = false;
+      $("spin-btn").disabled = true;
+      $("spin-btn").textContent = "Come back tomorrow";
+    }
+  }, 4100);
 }
 
 /* ---------------- Emoji bars ---------------- */
@@ -5407,9 +5627,27 @@ function init() {
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
-    btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden")));
+    btn.addEventListener("click", () => {
+      $(btn.dataset.close).classList.add("hidden");
+      saveViewState();
+    }));
   document.querySelectorAll(".modal").forEach(m =>
-    m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); }));
+    m.addEventListener("click", (e) => {
+      if (e.target === m) { m.classList.add("hidden"); saveViewState(); }
+    }));
+  // Any other code path opening/hiding a restorable panel also saves.
+  if (window.MutationObserver) {
+    const panelObserver = new MutationObserver(() => saveViewState());
+    RESTORABLE_PANELS.forEach(([id]) => {
+      const el = $(id);
+      if (el) panelObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+    });
+  }
+  // Last-chance save when tab is hidden/closed (refresh included).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveViewState();
+  });
+  window.addEventListener("beforeunload", () => saveViewState());
 
   $("menu-btn").addEventListener("click", openMenu);
   $("menu-close-btn").addEventListener("click", closeMenu);
@@ -5594,9 +5832,22 @@ function init() {
   });
   $("logout-btn").addEventListener("click", doLogout);
 
+  // Splash stays up until auth resolves: refresh never shows login
+  // to a signed-in user. Remember-me defaults checked -> LOCAL
+  // persistence at login; signup uses Firebase's LOCAL default.
+  setTimeout(() => {
+    if (!authResolved) { hideSplash(); $("auth-screen").classList.remove("hidden"); }
+  }, 10000);
   auth.onAuthStateChanged((user) => {
-    if (user) enterApp(user);
-    else leaveApp();
+    authResolved = true;
+    if (user) {
+      enterApp(user).catch(() => {
+        hideSplash();
+        $("app-screen").classList.add("hidden");
+        $("auth-screen").classList.remove("hidden");
+        showAuth("login");
+      });
+    } else leaveApp();
   });
 }
 
