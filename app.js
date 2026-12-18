@@ -188,6 +188,21 @@ function roleBadge(role, large) {
   return `<span class="role-badge ${role}${large ? " large" : ""}">` +
     `${info.icon} ${info.label}</span>`;
 }
+/* MigX ID colours (chatroom only): Owner gold, Admin orange,
+   Head Mentor black, Mentor red, Merchant purple, room moderator
+   (normal-role room owner in their OWN room) yellow, normal user
+   blue. Staff/merchant role colours always win over room-mod
+   yellow. Old messages without a role render blue. */
+function roomIdClass(role, uid) {
+  if (ROLE_INFO[role]) return "room-id-name id-" + role;
+  if (currentRoom && currentRoom.custom &&
+      uid && currentRoom.ownerUid === uid)
+    return "room-id-name id-room-mod";
+  return "room-id-name id-user";
+}
+function roomIdNameHTML(username, role, uid) {
+  return `<span class="${roomIdClass(role, uid)}">${esc(username)}</span>`;
+}
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
 const isAdmin = () => !!(me && me.role === "admin");
@@ -1221,7 +1236,7 @@ function renderRoomUsers() {
   html += Object.keys(users).map(uid => {
     const u = users[uid];
     const chip = `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
+        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
     if (!moderate || uid === myUid || !canModTarget(u.role)) return chip;
     return `<span class="user-chip-wrap">${chip}
@@ -1229,6 +1244,15 @@ function renderRoomUsers() {
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
     </span>`;
   }).join("") || `<span class="card-sub">Nobody here yet</span>`;
+  html += `<div class="room-id-legend">
+      <span class="room-id-name id-founder">👑 Owner</span>
+      <span class="room-id-name id-admin">⭐ Admin</span>
+      <span class="room-id-name id-head_mentor">🎓 HMT</span>
+      <span class="room-id-name id-mentor">🧭 Mentor</span>
+      <span class="room-id-name id-merchant">🏪 Merchant</span>
+      <span class="room-id-name id-room-mod">🛡️ Room Mod</span>
+      <span class="room-id-name id-user">👤 User</span>
+    </div>`;
   panel.innerHTML = html;
   bindUserRows(panel);
   const topicBtn = $("room-topic-btn");
@@ -1260,7 +1284,7 @@ function renderRoomMessage(m) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username)}${roleBadge(m.role)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid)}${roleBadge(m.role)}<span class="level-badge">Lv ${m.level || 1}</span></div>
       <div class="msg-text">${esc(m.text)}</div>
       <div class="msg-time">${fmtTime(m.ts)}</div>
     </div>`;
@@ -3350,7 +3374,8 @@ function adminActionLabel(action) {
     approve_merchant: "🏪 Approved merchant application",
     reject_merchant: "✕ Rejected merchant application",
     approve_role: "🎖️ Approved role application (fee paid)",
-    reject_role: "✕ Rejected role application"
+    reject_role: "✕ Rejected role application",
+    decline_role: "❌ Declined role application (not enough credits)"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
@@ -3377,7 +3402,8 @@ function renderAdminLogs(logs) {
    1 NPR = 10,000 credits. One pending application per user across
    all types. On Owner approval the entry fee is auto-deducted in
    credits from the applicant and paid to the Owner; insufficient
-   balance blocks approval (application stays pending). The fee is
+   balance DECLINES the application (status rejected, applicant may
+   top up and re-apply). The fee is
    the entry price only — coin stock is bought separately through
    stock requests. Owner direct-assign remains free. */
 function becomeMerchantError(msg) {
@@ -3559,7 +3585,7 @@ function renderMerchantApplications() {
         <span class="report-category">⏳ pending</span>
       </div>
       <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"} · now ${applicant.role ? roleName(applicant.role) : "normal user"}</div>
-      <div class="card-sub">Entry fee: <b>${roleFeeLabel(type)}</b> · applicant balance: 🪙 ${fmtCredits(balance)} credits${balance < fee ? " ⚠️ not enough" : ""}</div>
+      <div class="card-sub">Entry fee: <b>${roleFeeLabel(type)}</b> · applicant balance: 🪙 ${fmtCredits(balance)} credits${balance < fee ? " ⚠️ not enough — Approve will decline it" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
         <button type="button" class="btn-soft" data-merchant-app-approve="${esc(a.id)}">✅ Approve — deduct ${fmtCredits(fee)} credits &amp; make ${ROLE_INFO[type].label}</button>
@@ -3589,6 +3615,42 @@ async function adjustUserCredits(uid, delta, requireSufficient) {
     after: Number(result.snapshot.val()) || 0
   };
 }
+
+// Insufficient balance on approval = DECLINED (not blocked/pending).
+// Claims pending -> rejected (unless the approve claim already moved
+// it to approved, in which case it is flipped to rejected), records
+// the decision, logs it, and PMs the applicant the exact reason.
+// Returns true when this call declined the application.
+async function declineRoleApplication(app, type, balance, alreadyClaimed) {
+  const fee = roleEntryFeeCredits(type);
+  const applicantName = app.username || "user";
+  if (!alreadyClaimed) {
+    const claim = await db.ref(
+      "merchantApplications/" + app.id + "/status")
+      .transaction(cur => cur === "pending" ? "rejected" : undefined);
+    if (!claim.committed) return false;
+  } else {
+    await db.ref("merchantApplications/" + app.id + "/status")
+      .set("rejected");
+  }
+  await db.ref("merchantApplications/" + app.id).update({
+    decidedBy: myUid, decidedByName: me.username, decidedAt: now(),
+    declineReason: "insufficient_balance",
+    balanceAtDecline: balance, feeCredits: fee,
+    feeNpr: ROLE_ENTRY_FEES_NPR[type]
+  }).catch(() => {});
+  await writeAdminLog("decline_role",
+    { uid: app.uid, username: applicantName }, 0,
+    roleName(type) + " · need " + fmtCredits(fee) + " credits (" +
+    fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR), balance 🪙 " +
+    fmtCredits(balance)).catch(() => {});
+  await sendDirectPM(app.uid,
+    "❌ Application declined: need " + fmtCredits(fee) +
+    " credits (" + fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
+    " NPR), your balance is " + fmtCredits(balance) +
+    ". Top up and apply again.").catch(() => {});
+  return true;
+}
 async function decideMerchantApplication(applicationId, approve) {
   if (!requireFounder() || adminBusy) return;
   const app = adminMerchantApplications.find(a => a.id === applicationId);
@@ -3611,18 +3673,29 @@ async function decideMerchantApplication(applicationId, approve) {
       " from there. Refresh the panel.");
   const balance = Number(applicant.credits) || 0;
   if (approve && balance < fee) {
-    // Blocked, not rejected: application stays pending.
-    adminError("⚠️ Cannot approve: " + applicantName + " has 🪙 " +
-      fmtCredits(balance) + " credits but the " + ROLE_INFO[type].label +
-      " entry fee is " + roleFeeLabel(type) +
-      ". Application stays pending.");
-    await sendDirectPM(app.uid,
-      "🎖️ Your " + roleName(type) + " application is waiting: you " +
-      "need " + fmtCredits(fee) + " credits (" +
-      fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR) for the entry " +
-      "fee, auto-deducted on approval. Your balance is 🪙 " +
-      fmtCredits(balance) + " credits. Buy credits from a merchant, " +
-      "then tell the Owner.").catch(() => {});
+    // Insufficient balance = DECLINED, not blocked/pending.
+    setAdminBusy(true);
+    adminError("");
+    try {
+      const declined = await declineRoleApplication(
+        app, type, balance, false);
+      if (!declined) {
+        adminError("Application was already decided. Refresh the panel.");
+        return;
+      }
+      adminError("❌ Declined: " + applicantName + " has 🪙 " +
+        fmtCredits(balance) + " credits but the " +
+        ROLE_INFO[type].label + " entry fee is " +
+        roleFeeLabel(type) + ". Application declined; they can " +
+        "top up and apply again.");
+      toast("❌ " + roleName(type) + " application declined " +
+        "(not enough credits)");
+      await loadAdminDataAfterAction();
+    } catch (e) {
+      adminError("Could not decline the application. Refresh and try again.");
+    } finally {
+      setAdminBusy(false);
+    }
     return;
   }
   if (!window.confirm(approve
@@ -3647,19 +3720,19 @@ async function decideMerchantApplication(applicationId, approve) {
     if (approve) {
       deducted = await adjustUserCredits(app.uid, -fee, true);
       if (!deducted.committed) {
-        // Balance dropped since the check: un-claim, stay pending.
-        await db.ref("merchantApplications/" + applicationId + "/status")
-          .set("pending").catch(() => {});
-        claimed = false;
-        adminError("⚠️ Cannot approve: " + applicantName +
+        // Balance dropped since the check: DECLINE the application.
+        const declined = await declineRoleApplication(
+          app, type, deducted.after, true);
+        claimed = false; // decision recorded; nothing to roll back
+        if (!declined) throw new Error("decline failed");
+        adminError("❌ Declined: " + applicantName +
           " no longer has " + fmtCredits(fee) + " credits (" +
           fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
-          " NPR). Application stays pending.");
-        await sendDirectPM(app.uid,
-          "🎖️ Your " + roleName(type) + " application is waiting: " +
-          "you need " + fmtCredits(fee) + " credits (" +
-          fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
-          " NPR) for the entry fee.").catch(() => {});
+          " NPR); balance is 🪙 " + fmtCredits(deducted.after) +
+          ". Application declined; they can top up and apply again.");
+        toast("❌ " + roleName(type) + " application declined " +
+          "(not enough credits)");
+        await loadAdminDataAfterAction();
         return;
       }
       ownerCredited = await adjustUserCredits(myUid, fee, false);
