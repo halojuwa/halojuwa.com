@@ -124,6 +124,30 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
 const loading = (on) => $("loading").classList.toggle("hidden", !on);
+// Two-tap inline confirm: window.confirm is unreliable in some
+// iOS in-app browsers (tap appears to do nothing). First tap arms
+// the button, second tap within 4s runs the action.
+function twoTapConfirm(btn, label) {
+  if (!btn) return true;
+  if (btn.dataset.confirmArmed === "1") {
+    clearTimeout(btn._confirmTimer);
+    btn.dataset.confirmArmed = "";
+    btn.classList.remove("confirm-armed");
+    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
+    return true;
+  }
+  btn.dataset.originalLabel = btn.innerHTML;
+  btn.dataset.confirmArmed = "1";
+  btn.classList.add("confirm-armed");
+  btn.textContent = label || "⚠️ Tap again to confirm";
+  toast("Tap the button again to confirm");
+  btn._confirmTimer = setTimeout(() => {
+    btn.dataset.confirmArmed = "";
+    btn.classList.remove("confirm-armed");
+    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
+  }, 4000);
+  return false;
+}
 
 function listen(ref, event, cb) {
   ref.on(event, cb);
@@ -1229,12 +1253,13 @@ async function staffRenameRoom(roomId) {
     return true;
   } catch (e) { toast("Rename failed. Try again."); return false; }
 }
-async function staffDeleteRoom(roomId) {
+async function staffDeleteRoom(roomId, btn) {
   if (!canRenameDeleteRooms() || !customRooms[roomId]) return false;
   const meta = customRooms[roomId];
-  if (!window.confirm("Delete room \"" + (meta.name || roomId) +
-      "\"? Everyone inside will be returned home. This cannot be undone."))
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again to delete \"" + (meta.name || roomId) + "\""))
     return false;
+  toast("Deleting room…");
   try {
     await db.ref("customRooms/" + roomId).remove();
     delete customRooms[roomId];
@@ -1406,7 +1431,7 @@ function renderRoomUsers() {
     staffRenameRoom(currentRoom.id).then(() => renderRoomUsers()));
   const deleteBtn = $("room-delete-btn");
   if (deleteBtn) deleteBtn.addEventListener("click", () =>
-    staffDeleteRoom(currentRoom.id));
+    staffDeleteRoom(currentRoom.id, deleteBtn));
   panel.querySelectorAll("[data-kick]").forEach(btn =>
     btn.addEventListener("click", () => kickRoomUser(btn.dataset.kick)));
   panel.querySelectorAll("[data-mute]").forEach(btn =>
@@ -3017,7 +3042,12 @@ function adminError(msg) {
   const el = $("admin-error");
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
-  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (msg) {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Mirror to toast: the error line sits at the top of a long
+    // panel, so a tap deep in the list can look like it did nothing.
+    toast(msg);
+  }
 }
 function setAdminBusy(busy) {
   adminBusy = busy;
@@ -3027,6 +3057,7 @@ function setAdminBusy(busy) {
 }
 async function openAdminPanel() {
   if (!requireFounder()) return;
+  adminBusy = false; // never let a stuck busy flag deaden the panel
   adminError("");
   $("admin-modal").classList.remove("hidden");
   await loadAdminData();
@@ -3271,23 +3302,18 @@ async function loadAdminDataAfterAction() {
   await loadAdminData();
   adminBusy = true; // caller's finally will release it
 }
-async function adminSetRole(role) {
+async function adminSetRole(role, btn) {
   if (!requireFounder() || adminBusy) return;
   const target = adminTarget();
   if (!target) return adminError("Select a user first.");
   if (target.uid === myUid || target.role === "founder")
     return adminError("The owner role cannot be changed here.");
   if ((target.role || null) === role) return;
-  if (!window.confirm(role
-      ? "Make " + target.username + " " + roleName(role) + "?" +
-        (target.role ? " (replaces " + roleName(target.role) + ")" : "") +
-        (ROLE_ENTRY_FEES_NPR[role]
-          ? "\n\nDirect assign by Owner is FREE — no entry fee " +
-            "deducted. (By application it costs " +
-            roleFeeLabel(role) + ".)"
-          : "")
-      : "Remove " + roleName(target.role) + " role from " +
-        target.username + "?")) return;
+  if (!twoTapConfirm(btn, role
+      ? "⚠️ Tap again: make " + target.username + " " + roleName(role) +
+        (ROLE_ENTRY_FEES_NPR[role] ? " (free direct assign)" : "")
+      : "⚠️ Tap again: remove role from " + target.username)) return;
+  toast("Processing…");
   setAdminBusy(true);
   adminError("");
   try {
@@ -3352,19 +3378,21 @@ function renderAdminStockRequests() {
     : `<p class="empty-note">No pending stock requests.</p>`;
   list.querySelectorAll("[data-stock-approve]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideStockRequest(btn.dataset.stockApprove, true)));
+      decideStockRequest(btn.dataset.stockApprove, true, btn)));
   list.querySelectorAll("[data-stock-reject]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideStockRequest(btn.dataset.stockReject, false)));
+      decideStockRequest(btn.dataset.stockReject, false, btn)));
 }
-async function decideStockRequest(requestId, approve) {
-  if (!requireFounder() || adminBusy) return;
+async function decideStockRequest(requestId, approve, btn) {
+  if (!requireFounder()) return;
+  if (adminBusy) { toast("Please wait…"); return; }
   const req = adminStockRequests.find(r => r.id === requestId);
-  if (!req) return;
+  if (!req) { toast("Request already decided — refreshing"); loadAdminData(); return; }
   const amount = Number(req.amount) || 0;
-  if (!window.confirm(approve
-      ? "Approve 🪙 " + amount + " stock for " + (req.sellerName || req.merchantName || "merchant") + "?"
-      : "Reject stock request from " + (req.sellerName || req.merchantName || "merchant") + "?")) return;
+  if (!twoTapConfirm(btn, approve
+      ? "⚠️ Tap again to approve 🪙 " + fmtCredits(amount) + " stock"
+      : "⚠️ Tap again to reject")) return;
+  toast("Processing…");
   setAdminBusy(true);
   adminError("");
   try {
@@ -3396,6 +3424,8 @@ async function decideStockRequest(requestId, approve) {
     toast(approve
       ? "✅ Stock approved for " + (req.sellerName || req.merchantName || "merchant")
       : "✕ Stock request rejected");
+    adminStockRequests = adminStockRequests.filter(r => r.id !== requestId);
+    renderAdminStockRequests();
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("Could not decide the request. Refresh and try again.");
@@ -3416,16 +3446,17 @@ async function setUserBanned(target, ban) {
   }
   await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
 }
-async function adminToggleBan() {
+async function adminToggleBan(btn) {
   if (!requireFounder() || adminBusy) return;
   const target = adminTarget();
   if (!target) return adminError("Select a user first.");
   if (target.uid === myUid || target.role === "founder")
     return adminError("The founder account cannot be banned.");
   const ban = !target.banned;
-  if (!window.confirm(ban
-      ? "Ban " + target.username + "? They will be signed out and cannot use HeyChum."
-      : "Unban " + target.username + "?")) return;
+  if (!twoTapConfirm(btn, ban
+      ? "⚠️ Tap again to ban " + target.username
+      : "⚠️ Tap again to unban " + target.username)) return;
+  toast("Processing…");
   setAdminBusy(true);
   adminError("");
   try {
@@ -3527,7 +3558,7 @@ function renderAdminRooms() {
   list.querySelectorAll("[data-admin-delete-room]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (adminBusy) return;
-      if (await staffDeleteRoom(btn.dataset.adminDeleteRoom)) {
+      if (await staffDeleteRoom(btn.dataset.adminDeleteRoom, btn)) {
         renderAdminRooms();
         loadAdminData();
       }
@@ -3791,10 +3822,10 @@ function renderMerchantApplications() {
     : `<p class="empty-note">No pending role applications.</p>`;
   list.querySelectorAll("[data-merchant-app-approve]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideMerchantApplication(btn.dataset.merchantAppApprove, true)));
+      decideMerchantApplication(btn.dataset.merchantAppApprove, true, btn)));
   list.querySelectorAll("[data-merchant-app-reject]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideMerchantApplication(btn.dataset.merchantAppReject, false)));
+      decideMerchantApplication(btn.dataset.merchantAppReject, false, btn)));
 }
 // Transactional credit adjust. With requireSufficient, aborts
 // (committed=false) when the balance cannot cover a debit.
@@ -3849,10 +3880,20 @@ async function declineRoleApplication(app, type, balance, alreadyClaimed) {
     ". Top up and apply again.").catch(() => {});
   return true;
 }
-async function decideMerchantApplication(applicationId, approve) {
-  if (!requireFounder() || adminBusy) return;
+function removeMerchantApplicationLocally(applicationId) {
+  adminMerchantApplications =
+    adminMerchantApplications.filter(a => a.id !== applicationId);
+  renderMerchantApplications();
+}
+async function decideMerchantApplication(applicationId, approve, btn) {
+  if (!requireFounder()) return;
+  if (adminBusy) { toast("Please wait…"); return; }
   const app = adminMerchantApplications.find(a => a.id === applicationId);
-  if (!app) return;
+  if (!app) { toast("Application already decided — refreshing"); loadAdminData(); return; }
+  if (!twoTapConfirm(btn, approve
+      ? "⚠️ Tap again to approve"
+      : "⚠️ Tap again to reject")) return;
+  toast("Processing…");
   const type = applicationTypeRole(app);
   const fee = roleEntryFeeCredits(type);
   const applicantName = app.username || "user";
@@ -3864,11 +3905,30 @@ async function decideMerchantApplication(applicationId, approve) {
   } catch (e) {
     return adminError("Could not load the applicant. Refresh and try again.");
   }
-  if (approve && (applicant.role || null) !== PROMOTION_FROM_ROLE[type])
-    return adminError(applicantName + " is now " +
-      (applicant.role ? roleName(applicant.role) : "a normal user") +
-      " and cannot become " + roleName(type) +
-      " from there. Refresh the panel.");
+  if (approve && (applicant.role || null) !== PROMOTION_FROM_ROLE[type]) {
+    // Stale application (role changed since applying, e.g. already
+    // promoted): decline + remove it instead of leaving it stuck.
+    setAdminBusy(true);
+    try {
+      await db.ref("merchantApplications/" + applicationId + "/status")
+        .transaction(cur => cur === "pending" ? "rejected" : undefined);
+      await db.ref("merchantApplications/" + applicationId).update({
+        decidedBy: myUid, decidedByName: me.username, decidedAt: now(),
+        declineReason: "role_changed"
+      }).catch(() => {});
+      removeMerchantApplicationLocally(applicationId);
+      adminError("❌ Declined: " + applicantName + " is now " +
+        (applicant.role ? roleName(applicant.role) : "a normal user") +
+        ", so this " + roleName(type) +
+        " application no longer applies. It has been removed.");
+      await loadAdminDataAfterAction();
+    } catch (e) {
+      adminError("Could not decline the application. Refresh and try again.");
+    } finally {
+      setAdminBusy(false);
+    }
+    return;
+  }
   const balance = Number(applicant.credits) || 0;
   if (approve && balance < fee) {
     // Insufficient balance = DECLINED, not blocked/pending.
@@ -3878,7 +3938,8 @@ async function decideMerchantApplication(applicationId, approve) {
       const declined = await declineRoleApplication(
         app, type, balance, false);
       if (!declined) {
-        adminError("Application was already decided. Refresh the panel.");
+        removeMerchantApplicationLocally(applicationId);
+        adminError("Application was already decided. It has been removed from the list.");
         return;
       }
       adminError("❌ Declined: " + applicantName + " has 🪙 " +
@@ -3888,6 +3949,7 @@ async function decideMerchantApplication(applicationId, approve) {
         "top up and apply again.");
       toast("❌ " + roleName(type) + " application declined " +
         "(not enough credits)");
+      removeMerchantApplicationLocally(applicationId);
       await loadAdminDataAfterAction();
     } catch (e) {
       adminError("Could not decline the application. Refresh and try again.");
@@ -3896,13 +3958,6 @@ async function decideMerchantApplication(applicationId, approve) {
     }
     return;
   }
-  if (!window.confirm(approve
-      ? "Approve " + applicantName + " as " + roleName(type) + "?\n\n" +
-        "Entry fee " + roleFeeLabel(type) + " will be auto-deducted " +
-        "from " + applicantName + " and paid to you (Owner)."
-      : "Reject " + roleName(type) + " application from " +
-        applicantName + "? No credits will be deducted."))
-    return;
   setAdminBusy(true);
   adminError("");
   let claimed = false, deducted = null, ownerCredited = null,
@@ -3929,6 +3984,7 @@ async function decideMerchantApplication(applicationId, approve) {
           ". Application declined; they can top up and apply again.");
         toast("❌ " + roleName(type) + " application declined " +
           "(not enough credits)");
+        removeMerchantApplicationLocally(applicationId);
         await loadAdminDataAfterAction();
         return;
       }
@@ -3993,6 +4049,7 @@ async function decideMerchantApplication(applicationId, approve) {
       ? roleName(type) + ": " + applicantName + " (fee 🪙 " +
         fmtCredits(fee) + " paid to you)"
       : "✕ " + roleName(type) + " application rejected");
+    removeMerchantApplicationLocally(applicationId);
     await loadAdminDataAfterAction();
   } catch (e) {
     if (roleGranted) {
@@ -4100,7 +4157,7 @@ function renderReports(listId, reports, context) {
       const report = reports.find(r => r.id === btn.dataset.resolveReport);
       const noteInput = list.querySelector(
         '[data-report-note="' + btn.dataset.resolveReport + '"]');
-      resolveReport(report, noteInput ? noteInput.value : "", context);
+      resolveReport(report, noteInput ? noteInput.value : "", context, btn);
     }));
 }
 async function sendDirectPM(uid, text) {
@@ -4120,13 +4177,17 @@ async function sendDirectPM(uid, text) {
     role: me.role || "", last: text, ts: now()
   });
 }
-async function resolveReport(report, note, context) {
+async function resolveReport(report, note, context, btn) {
   if (!canResolveReports() || !report) return;
-  if (context === "owner" ? adminBusy : staffBusy) return;
+  if (context === "owner" ? adminBusy : staffBusy) {
+    toast("Please wait…"); return;
+  }
   const cleanNote = String(note || "").trim().slice(0, 300) ||
     "Your problem has been solved. Please check now.";
-  if (!window.confirm("Resolve " + (report.username || "user") +
-      "'s problem and PM them your reply?")) return;
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again to resolve & PM " + (report.username || "user")))
+    return;
+  toast("Processing…");
   const setBusy = context === "owner" ? setAdminBusy : setStaffBusy;
   const showError = context === "owner" ? adminError : staffError;
   setBusy(true);
@@ -4150,6 +4211,13 @@ async function resolveReport(report, note, context) {
       report.category || "Other");
     toast("✅ Problem solved — reply sent to " +
       (report.username || "user"));
+    if (context === "owner") {
+      ownerReports = ownerReports.filter(r => r.id !== report.id);
+      renderReports("owner-reports-list", ownerReports, "owner");
+    } else {
+      staffReports = staffReports.filter(r => r.id !== report.id);
+      renderReports("staff-reports-list", staffReports, "staff");
+    }
     if (context === "owner") {
       adminBusy = false;
       await loadAdminData();
@@ -4281,7 +4349,7 @@ function renderAdminPanelRooms() {
   document.querySelectorAll("[data-admin-panel-delete]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (adminPanelBusy) return;
-      if (await staffDeleteRoom(btn.dataset.adminPanelDelete)) {
+      if (await staffDeleteRoom(btn.dataset.adminPanelDelete, btn)) {
         renderAdminPanelRooms();
         adminPanelBusy = false;
         await loadAdminPanelData();
@@ -4317,17 +4385,18 @@ function renderAdminPanelUsers() {
   $("admin-panel-users-list")
     .querySelectorAll("[data-admin-panel-ban]").forEach(btn =>
       btn.addEventListener("click", () =>
-        adminPanelToggleBan(btn.dataset.adminPanelBan)));
+        adminPanelToggleBan(btn.dataset.adminPanelBan, btn)));
 }
-async function adminPanelToggleBan(uid) {
+async function adminPanelToggleBan(uid, btn) {
   if (!isAdmin() || adminPanelBusy) return;
   const target = { uid, ...(adminPanelUsers[uid] || {}) };
   if (!target.username || uid === myUid ||
       target.role === "founder" || target.role === "admin") return;
   const ban = !target.banned;
-  if (!window.confirm(ban
-      ? "Ban " + target.username + "? They will be signed out."
-      : "Unban " + target.username + "?")) return;
+  if (!twoTapConfirm(btn, ban
+      ? "⚠️ Tap again to ban " + target.username
+      : "⚠️ Tap again to unban " + target.username)) return;
+  toast("Processing…");
   setAdminPanelBusy(true);
   adminPanelError("");
   try {
@@ -4548,21 +4617,21 @@ function renderMerchantDownline() {
     : `<p class="empty-note">No stock requests from your downline.</p>`;
   list.querySelectorAll("[data-downline-approve]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideDownlineStockRequest(btn.dataset.downlineApprove, true)));
+      decideDownlineStockRequest(btn.dataset.downlineApprove, true, btn)));
   list.querySelectorAll("[data-downline-reject]").forEach(btn =>
     btn.addEventListener("click", () =>
-      decideDownlineStockRequest(btn.dataset.downlineReject, false)));
+      decideDownlineStockRequest(btn.dataset.downlineReject, false, btn)));
 }
-async function decideDownlineStockRequest(requestId, approve) {
+async function decideDownlineStockRequest(requestId, approve, btn) {
   if (!(isMentor() || isHeadMentor()) || merchantBusy) return;
   const req = merchantDownlineRequests.find(r => r.id === requestId);
   if (!req || !canApproveStockFor(req.sellerRole, me.role)) return;
   const amount = Number(req.amount) || 0;
   const name = req.sellerName || req.merchantName || "seller";
-  if (!window.confirm(approve
-      ? "Approve 🪙 " + fmtCredits(amount) + " stock for " + name +
-        "? It is deducted from YOUR stock."
-      : "Reject stock request from " + name + "?")) return;
+  if (!twoTapConfirm(btn, approve
+      ? "⚠️ Tap again: send 🪙 " + fmtCredits(amount) + " from your stock"
+      : "⚠️ Tap again to reject")) return;
+  toast("Processing…");
   merchantError("");
   setMerchantBusy(true);
   let claimed = false, deducted = false;
@@ -4630,6 +4699,9 @@ async function decideDownlineStockRequest(requestId, approve) {
     toast(approve
       ? "✅ Stock sent to " + name
       : "✕ Stock request rejected");
+    merchantDownlineRequests =
+      merchantDownlineRequests.filter(r => r.id !== requestId);
+    renderMerchantDownline();
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
@@ -5333,7 +5405,7 @@ function init() {
       adminChangeCoins(1, Number(btn.dataset.adminReload))));
   document.querySelectorAll("[data-admin-role]").forEach(btn =>
     btn.addEventListener("click", () =>
-      adminSetRole(btn.dataset.adminRole || null)));
+      adminSetRole(btn.dataset.adminRole || null, btn)));
   $("admin-add-stock-btn").addEventListener("click", adminAddStock);
   $("admin-panel-open-btn").addEventListener("click", openAdminRoomPanel);
   $("admin-panel-refresh-btn").addEventListener("click", loadAdminPanelData);
@@ -5362,7 +5434,7 @@ function init() {
   $("um-buy-btn").addEventListener("click", () => {
     if (modalUser) openPM(modalUser.uid);
   });
-  $("admin-ban-btn").addEventListener("click", adminToggleBan);
+  $("admin-ban-btn").addEventListener("click", (e) => adminToggleBan(e.currentTarget));
   $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
   $("banned-ok-btn").addEventListener("click", () => {
     $("banned-screen").classList.add("hidden");
