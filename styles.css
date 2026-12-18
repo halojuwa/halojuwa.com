@@ -758,3 +758,26 @@ textarea.field { font-family: inherit; resize: none; }
 #admin-panel-error, #help-error { text-align: left; }
 
 .admin-room-actions { flex-wrap: wrap; justify-content: flex-end; }
+
+/* Become a Merchant + Chatrooms tab */
+.home-quick-links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.home-quick-link {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 14px 4px; border-radius: 16px; border: 1px solid var(--border);
+  background: var(--card2); color: var(--text); font-weight: 800; font-size: 13px;
+  cursor: pointer;
+}
+.home-quick-link span { font-size: 24px; }
+.home-quick-link:active { transform: scale(.97); }
+.merchant-req {
+  background: rgba(234,88,12,.12); border: 1px solid rgba(234,88,12,.4);
+  border-radius: 14px; padding: 12px 14px; line-height: 1.55; font-size: 14.5px;
+}
+.merchant-status {
+  background: rgba(255,179,0,.14); border: 1px solid rgba(255,179,0,.5);
+  color: #ffd54d; border-radius: 14px; padding: 12px 14px;
+  font-size: 14.5px; line-height: 1.5; margin: 10px 0;
+}
+#become-merchant-message { font-family: inherit; resize: vertical; }
+#become-merchant-error { text-align: left; }
+#become-merchant-apply-btn:disabled { opacity: .55; }
