@@ -625,6 +625,28 @@ function notifyUser(uid, icon, title, body, type) {
   return db.ref("users/" + uid + "/notifications").push(entry)
     .then(() => {}).catch(() => {});
 }
+/* notifyUser skips self (no point alerting yourself about your
+   own gift/PM). But both-sides events — application sent,
+   decision confirmation, cancel, expiry — must also leave a
+   record for ME, so notifySelf pushes directly, and
+   notifyEither picks the right one per recipient. */
+function notifySelf(icon, title, body, type, fromUid, fromName) {
+  if (!myUid) return Promise.resolve();
+  const entry = {
+    icon: icon || "🔔", title: String(title || "Notification").slice(0, 80),
+    body: String(body || "").slice(0, 200), ts: now(), read: false,
+    type: type || "info", fromUid: fromUid || "",
+    fromName: fromName || ""
+  };
+  return db.ref("users/" + myUid + "/notifications").push(entry)
+    .then(() => {}).catch(() => {});
+}
+function notifyEither(uid, icon, title, body, type) {
+  if (!uid) return Promise.resolve();
+  return uid === myUid
+    ? notifySelf(icon, title, body, type)
+    : notifyUser(uid, icon, title, body, type);
+}
 async function notifyOwner(icon, title, body, type) {
   try {
     const uid = await resolveFounderUid();
@@ -687,10 +709,21 @@ async function openNotification(id) {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
   } else if (["gift", "credits", "merchant_buy", "referral"].includes(type)) {
     openCoinHistory();
-  } else if (type === "role_application" || type === "stock_request" ||
+  } else if (type === "role_application") {
+    // Target upline → their panel queue; applicant's own
+    // "Application sent" confirmation → their status page.
+    if (isFounder()) openAdminPanel();
+    else if (isSeller()) openMerchantPanel();
+    else if (isNormalUser()) openBecomeMerchant();
+    else showView("feed");
+  } else if (type === "stock_request" ||
              type === "problem_report") {
-    if (isFounder()) openAdminPanel(); else showView("feed");
-  } else if (type === "role_decision" || type === "stock_decision") {
+    if (isFounder()) openAdminPanel();
+    else if (isSeller()) openMerchantPanel();
+    else showView("feed");
+  } else if (["role_decision", "stock_decision",
+              "role_cancelled", "role_expired",
+              "stock_expired"].includes(type)) {
     if (canUseSellerPanel()) openMerchantPanel();
     else if (isNormalUser()) openBecomeMerchant();
     else showView("profile");
@@ -5203,13 +5236,16 @@ async function expireOldApplications() {
       const a = { id: child.key, ...child.val() };
       if (!isExpiredPending(a)) return;
       jobs.push(expireOneRecord("merchantApplications", a, () => {
+        // Both sides notified. notifyEither, not notifyUser:
+        // whoever's client runs the sweep may BE the applicant
+        // or target, and notifyUser would skip them.
         const type = applicationTypeRole(a);
-        notifyUser(a.uid, "⏰", "Application expired",
+        notifyEither(a.uid, "⏰", "Application expired",
           "Your " + roleName(type) + " application expired after " +
           "24 hours with no action. You can apply again.",
           "role_expired");
         if (a.targetUid && a.targetUid !== a.uid)
-          notifyUser(a.targetUid, "⏰", "Application expired",
+          notifyEither(a.targetUid, "⏰", "Application expired",
             (a.username || "A user") + "'s " + roleName(type) +
             " application to you expired after 24 hours with no action.",
             "role_expired");
@@ -5269,17 +5305,35 @@ async function submitRoleApplication(type, message, target) {
     stockCredits: roleEntryStockCredits(type),
     status: "pending", ts: now()
   });
+  const info = ROLE_INFO[type] || { icon: "🎖️", short: "", label: type };
   if (target && target.uid) {
-    // Automatically alert the chosen HMT/MT: notification + PM,
-    // so the application is impossible to miss. Best-effort —
-    // the application itself is already saved above.
-    const info = ROLE_INFO[type] || { icon: "🎖️", short: "" };
+    // Notify BOTH sides. Chosen HMT/MT: notification + PM, so
+    // the application is impossible to miss. Applicant: own
+    // notification + a HeyChum system PM in the same thread
+    // confirming where it went and the 24h decision window.
+    // Best-effort — the application itself is already saved.
     const appliedMsg = "📩 " + me.username + " applied to become " +
       info.icon + " " + info.short + " under you — open Merchant " +
       "Panel to approve/decline";
+    const sentMsg = "📩 Your " + info.icon + " " + info.label +
+      " application was sent to " +
+      approverLabel(target.role, target.username || "your upline") +
+      ". They will approve or decline within 24 hours.";
     notifyUser(target.uid, "📩", "New role application",
       appliedMsg, "role_application");
-    sendDirectPM(target.uid, appliedMsg).catch(() => {});
+    notifySelf("📩", "Application sent", sentMsg,
+      "role_application", target.uid, target.username || "");
+    (async () => {
+      await sendDirectPM(target.uid, appliedMsg).catch(() => {});
+      await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages")
+        .push({ uid: "system", username: "HeyChum", avatar: "⭐",
+          color: "#ff2e7e", role: "", system: true,
+          text: sentMsg, ts: now() }).catch(() => {});
+      // Applicant's thread preview shows the confirmation; the
+      // target's preview keeps the "applied under you" message.
+      await db.ref("pmThreads/" + myUid + "/" + target.uid)
+        .update({ last: sentMsg, ts: now() }).catch(() => {});
+    })();
     if (target.role !== "founder") notifyOwner("📩",
       "Role application",
       me.username + " applied to " + (target.username || "upline") +
@@ -5287,19 +5341,45 @@ async function submitRoleApplication(type, message, target) {
       " — you can also decide it in the Owner Panel",
       "role_application");
   } else {
+    // Legacy untargeted application: approvers notified as
+    // before, applicant still gets a sent confirmation.
     notifyRoleApprovers(type);
+    notifySelf("📩", "Application sent",
+      "📩 Your " + info.icon + " " + info.label +
+      " application was sent. An approver will approve or " +
+      "decline within 24 hours.", "role_application");
   }
   return true;
 }
 // Applicant cancels own pending application so they can choose a
 // different upline. Transactional claim pending -> cancelled.
-async function cancelMyRoleApplication(applicationId) {
+// Accepts the application record (preferred, for notifications)
+// or a bare id. Both sides notified: applicant confirmation +
+// target upline notification/PM.
+async function cancelMyRoleApplication(appOrId) {
+  const app = (appOrId && typeof appOrId === "object")
+    ? appOrId : { id: appOrId };
   const claim = await claimPendingStatus(
-    "merchantApplications/" + applicationId + "/status", "cancelled");
+    "merchantApplications/" + app.id + "/status", "cancelled");
   if (!claim.committed) return false;
-  await db.ref("merchantApplications/" + applicationId).update({
+  await db.ref("merchantApplications/" + app.id).update({
     cancelledAt: now()
   }).catch(() => {});
+  const type = applicationTypeRole(app);
+  const info = ROLE_INFO[type] || { icon: "🎖️", label: type };
+  notifySelf("✕", "Application cancelled",
+    "You cancelled your " + info.icon + " " + info.label +
+    " application" + (app.targetName
+      ? " to " + approverLabel(app.targetRole, app.targetName)
+      : "") + ". You can apply again anytime.",
+    "role_cancelled", app.targetUid || "", app.targetName || "");
+  if (app.targetUid && app.targetUid !== myUid) {
+    const cancelMsg = "✕ " + me.username + " cancelled their " +
+      info.icon + " " + info.label + " application to you.";
+    notifyUser(app.targetUid, "✕", "Application cancelled",
+      cancelMsg, "role_cancelled");
+    sendDirectPM(app.targetUid, cancelMsg).catch(() => {});
+  }
   return true;
 }
 /* ---- Choose-upline chooser (MigX-style list with Apply) ---- */
@@ -5400,7 +5480,7 @@ async function openBecomeMerchant() {
         cancelBtn.disabled = true;
         cancelBtn.textContent = "⏳ Cancelling…";
         try {
-          const done = await cancelMyRoleApplication(latest.id);
+          const done = await cancelMyRoleApplication(latest);
           toast(done
             ? "✕ Application cancelled — you can apply again below"
             : "Application was already decided — refreshing", 4000);
@@ -5527,7 +5607,7 @@ function renderMerchantPromotion(myApps) {
       cancelBtn.textContent = "⏳ Cancelling…";
       setMerchantBusy(true);
       try {
-        const done = await cancelMyRoleApplication(pending.id);
+        const done = await cancelMyRoleApplication(pending);
         toast(done
           ? "✕ Application cancelled — you can apply again below"
           : "Application was already decided — refreshing", 4000);
@@ -5789,6 +5869,11 @@ async function decideRoleApplicationCore(app, approve) {
     notifyUser(app.uid, "❌", "Application declined",
       marking + " — your role changed, so it no longer applies. " +
       "No credits were deducted.", "role_decision");
+    sendDirectPM(app.uid, marking +
+      "\nYour role changed, so this application no longer " +
+      "applies. No credits were deducted.").catch(() => {});
+    notifySelf("❌", "You declined application", marking,
+      "role_decision", app.uid, applicantName);
     return { removed: true, marking, error: marking + " — " +
       applicantName +
       " is now " +
@@ -5901,6 +5986,12 @@ async function decideRoleApplicationCore(app, approve) {
     notifyUser(app.uid, approve ? "✅" : "❌",
       approve ? "Application approved" : "Application declined",
       marking, "role_decision");
+    // Decider side too: a lasting confirmation record, not
+    // just the toast/marking shown in the panel.
+    notifySelf(approve ? "✅" : "❌",
+      approve ? "You approved application"
+        : "You declined application",
+      marking, "role_decision", app.uid, applicantName);
     return { removed: true, marking, toast: marking };
   } catch (e) {
     if (roleGranted) {
