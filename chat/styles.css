@@ -781,3 +781,28 @@ textarea.field { font-family: inherit; resize: none; }
 #become-merchant-message, #merchant-promotion-message { font-family: inherit; resize: vertical; }
 #become-merchant-error { text-align: left; }
 #become-merchant-apply-btn:disabled, #merchant-promotion-btn:disabled { opacity: .55; }
+
+
+/* MigX chatroom ID colours */
+.room-id-name { font-weight: 800; }
+.room-id-name.id-founder {
+  color: #f5c518;
+  background: linear-gradient(135deg, #ffe082, #f5c518 55%, #d99a00);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.room-id-name.id-admin { color: #ff8c1a; }
+.room-id-name.id-head_mentor {
+  color: #000; font-weight: 900;
+  -webkit-text-stroke: .45px rgba(255,255,255,.9);
+  text-shadow: 0 0 3px #fff, 0 0 6px rgba(255,255,255,.65);
+}
+.room-id-name.id-mentor { color: #ff2d2d; }
+.room-id-name.id-merchant { color: #b26bff; }
+.room-id-name.id-room-mod { color: #ffe600; }
+.room-id-name.id-user { color: #3fa9f5; }
+.room-id-legend {
+  flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px 12px;
+  border-top: 1px solid rgba(255,255,255,.08);
+  padding-top: 9px; margin-top: 2px; font-size: 11.5px;
+}
