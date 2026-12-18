@@ -194,35 +194,42 @@ function nextTierForPoints(points) {
 }
 // Points from raw task counters (owner's exact rates
 // 2026-12-18). Caps keep any single task from carrying a
-// renewal alone; selling + trail are unlimited.
-//   Send gifts:     100 pts for 100 gifts sent (count, cap 100)
+// renewal alone; trail is unlimited. (Sell-coins task removed
+// 2026-12-18 — selling still tags buyers and earns trail.)
+//   Send gifts:     100 pts for 100,000 gift value sent (cap 100)
 //   Receive gifts:  100 pts for 100,000 value received (cap 100)
 //   Play games:     200 pts for 3,500 games (cap 200)
 //   Premium gifts:  200 pts for 10 premium gifts sent (cap 200)
+//   Invite friends: 100 pts for 5 verified friends (20 each, cap 100)
 //   Trail received: 20 pts per 100,000, unlimited
-// Legacy counters (giftSentValue / gamesPlayed from the first
-// points version) still count until the new counter exists, so
-// existing cycle data migrates without losing points.
-const giftsSentCountOf = (t) => t && t.giftsSentCount != null
-  ? Number(t.giftsSentCount) || 0
-  : Math.min(100, Math.floor((Number(t && t.giftSentValue) || 0) / 10000));
+// Legacy counters migrate without losing or double-counting
+// points: giftSentValue (first version) is already a value;
+// giftsSentCount (second version, 1 gift = 1 pt) converts at
+// 1,000 value per gift, which preserves its points exactly
+// under the value rule. The new counter, once present, wins.
+const giftsSentValueOf = (t) => {
+  if (!t) return 0;
+  if (t.giftsSentValue != null) return Number(t.giftsSentValue) || 0;
+  if (t.giftSentValue != null) return Number(t.giftSentValue) || 0;
+  return (Number(t.giftsSentCount) || 0) * 1000;
+};
 const gamesCountOf = (t) => t && t.gamesCount != null
   ? Number(t.gamesCount) || 0
   : Number(t && t.gamesPlayed) || 0;
 function renewalTaskPoints(tasks) {
   const t = tasks || {};
-  const sell = Math.floor((Number(t.sellCoins) || 0) / 100000) * 10;
-  const giftSent = Math.min(100, giftsSentCountOf(t));
+  const giftSent = Math.min(100,
+    Math.floor(giftsSentValueOf(t) / 1000));
   const giftReceived = Math.min(100,
     Math.floor((Number(t.giftReceivedValue) || 0) / 1000));
   const games = Math.min(200,
     Math.floor(gamesCountOf(t) * 200 / 3500));
   const premium = Math.min(200,
     (Number(t.premiumSentCount) || 0) * 20);
-  const invites = Math.min(200, (Number(t.invitesVerified) || 0) * 50);
+  const invites = Math.min(100, (Number(t.invitesVerified) || 0) * 20);
   const trail = Math.floor((Number(t.trailCommission) || 0) / 100000) * 20;
-  return { sell, giftSent, giftReceived, games, premium, invites,
-    trail, total: sell + giftSent + giftReceived + games + premium +
+  return { giftSent, giftReceived, games, premium, invites,
+    trail, total: giftSent + giftReceived + games + premium +
       invites + trail };
 }
 // Chatroom ID colour class for a seller by cycle points, or ""
@@ -807,7 +814,7 @@ async function notifyOwner(icon, title, body, type) {
    failure must never break a sale, gift or game. */
 const freshCycle = (start) => ({
   start: start || now(), points: 0,
-  tasks: { sellCoins: 0, giftsSentCount: 0, giftReceivedValue: 0,
+  tasks: { giftsSentValue: 0, giftReceivedValue: 0,
     gamesCount: 0, premiumSentCount: 0, invitesVerified: 0,
     trailCommission: 0 },
   trailCycle: 0
@@ -848,8 +855,8 @@ async function awardCycleTask(uid, taskKey, delta) {
       if (!cur || !cur.start) return cur;
       const cycle = { ...cur, tasks: { ...(cur.tasks || {}) } };
       // Migrate legacy counters once, keeping earned points.
-      if (cycle.tasks.giftsSentCount == null)
-        cycle.tasks.giftsSentCount = giftsSentCountOf(cycle.tasks);
+      if (cycle.tasks.giftsSentValue == null)
+        cycle.tasks.giftsSentValue = giftsSentValueOf(cycle.tasks);
       if (cycle.tasks.gamesCount == null)
         cycle.tasks.gamesCount = gamesCountOf(cycle.tasks);
       cycle.tasks[taskKey] = (Number(cycle.tasks[taskKey]) || 0) + delta;
@@ -2918,7 +2925,7 @@ async function sendGift(gift) {
       });
     }
     addXP(10, currentRoom && currentRoom.id);
-    awardCycleTask(myUid, "giftsSentCount", 1);
+    awardCycleTask(myUid, "giftsSentValue", gift.price);
     if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     payTrailCommission(gift.price, "sent a gift");
     $("gift-modal").classList.add("hidden");
@@ -2941,7 +2948,7 @@ async function sendGift(gift) {
   }
   addXP(10, currentRoom && currentRoom.id);
   if (currentRoom) {
-    awardCycleTask(myUid, "giftsSentCount", 1);
+    awardCycleTask(myUid, "giftsSentValue", gift.price);
     if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     awardCycleTask(target.uid, "giftReceivedValue", gift.price);
   }
@@ -7316,13 +7323,9 @@ function renderRenewalPanel(profile, tags) {
     </div>
     <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (stock kept).</p>`;
   const taskRows = [
-    { icon: "🏪", label: "Sell coins from stock",
-      progress: "🪙 " + fmtCredits(tasks.sellCoins) + " sold · +10 pts per 100,000",
-      pts: pts.sell, cap: null, pct: Math.min(100,
-        ((Number(tasks.sellCoins) || 0) % 100000) / 1000) },
     { icon: "🎁", label: "Send gifts in chatrooms",
-      progress: fmtCredits(giftsSentCountOf(tasks)) +
-        " / 100 gifts sent · 100 pts for 100 gifts",
+      progress: "🪙 " + fmtCredits(giftsSentValueOf(tasks)) +
+        " / 100,000 sent · 100 pts for 100,000",
       pts: pts.giftSent, cap: 100, pct: pts.giftSent },
     { icon: "💝", label: "Receive gifts in chatrooms",
       progress: "🪙 " + fmtCredits(tasks.giftReceivedValue) +
@@ -7337,8 +7340,9 @@ function renderRenewalPanel(profile, tags) {
         " / 10 premium gifts · 200 pts for 10 (premium gifts coming soon)",
       pts: pts.premium, cap: 200, pct: pts.premium / 2 },
     { icon: "🎁", label: "Invite friends (email verified)",
-      progress: fmtCredits(tasks.invitesVerified) + " friends joined",
-      pts: pts.invites, cap: 200, pct: pts.invites / 2 },
+      progress: fmtCredits(tasks.invitesVerified) +
+        " / 5 friends joined · 100 pts for 5 friends",
+      pts: pts.invites, cap: 100, pct: pts.invites },
     { icon: "🏷️", label: "Trail commission earned",
       progress: "🪙 " + fmtCredits(tasks.trailCommission) +
         " trail received · +20 pts per 100,000, unlimited",
@@ -7605,7 +7609,6 @@ async function merchantSell() {
     recordCoinHistory(buyerUid, amount, "merchant_buy",
       "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
-    awardCycleTask(myUid, "sellCoins", amount);
     const tagged = await tagBuyerUnderSeller(buyerUid,
       buyer.username, myUid, me.username);
     if (!tagged)
