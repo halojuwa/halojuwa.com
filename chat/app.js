@@ -95,6 +95,9 @@ let staffReports = [];     // open user problems (staff panel)
 let helpBusy = false;
 let becomeMerchantBusy = false;
 let adminMerchantApplications = []; // pending merchant applications (owner panel)
+let myNotifications = [];  // latest notifications, newest first
+let notificationsRef = null; // live badge/list listener (survives view changes)
+let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle)
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -257,6 +260,111 @@ function recordCoinHistory(uid, amount, type, label, opts) {
   if (opts.balanceAfter != null) entry.balanceAfter = opts.balanceAfter;
   return db.ref("users/" + uid + "/coinHistory").push(entry)
     .then(() => {}).catch(() => {});
+}
+/* ---------------- Notifications ----------------
+   Stored at users/{uid}/notifications/{pushId}
+   {icon, title, body, ts, read, type, fromUid, fromName}.
+   notifyUser is best-effort: a notification failure must never
+   break the main action (gift, transfer, decision, ...). */
+function notifyUser(uid, icon, title, body, type) {
+  if (!uid || uid === myUid) return Promise.resolve();
+  const entry = {
+    icon: icon || "🔔", title: String(title || "Notification").slice(0, 80),
+    body: String(body || "").slice(0, 200), ts: now(), read: false,
+    type: type || "info", fromUid: myUid || "",
+    fromName: me ? me.username : ""
+  };
+  return db.ref("users/" + uid + "/notifications").push(entry)
+    .then(() => {}).catch(() => {});
+}
+async function notifyOwner(icon, title, body, type) {
+  try {
+    const uid = await resolveFounderUid();
+    if (uid) await notifyUser(uid, icon, title, body, type);
+  } catch (e) { /* best effort */ }
+}
+function updateNotificationBadges() {
+  const unread = myNotifications.filter(n => !n.read).length;
+  [["notifications-badge"], ["menu-notif-badge"]].forEach(([id]) => {
+    const badge = $(id);
+    if (!badge) return;
+    badge.textContent = unread > 99 ? "99+" : unread;
+    badge.classList.toggle("hidden", unread === 0);
+  });
+}
+function setupNotifications() {
+  if (notificationsRef) notificationsRef.off();
+  notificationsRef = db.ref("users/" + myUid + "/notifications")
+    .orderByChild("ts").limitToLast(50);
+  notificationsRef.on("value", (snap) => {
+    const list = [];
+    snap.forEach(child => list.push({ id: child.key, ...child.val() }));
+    myNotifications = list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    updateNotificationBadges();
+    if (!$("view-notifications").classList.contains("hidden"))
+      renderNotifications();
+  });
+}
+function renderNotifications() {
+  const list = $("notifications-list");
+  if (!list) return;
+  list.innerHTML = myNotifications.length ? myNotifications.map(n => `
+    <button class="card-row notif-row${n.read ? "" : " unread"}" data-notif="${esc(n.id)}">
+      <span class="notif-icon">${esc(n.icon || "🔔")}</span>
+      <span class="card-info">
+        <span class="card-name">${esc(n.title || "Notification")}</span>
+        <span class="card-sub">${esc(n.body || "")}</span>
+        <span class="card-sub">${n.ts ? fmtDate(n.ts) + " · " + fmtTime(n.ts) : ""}</span>
+      </span>
+      ${n.read ? "" : '<span class="notif-dot"></span>'}
+    </button>`).join("")
+    : `<p class="empty-note">No notifications yet 🔔</p>`;
+  list.querySelectorAll("[data-notif]").forEach(el =>
+    el.addEventListener("click", () => openNotification(el.dataset.notif)));
+}
+async function openNotification(id) {
+  const n = myNotifications.find(x => x.id === id);
+  if (!n) return;
+  if (!n.read) {
+    n.read = true; // optimistic; live listener confirms
+    updateNotificationBadges();
+    renderNotifications();
+    db.ref("users/" + myUid + "/notifications/" + id)
+      .update({ read: true }).catch(() => {});
+  }
+  const type = n.type || "";
+  if (type === "friend_request" || type === "friend_accepted") {
+    showView("friends");
+  } else if (type === "pm") {
+    if (n.fromUid) openPM(n.fromUid); else showView("friends");
+  } else if (["gift", "credits", "merchant_buy"].includes(type)) {
+    openCoinHistory();
+  } else if (type === "role_application" || type === "stock_request" ||
+             type === "problem_report") {
+    if (isFounder()) openAdminPanel(); else showView("feed");
+  } else if (type === "role_decision" || type === "stock_decision") {
+    if (canUseSellerPanel()) openMerchantPanel();
+    else if (isNormalUser()) openBecomeMerchant();
+    else showView("profile");
+  } else if (type === "problem_solved") {
+    openHelp();
+  } else if (type === "broadcast") {
+    showView("chatrooms");
+  } else {
+    showView("feed");
+  }
+}
+async function markAllNotificationsRead() {
+  const unread = myNotifications.filter(n => !n.read);
+  if (!unread.length) return toast("No unread notifications 🔔");
+  const updates = {};
+  unread.forEach(n => { updates[n.id + "/read"] = true; n.read = true; });
+  updateNotificationBadges();
+  renderNotifications();
+  try {
+    await db.ref("users/" + myUid + "/notifications").update(updates);
+    toast("🔔 All notifications marked read");
+  } catch (e) { /* live listener will re-sync the true state */ }
 }
 const COIN_HISTORY_FILTERS = {
   all: null,
@@ -492,6 +600,7 @@ async function enterApp(user) {
     renderMe();
     if (!isFounder()) $("admin-modal").classList.add("hidden");
   });
+  setupNotifications();
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
@@ -524,7 +633,7 @@ async function enterApp(user) {
     if (isAdmin() && !$("admin-panel-modal").classList.contains("hidden"))
       renderAdminPanelRooms();
   });
-  showView("home");
+  showView("feed");
   renderMe();
 }
 
@@ -533,6 +642,10 @@ function leaveApp() {
   botGame = null;
   botGameRoomId = null;
   if (myProfileRef) { myProfileRef.off(); myProfileRef = null; }
+  if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
+  myNotifications = [];
+  pmNotifyAt = {};
+  updateNotificationBadges();
   adminUsers = {};
   adminSelectedUid = null;
   lastRoomUsers = {};
@@ -556,7 +669,7 @@ function leaveApp() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["home", "chatrooms", "room", "peoples", "feed", "friends", "pm", "profile"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile"];
 function showView(name) {
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
   document.querySelectorAll("#tab-bar .tab").forEach(t =>
@@ -567,11 +680,11 @@ function showView(name) {
   if (name !== "room" && currentRoom) leaveRoom();
   if (name !== "pm") currentPM = null;
   detachAll();
-  if (name === "home") renderHome();
   if (name === "chatrooms") renderChatrooms();
   if (name === "peoples") renderPeoples();
   if (name === "feed") renderFeed();
   if (name === "friends") renderFriends();
+  if (name === "notifications") renderNotifications();
   if (name === "profile") renderProfile();
 }
 
@@ -647,7 +760,7 @@ function closeMenu() {
 }
 function menuAction(action) {
   closeMenu();
-  if (["home", "chatrooms", "peoples", "feed", "friends", "profile"].includes(action)) {
+  if (["feed", "chatrooms", "friends", "notifications", "peoples", "profile"].includes(action)) {
     showView(action);
   } else if (action === "create-room") {
     // Menu entry is staff-only; normal users use the Chatrooms tab.
@@ -656,7 +769,7 @@ function menuAction(action) {
   } else if (action === "coin-history") {
     openCoinHistory();
   } else if (action === "leaderboard") {
-    showView("home");
+    showView("feed");
     setTimeout(() => $("leaderboard").scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   } else if (action === "spin") {
     openSpin();
@@ -844,10 +957,12 @@ function renderChatrooms() {
   renderMe();
   renderRoomList();
 }
-function renderHome() {
+// Home content merged into the top of Feed: welcome/me card and
+// daily buttons render via renderMe(); this loads the compact
+// leaderboard preview (top 5) above the feed posts.
+function renderFeedHeader() {
   renderMe();
-  // Leaderboard: top 10 by XP
-  const ref = db.ref("users").orderByChild("xp").limitToLast(10);
+  const ref = db.ref("users").orderByChild("xp").limitToLast(5);
   listen(ref, "value", (snap) => {
     const users = [];
     snap.forEach(child => users.push({ uid: child.key, ...child.val() }));
@@ -1365,6 +1480,8 @@ async function sendGift(gift) {
     "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + target.username);
   await db.ref("users/" + target.uid + "/giftsReceived")
     .transaction(v => (v || 0) + 1);
+  notifyUser(target.uid, "🎁", "Gift received",
+    me.username + " sent you a " + gift.emoji + " " + gift.name + "!", "gift");
   const announce = `${me.username} sent ${gift.emoji} ${gift.name} to ${target.username}!`;
   if (currentRoom) {
     await db.ref("rooms/" + currentRoom.id + "/messages").push({
@@ -1459,6 +1576,8 @@ async function sendFriendRequest() {
   await db.ref("friendRequests/" + modalUser.uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", ts: now()
   });
+  notifyUser(modalUser.uid, "🤝", "Friend request",
+    me.username + " wants to be your friend", "friend_request");
   toast("Friend request sent to " + modalUser.username + " 🤝");
   $("um-friend-btn").textContent = "Request sent ✓";
   $("um-friend-btn").disabled = true;
@@ -1530,6 +1649,8 @@ async function acceptRequest(fromUid) {
   await db.ref("users/" + myUid + "/friends/" + fromUid).set(true);
   await db.ref("users/" + fromUid + "/friends/" + myUid).set(true);
   await db.ref("friendRequests/" + myUid + "/" + fromUid).remove();
+  notifyUser(fromUid, "🤝", "Friend request accepted",
+    me.username + " accepted your friend request", "friend_accepted");
   toast("You are now friends! 🤝");
 }
 
@@ -1589,11 +1710,19 @@ async function sendPM() {
   await db.ref("pmThreads/" + currentPM.uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", last: text, ts: now()
   });
+  // Notify at most once per recipient per 5 minutes (sender-side
+  // best effort; we cannot see if they have this PM open).
+  if (now() - (pmNotifyAt[currentPM.uid] || 0) > 5 * 60 * 1000) {
+    pmNotifyAt[currentPM.uid] = now();
+    notifyUser(currentPM.uid, "💬", "New message",
+      me.username + ": " + text.slice(0, 80), "pm");
+  }
   addXP(2);
 }
 
 /* ---------------- Feed ---------------- */
 function renderFeed() {
+  renderFeedHeader();
   const ref = db.ref("posts").orderByChild("ts").limitToLast(50);
   listen(ref, "value", (snap) => {
     const posts = [];
@@ -3219,6 +3348,12 @@ async function decideStockRequest(requestId, approve) {
     }
     await writeAdminLog(approve ? "approve_stock" : "reject_stock",
       { uid: req.merchantUid, username: (req.sellerName || req.merchantName || "merchant") }, amount);
+    notifyUser(req.merchantUid, approve ? "✅" : "✕",
+      approve ? "Stock request approved" : "Stock request rejected",
+      approve
+        ? "Owner approved 🪙 " + amount + " coin stock for you"
+        : "Owner rejected your 🪙 " + amount + " stock request",
+      "stock_decision");
     toast(approve
       ? "✅ Stock approved for " + (req.sellerName || req.merchantName || "merchant")
       : "✕ Stock request rejected");
@@ -3272,6 +3407,17 @@ async function sendBroadcastAnnouncement(text) {
       text: "📢 Announcement: " + text
     })));
   await writeAdminLog("broadcast", { uid: "", username: "All rooms" }, 0);
+  // Best-effort notification to online users (capped at 500).
+  try {
+    const snap = await db.ref("users").limitToLast(500).once("value");
+    const targets = [];
+    snap.forEach(child => {
+      const u = child.val();
+      if (u && u.online && child.key !== myUid) targets.push(child.key);
+    });
+    await Promise.all(targets.slice(0, 500).map(uid =>
+      notifyUser(uid, "📢", "Announcement", text.slice(0, 160), "broadcast")));
+  } catch (e) { /* announcement itself already sent */ }
 }
 async function adminBroadcast() {
   if (!requireFounder() || adminBusy) return;
@@ -3442,6 +3588,9 @@ async function submitRoleApplication(type, message) {
     feeCredits: roleEntryFeeCredits(type),
     status: "pending", ts: now()
   });
+  notifyOwner("🎖️", "Role application",
+    me.username + " applied for " + roleName(type) +
+    " (" + roleFeeLabel(type) + ")", "role_application");
   return true;
 }
 async function openBecomeMerchant() {
@@ -3651,6 +3800,11 @@ async function declineRoleApplication(app, type, balance, alreadyClaimed) {
     roleName(type) + " · need " + fmtCredits(fee) + " credits (" +
     fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR), balance 🪙 " +
     fmtCredits(balance)).catch(() => {});
+  notifyUser(app.uid, "❌", "Application declined",
+    "Your " + roleName(type) + " application was declined: need " +
+    fmtCredits(fee) + " credits (" +
+    fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR), your balance is " +
+    fmtCredits(balance) + ". Top up and apply again.", "role_decision");
   await sendDirectPM(app.uid,
     "❌ Application declined: need " + fmtCredits(fee) +
     " credits (" + fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
@@ -3791,6 +3945,14 @@ async function decideMerchantApplication(applicationId, approve) {
         "approved this time. No credits were deducted. Stay active " +
         "in HeyChum and you can apply again later.")
       .catch(() => {});
+    notifyUser(app.uid, approve ? "🎉" : "🎖️",
+      approve ? "Application approved" : "Application not approved",
+      approve
+        ? "Owner approved you as " + roleName(type) +
+          ". Entry fee " + roleFeeLabel(type) + " was auto-deducted."
+        : "Your " + roleName(type) +
+          " application was not approved. No credits were deducted.",
+      "role_decision");
     toast(approve
       ? roleName(type) + ": " + applicantName + " (fee 🪙 " +
         fmtCredits(fee) + " paid to you)"
@@ -3848,6 +4010,9 @@ async function submitHelpReport() {
       uid: myUid, username: me.username, category,
       message: message.slice(0, 500), status: "open", ts: now()
     });
+    notifyOwner("🆘", "New user problem",
+      me.username + " (" + category + "): " + message.slice(0, 120),
+      "problem_report");
     $("help-message").value = "";
     $("help-modal").classList.add("hidden");
     toast("🆘 Problem sent to the Owner/Admin staff. They will reply by private chat.");
@@ -3942,6 +4107,8 @@ async function resolveReport(report, note, context) {
     });
     await sendDirectPM(report.uid,
       "✅ Your problem was solved by " + me.username + ": " + cleanNote);
+    notifyUser(report.uid, "✅", "Problem solved",
+      me.username + ": " + cleanNote, "problem_solved");
     await writeAdminLog("resolve_report",
       { uid: report.uid, username: report.username || "user" }, 0,
       report.category || "Other");
@@ -4441,6 +4608,9 @@ async function merchantSell() {
     recordCoinHistory(buyerUid, amount, "merchant_buy",
       "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
+    notifyUser(buyerUid, "🏪", "Coins received",
+      "Merchant " + me.username + " sold you 🪙 " + amount + " coins",
+      "merchant_buy");
     // PM notification to buyer (best effort).
     try {
       const text = "🏪 I sold you 🪙 " + amount +
@@ -4491,6 +4661,9 @@ async function merchantRequestStock() {
       sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
       amount, status: "pending", ts: now()
     });
+    notifyOwner("📦", "Stock request",
+      me.username + " requests 🪙 " + amount + " coin stock",
+      "stock_request");
     toast("⏳ Stock request sent to the Owner: 🪙 " + amount);
     merchantBusy = false;
     await loadMerchantData();
@@ -4579,6 +4752,8 @@ async function confirmTransfer() {
       fromName: me.username, toName: target.username,
       amount, ts: now()
     });
+    notifyUser(target.uid, "💸", "Credits received",
+      me.username + " sent you 🪙 " + amount + " credits", "credits");
     // Notify them with a private message (best effort).
     try {
       const text = "💸 I sent you " + amount + " credits!";
@@ -4716,6 +4891,8 @@ async function sendFriendRequestFromPM() {
     username: me.username, avatar: me.avatar, color: me.color,
     role: me.role || "", ts: now()
   });
+  notifyUser(currentPM.uid, "🤝", "Friend request",
+    me.username + " wants to be your friend", "friend_request");
   pmFriendRequestSentUid = currentPM.uid;
   refreshPmMoreSheet();
   toast("Friend request sent to " + currentPM.username + " 🤝");
@@ -4968,6 +5145,7 @@ function init() {
   $("become-merchant-open-btn").addEventListener("click", openBecomeMerchant);
   $("become-merchant-apply-btn").addEventListener("click", submitMerchantApplication);
   $("help-open-btn").addEventListener("click", openHelp);
+  $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);
   $("um-buy-btn").addEventListener("click", () => {
     if (modalUser) openPM(modalUser.uid);
