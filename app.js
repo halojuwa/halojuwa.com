@@ -1868,6 +1868,8 @@ function menuAction(action) {
     openSpin();
   } else if (action === "invite-friends") {
     openReferral();
+  } else if (action === "mpin") {
+    openMpinSecurity();
   } else if (action === "send-credits") {
     showView("peoples");
     toast("💸 Tap a person, then choose Send Credits");
@@ -2984,9 +2986,7 @@ const peoplesSectionOpen = {
   top20: false
 };
 function peoplesRowHTML(u) {
-  const status = (u.bio || "").trim() ||
-    (isSellerRole(u.role) && u.merchantPriceNote
-      ? "🏪 " + u.merchantPriceNote : "");
+  const status = (u.bio || "").trim();
   return `
     <div class="card-row peoples-row">
       <button type="button" class="peoples-row-main" data-user="${u.uid}">
@@ -3101,7 +3101,6 @@ async function openUserModal(uid) {
   if (isSellerRole(u.role)) {
     merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ") " +
       tierBadgeHTML(u) + " 🔄 " + cyclePointsOf(u.cycle) + " pts" +
-      (u.merchantPriceNote ? " — " + esc(u.merchantPriceNote) : "") +
       "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
     merchantBox.classList.remove("hidden");
     $("um-buy-btn").classList.remove("hidden");
@@ -5135,8 +5134,7 @@ function renderAdminSelected() {
   if (isSellerRole(target.role)) {
     stockRow.classList.remove("hidden");
     $("admin-stock-meta").textContent =
-      "🏪 Merchant stock: 🪙 " + (Number(target.merchantStock) || 0) +
-      (target.merchantPriceNote ? " · " + target.merchantPriceNote : "");
+      "🏪 Merchant stock: 🪙 " + (Number(target.merchantStock) || 0);
     $("admin-add-stock-btn").disabled = adminBusy;
   } else {
     stockRow.classList.add("hidden");
@@ -6398,7 +6396,7 @@ async function decideRoleApplicationCore(app, approve) {
         ? await adjustUserCredits(myUid, -amount, true)
         : await adjustUserStock(myUid, -amount, true);
       if (!deducted.committed) {
-        // Not enough: application STAYS pending for top-up/other upline.
+        // Not enough: application STAYS pending until stock is moved in.
         await db.ref("merchantApplications/" + app.id + "/status")
           .set("pending").catch(() => {});
         claimed = false;
@@ -6459,7 +6457,7 @@ async function decideRoleApplicationCore(app, approve) {
         " was added to your Merchant Panel. You are tagged under " +
         me.username + "." +
         (type === "merchant"
-          ? " Open ☰ Menu → Merchant Panel, set your price note, " +
+          ? " Open ☰ Menu → Merchant Panel " +
             "and start selling coins to users."
           : type === "mentor"
             ? " Open ☰ Menu → Merchant Panel to sell credits and " +
@@ -7064,10 +7062,93 @@ function renderStaffUsers() {
    pay from their OWN merchantStock; the Owner mints. Rates are
    private (own calculator hints only, never panel price text).
    Stock keeps the legacy users/{uid}/merchantStock path. */
-let merchantDownlineRequests = [];
 const fmtNpr = (credits, rate) => rate
   ? (Math.round((credits / rate) * 100) / 100).toLocaleString("en-US")
   : "0";
+/* Merchant Panel tabs: 🏪 Stock (balance/sell/calculator/move/
+   sales) · 🪙 Credits (personal balance) · 🎯 Renewal & Tags.
+   Role applications + recent decisions stay above the tabs. */
+let merchantTab = "stock";
+function showMerchantTab(tab) {
+  merchantTab = ["stock", "credits", "renewal"].includes(tab)
+    ? tab : "stock";
+  document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
+    btn.classList.toggle("active",
+      btn.dataset.merchantTab === merchantTab));
+  ["stock", "credits", "renewal"].forEach(t =>
+    $("merchant-panel-" + t).classList.toggle("hidden",
+      t !== merchantTab));
+}
+/* Sell calculator: NPR <-> credits at the seller's own sell
+   rate (HMT 350 · MT 200 · M 150 credits per 1 NPR). Private
+   calc for the seller only. */
+const calcCreditsFromNpr = (npr, rate) =>
+  rate > 0 && Number(npr) > 0 ? Math.round(Number(npr) * rate) : 0;
+const calcNprFromCredits = (credits, rate) =>
+  rate > 0 && Number(credits) > 0
+    ? Math.round((Number(credits) / rate) * 100) / 100 : 0;
+function updateSellCalculatorResult() {
+  const el = $("merchant-calc-result");
+  if (!el || !me || !isSeller()) return;
+  const rate = sellRateForRole(me.role);
+  const credits = Math.floor(Number($("merchant-calc-credits").value)) || 0;
+  const npr = Number($("merchant-calc-npr").value) || 0;
+  el.textContent = rate
+    ? "🧮 Your rate: 1 NPR = " + rate + " credits" +
+      (credits > 0
+        ? " · 🪙 " + fmtCredits(credits) + " credits = Rs " +
+          calcNprFromCredits(credits, rate).toLocaleString("en-US")
+        : npr > 0
+          ? " · Rs " + npr.toLocaleString("en-US") + " = 🪙 " +
+            fmtCredits(calcCreditsFromNpr(npr, rate)) + " credits"
+          : " — type an amount above.")
+    : "";
+}
+function syncSellCalculator(from) {
+  if (!me || !isSeller()) return;
+  const rate = sellRateForRole(me.role);
+  if (from === "npr") {
+    const npr = Number($("merchant-calc-npr").value);
+    $("merchant-calc-credits").value =
+      npr > 0 ? calcCreditsFromNpr(npr, rate) : "";
+  } else {
+    const credits = Math.floor(Number($("merchant-calc-credits").value));
+    $("merchant-calc-npr").value =
+      credits > 0 ? calcNprFromCredits(credits, rate) : "";
+  }
+  updateSellCalculatorResult();
+}
+function useCalculatorInSellForm() {
+  const credits = Math.floor(Number($("merchant-calc-credits").value)) || 0;
+  if (credits < 1) {
+    merchantError("Type an NPR or credits amount in the calculator first.");
+    return;
+  }
+  $("merchant-sell-amount").value = Math.min(credits, 100000);
+  updateMerchantCalcs();
+  toast("🧮 Sell amount set to 🪙 " +
+    fmtCredits(Math.min(credits, 100000)) +
+    (credits > 100000 ? " (max per sale)" : "") +
+    " — enter the buyer username.");
+  $("merchant-buyer-input").focus();
+}
+/* Coins flow DOWN the chain only: a seller cannot sell stock
+   coins to their upline or to a higher-rank seller (Merchant →
+   Mentor/HMT, Mentor → HMT blocked; Owner/Admin are above all).
+   Normal users and downline/equal sellers are fine. */
+const SELLER_RANK = { merchant: 1, mentor: 2, head_mentor: 3 };
+function sellBlockReason(myRole, myUplineUid, buyer) {
+  if (!buyer) return "";
+  if (myUplineUid && buyer.uid === myUplineUid)
+    return "🚫 You cannot sell coins to your upline. Coins flow " +
+      "down only — sell to normal users or your downline.";
+  if (buyer.role === "founder" || buyer.role === "admin" ||
+      (SELLER_RANK[buyer.role] || 0) > (SELLER_RANK[myRole] || 0))
+    return "🚫 Coins cannot be transferred to a higher seller (" +
+      roleName(buyer.role) + "). Sell to normal users or your " +
+      "downline only.";
+  return "";
+}
 // Private calculator hints inside the seller's own forms only.
 function updateMerchantCalcs() {
   if (!me || !isSeller()) return;
@@ -7077,12 +7158,7 @@ function updateMerchantCalcs() {
     ? "🧮 Your calc: 🪙 " + fmtCredits(sellAmt) + " at your rate " +
       sellRate + " credits/NPR = " + fmtNpr(sellAmt, sellRate) + " NPR"
     : "";
-  const reqAmt = Math.floor(Number($("merchant-request-amount").value)) || 0;
-  const buyRate = buyRateForRole(me.role);
-  $("merchant-request-calc").textContent = reqAmt > 0 && buyRate
-    ? "🧮 Your calc: 🪙 " + fmtCredits(reqAmt) + " at your rate " +
-      buyRate + " credits/NPR = " + fmtNpr(reqAmt, buyRate) + " NPR"
-    : "";
+  updateSellCalculatorResult();
 }
 async function notifyApprovers(canApprove, icon, title, body, type) {
   // Best effort: notify every approver incl. Owner (capped).
@@ -7098,14 +7174,6 @@ async function notifyApprovers(canApprove, icon, title, body, type) {
       notifyUser(uid, icon, title, body, type)));
   } catch (e) { /* request itself already saved */ }
 }
-function notifyStockUpline(requesterRole, amount) {
-  return notifyApprovers(
-    role => canApproveStockFor(requesterRole, role),
-    "📦", "Stock request from downline",
-    me.username + " (" + roleName(requesterRole) +
-    ") requests 🪙 " + fmtCredits(amount) + " coin stock",
-    "stock_request");
-}
 function notifyRoleApprovers(type) {
   return notifyApprovers(
     role => canApproveRoleFor(type, role),
@@ -7113,155 +7181,6 @@ function notifyRoleApprovers(type) {
     me.username + " applied for " + roleName(type) +
     " — approving gives " + roleStockLabel(type) + " from you",
     "role_application");
-}
-function renderMerchantDownline() {
-  const wrap = $("merchant-downline-wrap");
-  const list = $("merchant-downline-list");
-  if (!wrap || !list) return;
-  const show = isMentor() || isHeadMentor();
-  wrap.classList.toggle("hidden", !show);
-  if (!show) return;
-  list.innerHTML = merchantDownlineRequests.length
-    ? merchantDownlineRequests.map(r => `
-    <div class="admin-room-row">
-      <span class="room-icon" style="background:#7c2d12">🏪</span>
-      <span class="card-info">
-        <span class="card-name">${esc(r.sellerName || r.merchantName || "seller")}${roleBadge(r.sellerRole)}</span>
-        <span class="card-sub">requests 🪙 ${fmtCredits(r.amount)} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · paid from your stock · ${expiryTimeLeftLabel(r)}</span>
-      </span>
-      <span class="admin-room-actions">
-        <button type="button" class="btn-soft" data-downline-approve="${esc(r.id)}">✅ Approve</button>
-        <button type="button" class="btn-soft danger-soft" data-downline-reject="${esc(r.id)}">✕ Reject</button>
-      </span>
-    </div>`).join("")
-    : `<p class="empty-note">No stock requests from your downline.</p>`;
-  list.querySelectorAll("[data-downline-approve]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      decideDownlineStockRequest(btn.dataset.downlineApprove, true, btn)));
-  list.querySelectorAll("[data-downline-reject]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      decideDownlineStockRequest(btn.dataset.downlineReject, false, btn)));
-}
-async function decideDownlineStockRequest(requestId, approve, btn) {
-  if (!(isMentor() || isHeadMentor())) {
-    toast("Only Mentor / Head Mentor can decide stock requests");
-    return;
-  }
-  if (merchantBusy) { toast("Please wait…"); return; }
-  const req = merchantDownlineRequests.find(r => r.id === requestId);
-  if (!req) {
-    toast("Request already decided — refreshing");
-    loadMerchantData();
-    return;
-  }
-  if (!canApproveStockFor(req.sellerRole, me.role)) {
-    toast("This stock request is for a higher upline");
-    merchantError("This stock request must be decided by " +
-      (req.sellerRole === "mentor" ? "a Head Mentor or the Owner."
-        : "a Mentor, Head Mentor or the Owner."));
-    return;
-  }
-  const amount = Number(req.amount) || 0;
-  const name = req.sellerName || req.merchantName || "seller";
-  if (!twoTapConfirm(btn, approve
-      ? "⚠️ Tap again: send 🪙 " + fmtCredits(amount) + " from your stock"
-      : "⚠️ Tap again to reject")) return;
-  const lockKey = "stock:" + requestId;
-  if (decisionInFlight.has(lockKey)) { toast("Processing…"); return; }
-  decisionInFlight.add(lockKey);
-  toast("Processing…");
-  merchantError("");
-  setMerchantBusy(true);
-  let claimed = false, deducted = false;
-  try {
-    const claim = await claimPendingStatus(
-      "stockRequests/" + requestId + "/status",
-      approve ? "approved" : "rejected");
-    if (!claim.committed) {
-      merchantError(claim.current === "pending"
-        ? "Could not decide the request. Please tap again."
-        : "Request was already " + (claim.current || "decided") +
-          ". It has been removed from the list.");
-      if (claim.current !== "pending") {
-        merchantDownlineRequests =
-          merchantDownlineRequests.filter(r => r.id !== requestId);
-        renderMerchantDownline();
-      }
-      return;
-    }
-    claimed = true;
-    if (approve) {
-      await db.ref("users/" + myUid + "/merchantStock")
-        .once("value").catch(() => null); // prime cache
-      const ded = await db.ref("users/" + myUid + "/merchantStock")
-        .transaction(cur => {
-          const stock = Number(cur) || 0;
-          return stock >= amount ? stock - amount : undefined;
-        });
-      if (!ded.committed) {
-        // Not enough own stock: put the request back to pending so
-        // another upline (or the Owner) can still approve it.
-        await db.ref("stockRequests/" + requestId + "/status")
-          .set("pending").catch(() => {});
-        claimed = false;
-        merchantError("Not enough stock in your account to approve 🪙 " +
-          fmtCredits(amount) + " (you have 🪙 " +
-          fmtCredits(me.merchantStock) +
-          "). Request your own top-up first — request stays pending.");
-        merchantBusy = false;
-        await loadMerchantData();
-        return;
-      }
-      deducted = true;
-      const myAfter = Number(ded.snapshot.val()) || 0;
-      if (me) me.merchantStock = myAfter;
-      let after;
-      try {
-        const res = await db.ref(
-          "users/" + req.merchantUid + "/merchantStock")
-          .transaction(cur => (Number(cur) || 0) + amount);
-        after = Number(res.snapshot.val()) || 0;
-      } catch (e) {
-        await db.ref("users/" + myUid + "/merchantStock")
-          .transaction(cur => (Number(cur) || 0) + amount)
-          .catch(() => {});
-        deducted = false;
-        throw e;
-      }
-      recordCoinHistory(myUid, 0, "merchant_stock",
-        "📦 Stock supplied to downline " + name + ": -" +
-        fmtCredits(amount) + " stock (now " + fmtCredits(myAfter) + ")",
-        { allowZero: true });
-      recordCoinHistory(req.merchantUid, 0, "merchant_stock",
-        "🏪 Stock approved by " + me.username + ": +" +
-        fmtCredits(amount) + " stock (now " + fmtCredits(after) + ")",
-        { allowZero: true });
-    }
-    await db.ref("stockRequests/" + requestId).update({
-      decidedBy: myUid, decidedByName: me.username,
-      decidedByRole: me.role || "", decidedAt: now()
-    }).catch(() => {});
-    const marking = stockDecisionMarking(name, req.sellerRole,
-      approve, amount, me.role, me.username);
-    notifyUser(req.merchantUid, approve ? "✅" : "❌",
-      approve ? "Stock request approved" : "Stock request declined",
-      marking, "stock_decision");
-    sendDirectPM(req.merchantUid, marking).catch(() => {});
-    toast(marking, 6000);
-    merchantDownlineRequests =
-      merchantDownlineRequests.filter(r => r.id !== requestId);
-    renderMerchantDownline();
-    merchantBusy = false;
-    await loadMerchantData();
-  } catch (e) {
-    if (claimed && !deducted)
-      await db.ref("stockRequests/" + requestId + "/status")
-        .set("pending").catch(() => {});
-    merchantError("Could not decide the request. Refresh and try again.");
-  } finally {
-    decisionInFlight.delete(lockKey);
-    setMerchantBusy(false);
-  }
 }
 function merchantError(msg) {
   // Mirror to toast: the error line sits at the top of the panel,
@@ -7405,18 +7324,14 @@ async function loadMerchantData() {
         .filter(u => u.username && isSellerRole(u.role))
         .sort((a, b) => (Number(b.merchantStock) || 0) -
           (Number(a.merchantStock) || 0));
-      let pending = 0;
-      reqSnap.forEach(child => {
-        if (isLivePending(child.val())) pending++;
-      });
       let pendingApps = 0;
       appSnap.forEach(child => {
         if (isLivePending(child.val())) pendingApps++;
       });
-      $("merchant-founder-note").textContent = (pending || pendingApps)
-        ? "⏳ " + pending + " stock request(s) and " + pendingApps +
+      $("merchant-founder-note").textContent = pendingApps
+        ? "⏳ " + pendingApps +
           " role application(s) waiting — approve them in the Owner Panel."
-        : "Approve stock requests, role applications and add stock in the Owner Panel.";
+        : "Approve role applications and add stock in the Owner Panel.";
       const founderApps = [], founderReqs = [];
       appSnap.forEach(child =>
         founderApps.push({ id: child.key, ...child.val() }));
@@ -7430,7 +7345,7 @@ async function loadMerchantData() {
           ${avatarHTML(u)}
           <span class="card-info">
             <span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
-            <span class="card-sub">stock 🪙 ${fmtCredits(u.merchantStock)}${u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : ""}</span>
+            <span class="card-sub">stock 🪙 ${fmtCredits(u.merchantStock)}</span>
             <span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>
           </span>
           <span class="admin-user-balance">${creditsLabel(u.credits)}<span>personal</span></span>
@@ -7459,16 +7374,10 @@ async function loadMerchantData() {
       db.ref("tags").orderByChild("sellerUid").equalTo(myUid)
         .once("value").catch(() => null)
     ]);
-    merchantDownlineRequests = [];
     const allDownlineReqs = [];
     if (downSnap) downSnap.forEach(child => {
-      const r = { id: child.key, ...child.val() };
-      allDownlineReqs.push(r);
-      if (isLivePending(r) && r.merchantUid !== myUid &&
-          canApproveStockFor(r.sellerRole, me.role))
-        merchantDownlineRequests.push(r);
+      allDownlineReqs.push({ id: child.key, ...child.val() });
     });
-    merchantDownlineRequests.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     merchantRoleApplications = [];
     const allRoleApps = [];
     if (roleAppSnap) roleAppSnap.forEach(child => {
@@ -7492,7 +7401,6 @@ async function loadMerchantData() {
     if (me) {
       me.credits = Number(fresh.credits) || 0;
       me.merchantStock = Number(fresh.merchantStock) || 0;
-      me.merchantPriceNote = fresh.merchantPriceNote || "";
       me.uplineUid = fresh.uplineUid || "";
       me.uplineName = fresh.uplineName || "";
       me.uplineRole = fresh.uplineRole || "";
@@ -7510,7 +7418,6 @@ async function loadMerchantData() {
     myTags = await backfillMyTags(sales, myTags).catch(() => myTags);
     renderRenewalPanel(fresh, myTags);
     renderMerchantPromotion(myApps);
-    renderMerchantDownline();
     renderMerchantRoleApplications();
     setMerchantBusy(true); // sync disabled on freshly rendered buttons
     updateMerchantCalcs();
@@ -7519,7 +7426,6 @@ async function loadMerchantData() {
     $("merchant-my-credits").textContent =
       "🪙 " + fmtCredits(fresh.credits);
     updateMerchantMoveCalc();
-    $("merchant-price-input").value = fresh.merchantPriceNote || "";
     $("merchant-total-sold").textContent =
       "🪙 " + fmtCredits(
         sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0));
@@ -7536,18 +7442,6 @@ async function loadMerchantData() {
     renderRecentDecisions("merchant-recent-decisions",
       [...myDecisionApps, ...(myApps || [])],
       [...myDecisionReqs, ...reqs]);
-    $("merchant-requests-list").innerHTML = reqs.length
-      ? reqs.slice(0, 10).map(r => `
-      <div class="admin-record">
-        <b>🪙 ${Number(r.amount) || 0}</b> stock —
-        ${isLivePending(r) ? "⏳ waiting for upline · " +
-            expiryTimeLeftLabel(r)
-          : r.status === "approved" ? "✅ approved"
-          : (r.status === "expired" || isExpiredPending(r))
-            ? "⏰ expired (24h, no action)" : "✕ rejected"}
-        <div class="card-sub">${r.ts ? fmtDate(r.ts) + " · " + fmtTime(r.ts) : ""}</div>
-      </div>`).join("")
-      : `<p class="empty-note">No stock requests yet.</p>`;
   } catch (e) {
     merchantError("Could not load Merchant Panel data. Check your connection.");
   } finally {
@@ -7574,8 +7468,12 @@ async function merchantSell() {
     if (!buyerSnap.exists()) return merchantError("Buyer profile not found.");
     const buyer = { uid: buyerUid, ...buyerSnap.val() };
     if (buyer.banned) return merchantError("That user is banned.");
+    const block = sellBlockReason(me.role, me.uplineUid, buyer);
+    if (block) return merchantError(block);
     if (!window.confirm("Sell 🪙 " + amount + " coins to " +
         buyer.username + " from your stock?")) return;
+    if (!(await requireMpin("sell 🪙 " + fmtCredits(amount) +
+        " stock coins to " + buyer.username))) return;
     // Deduct stock first (abort if not enough), then credit buyer.
     await db.ref("users/" + myUid + "/merchantStock")
       .once("value").catch(() => null); // prime cache
@@ -7585,7 +7483,7 @@ async function merchantSell() {
         return stock >= amount ? stock - amount : undefined;
       });
     if (!stockResult.committed)
-      return merchantError("Not enough stock. Request a top-up from your upline.");
+      return merchantError("Not enough stock. Move your credits to stock first (Stock tab).");
     const stockAfter = Number(stockResult.snapshot.val()) || 0;
     let buyerAfter;
     try {
@@ -7682,6 +7580,8 @@ async function merchantMoveCreditsToStock() {
   const check = validateCreditsToStockMove(amount, me.credits);
   if (!check.ok) return merchantError(check.error);
   merchantError("");
+  if (!(await requireMpin("move 🪙 " + fmtCredits(amount) +
+      " credits to stock"))) return;
   setMerchantBusy(true);
   try {
     // Deduct personal credits first (abort if not enough), then
@@ -7721,54 +7621,262 @@ async function merchantMoveCreditsToStock() {
     setMerchantBusy(false);
   }
 }
-async function merchantRequestStock() {
-  if (!isSeller() || merchantBusy) return;
-  const amount = Math.floor(Number($("merchant-request-amount").value));
-  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
-    return merchantError("Enter a stock amount between 1 and 1,000,000.");
-  merchantError("");
-  setMerchantBusy(true);
+/* ---------------- MPIN security ----------------
+   Coin transfers (sell stock coins, send credits, move credits
+   to stock) require an MPIN. First time the user creates a
+   4-6 digit MPIN + security question/answer. ONLY SHA-256
+   hash+salt is stored (users/{uid}/mpin) — never the plain PIN
+   or answer. Correct entry unlocks transfers for 5 minutes.
+   5 wrong tries lock entry for 5 minutes (client-side).
+   Forgot: answer the security question, set a new MPIN.
+   After creating, a mailto button lets the user save the PIN +
+   question + answer to their own email (no mail server here). */
+const MPIN_QUESTIONS = [
+  "What is your mother's name?",
+  "What is your father's name?",
+  "In which city were you born?",
+  "What was your first school's name?",
+  "What is your favourite food?",
+  "What is your childhood nickname?",
+  "What is your best friend's name?",
+  "What was your first mobile number's last 4 digits?"
+];
+const MPIN_UNLOCK_MS = 5 * 60 * 1000;
+const MPIN_MAX_FAILS = 5;
+let mpinUnlockedUntil = 0;
+let mpinFails = 0;
+let mpinLockUntil = 0;
+let mpinFlow = null; // {resolve, mode, record, action, saved, purpose}
+const mpinValidFormat = (pin) => /^\d{4,6}$/.test(String(pin || ""));
+const normalizeMpinAnswer = (a) =>
+  String(a || "").trim().toLowerCase().replace(/\s+/g, " ");
+function makeSalt() {
+  const bytes = new Uint8Array(16);
+  if (window.crypto && crypto.getRandomValues)
+    crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i++)
+    bytes[i] = Math.floor(Math.random() * 256);
+  return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function sha256Hex(text) {
+  if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+    const buf = await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)]
+      .map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Fallback (non-secure context): salted FNV-1a, still never plain.
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ text.charCodeAt(i), 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, "0") +
+    h2.toString(16).padStart(8, "0");
+}
+const hashSecret = (secret, salt) => sha256Hex(salt + ":" + secret);
+async function verifySecret(secret, salt, hash) {
+  if (!salt || !hash) return false;
+  return (await hashSecret(secret, salt)) === hash;
+}
+async function buildMpinRecord(pin, question, answer) {
+  const salt = makeSalt(), answerSalt = makeSalt();
+  return {
+    hash: await hashSecret(pin, salt), salt,
+    question,
+    answerHash: await hashSecret(normalizeMpinAnswer(answer),
+      answerSalt),
+    answerSalt, createdAt: now()
+  };
+}
+async function loadMpinRecord() {
   try {
-    const pendingSnap = await db.ref("stockRequests")
-      .orderByChild("merchantUid").equalTo(myUid).once("value");
-    let hasPending = false;
-    pendingSnap.forEach(child => {
-      if (isLivePending(child.val())) hasPending = true;
-    });
-    if (hasPending)
-      return merchantError("You already have a pending request. Wait for your upline.");
-    const buyRate = buyRateForRole(me.role);
-    await db.ref("stockRequests").push({
-      merchantUid: myUid, merchantName: me.username,
-      sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
-      amount, rateCreditsPerNpr: buyRate,
-      nprAmount: buyRate ? Math.round(amount / buyRate * 100) / 100 : 0,
-      status: "pending", ts: now()
-    });
-    notifyStockUpline(me.role, amount);
-    toast("⏳ Stock request sent to your upline: 🪙 " +
-      fmtCredits(amount));
-    merchantBusy = false;
-    await loadMerchantData();
-  } catch (e) {
-    merchantError("Request failed. Please try again.");
-  } finally {
-    setMerchantBusy(false);
+    const snap = await db.ref("users/" + myUid + "/mpin").once("value");
+    return snap.exists() ? snap.val() : null;
+  } catch (e) { return null; }
+}
+function mpinError(msg) {
+  const el = $("mpin-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+function mpinShow(mode) {
+  if (!mpinFlow) return;
+  mpinFlow.mode = mode;
+  mpinError("");
+  $("mpin-create-fields").classList.toggle("hidden", mode !== "create");
+  $("mpin-enter-fields").classList.toggle("hidden", mode !== "enter");
+  $("mpin-forgot-fields").classList.toggle("hidden", mode !== "forgot");
+  $("mpin-email-fields").classList.toggle("hidden", mode !== "email");
+  const titles = {
+    create: mpinFlow.record ? "🔐 Set new MPIN" : "🔐 Create your MPIN",
+    enter: "🔐 Enter MPIN",
+    forgot: "🔐 Forgot MPIN",
+    email: "🔐 MPIN saved"
+  };
+  $("mpin-title").textContent = titles[mode] || "🔐 MPIN";
+  $("mpin-sub").textContent =
+    mode === "create"
+      ? "Coin transfers need an MPIN. Create a 4–6 digit MPIN " +
+        "and a security question" +
+        (mpinFlow.action ? " to " + mpinFlow.action + "." : ".")
+      : mode === "enter"
+        ? "Enter your MPIN" +
+          (mpinFlow.action ? " to " + mpinFlow.action : "") +
+          ". Unlocks transfers for 5 minutes."
+        : mode === "forgot"
+          ? "Answer your security question, then set a new MPIN."
+          : "";
+  $("mpin-submit-btn").textContent =
+    mode === "create" ? "🔐 Save MPIN"
+    : mode === "enter" ? "🔓 Unlock"
+    : mode === "forgot" ? "Check answer"
+    : mpinFlow.action ? "Continue transfer" : "Done";
+  $("mpin-cancel-btn").textContent =
+    mode === "email" ? "Close" : "Cancel";
+  if (mode === "create") {
+    const sel = $("mpin-question");
+    if (!sel.options.length)
+      sel.innerHTML = MPIN_QUESTIONS.map(q =>
+        `<option value="${esc(q)}">${esc(q)}</option>`).join("");
+    $("mpin-new").value = "";
+    $("mpin-confirm").value = "";
+    $("mpin-answer").value = "";
+    setTimeout(() => $("mpin-new").focus(), 60);
+  }
+  if (mode === "enter") {
+    $("mpin-entry").value = "";
+    setTimeout(() => $("mpin-entry").focus(), 60);
+  }
+  if (mode === "forgot") {
+    $("mpin-forgot-question").textContent =
+      mpinFlow.record ? mpinFlow.record.question : "";
+    $("mpin-forgot-answer").value = "";
+    setTimeout(() => $("mpin-forgot-answer").focus(), 60);
   }
 }
-async function merchantSavePrice() {
-  if (!isSeller() || merchantBusy) return;
-  const note = $("merchant-price-input").value.trim().slice(0, 60);
-  setMerchantBusy(true);
-  merchantError("");
-  try {
-    await db.ref("users/" + myUid).update({ merchantPriceNote: note });
-    if (me) me.merchantPriceNote = note;
-    toast(note ? "🏪 Price saved: " + note : "🏪 Price note cleared");
-  } catch (e) {
-    merchantError("Could not save price. Try again.");
-  } finally {
-    setMerchantBusy(false);
+function openMpinModal(flow, mode) {
+  mpinFlow = flow;
+  $("mpin-modal").classList.remove("hidden");
+  mpinShow(mode);
+}
+function closeMpin(ok) {
+  $("mpin-modal").classList.add("hidden");
+  const flow = mpinFlow;
+  mpinFlow = null;
+  if (flow && flow.resolve)
+    flow.resolve(!!ok || !!flow.saved);
+}
+/* Gate a coin transfer behind the MPIN. Resolves true when the
+   user may proceed (already unlocked, correct PIN, or just
+   created one), false when cancelled/locked. */
+async function requireMpin(action) {
+  if (!me || !myUid) return false;
+  if (now() < mpinUnlockedUntil) return true;
+  if (mpinFlow) return false; // a PIN prompt is already open
+  const record = await loadMpinRecord();
+  return new Promise(resolve => {
+    openMpinModal({ resolve, record, action, saved: false,
+      purpose: "transfer" }, record ? "enter" : "create");
+  });
+}
+/* Menu/Profile → MPIN Security: create, or verify then change. */
+async function openMpinSecurity() {
+  if (!me || !myUid || mpinFlow) return;
+  const record = await loadMpinRecord();
+  openMpinModal({ resolve: null, record, action: "",
+    saved: false, purpose: "security" },
+    record ? "enter" : "create");
+  if (record)
+    $("mpin-sub").textContent =
+      "Enter your current MPIN to change it, or tap Forgot MPIN.";
+}
+function mpinShowForgot() {
+  if (!mpinFlow || !mpinFlow.record) return;
+  mpinShow("forgot");
+}
+async function mpinSubmit() {
+  if (!mpinFlow) return;
+  const flow = mpinFlow;
+  mpinError("");
+  if (flow.mode === "email") { closeMpin(true); return; }
+  if (flow.mode === "enter") {
+    if (now() < mpinLockUntil)
+      return mpinError("🔒 Too many wrong tries. Try again in " +
+        Math.ceil((mpinLockUntil - now()) / 60000) + " minute(s).");
+    const pin = $("mpin-entry").value.trim();
+    if (!mpinValidFormat(pin))
+      return mpinError("Enter your 4–6 digit MPIN.");
+    const ok = await verifySecret(pin, flow.record.salt,
+      flow.record.hash);
+    if (!ok) {
+      mpinFails++;
+      if (mpinFails >= MPIN_MAX_FAILS) {
+        mpinLockUntil = now() + MPIN_UNLOCK_MS;
+        mpinFails = 0;
+        return mpinError("🔒 5 wrong tries — MPIN locked for " +
+          "5 minutes.");
+      }
+      return mpinError("❌ Wrong MPIN. " +
+        (MPIN_MAX_FAILS - mpinFails) + " tries left.");
+    }
+    mpinFails = 0;
+    mpinUnlockedUntil = now() + MPIN_UNLOCK_MS;
+    if (flow.purpose === "security") { mpinShow("create"); return; }
+    closeMpin(true);
+    return;
+  }
+  if (flow.mode === "forgot") {
+    const answer = $("mpin-forgot-answer").value;
+    if (!normalizeMpinAnswer(answer))
+      return mpinError("Type your security answer.");
+    const ok = await verifySecret(normalizeMpinAnswer(answer),
+      flow.record.answerSalt, flow.record.answerHash);
+    if (!ok) return mpinError("❌ Wrong answer. Try again.");
+    toast("✅ Answer correct — set a new MPIN.");
+    mpinShow("create");
+    return;
+  }
+  if (flow.mode === "create") {
+    const pin = $("mpin-new").value.trim();
+    const confirm = $("mpin-confirm").value.trim();
+    const question = $("mpin-question").value;
+    const answer = $("mpin-answer").value;
+    if (!mpinValidFormat(pin))
+      return mpinError("MPIN must be 4–6 digits (numbers only).");
+    if (pin !== confirm)
+      return mpinError("MPIN and Confirm MPIN do not match.");
+    if (!question || normalizeMpinAnswer(answer).length < 2)
+      return mpinError("Choose a security question and type " +
+        "your answer (at least 2 characters).");
+    $("mpin-submit-btn").disabled = true;
+    try {
+      const record = await buildMpinRecord(pin, question, answer);
+      await db.ref("users/" + myUid + "/mpin").set(record);
+      flow.record = record;
+      flow.saved = true;
+      mpinFails = 0;
+      mpinUnlockedUntil = now() + MPIN_UNLOCK_MS;
+      // Offer saving PIN + question + answer to the user's own
+      // email via their mail app (HeyChum has no mail server).
+      const email = (me && me.email) ||
+        (auth.currentUser && auth.currentUser.email) || "";
+      const body = "HeyChum MPIN backup for " + me.username + "\n\n" +
+        "MPIN: " + pin + "\n" +
+        "Security question: " + question + "\n" +
+        "Answer: " + answer.trim() + "\n\n" +
+        "Keep this email safe. Never share your MPIN with anyone.";
+      $("mpin-email-btn").href = "mailto:" +
+        encodeURIComponent(email) +
+        "?subject=" + encodeURIComponent("My HeyChum MPIN") +
+        "&body=" + encodeURIComponent(body);
+      toast("🔐 MPIN saved — transfers unlocked for 5 minutes.");
+      mpinShow("email");
+    } catch (e) {
+      mpinError("Could not save MPIN. Check your connection.");
+    } finally {
+      $("mpin-submit-btn").disabled = false;
+    }
   }
 }
 
@@ -7812,6 +7920,8 @@ async function confirmTransfer() {
       "Confirm: send 🪙 " + amount + " to " + target.username + "?";
     return;
   }
+  if (!(await requireMpin("send 🪙 " + fmtCredits(amount) +
+      " credits to " + target.username))) return;
   transferBusy = true;
   $("transfer-confirm-btn").disabled = true;
   $("transfer-confirm-btn").textContent = "Sending…";
@@ -8397,10 +8507,35 @@ function init() {
   $("staff-search").addEventListener("input", renderStaffUsers);
   $("merchant-refresh-btn").addEventListener("click", loadMerchantData);
   $("merchant-sell-btn").addEventListener("click", merchantSell);
-  $("merchant-request-btn").addEventListener("click", merchantRequestStock);
   $("merchant-sell-amount").addEventListener("input", updateMerchantCalcs);
-  $("merchant-request-amount").addEventListener("input", updateMerchantCalcs);
-  $("merchant-price-btn").addEventListener("click", merchantSavePrice);
+  document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      showMerchantTab(btn.dataset.merchantTab)));
+  $("merchant-calc-npr").addEventListener("input", () =>
+    syncSellCalculator("npr"));
+  $("merchant-calc-credits").addEventListener("input", () =>
+    syncSellCalculator("credits"));
+  document.querySelectorAll("[data-calc-npr]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      $("merchant-calc-npr").value = chip.dataset.calcNpr;
+      syncSellCalculator("npr");
+    }));
+  $("merchant-calc-use-btn").addEventListener("click",
+    useCalculatorInSellForm);
+  $("merchant-coin-history-btn").addEventListener("click", () => {
+    $("merchant-modal").classList.add("hidden");
+    openCoinHistory();
+  });
+  $("merchant-mpin-btn").addEventListener("click", openMpinSecurity);
+  $("mpin-open-btn").addEventListener("click", openMpinSecurity);
+  $("mpin-submit-btn").addEventListener("click", mpinSubmit);
+  $("mpin-cancel-btn").addEventListener("click", () => closeMpin(false));
+  $("mpin-close-btn").addEventListener("click", () => closeMpin(false));
+  $("mpin-forgot-btn").addEventListener("click", mpinShowForgot);
+  ["mpin-entry", "mpin-confirm", "mpin-forgot-answer"].forEach(id =>
+    $(id).addEventListener("keydown", e => {
+      if (e.key === "Enter") mpinSubmit();
+    }));
   $("merchant-move-btn").addEventListener("click",
     merchantMoveCreditsToStock);
   $("merchant-move-amount").addEventListener("input",

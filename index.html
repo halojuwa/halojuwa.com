@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218bd">
+<link rel="stylesheet" href="styles.css?v=20261218be">
 </head>
 <body>
 
@@ -259,6 +259,7 @@
     <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
     <button id="profile-save-btn" class="btn-primary">Save profile</button>
     <button id="coin-history-open-btn" class="btn-history">🪙 Coin History</button>
+    <button id="mpin-open-btn" class="btn-history">🔐 MPIN Security</button>
     <button id="admin-open-btn" class="btn-admin hidden">👑 Owner Panel</button>
     <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
     <button id="staff-open-btn" class="btn-staff hidden">🛡️ Staff Panel</button>
@@ -700,7 +701,7 @@
   <div class="modal-card admin-card">
     <button class="modal-close" data-close="merchant-modal">✕</button>
     <h3>🏪 Merchant Panel</h3>
-    <p class="auth-sub">Buy coin stock from your upline, sell to users, keep the profit.</p>
+    <p class="auth-sub">Sell coins to users, manage your stock and credits, keep the profit.</p>
     <p id="merchant-error" class="form-error hidden"></p>
     <button id="merchant-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
 
@@ -712,78 +713,95 @@
     </div>
 
     <div id="merchant-own" class="hidden">
-      <div id="merchant-renewal-card" class="renewal-card"></div>
-
-      <h4 class="admin-heading">🎯 Renewal tasks</h4>
-      <div id="merchant-tasks-list"></div>
-
-      <h4 class="admin-heading">🏷️ Tags &amp; Trail</h4>
-      <p class="auth-sub">Users who buy coins from you are tagged under you for 30 days. Their gift spending and game bets pay you <b>2% trail commission</b> into your stock.</p>
-      <div id="merchant-trail-stats" class="admin-stats trail-stats"></div>
-      <div id="merchant-tags-list" class="admin-list compact"></div>
-
-      <div class="admin-stats">
-        <div class="admin-stat"><b id="merchant-stock">🪙 0</b><span>My coin stock</span></div>
-        <div class="admin-stat"><b id="merchant-my-credits">🪙 0</b><span>My credits</span></div>
-        <div class="admin-stat"><b id="merchant-total-sold">🪙 0</b><span>Total sold</span></div>
-      </div>
-
-      <h4 class="admin-heading">🔄 Move my credits to stock</h4>
-      <p class="auth-sub">🪙 <b>Credits</b> are your personal coins — for games and gifts. 🏪 <b>Stock</b> is your selling coins — selling to users and approving Mentor/Merchant applications uses stock, not credits. Short on stock? Move your own credits into stock here. <b>One-way only:</b> stock cannot move back to credits.</p>
-      <label class="field-label" for="merchant-move-amount">Amount (coins)</label>
-      <input id="merchant-move-amount" class="field" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 100000">
-      <p id="merchant-move-calc" class="card-sub"></p>
-      <button id="merchant-move-btn" class="btn-primary">🔄 Move credits to stock</button>
-
-      <h4 class="admin-heading">💰 Sell coins</h4>
-      <label class="field-label" for="merchant-buyer-input">Buyer username</label>
-      <input id="merchant-buyer-input" class="field" type="text" placeholder="e.g. ram123" autocomplete="off">
-      <label class="field-label" for="merchant-sell-amount">Amount (coins)</label>
-      <input id="merchant-sell-amount" class="field" type="number" inputmode="numeric" min="1" max="100000" step="1" value="1000">
-      <p id="merchant-sell-calc" class="card-sub"></p>
-      <button id="merchant-sell-btn" class="btn-primary">🏪 Sell coins</button>
-
-      <h4 class="admin-heading">🏷️ My price note</h4>
-      <label class="field-label" for="merchant-price-input">Shown on your profile &amp; Peoples list</label>
-      <input id="merchant-price-input" class="field" type="text" maxlength="60" placeholder="e.g. message me to buy coins">
-      <button id="merchant-price-btn" class="btn-soft admin-refresh">Save price</button>
-
-      <h4 class="admin-heading">📦 Request stock top-up</h4>
-      <label class="field-label" for="merchant-request-amount">Amount (coins)</label>
-      <input id="merchant-request-amount" class="field" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="10000">
-      <p id="merchant-request-calc" class="card-sub"></p>
-      <button id="merchant-request-btn" class="btn-primary">⏳ Request stock from upline</button>
-      <div id="merchant-requests-list" class="admin-list compact"></div>
-
-      <div id="merchant-downline-wrap" class="hidden">
-        <h4 class="admin-heading">📥 Stock requests from downline</h4>
-        <div id="merchant-downline-list" class="admin-list compact"></div>
-      </div>
-
       <div id="merchant-role-apps-wrap" class="hidden">
         <h4 class="admin-heading">📥 Role applications</h4>
-        <p class="auth-sub">Cash is paid to you outside the app. Approving deducts credits stock from YOUR stock into the applicant's stock. Not enough stock? Top up first — the application stays pending.</p>
+        <p class="auth-sub">Cash is paid to you outside the app. Approving deducts credits stock from YOUR stock into the applicant's stock. Not enough stock? Move your credits to stock first — the application stays pending.</p>
         <div id="merchant-role-apps-list" class="admin-list compact"></div>
       </div>
 
       <h4 class="admin-heading">🧾 Recent decisions</h4>
       <div id="merchant-recent-decisions" class="admin-list compact"></div>
 
-      <h4 class="admin-heading">🧾 Sales history</h4>
-      <div id="merchant-sales-list" class="admin-list compact"></div>
-
-      <h4 class="admin-heading">🎖️ Promotion</h4>
-      <p id="merchant-promotion-info" class="merchant-req"></p>
-      <div id="merchant-promotion-status" class="merchant-status hidden"></div>
-      <div id="merchant-promotion-form">
-        <label class="field-label" for="merchant-promotion-message">Message to your upline <span class="optional">(optional)</span></label>
-        <textarea id="merchant-promotion-message" class="field" rows="3" maxlength="300" placeholder="e.g. I sell coins daily and help users in rooms…"></textarea>
-        <div id="merchant-promotion-uplines" class="admin-list compact upline-list"></div>
+      <div class="merchant-tabs" role="tablist">
+        <button type="button" class="merchant-tab active" data-merchant-tab="stock">🏪 Stock</button>
+        <button type="button" class="merchant-tab" data-merchant-tab="credits">🪙 Credits</button>
+        <button type="button" class="merchant-tab" data-merchant-tab="renewal">🎯 Renewal &amp; Tags</button>
       </div>
-      <button id="merchant-promotion-cancel-btn" class="btn-soft danger-soft hidden">✕ Cancel my pending application</button>
+
+      <div id="merchant-panel-stock" class="merchant-tab-panel">
+        <div class="admin-stats">
+          <div class="admin-stat"><b id="merchant-stock">🪙 0</b><span>My coin stock (selling coins)</span></div>
+          <div class="admin-stat"><b id="merchant-total-sold">🪙 0</b><span>Total sold</span></div>
+        </div>
+
+        <h4 class="admin-heading">🧮 Sell calculator</h4>
+        <p class="auth-sub">Type NPR or credits — the other side calculates automatically at <b>your rate</b>.</p>
+        <label class="field-label" for="merchant-calc-npr">Amount (NPR Rs)</label>
+        <input id="merchant-calc-npr" class="field" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 1000">
+        <label class="field-label" for="merchant-calc-credits">Credits</label>
+        <input id="merchant-calc-credits" class="field" type="number" inputmode="numeric" min="0" step="1" placeholder="e.g. 150000">
+        <div class="calc-chips">
+          <button type="button" class="bet-chip" data-calc-npr="100">Rs 100</button>
+          <button type="button" class="bet-chip" data-calc-npr="500">Rs 500</button>
+          <button type="button" class="bet-chip" data-calc-npr="1000">Rs 1,000</button>
+          <button type="button" class="bet-chip" data-calc-npr="2500">Rs 2,500</button>
+          <button type="button" class="bet-chip" data-calc-npr="5000">Rs 5,000</button>
+        </div>
+        <p id="merchant-calc-result" class="card-sub"></p>
+        <button id="merchant-calc-use-btn" class="btn-soft admin-refresh">⬇️ Use in sell form</button>
+
+        <h4 class="admin-heading">💰 Sell coins</h4>
+        <p class="auth-sub">Sell to normal users or your downline only — coins cannot be transferred to your upline or a higher seller. MPIN required.</p>
+        <label class="field-label" for="merchant-buyer-input">Buyer username</label>
+        <input id="merchant-buyer-input" class="field" type="text" placeholder="e.g. ram123" autocomplete="off">
+        <label class="field-label" for="merchant-sell-amount">Amount (coins)</label>
+        <input id="merchant-sell-amount" class="field" type="number" inputmode="numeric" min="1" max="100000" step="1" value="1000">
+        <p id="merchant-sell-calc" class="card-sub"></p>
+        <button id="merchant-sell-btn" class="btn-primary">🏪 Sell coins</button>
+
+        <h4 class="admin-heading">🔄 Move my credits to stock</h4>
+        <p class="auth-sub">🪙 <b>Credits</b> are your personal coins — for games and gifts. 🏪 <b>Stock</b> is your selling coins — selling to users and approving Mentor/Merchant applications uses stock, not credits. Short on stock? Move your own credits into stock here. <b>One-way only:</b> stock cannot move back to credits. MPIN required.</p>
+        <label class="field-label" for="merchant-move-amount">Amount (coins)</label>
+        <input id="merchant-move-amount" class="field" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 100000">
+        <p id="merchant-move-calc" class="card-sub"></p>
+        <button id="merchant-move-btn" class="btn-primary">🔄 Move credits to stock</button>
+
+        <h4 class="admin-heading">🧾 Sales history</h4>
+        <div id="merchant-sales-list" class="admin-list compact"></div>
+      </div>
+
+      <div id="merchant-panel-credits" class="merchant-tab-panel hidden">
+        <div class="admin-stats">
+          <div class="admin-stat"><b id="merchant-my-credits">🪙 0</b><span>My credits (personal coins)</span></div>
+        </div>
+        <p class="auth-sub">Credits are your personal coins for games, gifts and sending to friends. To sell coins or approve applications, move credits to stock in the 🏪 Stock tab.</p>
+        <button id="merchant-coin-history-btn" class="btn-soft admin-refresh">🪙 Open Coin History</button>
+        <button id="merchant-mpin-btn" class="btn-soft admin-refresh">🔐 MPIN Security</button>
+      </div>
+
+      <div id="merchant-panel-renewal" class="merchant-tab-panel hidden">
+        <div id="merchant-renewal-card" class="renewal-card"></div>
+
+        <h4 class="admin-heading">🎯 Renewal tasks</h4>
+        <div id="merchant-tasks-list"></div>
+
+        <h4 class="admin-heading">🏷️ Tags &amp; Trail</h4>
+        <p class="auth-sub">Users who buy coins from you are tagged under you for 30 days. Their gift spending and game bets pay you <b>2% trail commission</b> into your stock.</p>
+        <div id="merchant-trail-stats" class="admin-stats trail-stats"></div>
+        <div id="merchant-tags-list" class="admin-list compact"></div>
+
+        <h4 class="admin-heading">🎖️ Promotion</h4>
+        <p id="merchant-promotion-info" class="merchant-req"></p>
+        <div id="merchant-promotion-status" class="merchant-status hidden"></div>
+        <div id="merchant-promotion-form">
+          <label class="field-label" for="merchant-promotion-message">Message to your upline <span class="optional">(optional)</span></label>
+          <textarea id="merchant-promotion-message" class="field" rows="3" maxlength="300" placeholder="e.g. I sell coins daily and help users in rooms…"></textarea>
+          <div id="merchant-promotion-uplines" class="admin-list compact upline-list"></div>
+        </div>
+        <button id="merchant-promotion-cancel-btn" class="btn-soft danger-soft hidden">✕ Cancel my pending application</button>
+      </div>
     </div>
   </div>
-</div>
 
 <!-- Apply Merchant / Mentor (normal users) -->
 <div id="become-merchant-modal" class="modal hidden">
@@ -882,6 +900,7 @@
     <button class="menu-item" data-menu="spin"><span class="menu-icon">🎡</span><span id="menu-spin-label">Daily Spin</span></button>
     <button class="menu-item" data-menu="invite-friends"><span class="menu-icon">🎁</span>Invite Friends</button>
     <button class="menu-item" data-menu="send-credits"><span class="menu-icon">💸</span>Send Credits</button>
+    <button class="menu-item" data-menu="mpin"><span class="menu-icon">🔐</span>MPIN Security</button>
     <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel"><span class="menu-icon">👑</span>Owner Panel</button>
     <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel"><span class="menu-icon">⭐</span>Admin Panel</button>
     <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel"><span class="menu-icon">🛡️</span>Staff Panel</button>
@@ -933,10 +952,53 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.18bd</b></p>
+    <p class="about-line">Version <b>2026.12.18be</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
+  </div>
+</div>
+
+<!-- MPIN security (coin transfer PIN) -->
+<div id="mpin-modal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" id="mpin-close-btn">✕</button>
+    <h3 id="mpin-title">🔐 MPIN</h3>
+    <p id="mpin-sub" class="auth-sub"></p>
+    <p id="mpin-error" class="form-error hidden"></p>
+
+    <div id="mpin-create-fields" class="hidden">
+      <label class="field-label" for="mpin-new">New MPIN (4–6 digits)</label>
+      <input id="mpin-new" class="field mpin-input" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="••••">
+      <label class="field-label" for="mpin-confirm">Confirm MPIN</label>
+      <input id="mpin-confirm" class="field mpin-input" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="••••">
+      <label class="field-label" for="mpin-question">Security question (for forgot MPIN)</label>
+      <select id="mpin-question" class="field"></select>
+      <label class="field-label" for="mpin-answer">Your answer</label>
+      <input id="mpin-answer" class="field" type="text" autocomplete="off" maxlength="80" placeholder="Answer only you know">
+    </div>
+
+    <div id="mpin-enter-fields" class="hidden">
+      <label class="field-label" for="mpin-entry">Enter your MPIN</label>
+      <input id="mpin-entry" class="field mpin-input" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="••••">
+      <button id="mpin-forgot-btn" type="button" class="btn-soft admin-refresh">Forgot MPIN?</button>
+    </div>
+
+    <div id="mpin-forgot-fields" class="hidden">
+      <p class="auth-sub">Answer your security question to set a new MPIN.</p>
+      <p id="mpin-forgot-question" class="merchant-req"></p>
+      <label class="field-label" for="mpin-forgot-answer">Your answer</label>
+      <input id="mpin-forgot-answer" class="field" type="text" autocomplete="off" maxlength="80" placeholder="Your answer">
+    </div>
+
+    <div id="mpin-email-fields" class="hidden">
+      <p class="auth-sub">✅ MPIN saved. Keep a copy in your email so you never lose it:</p>
+      <a id="mpin-email-btn" class="btn-primary mpin-email-btn" href="#">📧 Save to my email</a>
+      <p class="card-sub">This opens your mail app with the MPIN, question and answer filled in — tap <b>Send</b> in your mail app to save it to your inbox. HeyChum cannot send this email for you.</p>
+    </div>
+
+    <button id="mpin-submit-btn" class="btn-primary">Continue</button>
+    <button id="mpin-cancel-btn" class="btn-soft admin-refresh">Cancel</button>
   </div>
 </div>
 
@@ -946,6 +1008,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218bd"></script>
+<script src="app.js?v=20261218be"></script>
 </body>
 </html>
