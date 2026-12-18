@@ -27,16 +27,18 @@ const db = firebase.database();
 const GAME_DEFS = {
   lowcard:    { label: "🃏 LowCard" },
   cricketbot: { label: "🏏 Cricket Bot" },
+  ludo:       { label: "🏁 Ludo" },
   dice:       { label: "🎲 Dice" },
   cricket:    { label: "🏏 Cricket Solo" },
   lucky:      { label: "🍀 Lucky Number" },
   slot:       { label: "🎰 Slot" }
 };
 const ALL_GAME_KEYS = Object.keys(GAME_DEFS);
-// New personal rooms start with LowCard + Cricket Bot on.
+// New personal rooms start with LowCard + Cricket Bot on
+// (Ludo and the solo games are opt-in per room).
 const DEFAULT_ROOM_GAMES = {
   lowcard: true, cricketbot: true, dice: false,
-  cricket: false, lucky: false, slot: false
+  cricket: false, lucky: false, slot: false, ludo: false
 };
 const COUNTRY_ROOMS = [
   { id: "nepal",     name: "Nepal",     icon: "🇳🇵", color: "#5b2333", kind: "country", desc: "Namaste! Nepali friends here" },
@@ -51,11 +53,12 @@ const COUNTRY_ROOMS = [
   { id: "uae",       name: "UAE",       icon: "🇦🇪", color: "#1e4634", kind: "country", desc: "Friends in the UAE" }
 ];
 const GAME_ROOMS = [
-  { id: "game-lowcard",        name: "LowCard Room",        icon: "🃏", color: "#57451a", kind: "game", game: "lowcard",    official: true, desc: "Official · LowCard only" },
-  { id: "game-cricket",        name: "Cricket Room",        icon: "🏏", color: "#14532d", kind: "game", game: "cricketbot", official: true, desc: "Official · Cricket Bot only" },
-  { id: "game-dice",           name: "Dice Room",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "Official · Dice only" },
-  { id: "game-single-cricket", name: "Single Cricket Room", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "Official · Cricket Solo only" },
-  { id: "game-slot",           name: "Slot Room",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "Official · Slot only" }
+  { id: "game-lowcard",        name: "Official LowCard",        icon: "🃏", color: "#57451a", kind: "game", game: "lowcard",    official: true, desc: "👑 Official · LowCard only" },
+  { id: "game-cricket",        name: "Official Cricket",        icon: "🏏", color: "#14532d", kind: "game", game: "cricketbot", official: true, desc: "👑 Official · Cricket Bot only" },
+  { id: "game-ludo",           name: "Official Ludo",           icon: "🏁", color: "#1e3a5f", kind: "game", game: "ludo",       official: true, desc: "👑 Official · Ludo only" },
+  { id: "game-dice",           name: "Official Dice",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "👑 Official · Dice only" },
+  { id: "game-single-cricket", name: "Official Single Cricket", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "👑 Official · Cricket Solo only" },
+  { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" }
 ];
 const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
 // Which games may be played in a room. Official game room: only
@@ -1245,7 +1248,7 @@ async function creditHouseFee(amount, ledgerKey, entry) {
   const founderUid = await resolveFounderUid();
   if (!founderUid) return false;
   const feeSource = {
-    lowcard: "LowCard", cricket: "Cricket Bot",
+    lowcard: "LowCard", cricket: "Cricket Bot", ludo: "Ludo",
     "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
     "solo-lucky": "Lucky Number", "solo-slot": "Slot"
   }[entry.type] || entry.type || "game";
@@ -2600,6 +2603,7 @@ let gameBusy = false;
 const gameState = {
   lowcard:    { bet: 50 },
   cricketbot: { bet: 50 },
+  ludo:       { bet: 50 },
   dice:    { bet: 25, guess: "high" },
   cricket: { bet: 25 },
   lucky:   { bet: 25, number: 7 },
@@ -2675,7 +2679,7 @@ function openGames() {
   renderGameSelections();
   renderBotGames();
   const running = botGame && botGame.phase !== "finished"
-    ? (botGame.type === "cricket" ? "cricketbot" : "lowcard") : null;
+    ? botUiType(botGame.type) : null;
   selectGameTab(running && enabled.includes(running)
     ? running : (enabled[0] || "lowcard"));
   $("games-modal").classList.remove("hidden");
@@ -2933,7 +2937,7 @@ async function playSlot() {
   });
 }
 
-/* ---------------- Multiplayer bot games (LowCard + Cricket Bot) ----------------
+/* ---------------- Multiplayer bot games (LowCard + Cricket Bot + Ludo) ----------------
    One shared game per room at rooms/{roomId}/botgame. Every client in the
    room ticks once per second; phase changes, joins and draws are RTDB
    transactions, so the game keeps moving even if the host leaves.
@@ -2948,15 +2952,26 @@ const BOT_DRAW_MS = 20000;
 const BOT_ROUND_END_MS = 5000;
 const BOT_STUCK_MS = 180000;
 const BOT_CRICKET_MAX_ROUNDS = 30;
+const BOT_LUDO_TRACK = 52;      // token steps from start (0) to finish (52)
+const BOT_LUDO_MAX_ROLLS = 200; // then the furthest token wins
+const BOT_LUDO_ROLL_MS = 2500;  // auto-roll pace, one roll per tick
 
 function botClone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 function botGameTitle(type) {
-  return type === "cricket" ? "Cricket Bot" : "LowCard";
+  return type === "cricket" ? "Cricket Bot"
+    : type === "ludo" ? "Ludo" : "LowCard";
 }
 function botGameIcon(type) {
-  return type === "cricket" ? "🏏" : "🃏";
+  return type === "cricket" ? "🏏" : type === "ludo" ? "🏁" : "🃏";
+}
+// Bot state type <-> games-panel tab key (only cricket differs).
+function botUiType(type) {
+  return type === "cricket" ? "cricketbot" : type;
+}
+function botTypeFromUi(uiType) {
+  return uiType === "cricketbot" ? "cricket" : uiType;
 }
 function botPlayerEntries(state) {
   return Object.keys((state && state.players) || {})
@@ -3039,9 +3054,10 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
   const state = {
     gameId, type, hostUid, hostName: hostPlayer.name,
     bet, pot: bet, phase: "joining", round: 1,
-    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts, betPaid: bet } },
+    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, pos: 0, joinedAt: ts, betPaid: bet } },
     phaseEndsAt: ts + BOT_JOIN_MS, createdAt: ts, lastActionAt: ts,
     winner: null, winners: [], pendingWinners: null, cancelled: false,
+    turnUid: null, rolls: 0, lastRoll: null,
     eventSeq: (carry && carry.eventSeq) || 0,
     events: botClone((carry && carry.events) || {}),
     pendingPayouts: botClone((carry && carry.pendingPayouts) || {})
@@ -3055,7 +3071,7 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
 function joinBotGameState(input, uid, player, ts) {
   if (!input || input.phase !== "joining" || input.players[uid]) return null;
   const state = botClone(input);
-  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts, betPaid: state.bet };
+  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, pos: 0, joinedAt: ts, betPaid: state.bet };
   state.pot = (state.pot || 0) + state.bet;
   state.lastActionAt = ts;
   const count = Object.keys(state.players).length;
@@ -3196,7 +3212,89 @@ function resolveBotRoundState(state, ts) {
   }
   return state;
 }
+/* ---- Ludo (multiplayer race) ----
+   One token per player on a 52-step track: pos 0 = start,
+   pos 52 = finished (exact roll needed; overshoot bounces back).
+   The bot auto-rolls in turn order; rolling a 6 gives an extra
+   turn. Landing on an opponent's token captures it back to start.
+   First token home wins the pot; after BOT_LUDO_MAX_ROLLS total
+   rolls the furthest token wins (ties split). */
+function ludoMove(pos, roll) {
+  const raw = pos + roll;
+  if (raw === BOT_LUDO_TRACK) return { to: BOT_LUDO_TRACK, finished: true, bounced: false };
+  if (raw > BOT_LUDO_TRACK)
+    return { to: BOT_LUDO_TRACK - (raw - BOT_LUDO_TRACK), finished: false, bounced: true };
+  return { to: raw, finished: false, bounced: false };
+}
+function applyLudoRoll(state, uid, roll, ts) {
+  const player = state.players[uid];
+  const from = player.pos || 0;
+  const move = ludoMove(from, roll);
+  player.pos = move.to;
+  state.rolls = (state.rolls || 0) + 1;
+  // Capture: opponents sharing the landing square go back to start
+  // (never on the start square itself or the finish).
+  const captured = [];
+  if (move.to > 0 && move.to < BOT_LUDO_TRACK) {
+    botPlayerEntries(state).forEach(other => {
+      if (other.uid !== uid && (other.pos || 0) === move.to) {
+        state.players[other.uid].pos = 0;
+        captured.push(other.name);
+      }
+    });
+  }
+  const extra = roll === 6 && !move.finished;
+  state.lastRoll = {
+    uid, name: player.name, roll, from, to: move.to,
+    captured, extra, bounced: move.bounced, finished: move.finished, ts
+  };
+  let text = "🏁 " + player.name + " rolled " + roll + " 🎲 token " +
+    from + " → " + move.to + "/" + BOT_LUDO_TRACK + ".";
+  if (move.bounced) text += " Overshoot — bounced back!";
+  if (captured.length)
+    text += " 💥 Captured " + captured.join(", ") + " — back to start!";
+  if (move.finished) text += " 🏆 " + player.name + " reached home!";
+  else if (extra) text += " Rolled a 6 — extra turn!";
+  addBotEvent(state, text, ts, "roll");
+  state.lastActionAt = ts;
+  if (move.finished) return finishBotGameState(state, [uid], ts);
+  if (state.rolls >= BOT_LUDO_MAX_ROLLS) {
+    const entries = botPlayerEntries(state);
+    const best = Math.max(...entries.map(p => p.pos || 0));
+    const winners = entries.filter(p => (p.pos || 0) === best)
+      .map(p => p.uid);
+    addBotEvent(state,
+      "🏁 " + BOT_LUDO_MAX_ROLLS + " rolls played — furthest token wins at " +
+      best + "/" + BOT_LUDO_TRACK + ".", ts, "round");
+    return finishBotGameState(state, winners, ts);
+  }
+  if (!extra) {
+    const order = botPlayerEntries(state).map(p => p.uid);
+    const idx = order.indexOf(uid);
+    state.turnUid = order[(idx + 1) % order.length];
+  }
+  state.phase = "playing";
+  state.phaseEndsAt = ts + BOT_LUDO_ROLL_MS;
+  return state;
+}
 function beginBotDrawingRound(state, ts) {
+  if (state.type === "ludo") {
+    const order = botPlayerEntries(state);
+    order.forEach(p => { state.players[p.uid].pos = 0; });
+    state.phase = "playing";
+    state.turnUid = order.length ? order[0].uid : null;
+    state.rolls = 0;
+    state.lastRoll = null;
+    state.phaseEndsAt = ts + BOT_LUDO_ROLL_MS;
+    state.lastActionAt = ts;
+    addBotEvent(state,
+      "🏁 Ludo race started! First token to " + BOT_LUDO_TRACK +
+      " wins the pot. Rolling a 6 gives an extra turn, landing on a " +
+      "rival captures them. " +
+      (order.length ? order[0].name + " rolls first…" : ""),
+      ts, "round");
+    return state;
+  }
   botPlayerEntries(state).forEach(p => {
     if (p.alive) state.players[p.uid].card = null;
   });
@@ -3216,7 +3314,7 @@ function advanceBotGameState(input, ts, rng) {
   const players = botPlayerEntries(state);
   const alive = botAlivePlayers(state);
 
-  if (!state.phaseEndsAt || !["joining", "drawing", "roundEnd"].includes(state.phase)) {
+  if (!state.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing"].includes(state.phase)) {
     if (ts - (state.createdAt || 0) > BOT_STUCK_MS)
       return cancelBotGameState(state, ts, "The game got stuck");
     return null;
@@ -3248,6 +3346,18 @@ function advanceBotGameState(input, ts, rng) {
       });
     }
     return resolveBotRoundState(state, ts);
+  }
+
+  if (state.phase === "playing") {
+    // Ludo: one auto-roll per tick for the player whose turn it is.
+    if (players.length < 2)
+      return cancelBotGameState(state, ts, "Not enough players");
+    if (ts < state.phaseEndsAt) return null;
+    const turnUid = state.players[state.turnUid]
+      ? state.turnUid : players[0].uid;
+    const random = rng || Math.random;
+    const roll = 1 + Math.floor(random() * 6);
+    return applyLudoRoll(state, turnUid, roll, ts);
   }
 
   if (state.phase === "roundEnd") {
@@ -3352,7 +3462,7 @@ async function startBotGame(uiType, betOverride) {
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
   if (!isGameEnabledInRoom(currentRoom, uiType))
     return botError(gamesBlockedMessage(currentRoom));
-  const type = uiType === "cricketbot" ? "cricket" : "lowcard";
+  const type = botTypeFromUi(uiType);
   const bet = Number(betOverride || gameState[uiType].bet);
   if (!BOT_BETS.includes(bet)) return botError("Choose a bet: 10, 25, 50, 100 or 250 credits.");
   if (botGame && botGame.phase !== "finished")
@@ -3421,8 +3531,7 @@ async function joinBotGame() {
     const game = snap.exists() ? snap.val() : null;
     if (!game || game.phase !== "joining")
       return botError("No bot game is open for joining right now.");
-    if (!isGameEnabledInRoom(currentRoom,
-        game.type === "cricket" ? "cricketbot" : "lowcard"))
+    if (!isGameEnabledInRoom(currentRoom, botUiType(game.type)))
       return botError(gamesBlockedMessage(currentRoom));
     if (game.players && game.players[myUid])
       return botError("You already joined this game.");
@@ -3446,7 +3555,7 @@ async function joinBotGame() {
       return botError("Could not join — the game may have started." +
         (debited ? " Your bet was refunded." : ""));
     }
-    selectGameTab(game.type === "cricket" ? "cricketbot" : "lowcard");
+    selectGameTab(botUiType(game.type));
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
     await processBotGameQueues(roomId);
   } catch (e) {
@@ -3475,7 +3584,9 @@ async function drawBotCard() {
     const snap = await botGameRef(roomId).once("value");
     const game = snap.exists() ? snap.val() : null;
     if (!game || game.phase !== "drawing")
-      return botError("No card draw is open right now.");
+      return botError(game && game.type === "ludo"
+        ? "🏁 Ludo rolls automatically — watch the race in 🎮 Games!"
+        : "No card draw is open right now.");
     const player = game.players && game.players[myUid];
     if (!player || !player.alive)
       return botError("You are not an active player in this game.");
@@ -3500,8 +3611,7 @@ async function drawBotCard() {
 async function handleBotCommand(text) {
   const clean = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (clean === "!j" || clean === "!join") {
-    const uiType = botGame && botGame.type === "cricket"
-      ? "cricketbot" : "lowcard";
+    const uiType = botGame ? botUiType(botGame.type) : "lowcard";
     if (botGame && botGame.phase === "joining" &&
         !isGameEnabledInRoom(currentRoom, uiType)) {
       toast(gamesBlockedMessage(currentRoom));
@@ -3510,9 +3620,9 @@ async function handleBotCommand(text) {
     joinBotGame(); return true;
   }
   if (clean === "!d" || clean === "!draw") { drawBotCard(); return true; }
-  const start = clean.match(/^!start (lowcard|cricket)(?: (\d+))?$/);
+  const start = clean.match(/^!start (lowcard|cricket|ludo)(?: (\d+))?$/);
   if (start) {
-    const uiType = start[1] === "cricket" ? "cricketbot" : "lowcard";
+    const uiType = start[1] === "cricket" ? "cricketbot" : start[1];
     if (!isGameEnabledInRoom(currentRoom, uiType)) {
       toast(gamesBlockedMessage(currentRoom));
       return true;
@@ -3529,7 +3639,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !start lowcard 50 or !start cricket 50");
+    toast("Use !start lowcard 50, !start cricket 50 or !start ludo 50");
     return true;
   }
   return false;
@@ -3653,7 +3763,7 @@ async function botGameTick(roomId, force) {
     (alive.length <= 1 || alive.every(p => p.card));
   const due = game.phase !== "finished" && now() >= (game.phaseEndsAt || 0);
   const stuck = game.phase !== "finished" &&
-    (!game.phaseEndsAt || !["joining", "drawing", "roundEnd"].includes(game.phase)) &&
+    (!game.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing"].includes(game.phase)) &&
     now() - (game.createdAt || 0) > BOT_STUCK_MS;
 
   if ((due || allDrawn || stuck) && !botTransitionBusy) {
@@ -3691,10 +3801,22 @@ function botPhaseLabel(game) {
   if (game.phase === "joining") return "Joining open";
   if (game.phase === "drawing") return "Round " + game.round + " · draw your card";
   if (game.phase === "roundEnd") return "Round " + game.round + " result";
+  if (game.phase === "playing") {
+    const turn = game.players && game.players[game.turnUid];
+    return "Roll " + ((game.rolls || 0) + 1) + "/" + BOT_LUDO_MAX_ROLLS +
+      (turn ? " · " + turn.name + "'s turn" : "");
+  }
   if (game.cancelled) return "Cancelled · bets refunded";
   return "Finished";
 }
 function botCardHTML(game, player) {
+  if (game.type === "ludo") {
+    const pos = player.pos || 0;
+    const last = game.lastRoll;
+    const dice = last && player.uid === last.uid
+      ? " 🎲" + last.roll : "";
+    return `<span class="bot-card${pos >= BOT_LUDO_TRACK ? " umpire" : ""}">${pos >= BOT_LUDO_TRACK ? "🏆" : "♟️ " + pos}${dice}</span>`;
+  }
   if (!player.card) {
     return `<span class="bot-card waiting">${player.alive ? "🂠" : "💀"}</span>`;
   }
@@ -3706,13 +3828,13 @@ function botCardHTML(game, player) {
   return `<span class="bot-card${cls}">${esc(card.label)}</span>`;
 }
 function botStatusHTML(uiType) {
-  const type = uiType === "cricketbot" ? "cricket" : "lowcard";
+  const type = botTypeFromUi(uiType);
   const game = botGame;
   if (!game) {
     return `<p class="bot-empty">No bot game running in this room. Start one above, then friends can join from 🎮 Games or by typing <b>!j</b>.</p>`;
   }
   if (game.type !== type) {
-    return `<p class="bot-empty">${game.phase === "finished" ? "The last game was" : "A"} <b>${botGameIcon(game.type)} ${botGameTitle(game.type)}</b> game ${game.phase === "finished" ? "in this room." : "is running in this room. Open its tab to join or draw."}</p>`;
+    return `<p class="bot-empty">${game.phase === "finished" ? "The last game was" : "A"} <b>${botGameIcon(game.type)} ${botGameTitle(game.type)}</b> game ${game.phase === "finished" ? "in this room." : "is running in this room. Open its tab to join."}</p>`;
   }
   const seconds = game.phase === "finished" ? 0
     : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
@@ -3733,13 +3855,20 @@ function botStatusHTML(uiType) {
           ${avatarHTML(p)}
           <div class="bot-player-info">
             <div class="bot-player-name">${esc(p.name)}${roleBadge(p.role)}${p.uid === game.hostUid ? " · host" : ""}${p.uid === myUid ? " · you" : ""}</div>
-            <div class="bot-player-sub">${p.alive
+            <div class="bot-player-sub">${game.type === "ludo"
+              ? "🏁 " + (p.pos || 0) + "/" + BOT_LUDO_TRACK + " · " +
+                Math.round(((p.pos || 0) / BOT_LUDO_TRACK) * 100) + "%" +
+                (game.phase === "joining" ? " · joined"
+                  : game.phase === "playing" && game.turnUid === p.uid
+                    ? " · 🎲 rolling…" : "")
+              : p.alive
               ? (game.type === "cricket"
                   ? (p.runs || 0) + " runs" + (p.umpire ? " · 🛡️ 3rd Umpire" : "") +
                     (game.phase === "drawing" && !p.card ? " · waiting to draw" : "")
                   : (game.phase === "joining" ? "joined" :
                      game.phase === "drawing" && !p.card ? "waiting to draw" : "still in"))
               : "💀 eliminated" + (game.type === "cricket" ? " · " + (p.runs || 0) + " runs" : "")}</div>
+            ${game.type === "ludo" ? `<div class="ludo-track"><div class="ludo-fill" style="width:${Math.min(100, Math.round(((p.pos || 0) / BOT_LUDO_TRACK) * 100))}%"></div><span class="ludo-token" style="left:${Math.min(100, Math.round(((p.pos || 0) / BOT_LUDO_TRACK) * 100))}%">♟️</span></div>` : ""}
           </div>
           ${botCardHTML(game, p)}
         </div>`).join("")}
@@ -3748,14 +3877,16 @@ function botStatusHTML(uiType) {
 function renderBotGames() {
   const lowStatus = $("lowcard-status");
   const cricketStatus = $("cricketbot-status");
-  if (!lowStatus || !cricketStatus) return;
+  const ludoStatus = $("ludo-status");
+  if (!lowStatus || !cricketStatus || !ludoStatus) return;
   lowStatus.innerHTML = botStatusHTML("lowcard");
   cricketStatus.innerHTML = botStatusHTML("cricketbot");
+  ludoStatus.innerHTML = botStatusHTML("ludo");
 
   const active = !!(botGame && botGame.phase !== "finished");
   const myPlayer = botGame && myUid && botGame.players ? botGame.players[myUid] : null;
   const controls = [
-    ["lowcard", "lowcard"], ["cricketbot", "cricket"]
+    ["lowcard", "lowcard"], ["cricketbot", "cricket"], ["ludo", "ludo"]
   ];
   controls.forEach(([uiType, type]) => {
     const isThisGame = active && botGame.type === type;
@@ -3776,6 +3907,7 @@ function renderBotGames() {
       drawBtn.textContent = myPlayer && myPlayer.card && isThisGame
         ? "✅ Drew " + myPlayer.card.label
         : type === "cricket" ? "🏏 Draw Card" : "🃏 Draw Card";
+      // Ludo has no draw button (auto-rolls); drawBtn is null there.
     }
     document.querySelectorAll('[data-game-bet="' + uiType + '"]').forEach(chip => {
       chip.disabled = botBusy || gameBusy || active;
@@ -6634,8 +6766,10 @@ function init() {
     }));
   $("lowcard-start-btn").addEventListener("click", () => startBotGame("lowcard"));
   $("cricketbot-start-btn").addEventListener("click", () => startBotGame("cricketbot"));
+  $("ludo-start-btn").addEventListener("click", () => startBotGame("ludo"));
   $("lowcard-join-btn").addEventListener("click", joinBotGame);
   $("cricketbot-join-btn").addEventListener("click", joinBotGame);
+  $("ludo-join-btn").addEventListener("click", joinBotGame);
   $("lowcard-draw-btn").addEventListener("click", drawBotCard);
   $("cricketbot-draw-btn").addEventListener("click", drawBotCard);
   $("dice-play-btn").addEventListener("click", playDice);

@@ -474,6 +474,21 @@ textarea.field { font-family: inherit; resize: none; }
 .bot-actions .btn-soft { flex: 1; background: var(--field); color: var(--text); border: none; padding: 14px 8px; }
 .bot-actions .btn-soft:not(:disabled) { outline: 1.5px solid rgba(255,213,77,.45); }
 .bot-empty { color: var(--muted); font-size: 14px; line-height: 1.5; }
+/* Ludo race track (progress bar per player) */
+.ludo-track {
+  position: relative; height: 10px; margin-top: 7px;
+  background: rgba(255,255,255,.08); border-radius: 999px;
+}
+.ludo-fill {
+  height: 100%; border-radius: 999px; min-width: 0;
+  background: linear-gradient(90deg, #2ecc71, #ffd54d, #ff2e7e);
+  transition: width .6s ease;
+}
+.ludo-token {
+  position: absolute; top: 50%; transform: translate(-50%, -50%);
+  font-size: 15px; line-height: 1; transition: left .6s ease;
+  text-shadow: 0 2px 6px rgba(0,0,0,.5); pointer-events: none;
+}
 
 /* Founder admin panel */
 .btn-admin {
