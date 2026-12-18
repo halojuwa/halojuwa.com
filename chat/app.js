@@ -755,7 +755,8 @@ const COIN_HISTORY_FILTERS = {
   transfers: ["transfer_in", "transfer_out"],
   bonus: ["signup", "daily", "spin", "referral"],
   admin: ["admin_add", "admin_remove"],
-  merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee"]
+  merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee",
+    "stock_move"]
 };
 const COIN_HISTORY_ICONS = {
   signup: "🎉", daily: "🎁", spin: "🎡", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
@@ -763,7 +764,7 @@ const COIN_HISTORY_ICONS = {
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
   merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪",
-  role_fee: "🎖️"
+  role_fee: "🎖️", stock_move: "🔄"
 };
 // ROOM_PURE_START
 function slugifyRoomName(name) {
@@ -6918,6 +6919,9 @@ async function loadMerchantData() {
     updateMerchantCalcs();
     $("merchant-stock").textContent =
       "🪙 " + fmtCredits(fresh.merchantStock);
+    $("merchant-my-credits").textContent =
+      "🪙 " + fmtCredits(fresh.credits);
+    updateMerchantMoveCalc();
     $("merchant-price-input").value = fresh.merchantPriceNote || "";
     const sales = [];
     salesSnap.forEach(child => sales.push({ id: child.key, ...child.val() }));
@@ -7039,6 +7043,81 @@ async function merchantSell() {
     await loadMerchantData();
   } catch (e) {
     merchantError("Sale failed. Please try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
+/* Credits vs stock: credits are personal coins (games/gifts);
+   merchantStock is selling coins (sales + approving Mentor/
+   Merchant applications deduct stock, never credits). Sellers
+   may move their OWN credits into stock to manage their coins —
+   one-way only, stock never moves back to credits. */
+function validateCreditsToStockMove(amount, credits) {
+  if (!Number.isFinite(amount) || amount < 1)
+    return { ok: false, error: "Enter an amount of at least 1 coin." };
+  if (amount > (Number(credits) || 0))
+    return { ok: false, error: "Not enough credits. You have 🪙 " +
+      fmtCredits(credits) + " credits — enter that amount or less." };
+  return { ok: true };
+}
+function updateMerchantMoveCalc() {
+  const el = $("merchant-move-calc");
+  if (!el || !me) return;
+  const amount = Math.floor(Number($("merchant-move-amount").value));
+  if (!Number.isFinite(amount) || amount < 1) {
+    el.textContent = "You have 🪙 " + fmtCredits(me.credits) +
+      " credits · 🏪 stock 🪙 " + fmtCredits(me.merchantStock) + ".";
+    return;
+  }
+  const check = validateCreditsToStockMove(amount, me.credits);
+  el.textContent = check.ok
+    ? "After move: credits 🪙 " +
+      fmtCredits((Number(me.credits) || 0) - amount) +
+      " · stock 🪙 " +
+      fmtCredits((Number(me.merchantStock) || 0) + amount) + "."
+    : check.error;
+}
+async function merchantMoveCreditsToStock() {
+  if (!isSeller() || merchantBusy || !ensureNotBanned()) return;
+  const amount = Math.floor(Number($("merchant-move-amount").value));
+  const check = validateCreditsToStockMove(amount, me.credits);
+  if (!check.ok) return merchantError(check.error);
+  merchantError("");
+  setMerchantBusy(true);
+  try {
+    // Deduct personal credits first (abort if not enough), then
+    // add the same amount to selling stock; refund on failure.
+    const deducted = await adjustUserCredits(myUid, -amount, true);
+    if (!deducted.committed)
+      return merchantError("Not enough credits. You have 🪙 " +
+        fmtCredits(me.credits) + " credits — enter that amount or less.");
+    let stockAfter;
+    try {
+      const credited = await adjustUserStock(myUid, amount, false);
+      stockAfter = credited.after;
+    } catch (e) {
+      await adjustUserCredits(myUid, amount, false).catch(() => {});
+      throw e;
+    }
+    if (me) {
+      me.credits = deducted.after;
+      me.merchantStock = stockAfter;
+    }
+    recordCoinHistory(myUid, -amount, "stock_move",
+      "🔄 Moved credits to stock", { balanceAfter: deducted.after });
+    recordCoinHistory(myUid, amount, "stock_move",
+      "🔄 Stock from my credits", { balanceAfter: stockAfter });
+    $("merchant-move-amount").value = "";
+    $("merchant-stock").textContent = "🪙 " + fmtCredits(stockAfter);
+    $("merchant-my-credits").textContent =
+      "🪙 " + fmtCredits(deducted.after);
+    updateMerchantMoveCalc();
+    renderMe();
+    toast("🔄 Moved 🪙 " + fmtCredits(amount) + " to stock — credits 🪙 " +
+      fmtCredits(deducted.after) + " · stock 🪙 " +
+      fmtCredits(stockAfter), 4500);
+  } catch (e) {
+    merchantError("Move failed. Please try again.");
   } finally {
     setMerchantBusy(false);
   }
@@ -7723,6 +7802,13 @@ function init() {
   $("merchant-sell-amount").addEventListener("input", updateMerchantCalcs);
   $("merchant-request-amount").addEventListener("input", updateMerchantCalcs);
   $("merchant-price-btn").addEventListener("click", merchantSavePrice);
+  $("merchant-move-btn").addEventListener("click",
+    merchantMoveCreditsToStock);
+  $("merchant-move-amount").addEventListener("input",
+    updateMerchantMoveCalc);
+  $("merchant-move-amount").addEventListener("keydown", e => {
+    if (e.key === "Enter") merchantMoveCreditsToStock();
+  });
   $("merchant-admin-btn").addEventListener("click", () => {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();
