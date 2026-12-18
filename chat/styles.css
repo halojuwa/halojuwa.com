@@ -857,6 +857,11 @@ textarea.field { font-family: inherit; resize: none; }
 .room-id-name.id-merchant { color: #b26bff; }
 .room-id-name.id-staff { color: #00d4c5; }
 .room-id-name.id-user { color: #3fa9f5; }
+/* Seller role colour tiers by renewal points (300/600/1,000) */
+.room-id-name.id-tier-purple { color: #a855f7; }
+.room-id-name.id-tier-pink { color: #ec4899; }
+.room-id-name.id-tier-red { color: #ef4444;
+  text-shadow: 0 0 6px rgba(239,68,68,.55); }
 .room-id-legend {
   flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px 12px;
   border-top: 1px solid rgba(255,255,255,.08);
@@ -1130,9 +1135,9 @@ html, body { overflow-x: hidden; max-width: 100%; }
   padding: 3px 9px; border-radius: 999px; vertical-align: middle;
   background: rgba(255,255,255,.22); color: #fff; white-space: nowrap; }
 .tier-badge.tier-starter { background: #14532d; }
-.tier-badge.tier-bronze { background: #7c4a1e; }
-.tier-badge.tier-silver { background: #5b6b82; }
-.tier-badge.tier-gold { background: #a16207; }
+.tier-badge.tier-purple { background: #7e22ce; }
+.tier-badge.tier-pink { background: #db2777; }
+.tier-badge.tier-red { background: #b91c1c; }
 .renewal-card .tier-badge { background: rgba(255,255,255,.24); }
 .task-row { background: var(--card2); border-radius: 14px;
   padding: 12px 14px; margin-bottom: 9px; }
