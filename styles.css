@@ -670,10 +670,10 @@ textarea.field { font-family: inherit; resize: none; }
 #app-header {
   /* Above every panel/modal (100/150) so ☰ is always tappable;
      only the menu overlay/drawer (170/180), toast, loading,
-     banned and splash screens sit higher. Header itself lets
-     taps pass through; its buttons take them. */
+     banned and splash screens sit higher. Header keeps normal
+     pointer events (iOS Safari: pointer-events:none on a sticky
+     header can swallow taps meant for its buttons). */
   position: sticky; top: 0; z-index: 160;
-  pointer-events: none;
   display: flex; align-items: center; gap: 10px;
   padding: 10px 14px;
   background: rgba(11,16,38,.92);
