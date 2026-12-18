@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>HeyChum — Chat, Make Friends</title>
+<meta name="description" content="HeyChum is a fun social chat app. Join chatrooms, make friends, send gifts and level up!">
+<link rel="stylesheet" href="styles.css">
+<!-- Firebase (compat SDK). The app runs in DEMO mode until a real config is pasted into app.js -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ LOGIN SCREEN ============ -->
+  <section id="screen-login" class="screen active">
+    <div class="login-card">
+      <div class="logo">💬</div>
+      <h1 class="app-name">Hey<span>Chum</span></h1>
+      <p class="tagline">Chat rooms · New friends · Gifts · Levels</p>
+
+      <label class="field-label" for="nick-input">Choose your nickname</label>
+      <input id="nick-input" type="text" maxlength="16" placeholder="e.g. Chum" autocomplete="off">
+
+      <label class="field-label">Pick your avatar</label>
+      <div id="avatar-picker" class="avatar-picker"></div>
+
+      <label class="field-label">Pick your color</label>
+      <div id="color-picker" class="color-picker"></div>
+
+      <button id="btn-enter" class="btn-primary">Enter HeyChum 🚀</button>
+      <p id="login-error" class="error-text"></p>
+      <p class="login-note">No password needed. Just pick a name and start chatting!</p>
+    </div>
+  </section>
+
+  <!-- ============ ROOMS SCREEN ============ -->
+  <section id="screen-rooms" class="screen">
+    <header class="topbar">
+      <div class="topbar-title">💬 HeyChum</div>
+      <div class="topbar-right">
+        <span id="credits-badge" class="credits-badge" title="Your credits">🪙 0</span>
+        <button id="btn-my-profile" class="icon-btn" title="My profile">👤</button>
+      </div>
+    </header>
+
+    <div id="demo-banner" class="demo-banner hidden">
+      🧪 DEMO MODE — chatting with simulated users. Connect Firebase for real friends (see README).
+    </div>
+
+    <div class="me-strip">
+      <span id="me-avatar" class="me-avatar">😀</span>
+      <div class="me-info">
+        <div id="me-name" class="me-name">Guest</div>
+        <div class="xp-bar-wrap"><div id="me-xp-bar" class="xp-bar"></div></div>
+        <div id="me-level" class="me-level">Level 1</div>
+      </div>
+      <button id="btn-daily" class="btn-small">🎁 Daily Bonus</button>
+    </div>
+
+    <h2 class="section-title">Chat Rooms</h2>
+    <div id="room-list" class="room-list"></div>
+
+    <h2 class="section-title">Private Messages</h2>
+    <div id="pm-list" class="pm-list">
+      <p class="empty-note">No private chats yet. Tap a user inside a room to message them.</p>
+    </div>
+  </section>
+
+  <!-- ============ CHAT SCREEN (room or PM) ============ -->
+  <section id="screen-chat" class="screen">
+    <header class="topbar">
+      <button id="btn-back" class="icon-btn">←</button>
+      <div class="chat-head-info">
+        <div id="chat-title" class="chat-title">Room</div>
+        <div id="chat-subtitle" class="chat-subtitle"></div>
+      </div>
+      <button id="btn-users" class="icon-btn" title="Users in room">👥</button>
+    </header>
+
+    <div id="user-panel" class="user-panel hidden">
+      <div class="user-panel-head">Online in this room</div>
+      <div id="user-list" class="user-list"></div>
+    </div>
+
+    <div id="messages" class="messages"></div>
+
+    <div id="emoji-panel" class="emoji-panel hidden"></div>
+
+    <div class="composer">
+      <button id="btn-emoji" class="icon-btn" title="Emojis">😊</button>
+      <button id="btn-gift" class="icon-btn" title="Send a gift">🎁</button>
+      <input id="msg-input" type="text" maxlength="300" placeholder="Type a message..." autocomplete="off">
+      <button id="btn-send" class="btn-send">Send</button>
+    </div>
+  </section>
+
+</div>
+
+<!-- ============ PROFILE MODAL ============ -->
+<div id="modal-profile" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="modal-profile">✕</button>
+    <div id="profile-avatar" class="profile-avatar">😀</div>
+    <h3 id="profile-name">Name</h3>
+    <p id="profile-level" class="profile-level">Level 1</p>
+    <p id="profile-bio" class="profile-bio"></p>
+    <div id="profile-edit" class="hidden">
+      <label class="field-label" for="bio-input">Your bio</label>
+      <input id="bio-input" type="text" maxlength="80" placeholder="Say something about you...">
+      <button id="btn-save-bio" class="btn-primary">Save Bio</button>
+    </div>
+    <div id="profile-actions">
+      <button id="btn-profile-pm" class="btn-primary">💌 Private Message</button>
+      <button id="btn-profile-gift" class="btn-secondary">🎁 Send Gift</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ GIFT MODAL ============ -->
+<div id="modal-gift" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="modal-gift">✕</button>
+    <h3>🎁 Send a Gift</h3>
+    <p id="gift-to" class="gift-to"></p>
+    <p class="gift-balance">Your balance: <strong id="gift-balance">🪙 0</strong></p>
+    <div id="gift-grid" class="gift-grid"></div>
+    <p id="gift-error" class="error-text"></p>
+  </div>
+</div>
+
+<!-- ============ TOAST ============ -->
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
