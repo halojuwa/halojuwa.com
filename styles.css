@@ -358,3 +358,49 @@ textarea.field { font-family: inherit; resize: none; }
 #games-error, #transfer-error { text-align: left; }
 .transfer-quick { margin-top: 12px; }
 #transfer-amount { text-align: center; font-size: 20px; font-weight: 800; }
+
+/* Multiplayer bot games */
+.system-msg.bot {
+  background: linear-gradient(120deg, rgba(255,213,77,.24), rgba(255,46,126,.18));
+  color: #fff3c4; border: 1px solid rgba(255,213,77,.35);
+  font-weight: 800; line-height: 1.45; max-width: 94%;
+}
+.game-tabs { flex-wrap: wrap; }
+.game-tab { flex: 1 1 30%; font-size: 13.5px; }
+.bot-howto { text-align: left; margin-top: 2px; }
+.bot-status {
+  margin-top: 16px; background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.09); border-radius: 18px;
+  padding: 14px; text-align: left;
+}
+.bot-status-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.bot-status-title { font-size: 16px; font-weight: 900; }
+.bot-status-sub { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.45; }
+.bot-countdown {
+  flex: none; background: rgba(255,213,77,.16); color: #ffe082;
+  border-radius: 999px; padding: 6px 10px; font-weight: 900; font-size: 13px;
+}
+.bot-pot { color: #ffd54d; font-weight: 900; }
+.bot-players { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.bot-player {
+  display: flex; align-items: center; gap: 9px; background: rgba(255,255,255,.045);
+  border-radius: 14px; padding: 8px 10px; min-width: 0;
+}
+.bot-player.eliminated { opacity: .52; }
+.bot-player .avatar { width: 34px; height: 34px; font-size: 18px; flex: none; }
+.bot-player-info { flex: 1; min-width: 0; }
+.bot-player-name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bot-player-sub { color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+.bot-card {
+  flex: none; min-width: 58px; text-align: center; background: #fff; color: #141a36;
+  border-radius: 10px; padding: 7px 8px; font-weight: 900; font-size: 14px;
+  box-shadow: 0 5px 14px rgba(0,0,0,.22);
+}
+.bot-card.red { color: #d61f45; }
+.bot-card.out { background: #ff3b30; color: #fff; }
+.bot-card.umpire { background: #ffd54d; color: #4a2c00; }
+.bot-card.waiting { background: var(--field); color: var(--muted); box-shadow: none; }
+.bot-actions { display: flex; gap: 9px; margin-top: 12px; }
+.bot-actions .btn-soft { flex: 1; background: var(--field); color: var(--text); border: none; padding: 14px 8px; }
+.bot-actions .btn-soft:not(:disabled) { outline: 1.5px solid rgba(255,213,77,.45); }
+.bot-empty { color: var(--muted); font-size: 14px; line-height: 1.5; }

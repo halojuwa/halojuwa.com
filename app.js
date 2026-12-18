@@ -59,6 +59,13 @@ let commentsPostId = null;
 let allUsers = {};        // uid -> profile (for peoples/leaderboard)
 let listeners = [];       // {ref, event} to detach on view change
 let roomCounts = {};      // roomId -> online count
+let botGame = null;       // rooms/{roomId}/botgame snapshot for current room
+let botGameRoomId = null;
+let botTickTimer = null;
+let botBusy = false;
+let botProcessBusy = false;
+let botTransitionBusy = false;
+let botFinishedToastId = "";
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -285,6 +292,9 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  botGame = null;
+  botGameRoomId = null;
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
   $("app-screen").classList.add("hidden");
@@ -405,12 +415,18 @@ function joinRoomPresence(room) {
   });
 }
 function leaveRoom() {
+  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  botGame = null;
+  botGameRoomId = null;
   if (currentRoom && myUid)
     db.ref("rooms/" + currentRoom.id + "/presence/" + myUid).remove();
   currentRoom = null;
 }
 
 function openRoom(room) {
+  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  botGame = null;
+  botGameRoomId = room.id;
   currentRoom = room;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
   $("tab-bar").classList.add("hidden");
@@ -426,6 +442,15 @@ function openRoom(room) {
     renderRoomMessage(snap.val());
     scrollBottom($("room-messages"));
   });
+  const botRef = db.ref("rooms/" + room.id + "/botgame");
+  listen(botRef, "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    botGame = snap.exists() ? snap.val() : null;
+    botGameRoomId = room.id;
+    renderBotGames();
+    botGameTick(room.id);
+  });
+  botTickTimer = setInterval(() => botGameTick(room.id), 1000);
   const presRef = db.ref("rooms/" + room.id + "/presence");
   listen(presRef, "value", (snap) => {
     const users = snap.exists() ? snap.val() : {};
@@ -445,7 +470,7 @@ function renderRoomMessage(m) {
   const box = $("room-messages");
   if (m.system) {
     const div = document.createElement("div");
-    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.game ? " game" : "");
+    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
     div.textContent = m.text;
     box.appendChild(div);
     return;
@@ -469,6 +494,7 @@ async function sendRoomMessage() {
   const text = input.value.trim();
   if (!text || !currentRoom) return;
   input.value = "";
+  if (await handleBotCommand(text)) return;
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "", text, ts: now()
@@ -866,6 +892,8 @@ async function saveProfile() {
 /* ---------------- Room mini-games ---------------- */
 let gameBusy = false;
 const gameState = {
+  lowcard:    { bet: 50 },
+  cricketbot: { bet: 50 },
   dice:    { bet: 25, guess: "high" },
   cricket: { bet: 25 },
   lucky:   { bet: 25, number: 7 }
@@ -902,7 +930,7 @@ function renderGameSelections() {
 function selectGameTab(name) {
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.classList.toggle("active", tab.dataset.gameTab === name));
-  ["dice", "cricket", "lucky"].forEach(g =>
+  ["lowcard", "cricketbot", "dice", "cricket", "lucky"].forEach(g =>
     $("game-" + g).classList.toggle("hidden", g !== name));
   gameError("");
 }
@@ -911,7 +939,9 @@ function openGames() {
   $("games-result").textContent = "";
   gameError("");
   renderGameSelections();
-  selectGameTab("dice");
+  renderBotGames();
+  selectGameTab(botGame && botGame.phase !== "finished"
+    ? (botGame.type === "cricket" ? "cricketbot" : "lowcard") : "lowcard");
   $("games-modal").classList.remove("hidden");
 }
 async function announceGame(roomId, text) {
@@ -951,6 +981,7 @@ async function playGame(game, animate, outcomeFn) {
   } finally {
     setGameBusy(false);
     renderGameSelections();
+    renderBotGames();
   }
 }
 
@@ -1079,6 +1110,758 @@ async function playLucky() {
     };
   });
 }
+
+/* ---------------- Multiplayer bot games (LowCard + Cricket Bot) ----------------
+   One shared game per room at rooms/{roomId}/botgame. Every client in the
+   room ticks once per second; phase changes, joins and draws are RTDB
+   transactions, so the game keeps moving even if the host leaves.
+   Announcements and payouts are queued inside the game state and claimed
+   by one client at a time. Payouts/refunds also carry a per-user ledger
+   key, making credit settlement idempotent if a queue item is retried. */
+
+// BOTGAME_PURE_START
+const BOT_BETS = [10, 25, 50, 100, 250];
+const BOT_JOIN_MS = 30000;
+const BOT_DRAW_MS = 20000;
+const BOT_ROUND_END_MS = 5000;
+const BOT_STUCK_MS = 180000;
+const BOT_CRICKET_MAX_ROUNDS = 30;
+
+function botClone(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+function botGameTitle(type) {
+  return type === "cricket" ? "Cricket Bot" : "LowCard";
+}
+function botGameIcon(type) {
+  return type === "cricket" ? "🏏" : "🃏";
+}
+function botPlayerEntries(state) {
+  return Object.keys((state && state.players) || {})
+    .map(uid => ({ uid, ...state.players[uid] }))
+    .sort((a, b) => ((a.joinedAt || 0) - (b.joinedAt || 0)) || a.uid.localeCompare(b.uid));
+}
+function botAlivePlayers(state) {
+  return botPlayerEntries(state).filter(p => p.alive);
+}
+function botNames(players) {
+  return players.map(p => p.name).join(", ");
+}
+function addBotEvent(state, text, ts, kind) {
+  state.events = state.events || {};
+  state.eventSeq = (state.eventSeq || 0) + 1;
+  const id = state.gameId + "_" + state.eventSeq;
+  state.events[id] = {
+    id, seq: state.eventSeq, text, kind: kind || "info",
+    announced: false, createdAt: ts, claimedBy: "", claimedAt: 0
+  };
+  // Keep every unannounced event plus the newest announced ones for context.
+  const events = Object.values(state.events).sort((a, b) => a.seq - b.seq);
+  const announced = events.filter(e => e.announced);
+  announced.slice(0, Math.max(0, announced.length - 25)).forEach(e => {
+    delete state.events[e.id];
+  });
+  return id;
+}
+function addBotPayout(state, uid, amount, xp, reason, ts) {
+  if (!uid || amount <= 0) return;
+  state.pendingPayouts = state.pendingPayouts || {};
+  const id = state.gameId + "_" + reason + "_" + uid;
+  if (!state.pendingPayouts[id]) {
+    state.pendingPayouts[id] = {
+      id, uid, amount, xp: xp || 0, reason, gameId: state.gameId,
+      done: false, createdAt: ts, claimedBy: "", claimedAt: 0
+    };
+  }
+}
+function randomLowCard(rng) {
+  const random = rng || Math.random;
+  const value = 2 + Math.floor(random() * 13); // 2..14 (Ace high)
+  const suits = ["♠", "♥", "♦", "♣"];
+  const suit = suits[Math.floor(random() * suits.length)];
+  const rank = value === 14 ? "A" : value === 13 ? "K" : value === 12 ? "Q"
+    : value === 11 ? "J" : String(value);
+  return { value, rank, suit, label: rank + suit };
+}
+function randomCricketCard(rng) {
+  const random = rng || Math.random;
+  const table = [
+    [{ kind: "runs", runs: 1, label: "1 run" }, 30],
+    [{ kind: "runs", runs: 2, label: "2 runs" }, 20],
+    [{ kind: "runs", runs: 3, label: "3 runs" }, 10],
+    [{ kind: "runs", runs: 4, label: "4 runs" }, 12],
+    [{ kind: "runs", runs: 6, label: "6 runs" }, 8],
+    [{ kind: "out", runs: 0, label: "OUT" }, 15],
+    [{ kind: "umpire", runs: 0, label: "3rd UMPIRE" }, 5]
+  ];
+  let roll = random() * 100;
+  for (const [card, weight] of table) {
+    if (roll < weight) return { ...card };
+    roll -= weight;
+  }
+  return { kind: "runs", runs: 1, label: "1 run" };
+}
+function botDrawEventText(state, player) {
+  return "🤖 " + player.name + " drew " + player.card.label +
+    (state.type === "cricket" && player.card.kind === "runs"
+      ? " (total " + ((player.runs || 0) + player.card.runs) + " runs)" : "") + ".";
+}
+function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
+  const state = {
+    gameId, type, hostUid, hostName: hostPlayer.name,
+    bet, pot: bet, phase: "joining", round: 1,
+    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts } },
+    phaseEndsAt: ts + BOT_JOIN_MS, createdAt: ts, lastActionAt: ts,
+    winner: null, winners: [], pendingWinners: null, cancelled: false,
+    eventSeq: (carry && carry.eventSeq) || 0,
+    events: botClone((carry && carry.events) || {}),
+    pendingPayouts: botClone((carry && carry.pendingPayouts) || {})
+  };
+  addBotEvent(state,
+    "🤖 " + botGameIcon(type) + " " + botGameTitle(type) + " started by " + hostPlayer.name +
+    "! Bet " + bet + " credits. Tap Join in 🎮 Games or type !j to join! (30s)",
+    ts, "start");
+  return state;
+}
+function joinBotGameState(input, uid, player, ts) {
+  if (!input || input.phase !== "joining" || input.players[uid]) return null;
+  const state = botClone(input);
+  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, joinedAt: ts };
+  state.pot = (state.pot || 0) + state.bet;
+  state.lastActionAt = ts;
+  const count = Object.keys(state.players).length;
+  addBotEvent(state,
+    "🤖 " + player.name + " joined " + botGameTitle(state.type) +
+    " (" + count + " players, pot " + state.pot + " credits).",
+    ts, "join");
+  return state;
+}
+function drawBotGameState(input, uid, card, ts) {
+  if (!input || input.phase !== "drawing") return null;
+  const player = input.players && input.players[uid];
+  if (!player || !player.alive || player.card) return null;
+  const state = botClone(input);
+  state.players[uid].card = botClone(card);
+  state.lastActionAt = ts;
+  addBotEvent(state, botDrawEventText(state, state.players[uid]), ts, "draw");
+  return state;
+}
+function finishBotGameState(state, winnerUids, ts) {
+  const winners = [...new Set(winnerUids || [])]
+    .filter(uid => state.players[uid]);
+  state.phase = "finished";
+  state.phaseEndsAt = ts;
+  state.finishedAt = ts;
+  state.pendingWinners = null;
+  state.winners = winners;
+  state.winner = winners.length === 1 ? winners[0] : null;
+  if (!winners.length) {
+    addBotEvent(state, "🤖 " + botGameTitle(state.type) + " finished with no winner.", ts, "finish");
+    return state;
+  }
+  const prizePool = Math.floor((state.pot || 0) * 0.95);
+  const share = Math.floor(prizePool / winners.length);
+  winners.forEach(uid => addBotPayout(state, uid, share, 20, "winner", ts));
+  const names = botNames(winners.map(uid => ({ name: state.players[uid].name })));
+  addBotEvent(state, winners.length === 1
+    ? "🤖 🏆 " + names + " wins " + share + " credits!"
+    : "🤖 🏆 " + names + " split the pot and win " + share + " credits each!",
+    ts, "finish");
+  return state;
+}
+function cancelBotGameState(state, ts, reason) {
+  state.phase = "finished";
+  state.phaseEndsAt = ts;
+  state.finishedAt = ts;
+  state.cancelled = true;
+  state.winner = null;
+  state.winners = [];
+  state.pendingWinners = null;
+  botPlayerEntries(state).forEach(p =>
+    addBotPayout(state, p.uid, state.bet, 0, "refund", ts));
+  addBotEvent(state, "🤖 " + (reason || "Not enough players") +
+    " — " + botGameTitle(state.type) + " cancelled and bets refunded.", ts, "cancel");
+  return state;
+}
+function resolveBotRoundState(state, ts) {
+  const alive = botAlivePlayers(state);
+  state.phase = "roundEnd";
+  state.phaseEndsAt = ts + BOT_ROUND_END_MS;
+  state.lastActionAt = ts;
+  state.pendingWinners = null;
+
+  if (state.type === "lowcard") {
+    const lowestValue = Math.min(...alive.map(p => p.card.value));
+    const lowest = alive.filter(p => p.card.value === lowestValue);
+    if (lowest.length === alive.length) {
+      addBotEvent(state,
+        "🤖 Everyone tied for lowest (" + lowest[0].card.rank + ") — nobody is eliminated. Redraw!",
+        ts, "round");
+      return state;
+    }
+    lowest.forEach(p => { state.players[p.uid].alive = false; });
+    addBotEvent(state,
+      "🤖 Lowest card was " + lowest[0].card.rank + " — " + botNames(lowest) +
+      (lowest.length === 1 ? " is" : " are") + " eliminated!",
+      ts, "eliminate");
+    const remaining = botAlivePlayers(state);
+    if (remaining.length === 1) state.pendingWinners = [remaining[0].uid];
+    else addBotEvent(state, "🤖 Remaining: " + botNames(remaining) + ".", ts, "round");
+    return state;
+  }
+
+  // Cricket Bot: apply runs / umpire saves / OUT eliminations.
+  alive.forEach(p => {
+    const player = state.players[p.uid];
+    if (p.card.kind === "runs") {
+      player.runs = (player.runs || 0) + p.card.runs;
+    } else if (p.card.kind === "umpire") {
+      player.umpire = true;
+      addBotEvent(state, "🤖 " + p.name + " now holds a 3rd Umpire save.", ts, "umpire");
+    } else if (p.card.kind === "out") {
+      if (player.umpire) {
+        player.umpire = false;
+        addBotEvent(state, "🤖 " + p.name + " was saved by the 3rd Umpire!", ts, "umpire");
+      } else {
+        player.alive = false;
+        addBotEvent(state,
+          "🤖 " + p.name + " is OUT and eliminated (" + (player.runs || 0) + " runs).",
+          ts, "eliminate");
+      }
+    }
+  });
+  const remaining = botAlivePlayers(state);
+  if (remaining.length === 1) {
+    state.pendingWinners = [remaining[0].uid];
+  } else if (remaining.length === 0) {
+    const bestRuns = Math.max(...alive.map(p => state.players[p.uid].runs || 0));
+    state.pendingWinners = alive
+      .filter(p => (state.players[p.uid].runs || 0) === bestRuns)
+      .map(p => p.uid);
+    addBotEvent(state,
+      "🤖 Everyone is out! Highest score wins with " + bestRuns + " runs.",
+      ts, "round");
+  } else if (state.round >= BOT_CRICKET_MAX_ROUNDS) {
+    const bestRuns = Math.max(...remaining.map(p => p.runs || 0));
+    state.pendingWinners = remaining.filter(p => (p.runs || 0) === bestRuns).map(p => p.uid);
+    addBotEvent(state,
+      "🤖 " + BOT_CRICKET_MAX_ROUNDS + " rounds played — highest score wins with " + bestRuns + " runs.",
+      ts, "round");
+  } else {
+    addBotEvent(state,
+      "🤖 Remaining: " + remaining.map(p => p.name + " (" + (p.runs || 0) + " runs)").join(", ") + ".",
+      ts, "round");
+  }
+  return state;
+}
+function beginBotDrawingRound(state, ts) {
+  botPlayerEntries(state).forEach(p => {
+    if (p.alive) state.players[p.uid].card = null;
+  });
+  state.phase = "drawing";
+  state.phaseEndsAt = ts + BOT_DRAW_MS;
+  state.lastActionAt = ts;
+  addBotEvent(state,
+    "🤖 Round " + state.round + ": draw your " +
+    (state.type === "cricket" ? "cricket card" : "card") +
+    "! Tap Draw in 🎮 Games or type !d (20s).",
+    ts, "round");
+  return state;
+}
+function advanceBotGameState(input, ts, rng) {
+  if (!input || input.phase === "finished") return null;
+  const state = botClone(input);
+  const players = botPlayerEntries(state);
+  const alive = botAlivePlayers(state);
+
+  if (!state.phaseEndsAt || !["joining", "drawing", "roundEnd"].includes(state.phase)) {
+    if (ts - (state.createdAt || 0) > BOT_STUCK_MS)
+      return cancelBotGameState(state, ts, "The game got stuck");
+    return null;
+  }
+
+  if (state.phase === "joining") {
+    if (ts < state.phaseEndsAt) return null;
+    if (players.length < 2)
+      return cancelBotGameState(state, ts, "Not enough players");
+    state.round = 1;
+    addBotEvent(state,
+      "🤖 Joining closed: " + players.length + " players, pot " + state.pot + " credits. Good luck!",
+      ts, "round");
+    return beginBotDrawingRound(state, ts);
+  }
+
+  if (state.phase === "drawing") {
+    if (alive.length === 0) return cancelBotGameState(state, ts, "No players remained");
+    if (alive.length === 1) return finishBotGameState(state, [alive[0].uid], ts);
+    const allDrawn = alive.every(p => p.card);
+    if (!allDrawn && ts < state.phaseEndsAt) return null;
+    if (!allDrawn) {
+      alive.filter(p => !p.card).forEach(p => {
+        state.players[p.uid].card = state.type === "cricket"
+          ? randomCricketCard(rng) : randomLowCard(rng);
+        addBotEvent(state,
+          botDrawEventText(state, state.players[p.uid]) + " (auto-draw)",
+          ts, "draw");
+      });
+    }
+    return resolveBotRoundState(state, ts);
+  }
+
+  if (state.phase === "roundEnd") {
+    if (ts < state.phaseEndsAt) return null;
+    if (state.pendingWinners && state.pendingWinners.length)
+      return finishBotGameState(state, state.pendingWinners, ts);
+    if (alive.length === 1) return finishBotGameState(state, [alive[0].uid], ts);
+    if (alive.length === 0) return cancelBotGameState(state, ts, "No players remained");
+    state.round = (state.round || 1) + 1;
+    return beginBotDrawingRound(state, ts);
+  }
+  return null;
+}
+// BOTGAME_PURE_END
+
+function botGameRef(roomId) {
+  return db.ref("rooms/" + roomId + "/botgame");
+}
+function botPlayerSnapshot() {
+  return {
+    name: me.username, avatar: me.avatar || "😀", color: me.color || "#2a3460",
+    role: me.role || "", level: levelFromXP(me.xp)
+  };
+}
+function pruneBotLedger(ledger) {
+  const entries = Object.entries(ledger || {})
+    .sort((a, b) => ((a[1] && a[1].ts) || 0) - ((b[1] && b[1].ts) || 0));
+  entries.slice(0, Math.max(0, entries.length - 200)).forEach(([key]) => {
+    delete ledger[key];
+  });
+  return ledger;
+}
+async function debitCreditsOnce(amount, ledgerKey) {
+  const ref = db.ref("users/" + myUid);
+  await ref.once("value"); // prime the local cache before transacting
+  const result = await ref.transaction((profile) => {
+    if (!profile) return;
+    const next = botClone(profile);
+    next.botGameLedger = next.botGameLedger || {};
+    if (next.botGameLedger[ledgerKey]) return next;
+    if ((next.credits || 0) < amount) return;
+    next.credits = (next.credits || 0) - amount;
+    next.botGameLedger[ledgerKey] = { amount: -amount, ts: now() };
+    pruneBotLedger(next.botGameLedger);
+    return next;
+  });
+  if (result.committed && result.snapshot.exists()) {
+    me.credits = result.snapshot.val().credits || 0;
+    renderMe();
+  }
+  return result.committed;
+}
+async function creditUserOnce(uid, amount, xp, ledgerKey) {
+  const ref = db.ref("users/" + uid);
+  await ref.once("value");
+  const result = await ref.transaction((profile) => {
+    if (!profile) return;
+    const next = botClone(profile);
+    next.botGameLedger = next.botGameLedger || {};
+    if (next.botGameLedger[ledgerKey]) return next;
+    next.credits = (next.credits || 0) + amount;
+    if (xp) {
+      next.xp = (next.xp || 0) + xp;
+      next.level = levelFromXP(next.xp);
+    }
+    next.botGameLedger[ledgerKey] = { amount, xp: xp || 0, ts: now() };
+    pruneBotLedger(next.botGameLedger);
+    return next;
+  });
+  return result.committed;
+}
+
+function botError(msg) {
+  gameError(msg);
+  if (msg) toast(msg);
+}
+async function startBotGame(uiType, betOverride) {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const type = uiType === "cricketbot" ? "cricket" : "lowcard";
+  const bet = Number(betOverride || gameState[uiType].bet);
+  if (!BOT_BETS.includes(bet)) return botError("Choose a bet: 10, 25, 50, 100 or 250 credits.");
+  if (botGame && botGame.phase !== "finished")
+    return botError("A " + botGameTitle(botGame.type) + " game is already running in this room.");
+  if ((me.credits || 0) < bet)
+    return botError("Not enough credits — you need 🪙 " + bet + " but have 🪙 " + (me.credits || 0) + ".");
+
+  const roomId = currentRoom.id;
+  const gameId = type + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  let debited = false;
+  let committed = false;
+  botBusy = true;
+  botError("");
+  renderBotGames();
+  try {
+    debited = await debitCreditsOnce(bet, "debit_" + gameId);
+    if (!debited) return botError("Not enough credits to start this game.");
+    const result = await botGameRef(roomId).transaction((current) => {
+      if (current && current.phase !== "finished") return;
+      return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current);
+    });
+    committed = result.committed;
+    if (!committed) {
+      await creditUserOnce(myUid, bet, 0, "refund_" + gameId);
+      return botError("A bot game is already running in this room. Your bet was refunded.");
+    }
+    selectGameTab(uiType);
+    toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
+    await processBotGameQueues(roomId);
+  } catch (e) {
+    if (debited && !committed) {
+      try { await creditUserOnce(myUid, bet, 0, "refund_" + gameId); } catch (ignored) {}
+    }
+    botError("Could not start the game. Please try again.");
+  } finally {
+    botBusy = false;
+    renderGameSelections();
+    renderBotGames();
+  }
+}
+
+async function joinBotGame() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  botBusy = true;
+  botError("");
+  renderBotGames();
+  let debited = false;
+  let committed = false;
+  let attemptId = "";
+  let bet = 0;
+  try {
+    const snap = await botGameRef(roomId).once("value");
+    const game = snap.exists() ? snap.val() : null;
+    if (!game || game.phase !== "joining")
+      return botError("No bot game is open for joining right now.");
+    if (game.players && game.players[myUid])
+      return botError("You already joined this game.");
+    bet = game.bet;
+    if ((me.credits || 0) < bet)
+      return botError("Not enough credits — joining needs 🪙 " + bet + ".");
+    attemptId = game.gameId + "_join_" + myUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    debited = await debitCreditsOnce(bet, "debit_" + attemptId);
+    if (!debited) return botError("Not enough credits to join this game.");
+    const result = await botGameRef(roomId).transaction((current) =>
+      joinBotGameState(current, myUid, botPlayerSnapshot(), now()));
+    committed = result.committed;
+    if (!committed) {
+      await creditUserOnce(myUid, bet, 0, "refund_" + attemptId);
+      return botError("Could not join — the game may have started. Your bet was refunded.");
+    }
+    selectGameTab(game.type === "cricket" ? "cricketbot" : "lowcard");
+    toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
+    await processBotGameQueues(roomId);
+  } catch (e) {
+    if (debited && !committed && attemptId) {
+      try { await creditUserOnce(myUid, bet, 0, "refund_" + attemptId); } catch (ignored) {}
+    }
+    botError("Could not join the game. Please try again.");
+  } finally {
+    botBusy = false;
+    renderGameSelections();
+    renderBotGames();
+  }
+}
+
+async function drawBotCard() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  botBusy = true;
+  botError("");
+  renderBotGames();
+  try {
+    const snap = await botGameRef(roomId).once("value");
+    const game = snap.exists() ? snap.val() : null;
+    if (!game || game.phase !== "drawing")
+      return botError("No card draw is open right now.");
+    const player = game.players && game.players[myUid];
+    if (!player || !player.alive)
+      return botError("You are not an active player in this game.");
+    if (player.card)
+      return botError("You already drew " + player.card.label + " this round.");
+    const card = game.type === "cricket" ? randomCricketCard() : randomLowCard();
+    const result = await botGameRef(roomId).transaction((current) =>
+      drawBotGameState(current, myUid, card, now()));
+    if (!result.committed)
+      return botError("Your draw did not go through — you may have already drawn.");
+    toast(botGameIcon(game.type) + " You drew " + card.label + "!");
+    await processBotGameQueues(roomId);
+    await botGameTick(roomId, true);
+  } catch (e) {
+    botError("Could not draw a card. Please try again.");
+  } finally {
+    botBusy = false;
+    renderBotGames();
+  }
+}
+
+async function handleBotCommand(text) {
+  const clean = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (clean === "!j" || clean === "!join") { joinBotGame(); return true; }
+  if (clean === "!d" || clean === "!draw") { drawBotCard(); return true; }
+  const start = clean.match(/^!start (lowcard|cricket)(?: (\d+))?$/);
+  if (start) {
+    const uiType = start[1] === "cricket" ? "cricketbot" : "lowcard";
+    const bet = start[2] ? Number(start[2]) : gameState[uiType].bet;
+    if (!BOT_BETS.includes(bet)) {
+      toast("Bet must be 10, 25, 50, 100 or 250 credits.");
+      return true;
+    }
+    $("games-modal").classList.remove("hidden");
+    renderGameSelections();
+    selectGameTab(uiType);
+    startBotGame(uiType, bet);
+    return true;
+  }
+  if (clean.startsWith("!start")) {
+    toast("Use !start lowcard 50 or !start cricket 50");
+    return true;
+  }
+  return false;
+}
+
+async function claimBotQueueItem(roomId, collection, id, doneField) {
+  const result = await botGameRef(roomId).transaction((current) => {
+    if (!current || !current[collection] || !current[collection][id]) return;
+    const item = current[collection][id];
+    if (item[doneField]) return;
+    if (item.claimedBy && now() - (item.claimedAt || 0) < 15000) return;
+    const next = botClone(current);
+    next[collection][id].claimedBy = myUid;
+    next[collection][id].claimedAt = now();
+    return next;
+  });
+  return result.committed;
+}
+async function markBotQueueItem(roomId, collection, id, doneField) {
+  await botGameRef(roomId).transaction((current) => {
+    if (!current || !current[collection] || !current[collection][id]) return;
+    const next = botClone(current);
+    next[collection][id][doneField] = true;
+    next[collection][id].claimedBy = "";
+    next[collection][id].claimedAt = 0;
+    return next;
+  });
+}
+async function releaseBotQueueItem(roomId, collection, id) {
+  await botGameRef(roomId).transaction((current) => {
+    if (!current || !current[collection] || !current[collection][id]) return;
+    const next = botClone(current);
+    next[collection][id].claimedBy = "";
+    next[collection][id].claimedAt = 0;
+    return next;
+  });
+}
+
+async function processBotGameQueues(roomId) {
+  if (botProcessBusy || !myUid) return;
+  botProcessBusy = true;
+  try {
+    const snap = await botGameRef(roomId).once("value");
+    if (!snap.exists()) return;
+    const game = snap.val();
+
+    const events = Object.values(game.events || {})
+      .filter(e => !e.announced)
+      .sort((a, b) => a.seq - b.seq)
+      .slice(0, 30);
+    for (const event of events) {
+      if (!await claimBotQueueItem(roomId, "events", event.id, "announced")) continue;
+      try {
+        await db.ref("rooms/" + roomId + "/messages").push({
+          system: true, game: true, bot: true, botEventId: event.id,
+          text: event.text, ts: now()
+        });
+        await markBotQueueItem(roomId, "events", event.id, "announced");
+      } catch (e) {
+        await releaseBotQueueItem(roomId, "events", event.id);
+      }
+    }
+
+    const payouts = Object.values(game.pendingPayouts || {})
+      .filter(p => !p.done)
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+      .slice(0, 30);
+    for (const payout of payouts) {
+      if (!await claimBotQueueItem(roomId, "pendingPayouts", payout.id, "done")) continue;
+      try {
+        const paid = await creditUserOnce(
+          payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id);
+        if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
+        else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
+      } catch (e) {
+        await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
+      }
+    }
+
+    if (game.phase === "finished" && game.winners && game.winners.includes(myUid) &&
+        botFinishedToastId !== game.gameId &&
+        now() - (game.finishedAt || 0) < 120000) {
+      botFinishedToastId = game.gameId;
+      toast("🏆 You won the " + botGameTitle(game.type) + " pot!");
+    }
+  } catch (e) {
+    // The next 1-second tick retries queue processing.
+  } finally {
+    botProcessBusy = false;
+  }
+}
+
+let botTransitionAttemptKey = "";
+let botTransitionAttemptAt = 0;
+async function botGameTick(roomId, force) {
+  if (!currentRoom || currentRoom.id !== roomId || botGameRoomId !== roomId) return;
+  renderBotGames();
+  const game = botGame;
+  if (!game) return;
+
+  const alive = botAlivePlayers(game);
+  const allDrawn = game.phase === "drawing" &&
+    (alive.length <= 1 || alive.every(p => p.card));
+  const due = game.phase !== "finished" && now() >= (game.phaseEndsAt || 0);
+  const stuck = game.phase !== "finished" &&
+    (!game.phaseEndsAt || !["joining", "drawing", "roundEnd"].includes(game.phase)) &&
+    now() - (game.createdAt || 0) > BOT_STUCK_MS;
+
+  if ((due || allDrawn || stuck) && !botTransitionBusy) {
+    const key = [game.gameId, game.phase, game.round, game.phaseEndsAt, allDrawn].join("|");
+    if (force || key !== botTransitionAttemptKey || now() - botTransitionAttemptAt > 2000) {
+      botTransitionAttemptKey = key;
+      botTransitionAttemptAt = now();
+      botTransitionBusy = true;
+      try {
+        const captured = {
+          gameId: game.gameId, phase: game.phase,
+          round: game.round, phaseEndsAt: game.phaseEndsAt
+        };
+        await botGameRef(roomId).transaction((current) => {
+          if (!current || current.gameId !== captured.gameId ||
+              current.phase !== captured.phase || current.round !== captured.round ||
+              current.phaseEndsAt !== captured.phaseEndsAt) return;
+          return advanceBotGameState(current, now()) || undefined;
+        });
+      } catch (e) {
+        // Another client may have advanced it; the listener will refresh us.
+      } finally {
+        botTransitionBusy = false;
+      }
+    }
+  }
+  const hasPending =
+    Object.values(game.events || {}).some(e => !e.announced) ||
+    Object.values(game.pendingPayouts || {}).some(p => !p.done);
+  if (hasPending || force) await processBotGameQueues(roomId);
+}
+
+function botPhaseLabel(game) {
+  if (!game) return "";
+  if (game.phase === "joining") return "Joining open";
+  if (game.phase === "drawing") return "Round " + game.round + " · draw your card";
+  if (game.phase === "roundEnd") return "Round " + game.round + " result";
+  if (game.cancelled) return "Cancelled · bets refunded";
+  return "Finished";
+}
+function botCardHTML(game, player) {
+  if (!player.card) {
+    return `<span class="bot-card waiting">${player.alive ? "🂠" : "💀"}</span>`;
+  }
+  const card = player.card;
+  let cls = "";
+  if (game.type === "lowcard" && (card.suit === "♥" || card.suit === "♦")) cls = " red";
+  if (game.type === "cricket" && card.kind === "out") cls = " out";
+  if (game.type === "cricket" && card.kind === "umpire") cls = " umpire";
+  return `<span class="bot-card${cls}">${esc(card.label)}</span>`;
+}
+function botStatusHTML(uiType) {
+  const type = uiType === "cricketbot" ? "cricket" : "lowcard";
+  const game = botGame;
+  if (!game) {
+    return `<p class="bot-empty">No bot game running in this room. Start one above, then friends can join from 🎮 Games or by typing <b>!j</b>.</p>`;
+  }
+  if (game.type !== type) {
+    return `<p class="bot-empty">${game.phase === "finished" ? "The last game was" : "A"} <b>${botGameIcon(game.type)} ${botGameTitle(game.type)}</b> game ${game.phase === "finished" ? "in this room." : "is running in this room. Open its tab to join or draw."}</p>`;
+  }
+  const seconds = game.phase === "finished" ? 0
+    : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
+  const players = botPlayerEntries(game);
+  const winnerNames = (game.winners || [])
+    .map(uid => game.players[uid] && game.players[uid].name).filter(Boolean);
+  return `
+    <div class="bot-status-head">
+      <div>
+        <div class="bot-status-title">${botGameIcon(game.type)} ${botGameTitle(game.type)} · ${esc(botPhaseLabel(game))}</div>
+        <div class="bot-status-sub">Host ${esc(game.hostName)} · Bet 🪙 ${game.bet} · Pot <span class="bot-pot">🪙 ${game.pot}</span>${winnerNames.length ? " · 🏆 " + esc(winnerNames.join(", ")) : ""}</div>
+      </div>
+      ${game.phase === "finished" ? "" : `<span class="bot-countdown">⏳ ${seconds}s</span>`}
+    </div>
+    <div class="bot-players">
+      ${players.map(p => `
+        <div class="bot-player${p.alive ? "" : " eliminated"}">
+          ${avatarHTML(p)}
+          <div class="bot-player-info">
+            <div class="bot-player-name">${esc(p.name)}${roleBadge(p.role)}${p.uid === game.hostUid ? " · host" : ""}${p.uid === myUid ? " · you" : ""}</div>
+            <div class="bot-player-sub">${p.alive
+              ? (game.type === "cricket"
+                  ? (p.runs || 0) + " runs" + (p.umpire ? " · 🛡️ 3rd Umpire" : "") +
+                    (game.phase === "drawing" && !p.card ? " · waiting to draw" : "")
+                  : (game.phase === "joining" ? "joined" :
+                     game.phase === "drawing" && !p.card ? "waiting to draw" : "still in"))
+              : "💀 eliminated" + (game.type === "cricket" ? " · " + (p.runs || 0) + " runs" : "")}</div>
+          </div>
+          ${botCardHTML(game, p)}
+        </div>`).join("")}
+    </div>`;
+}
+function renderBotGames() {
+  const lowStatus = $("lowcard-status");
+  const cricketStatus = $("cricketbot-status");
+  if (!lowStatus || !cricketStatus) return;
+  lowStatus.innerHTML = botStatusHTML("lowcard");
+  cricketStatus.innerHTML = botStatusHTML("cricketbot");
+
+  const active = !!(botGame && botGame.phase !== "finished");
+  const myPlayer = botGame && myUid && botGame.players ? botGame.players[myUid] : null;
+  const controls = [
+    ["lowcard", "lowcard"], ["cricketbot", "cricket"]
+  ];
+  controls.forEach(([uiType, type]) => {
+    const isThisGame = active && botGame.type === type;
+    const startBtn = $(uiType + "-start-btn");
+    const joinBtn = $(uiType + "-join-btn");
+    const drawBtn = $(uiType + "-draw-btn");
+    if (startBtn) startBtn.disabled = botBusy || gameBusy || active;
+    if (joinBtn) {
+      joinBtn.disabled = botBusy || gameBusy || !isThisGame ||
+        botGame.phase !== "joining" || !!myPlayer;
+      joinBtn.textContent = isThisGame && botGame.phase === "joining" && !myPlayer
+        ? "➕ Join for 🪙 " + botGame.bet
+        : myPlayer && isThisGame ? "✅ Joined" : "➕ Join Game";
+    }
+    if (drawBtn) {
+      drawBtn.disabled = botBusy || gameBusy || !isThisGame ||
+        botGame.phase !== "drawing" || !myPlayer || !myPlayer.alive || !!myPlayer.card;
+      drawBtn.textContent = myPlayer && myPlayer.card && isThisGame
+        ? "✅ Drew " + myPlayer.card.label
+        : type === "cricket" ? "🏏 Draw Card" : "🃏 Draw Card";
+    }
+    document.querySelectorAll('[data-game-bet="' + uiType + '"]').forEach(chip => {
+      chip.disabled = botBusy || gameBusy || active;
+    });
+  });
+  updateBalanceDisplays();
+}
+
 
 /* ---------------- Credit transfer ---------------- */
 let transferBusy = false;
@@ -1258,6 +2041,12 @@ function init() {
       gameState.lucky.number = Number(chip.dataset.luckyNumber);
       renderGameSelections();
     }));
+  $("lowcard-start-btn").addEventListener("click", () => startBotGame("lowcard"));
+  $("cricketbot-start-btn").addEventListener("click", () => startBotGame("cricketbot"));
+  $("lowcard-join-btn").addEventListener("click", joinBotGame);
+  $("cricketbot-join-btn").addEventListener("click", joinBotGame);
+  $("lowcard-draw-btn").addEventListener("click", drawBotCard);
+  $("cricketbot-draw-btn").addEventListener("click", drawBotCard);
   $("dice-play-btn").addEventListener("click", playDice);
   $("cricket-play-btn").addEventListener("click", playCricket);
   $("lucky-play-btn").addEventListener("click", playLucky);
