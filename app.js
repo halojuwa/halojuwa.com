@@ -108,6 +108,8 @@ let verifyResendUntil = 0;    // resend cooldown end timestamp
 let sentFriendRequests = {};  // uid -> true, requests I sent this session
 let incomingFriendRequests = {}; // uid -> request, live from renderFriends
 let friendSearchToken = 0;    // guards async friend-search renders
+let expirySweepTimer = null;  // hourly 24h application/stock expiry sweep
+let expirySweepRunning = false;
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -155,7 +157,7 @@ function twoTapConfirm(btn, label) {
     btn.dataset.confirmArmed = "";
     btn.classList.remove("confirm-armed");
     if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
-  }, 4000);
+  }, 8000);
   return false;
 }
 
@@ -246,6 +248,21 @@ const ROLE_APPROVER_ROLES = {
 const canApproveRoleFor = (type, approverRole) =>
   approverRole === "founder" ||
   (ROLE_APPROVER_ROLES[type] || []).includes(approverRole);
+/* Choose-upline targeting: an application may name the exact
+   upline it was applied to (targetUid/targetName/targetRole).
+   Only that upline — or the Owner — may decide it. Legacy
+   untargeted applications stay decidable by any eligible upline
+   (and the Owner sees/decides all). */
+const UPLINE_CHOICE_ROLES = {
+  merchant: ["mentor", "head_mentor", "founder"],
+  mentor: ["head_mentor", "founder"],
+  head_mentor: ["founder"]
+};
+const applicationTargetedToMe = (app) =>
+  !app || !app.targetUid || app.targetUid === myUid || isFounder();
+const canDecideRoleApplication = (app) =>
+  !!app && canApproveRoleFor(applicationTypeRole(app), me && me.role) &&
+  applicationTargetedToMe(app);
 // Upline the applicant pays cash to / who reviews, for UI text.
 const roleUplineName = (type) => type === "merchant" ? "Mentor"
   : type === "mentor" ? "Head Mentor (HMT)" : "Owner";
@@ -839,9 +856,15 @@ async function enterApp(user) {
   try { await restoreViewState(); }
   catch (e) { try { showView("feed"); } catch (e2) { /* ignore */ } }
   finally { restoringView = false; saveViewState(); }
+  // 24h expiry sweep for role applications + stock requests
+  // (fire-and-forget; UI also hides expired pendings immediately).
+  expireOldApplications();
+  if (expirySweepTimer) clearInterval(expirySweepTimer);
+  expirySweepTimer = setInterval(expireOldApplications, 60 * 60 * 1000);
 }
 
 function leaveApp() {
+  if (expirySweepTimer) { clearInterval(expirySweepTimer); expirySweepTimer = null; }
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
   botGameRoomId = null;
@@ -1931,7 +1954,9 @@ async function openUserModal(uid) {
   }
   modalUser = { uid, ...u };
   $("um-avatar").outerHTML = avatarHTML(u, "huge").replace('class="avatar', 'id="um-avatar" class="avatar');
-  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + verifiedBadge(u) + " " + flagOf(u.country);
+  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + verifiedBadge(u) +
+    (u.uplineName ? `<span class="verified-badge" title="Upline">🏪 under ${esc(u.uplineName)}</span>` : "") +
+    " " + flagOf(u.country);
   $("um-meta").textContent =
     `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
   $("um-bio").textContent = u.bio || "";
@@ -2296,7 +2321,9 @@ function renderProfile() {
   $("profile-avatar").outerHTML =
     avatarHTML({ ...me, online: undefined }, "huge").replace('class="avatar', 'id="profile-avatar" class="avatar');
   $("profile-username").textContent = me.username + " " + flagOf(me.country);
-  $("profile-badge").innerHTML = roleBadge(me.role, true) + verifiedBadge(me, true);
+  $("profile-badge").innerHTML = roleBadge(me.role, true) +
+    verifiedBadge(me, true) +
+    (me.uplineName ? `<span class="verified-badge large" title="Your upline">🏪 under ${esc(me.uplineName)}</span>` : "");
   $("profile-meta").textContent =
     `${me.gender || ""} · ${me.country || ""} · Joined ${fmtDate(me.createdAt || now())}`;
   $("profile-xp-fill").style.width = xpProgress(me.xp) + "%";
@@ -3492,6 +3519,7 @@ async function openAdminPanel() {
   adminError("");
   $("admin-modal").classList.remove("hidden");
   saveViewState();
+  await expireOldApplications();
   await loadAdminData();
 }
 async function loadAdminData() {
@@ -3531,13 +3559,13 @@ async function loadAdminData() {
     reqSnap.forEach(child =>
       adminStockRequests.push({ id: child.key, ...child.val() }));
     adminStockRequests = adminStockRequests
-      .filter(r => r.status === "pending")
+      .filter(r => isLivePending(r))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     adminMerchantApplications = [];
     appSnap.forEach(child =>
       adminMerchantApplications.push({ id: child.key, ...child.val() }));
     adminMerchantApplications = adminMerchantApplications
-      .filter(a => a.status === "pending")
+      .filter(a => isLivePending(a))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
     renderAdminUsers();
@@ -3800,7 +3828,7 @@ function renderAdminStockRequests() {
       <span class="room-icon" style="background:#7c2d12">🏪</span>
       <span class="card-info">
         <span class="card-name">${esc(r.sellerName || r.merchantName || "merchant")}${roleBadge(r.sellerRole)}</span>
-        <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""}</span>
+        <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · ${expiryTimeLeftLabel(r)}</span>
       </span>
       <span class="admin-room-actions">
         <button type="button" class="btn-soft" data-stock-approve="${esc(r.id)}">✅ Approve</button>
@@ -4070,8 +4098,12 @@ function renderAdminLogs(logs) {
 
 /* ------------- Role applications / promotion ladder -------------
    merchantApplications/{pushId} {uid, username, type, fromRole,
-   message, cashNpr, stockCredits, status: pending|approved|
-   rejected, ts}. Legacy records without type are merchant
+   targetUid, targetName, targetRole, message, cashNpr,
+   stockCredits, status: pending|approved|rejected|cancelled|expired, ts}.
+   Pending with no action for 24h auto-expires (see
+   expireOldApplications); same rule for stockRequests.
+   Applicant chooses their upline (target); only target/Owner
+   decides; approval tags users/{uid}.uplineUid/uplineName. Legacy records without type are merchant
    applications. Entry: normal user → 🏪 Merchant directly or
    → 🧭 Mentor directly through HMT; Merchant → Mentor;
    Mentor → 🎓 Head Mentor/HMT. Cash is paid to the upline
@@ -4084,6 +4116,85 @@ function renderAdminLogs(logs) {
    HMT → Owner only; whoever approves pays. One pending
    application per user across all types. Owner direct-assign
    remains free. */
+/* ---- 24h expiry: pending role applications + stock requests ----
+   No action within 24 hours -> automatically declined/expired and
+   removed from both applicant/seller and approver pages. No server,
+   so any signed-in client sweeps: on app enter, Become/Merchant/
+   Owner panel open, and hourly while the app is open. The status
+   claim is transactional (pending -> expired), so only one client
+   wins and sends the notifications. UI lists additionally hide
+   pending records older than 24h immediately, even before a sweep
+   has written the expired status. */
+const APPLICATION_EXPIRY_MS = 24 * 60 * 60 * 1000;
+function isExpiredPending(rec) {
+  return !!(rec && rec.status === "pending" && rec.ts &&
+    now() - rec.ts >= APPLICATION_EXPIRY_MS);
+}
+function isLivePending(rec) {
+  return !!(rec && rec.status === "pending" && !isExpiredPending(rec));
+}
+function expiryTimeLeftLabel(rec) {
+  if (!rec || !rec.ts) return "";
+  const left = rec.ts + APPLICATION_EXPIRY_MS - now();
+  if (left <= 0) return "⏰ expired";
+  const h = Math.floor(left / 3600000);
+  const m = Math.floor((left % 3600000) / 60000);
+  return "⏰ expires in " + h + "h " + m + "m if no action";
+}
+async function expireOneRecord(path, rec, onExpired) {
+  const claim = await db.ref(path + "/" + rec.id + "/status")
+    .transaction(cur => cur === "pending" ? "expired" : undefined);
+  if (!claim.committed) return false;
+  await db.ref(path + "/" + rec.id).update({
+    decidedAt: now(), expireReason: "no_action_24h",
+    expiredBy: myUid || ""
+  }).catch(() => {});
+  try { onExpired(); } catch (e) { /* notify is best-effort */ }
+  return true;
+}
+async function expireOldApplications() {
+  if (!me || !myUid || expirySweepRunning) return 0;
+  expirySweepRunning = true;
+  let expired = 0;
+  try {
+    const [appSnap, reqSnap] = await Promise.all([
+      db.ref("merchantApplications").orderByChild("ts")
+        .limitToLast(500).once("value"),
+      db.ref("stockRequests").orderByChild("ts")
+        .limitToLast(500).once("value")
+    ]);
+    const jobs = [];
+    appSnap.forEach(child => {
+      const a = { id: child.key, ...child.val() };
+      if (!isExpiredPending(a)) return;
+      jobs.push(expireOneRecord("merchantApplications", a, () => {
+        const type = applicationTypeRole(a);
+        notifyUser(a.uid, "⏰", "Application expired",
+          "Your " + roleName(type) + " application expired after " +
+          "24 hours with no action. You can apply again.",
+          "role_expired");
+        if (a.targetUid && a.targetUid !== a.uid)
+          notifyUser(a.targetUid, "⏰", "Application expired",
+            (a.username || "A user") + "'s " + roleName(type) +
+            " application to you expired after 24 hours with no action.",
+            "role_expired");
+      }).then(done => { if (done) expired++; }));
+    });
+    reqSnap.forEach(child => {
+      const r = { id: child.key, ...child.val() };
+      if (!isExpiredPending(r)) return;
+      jobs.push(expireOneRecord("stockRequests", r, () => {
+        notifyUser(r.merchantUid, "⏰", "Stock request expired",
+          "Your 🪙 " + fmtCredits(r.amount) + " stock request " +
+          "expired after 24 hours with no action. You can request again.",
+          "stock_expired");
+      }).then(done => { if (done) expired++; }));
+    });
+    await Promise.all(jobs);
+  } catch (e) { /* best-effort sweep; next trigger retries */ }
+  expirySweepRunning = false;
+  return expired;
+}
 function becomeMerchantError(msg) {
   const el = $("become-merchant-error");
   el.textContent = msg || "";
@@ -4097,102 +4208,211 @@ async function loadMyMerchantApplications() {
   return apps.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 // Shared submit for every ladder step. Returns true when sent.
-async function submitRoleApplication(type, message) {
+// target (optional) = {uid, username, role} chosen upline: only
+// that upline (or the Owner) can then decide the application.
+async function submitRoleApplication(type, message, target) {
   if (!canApplyForRole(type, me.role || null))
     throw new Error("not eligible for " + type);
   // Re-check fresh so a second pending application (any type)
   // cannot slip in.
   const apps = await loadMyMerchantApplications();
-  if (apps.some(a => a.status === "pending")) return false;
+  if (apps.some(a => isLivePending(a))) return false;
   await db.ref("merchantApplications").push({
     uid: myUid, username: me.username, type,
     fromRole: me.role || null,
+    ...(target && target.uid ? {
+      targetUid: target.uid,
+      targetName: target.username || "",
+      targetRole: target.role || ""
+    } : {}),
     message: String(message || "").trim().slice(0, 300),
     cashNpr: ROLE_CASH_NPR[type],
     stockCredits: roleEntryStockCredits(type),
     status: "pending", ts: now()
   });
-  notifyRoleApprovers(type);
+  if (target && target.uid) {
+    notifyUser(target.uid, "🎖️", "Role application for you",
+      me.username + " applied to you for " + roleName(type) +
+      " — approving gives " + roleStockLabel(type) + " from you",
+      "role_application");
+    if (target.role !== "founder") notifyOwner("🎖️",
+      "Role application",
+      me.username + " applied to " + (target.username || "upline") +
+      " for " + roleName(type), "role_application");
+  } else {
+    notifyRoleApprovers(type);
+  }
   return true;
 }
-// Normal (blue/U) users: two direct options — 🏪 Merchant, or
-// 🧭 Mentor through a Head Mentor. Credit stock amount shown;
-// NPR cash amount never shown to applicants.
+// Applicant cancels own pending application so they can choose a
+// different upline. Transactional claim pending -> cancelled.
+async function cancelMyRoleApplication(applicationId) {
+  const claim = await db.ref(
+    "merchantApplications/" + applicationId + "/status")
+    .transaction(cur => cur === "pending" ? "cancelled" : undefined);
+  if (!claim.committed) return false;
+  await db.ref("merchantApplications/" + applicationId).update({
+    cancelledAt: now()
+  }).catch(() => {});
+  return true;
+}
+/* ---- Choose-upline chooser (MigX-style list with Apply) ---- */
+let uplineCandidatesCache = null; // {ts, users:[{uid,...}]}
+async function loadUplineCandidates(type) {
+  if (!uplineCandidatesCache ||
+      now() - uplineCandidatesCache.ts > 60000) {
+    const snap = await db.ref("users").once("value");
+    const users = snap.exists() ? snap.val() : {};
+    uplineCandidatesCache = { ts: now(), users: Object.keys(users)
+      .map(uid => ({ uid, ...users[uid] })).filter(u => u.username) };
+  }
+  const roles = UPLINE_CHOICE_ROLES[type] || [];
+  return uplineCandidatesCache.users
+    .filter(u => u.uid !== myUid && roles.includes(u.role))
+    .sort((a, b) => (roleRank(a.role) - roleRank(b.role)) ||
+      ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      ((b.xp || 0) - (a.xp || 0)) ||
+      a.username.localeCompare(b.username));
+}
+function uplineChoiceRowHTML(u, type, pending) {
+  const isPendingTarget = !!(pending && pending.targetUid === u.uid &&
+    applicationTypeRole(pending) === type);
+  return `
+    <div class="admin-room-row upline-row">
+      ${avatarHTML(u)}
+      <span class="card-info">
+        <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)}</span>
+        <span class="card-sub">Lv. ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}${u.country ? " · " + esc(u.country) : ""}</span>
+      </span>
+      <button type="button" class="upline-apply-btn"
+        data-apply-upline="${esc(u.uid)}" data-apply-type="${type}"
+        data-apply-name="${esc(u.username)}" data-apply-role="${esc(u.role || "")}"
+        ${pending ? "disabled" : ""}>${isPendingTarget ? "⏳ Pending" : "Apply"}</button>
+    </div>`;
+}
+async function renderUplineChooser(listId, type, pending, onApply) {
+  const list = $(listId);
+  if (!list) return;
+  list.innerHTML = `<p class="empty-note">Loading uplines…</p>`;
+  let candidates = [];
+  try {
+    candidates = await loadUplineCandidates(type);
+  } catch (e) {
+    list.innerHTML = `<p class="empty-note">Could not load uplines. Check your connection and reopen.</p>`;
+    return;
+  }
+  if (!$(listId)) return;
+  list.innerHTML = candidates.length
+    ? candidates.map(u => uplineChoiceRowHTML(u, type, pending)).join("")
+    : `<p class="empty-note">No ${esc(roleUplineName(type))} available yet. Please check again later.</p>`;
+  list.querySelectorAll("[data-apply-upline]").forEach(btn =>
+    btn.addEventListener("click", () => onApply(type, {
+      uid: btn.dataset.applyUpline,
+      username: btn.dataset.applyName,
+      role: btn.dataset.applyRole
+    }, btn)));
+}
+// Normal (blue/U) users: choose-upline apply — 🏪 Merchant via a
+// chosen Mentor/HMT/Owner, or 🧭 Mentor via a chosen HMT/Owner.
+// Credit stock amount shown; NPR cash amount never shown.
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
   becomeMerchantError("");
   $("become-merchant-modal").classList.remove("hidden");
   saveViewState();
   const statusEl = $("become-merchant-status");
-  const merchantBtn = $("become-merchant-apply-btn");
-  const mentorBtn = $("become-mentor-apply-btn");
-  const setButtons = (disabled, pendingType) => {
-    merchantBtn.disabled = disabled;
-    mentorBtn.disabled = disabled;
-    merchantBtn.textContent = pendingType === "merchant"
-      ? "⏳ Merchant application pending"
-      : "🏪 Apply Merchant — get " + roleStockLabel("merchant");
-    mentorBtn.textContent = pendingType === "mentor"
-      ? "⏳ Mentor application pending"
-      : "🧭 Apply Mentor (through HMT) — get " +
-        roleStockLabel("mentor");
-  };
+  const cancelBtn = $("become-cancel-btn");
   statusEl.classList.remove("hidden");
   statusEl.textContent = "⏳ Checking your application status…";
-  setButtons(true, null);
+  cancelBtn.classList.add("hidden");
+  let pending = null;
   try {
+    await expireOldApplications();
     const apps = await loadMyMerchantApplications();
     if (!isNormalUser()) return;
-    const latest = apps[0];
-    if (latest && latest.status === "pending") {
+    const latest = apps.find(a => isLivePending(a)) || apps[0];
+    if (latest && isLivePending(latest)) {
+      pending = latest;
       const pType = applicationTypeRole(latest);
       statusEl.textContent = "⏳ " + roleName(pType) +
-        " application pending — " + roleApproversLabel(pType) +
-        " is reviewing it and will contact you. On approval you " +
-        "receive " + roleStockLabel(pType) + ". You will get a " +
-        "private chat when it is decided.";
-      setButtons(true, pType);
+        " application pending" +
+        (latest.targetName ? " — applied to " + latest.targetName
+          : " — " + roleApproversLabel(pType) + " is reviewing it") +
+        ". They will contact you. On approval you receive " +
+        roleStockLabel(pType) + " and are tagged under your upline. " +
+        "You will get a private chat when it is decided. " +
+        expiryTimeLeftLabel(latest) + ". You can cancel below " +
+        "any time before it is approved.";
+      cancelBtn.classList.remove("hidden");
+      cancelBtn.onclick = async () => {
+        if (becomeMerchantBusy) return;
+        if (!twoTapConfirm(cancelBtn,
+            "⚠️ Tap again to cancel application")) return;
+        becomeMerchantBusy = true;
+        try {
+          const done = await cancelMyRoleApplication(latest.id);
+          toast(done ? "✕ Application cancelled — choose another upline"
+            : "Application was already decided — refreshing");
+          uplineCandidatesCache = null;
+          await openBecomeMerchant();
+        } catch (e) {
+          becomeMerchantError("Could not cancel. Check your connection and try again.");
+        } finally {
+          becomeMerchantBusy = false;
+        }
+      };
     } else {
-      statusEl.textContent = (latest && latest.status === "rejected"
+      statusEl.textContent = (latest && (latest.status === "expired" ||
+            isExpiredPending(latest))
+        ? "⏰ Your last application expired after 24 hours with " +
+          "no action. Choose an upline and apply again below."
+        : latest && latest.status === "rejected"
         ? "✕ Your last application was not approved. " +
-          "You can apply again below."
-        : "Apply for Merchant, or apply Mentor directly through " +
-          "a Head Mentor. Your upline will contact you and " +
-          "explain how it works.");
-      setButtons(false, null);
+          "Choose an upline and apply again below."
+        : latest && latest.status === "cancelled"
+        ? "✕ Application cancelled. Choose an upline below."
+        : "Choose your upline below and tap Apply. Your upline " +
+          "will contact you and explain how it works.");
     }
   } catch (e) {
-    statusEl.textContent = "Apply for Merchant, or apply Mentor " +
-      "directly through a Head Mentor. Your upline will contact " +
-      "you and explain how it works.";
-    setButtons(false, null);
+    statusEl.textContent = "Choose your upline below and tap Apply. " +
+      "Your upline will contact you and explain how it works.";
     becomeMerchantError("Could not check your application status. You can still apply below.");
   }
+  renderUplineChooser("become-merchant-uplines", "merchant",
+    pending, submitMerchantApplication);
+  renderUplineChooser("become-mentor-uplines", "mentor",
+    pending, submitMerchantApplication);
 }
-async function submitMerchantApplication(type) {
+async function submitMerchantApplication(type, target, btn) {
   if (!me || !isNormalUser() || becomeMerchantBusy ||
       !ensureNotBanned()) return;
   if (type !== "merchant" && type !== "mentor") return;
+  if (!target || !target.uid) return;
+  if (btn && !twoTapConfirm(btn, "⚠️ Tap again: apply to " +
+      (target.username || "upline"))) return;
   const message = $("become-merchant-message").value;
   becomeMerchantBusy = true;
-  $("become-merchant-apply-btn").disabled = true;
-  $("become-mentor-apply-btn").disabled = true;
+  document.querySelectorAll("#become-merchant-modal .upline-apply-btn")
+    .forEach(b => { b.disabled = true; });
   becomeMerchantError("");
+  toast("Sending application…");
   try {
-    const sent = await submitRoleApplication(type, message);
+    const sent = await submitRoleApplication(type, message, target);
     if (!sent) {
-      becomeMerchantError("⏳ You already have a pending application. Please wait for your upline's decision.");
+      becomeMerchantError("⏳ You already have a pending application. Cancel it first to choose another upline.");
+      toast("⏳ Already have a pending application");
       await openBecomeMerchant();
       return;
     }
     $("become-merchant-message").value = "";
-    toast(roleName(type) + " application sent! " +
-      roleApproversLabel(type) + " will contact you.");
+    toast(roleName(type) + " application sent to " +
+      (target.username || "your upline") + "!");
     await openBecomeMerchant();
   } catch (e) {
     becomeMerchantError("Could not send your application. Check your connection and try again.");
-    $("become-merchant-apply-btn").disabled = false;
-    $("become-mentor-apply-btn").disabled = false;
+    toast("❌ Could not send application");
+    await openBecomeMerchant();
   } finally {
     becomeMerchantBusy = false;
   }
@@ -4203,17 +4423,49 @@ function renderMerchantPromotion(myApps) {
   const info = $("merchant-promotion-info");
   const statusEl = $("merchant-promotion-status");
   const form = $("merchant-promotion-form");
-  const btn = $("merchant-promotion-btn");
-  if (!info || !statusEl || !form || !btn) return;
+  const cancelBtn = $("merchant-promotion-cancel-btn");
+  if (!info || !statusEl || !form) return;
   const type = nextPromotionRole();
-  const pending = (myApps || []).find(a => a.status === "pending");
-  statusEl.classList.toggle("hidden", !pending);
+  const pending = (myApps || []).find(a => isLivePending(a));
+  const latestApp = (myApps || [])[0];
+  const lastExpired = !pending && latestApp &&
+    (latestApp.status === "expired" || isExpiredPending(latestApp));
+  statusEl.classList.toggle("hidden", !pending && !lastExpired);
+  if (lastExpired)
+    statusEl.textContent = "⏰ Your last application expired after " +
+      "24 hours with no action. You can apply again below.";
+  if (cancelBtn) {
+    cancelBtn.classList.toggle("hidden", !pending);
+    cancelBtn.disabled = false;
+    cancelBtn.onclick = pending ? async () => {
+      if (merchantBusy) { toast("Please wait…"); return; }
+      if (!twoTapConfirm(cancelBtn,
+          "⚠️ Tap again to cancel application")) return;
+      setMerchantBusy(true);
+      try {
+        const done = await cancelMyRoleApplication(pending.id);
+        toast(done ? "✕ Application cancelled — choose another upline"
+          : "Application was already decided — refreshing");
+        merchantBusy = false;
+        await loadMerchantData();
+      } catch (e) {
+        merchantError("Could not cancel. Check your connection and try again.");
+        toast("❌ Could not cancel application");
+      } finally {
+        setMerchantBusy(false);
+      }
+    } : null;
+  }
   if (pending) {
     const pType = applicationTypeRole(pending);
     statusEl.textContent = "⏳ " + roleName(pType) +
-      " application pending — " + roleApproversLabel(pType) +
-      " is reviewing it and will contact you. On approval you " +
-      "receive " + roleStockLabel(pType) + " from your upline.";
+      " application pending" +
+      (pending.targetName ? " — applied to " + pending.targetName
+        : " — " + roleApproversLabel(pType) + " is reviewing it") +
+      " and will contact you. On approval you receive " +
+      roleStockLabel(pType) + " from your upline. " +
+      expiryTimeLeftLabel(pending) + ". You can cancel below " +
+      "any time before it is approved.";
   }
   if (!type || type === "merchant") {
     // Head Mentor is the top seller role.
@@ -4224,52 +4476,56 @@ function renderMerchantPromotion(myApps) {
     return;
   }
   form.classList.remove("hidden");
-  btn.disabled = !!pending;
   if (type === "mentor") {
-    info.innerHTML = "🧭 <b>Apply for Mentor (through HMT)</b> — " +
+    info.innerHTML = "🧭 <b>Apply for Mentor — choose a Head Mentor</b> — " +
       "Mentors are higher seller users (not staff) with a red ID " +
-      "in chatrooms. How it works: apply here → a Head Mentor " +
-      "contacts you → payment is arranged outside the app → on " +
-      "approval you receive " + roleStockLabel("mentor") +
-      ", sell credits to users and Merchants, guide your " +
-      "Merchants, and earn profit at your level. No credit " +
-      "balance needed to apply.";
-    btn.textContent = "🧭 Apply for Mentor — get " +
-      roleStockLabel("mentor");
+      "in chatrooms. How it works: choose a Head Mentor below and " +
+      "apply → they contact you → payment is arranged outside the " +
+      "app → on approval you receive " + roleStockLabel("mentor") +
+      " from them, are tagged under them, sell credits to users " +
+      "and Merchants, guide your Merchants, and earn profit at " +
+      "your level. No credit balance needed to apply.";
   } else {
-    info.innerHTML = "🎓 <b>Become Head Mentor (HMT)</b> — HMT is " +
-      "by <b>direct contact with the Owner only</b>. Message the " +
-      "Owner first, then apply here. How it works: apply → the " +
+    info.innerHTML = "🎓 <b>Become Head Mentor (HMT) — apply to the Owner</b> — " +
+      "HMT is by <b>direct contact with the Owner only</b>. Message " +
+      "the Owner first, then apply below. How it works: apply → the " +
       "Owner contacts you → payment is arranged outside the app " +
       "→ on approval you receive " + roleStockLabel("head_mentor") +
       ", supply Mentors and Merchants, guide your sellers, and " +
       "earn profit at the top level. HMT ID shows black in " +
       "chatrooms. No credit balance needed to apply.";
-    btn.textContent = "🎓 Apply for Head Mentor — get " +
-      roleStockLabel("head_mentor");
   }
-  if (pending) btn.textContent = "⏳ Application pending";
+  renderUplineChooser("merchant-promotion-uplines", type, pending,
+    submitPromotionApplication);
 }
-async function submitPromotionApplication() {
-  if (!me || merchantBusy || !ensureNotBanned()) return;
-  const type = nextPromotionRole();
-  if (!type || type === "merchant") return;
+async function submitPromotionApplication(type, target, btn) {
+  if (!me || !ensureNotBanned()) return;
+  if (merchantBusy) { toast("Please wait…"); return; }
+  type = type || nextPromotionRole();
+  if (!type || type === "merchant" || !target || !target.uid) return;
+  if (btn && !twoTapConfirm(btn, "⚠️ Tap again: apply to " +
+      (target.username || "upline"))) return;
   merchantError("");
   setMerchantBusy(true);
+  toast("Sending application…");
   try {
     const sent = await submitRoleApplication(
-      type, $("merchant-promotion-message").value);
+      type, $("merchant-promotion-message").value, target);
     if (!sent) {
-      merchantError("⏳ You already have a pending application. Please wait for your upline's decision.");
+      merchantError("⏳ You already have a pending application. Cancel it first to choose another upline.");
+      toast("⏳ Already have a pending application");
+      merchantBusy = false;
+      await loadMerchantData();
       return;
     }
     $("merchant-promotion-message").value = "";
-    toast(roleName(type) + " application sent! " +
-      roleApproversLabel(type) + " will contact you.");
+    toast(roleName(type) + " application sent to " +
+      (target.username || "your upline") + "!");
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
     merchantError("Could not send your application. Check your connection and try again.");
+    toast("❌ Could not send application");
   } finally {
     setMerchantBusy(false);
   }
@@ -4284,7 +4540,7 @@ function roleApplicationCardHTML(a, approveAttr, rejectAttr, sourceLabel, haveAm
         <span class="card-name">${esc(a.username || "user")} → ${roleName(type)}</span>
         <span class="report-category">⏳ pending</span>
       </div>
-      <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"}</div>
+      <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"}${a.targetName ? " · applied to " + esc(a.targetName) : ""} · ${expiryTimeLeftLabel(a)}</div>
       <div class="card-sub">Approve gives: <b>${roleStockLabel(type)}</b> deducted from ${sourceLabel} → applicant's stock (cash paid to you outside the app)${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
@@ -4381,6 +4637,12 @@ function removeDownlineRoleApplicationLocally(applicationId) {
 // Approver-insufficient leaves the application PENDING. Returns
 // {removed, error, toast} for the calling panel to display.
 async function decideRoleApplicationCore(app, approve) {
+  if (isExpiredPending(app)) {
+    expireOldApplications();
+    return { removed: true,
+      error: "⏰ This application expired after 24 hours with no " +
+        "action and has been removed. The applicant can apply again." };
+  }
   const type = applicationTypeRole(app);
   const amount = roleEntryStockCredits(type);
   const applicantName = app.username || "user";
@@ -4388,6 +4650,10 @@ async function decideRoleApplicationCore(app, approve) {
     return { removed: false, error: "You cannot approve " +
       roleName(type) + " applications — " +
       roleApproversLabel(type) + " decides these." };
+  if (!applicationTargetedToMe(app))
+    return { removed: false, error: applicantName +
+      " applied to " + (app.targetName || "another upline") +
+      " — only they (or the Owner) can decide this application." };
   if (app.uid === myUid)
     return { removed: false,
       error: "You cannot decide your own application." };
@@ -4474,6 +4740,11 @@ async function decideRoleApplicationCore(app, approve) {
         type, "(application, 🪙 " + fmtCredits(amount) +
           " stock given by " + me.username + ")");
       roleGranted = true;
+      // Tag the applicant under their upline (the approver).
+      await db.ref("users/" + app.uid).update({
+        uplineUid: myUid, uplineName: me.username,
+        uplineRole: me.role || ""
+      }).catch(() => {});
       if (me) {
         if (isFounder()) me.credits = deducted.after;
         else me.merchantStock = deducted.after;
@@ -4505,7 +4776,8 @@ async function decideRoleApplicationCore(app, approve) {
     await sendDirectPM(app.uid, approve
       ? "🎉 Congratulations! " + me.username + " approved you as " +
         roleName(type) + ". " + roleStockLabel(type) +
-        " was added to your Merchant Panel." +
+        " was added to your Merchant Panel. You are tagged under " +
+        me.username + "." +
         (type === "merchant"
           ? " Open ☰ Menu → Merchant Panel, set your price note, " +
             "and start selling coins to users."
@@ -4577,7 +4849,10 @@ async function decideMerchantApplication(applicationId, approve, btn) {
   }
 }
 async function decideDownlineRoleApplication(applicationId, approve, btn) {
-  if (!(isMentor() || isHeadMentor())) return;
+  if (!(isMentor() || isHeadMentor())) {
+    toast("Only Mentor / Head Mentor can decide applications");
+    return;
+  }
   if (merchantBusy) { toast("Please wait…"); return; }
   const app = merchantRoleApplications.find(a => a.id === applicationId);
   if (!app) { toast("Application already decided — refreshing"); loadMerchantData(); return; }
@@ -5168,7 +5443,7 @@ function renderMerchantDownline() {
       <span class="room-icon" style="background:#7c2d12">🏪</span>
       <span class="card-info">
         <span class="card-name">${esc(r.sellerName || r.merchantName || "seller")}${roleBadge(r.sellerRole)}</span>
-        <span class="card-sub">requests 🪙 ${fmtCredits(r.amount)} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · paid from your stock</span>
+        <span class="card-sub">requests 🪙 ${fmtCredits(r.amount)} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""} · paid from your stock · ${expiryTimeLeftLabel(r)}</span>
       </span>
       <span class="admin-room-actions">
         <button type="button" class="btn-soft" data-downline-approve="${esc(r.id)}">✅ Approve</button>
@@ -5184,9 +5459,24 @@ function renderMerchantDownline() {
       decideDownlineStockRequest(btn.dataset.downlineReject, false, btn)));
 }
 async function decideDownlineStockRequest(requestId, approve, btn) {
-  if (!(isMentor() || isHeadMentor()) || merchantBusy) return;
+  if (!(isMentor() || isHeadMentor())) {
+    toast("Only Mentor / Head Mentor can decide stock requests");
+    return;
+  }
+  if (merchantBusy) { toast("Please wait…"); return; }
   const req = merchantDownlineRequests.find(r => r.id === requestId);
-  if (!req || !canApproveStockFor(req.sellerRole, me.role)) return;
+  if (!req) {
+    toast("Request already decided — refreshing");
+    loadMerchantData();
+    return;
+  }
+  if (!canApproveStockFor(req.sellerRole, me.role)) {
+    toast("This stock request is for a higher upline");
+    merchantError("This stock request must be decided by " +
+      (req.sellerRole === "mentor" ? "a Head Mentor or the Owner."
+        : "a Mentor, Head Mentor or the Owner."));
+    return;
+  }
   const amount = Number(req.amount) || 0;
   const name = req.sellerName || req.merchantName || "seller";
   if (!twoTapConfirm(btn, approve
@@ -5215,7 +5505,9 @@ async function decideDownlineStockRequest(requestId, approve, btn) {
           .set("pending").catch(() => {});
         claimed = false;
         merchantError("Not enough stock in your account to approve 🪙 " +
-          fmtCredits(amount) + ". Request your own top-up first.");
+          fmtCredits(amount) + " (you have 🪙 " +
+          fmtCredits(me.merchantStock) +
+          "). Request your own top-up first — request stays pending.");
         merchantBusy = false;
         await loadMerchantData();
         return;
@@ -5275,10 +5567,15 @@ async function decideDownlineStockRequest(requestId, approve, btn) {
   }
 }
 function merchantError(msg) {
+  // Mirror to toast: the error line sits at the top of the panel,
+  // far from the tapped button, so failures looked like dead taps.
   const el = $("merchant-error");
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
-  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (msg) {
+    toast(msg);
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 function setMerchantBusy(busy) {
   merchantBusy = busy;
@@ -5287,9 +5584,11 @@ function setMerchantBusy(busy) {
 }
 async function openMerchantPanel() {
   if (!canUseSellerPanel()) return;
+  merchantBusy = false; // never let a stuck busy flag deaden the panel
   merchantError("");
   $("merchant-modal").classList.remove("hidden");
   saveViewState();
+  await expireOldApplications();
   await loadMerchantData();
 }
 async function loadMerchantData() {
@@ -5315,11 +5614,11 @@ async function loadMerchantData() {
           (Number(a.merchantStock) || 0));
       let pending = 0;
       reqSnap.forEach(child => {
-        if (child.val() && child.val().status === "pending") pending++;
+        if (isLivePending(child.val())) pending++;
       });
       let pendingApps = 0;
       appSnap.forEach(child => {
-        if (child.val() && child.val().status === "pending") pendingApps++;
+        if (isLivePending(child.val())) pendingApps++;
       });
       $("merchant-founder-note").textContent = (pending || pendingApps)
         ? "⏳ " + pending + " stock request(s) and " + pendingApps +
@@ -5360,7 +5659,7 @@ async function loadMerchantData() {
     merchantDownlineRequests = [];
     if (downSnap) downSnap.forEach(child => {
       const r = { id: child.key, ...child.val() };
-      if (r.status === "pending" && r.merchantUid !== myUid &&
+      if (isLivePending(r) && r.merchantUid !== myUid &&
           canApproveStockFor(r.sellerRole, me.role))
         merchantDownlineRequests.push(r);
     });
@@ -5368,8 +5667,8 @@ async function loadMerchantData() {
     merchantRoleApplications = [];
     if (roleAppSnap) roleAppSnap.forEach(child => {
       const a = { id: child.key, ...child.val() };
-      if (a.status === "pending" && a.uid !== myUid &&
-          canApproveRoleFor(applicationTypeRole(a), me.role))
+      if (isLivePending(a) && a.uid !== myUid &&
+          canDecideRoleApplication(a))
         merchantRoleApplications.push(a);
     });
     merchantRoleApplications.sort((a, b) => (a.ts || 0) - (b.ts || 0));
@@ -5378,10 +5677,14 @@ async function loadMerchantData() {
       me.credits = Number(fresh.credits) || 0;
       me.merchantStock = Number(fresh.merchantStock) || 0;
       me.merchantPriceNote = fresh.merchantPriceNote || "";
+      me.uplineUid = fresh.uplineUid || "";
+      me.uplineName = fresh.uplineName || "";
+      me.uplineRole = fresh.uplineRole || "";
     }
     renderMerchantPromotion(myApps);
     renderMerchantDownline();
     renderMerchantRoleApplications();
+    setMerchantBusy(true); // sync disabled on freshly rendered buttons
     updateMerchantCalcs();
     $("merchant-stock").textContent =
       "🪙 " + fmtCredits(fresh.merchantStock);
@@ -5406,8 +5709,11 @@ async function loadMerchantData() {
       ? reqs.slice(0, 10).map(r => `
       <div class="admin-record">
         <b>🪙 ${Number(r.amount) || 0}</b> stock —
-        ${r.status === "pending" ? "⏳ waiting for upline"
-          : r.status === "approved" ? "✅ approved" : "✕ rejected"}
+        ${isLivePending(r) ? "⏳ waiting for upline · " +
+            expiryTimeLeftLabel(r)
+          : r.status === "approved" ? "✅ approved"
+          : (r.status === "expired" || isExpiredPending(r))
+            ? "⏰ expired (24h, no action)" : "✕ rejected"}
         <div class="card-sub">${r.ts ? fmtDate(r.ts) + " · " + fmtTime(r.ts) : ""}</div>
       </div>`).join("")
       : `<p class="empty-note">No stock requests yet.</p>`;
@@ -5514,7 +5820,7 @@ async function merchantRequestStock() {
       .orderByChild("merchantUid").equalTo(myUid).once("value");
     let hasPending = false;
     pendingSnap.forEach(child => {
-      if (child.val() && child.val().status === "pending") hasPending = true;
+      if (isLivePending(child.val())) hasPending = true;
     });
     if (hasPending)
       return merchantError("You already have a pending request. Wait for your upline.");
@@ -6124,16 +6430,11 @@ function init() {
   $("merchant-sell-amount").addEventListener("input", updateMerchantCalcs);
   $("merchant-request-amount").addEventListener("input", updateMerchantCalcs);
   $("merchant-price-btn").addEventListener("click", merchantSavePrice);
-  $("merchant-promotion-btn").addEventListener("click", submitPromotionApplication);
   $("merchant-admin-btn").addEventListener("click", () => {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();
   });
   $("become-merchant-open-btn").addEventListener("click", openBecomeMerchant);
-  $("become-merchant-apply-btn").addEventListener("click",
-    () => submitMerchantApplication("merchant"));
-  $("become-mentor-apply-btn").addEventListener("click",
-    () => submitMerchantApplication("mentor"));
   $("help-open-btn").addEventListener("click", openHelp);
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);

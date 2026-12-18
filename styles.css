@@ -955,3 +955,14 @@ html, body { overflow-x: hidden; max-width: 100%; }
   display: flex; align-items: center; justify-content: center;
 }
 .peoples-chat-btn:active { background: rgba(255,122,26,.4); }
+
+/* Choose-upline apply lists (MigX-style) */
+.upline-heading { text-align: left; margin-top: 18px; }
+.upline-sub { text-align: left; margin-bottom: 8px; }
+.upline-list { text-align: left; }
+.upline-row { align-items: center; }
+.upline-apply-btn { flex: none; min-width: 92px; padding: 10px 18px; border-radius: 999px;
+  background: linear-gradient(135deg, #ff7a18, #f43f5e); color: #fff; font-weight: 800; border: none; }
+.upline-apply-btn:disabled { opacity: .45; }
+.upline-apply-btn.confirm-armed { background: #dc2626; }
+#become-cancel-btn, #merchant-promotion-cancel-btn { width: 100%; margin: 8px 0; }
