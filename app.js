@@ -317,6 +317,7 @@ function renderMe() {
   $("me-username").innerHTML = esc(me.username) + roleBadge(me.role);
   $("me-level").textContent = "Lv " + lvl;
   $("me-credits").textContent = "🪙 " + (me.credits || 0);
+  if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
   const bonusBtn = $("daily-bonus-btn");
   const claimed = me.lastDailyBonus === todayStr();
@@ -345,7 +346,9 @@ async function addXP(amount, announceRoomId) {
 }
 async function changeCredits(delta) {
   const newBal = Math.max(0, (me.credits || 0) + delta);
+  me.credits = newBal; // keep local copy in sync for back-to-back debit/credit
   await db.ref("users/" + myUid).update({ credits: newBal });
+  renderMe();
   return newBal;
 }
 
@@ -442,7 +445,7 @@ function renderRoomMessage(m) {
   const box = $("room-messages");
   if (m.system) {
     const div = document.createElement("div");
-    div.className = "system-msg" + (m.gift ? " gift" : "");
+    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.game ? " game" : "");
     div.textContent = m.text;
     box.appendChild(div);
     return;
@@ -860,6 +863,309 @@ async function saveProfile() {
   renderProfile();
 }
 
+/* ---------------- Room mini-games ---------------- */
+let gameBusy = false;
+const gameState = {
+  dice:    { bet: 25, guess: "high" },
+  cricket: { bet: 25 },
+  lucky:   { bet: 25, number: 7 }
+};
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function updateBalanceDisplays() {
+  const bal = "🪙 " + ((me && me.credits) || 0);
+  ["gift-balance", "games-balance", "transfer-balance"].forEach(id => {
+    const el = $(id);
+    if (el) el.textContent = bal;
+  });
+}
+function gameError(msg) {
+  const el = $("games-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+function setGameBusy(busy) {
+  gameBusy = busy;
+  document.querySelectorAll("#games-modal button:not(.modal-close)")
+    .forEach(b => { b.disabled = busy; });
+}
+function renderGameSelections() {
+  document.querySelectorAll("[data-game-bet]").forEach(chip =>
+    chip.classList.toggle("selected",
+      gameState[chip.dataset.gameBet].bet === Number(chip.dataset.amount)));
+  document.querySelectorAll("[data-dice-guess]").forEach(chip =>
+    chip.classList.toggle("selected", gameState.dice.guess === chip.dataset.diceGuess));
+  document.querySelectorAll("[data-lucky-number]").forEach(chip =>
+    chip.classList.toggle("selected", gameState.lucky.number === Number(chip.dataset.luckyNumber)));
+  updateBalanceDisplays();
+}
+function selectGameTab(name) {
+  document.querySelectorAll("[data-game-tab]").forEach(tab =>
+    tab.classList.toggle("active", tab.dataset.gameTab === name));
+  ["dice", "cricket", "lucky"].forEach(g =>
+    $("game-" + g).classList.toggle("hidden", g !== name));
+  gameError("");
+}
+function openGames() {
+  if (!currentRoom) return toast("Join a chat room to play games 🎮");
+  $("games-result").textContent = "";
+  gameError("");
+  renderGameSelections();
+  selectGameTab("dice");
+  $("games-modal").classList.remove("hidden");
+}
+async function announceGame(roomId, text) {
+  await db.ref("rooms/" + roomId + "/messages").push({
+    system: true, game: true, ts: now(), text
+  });
+}
+// Shared game flow: validate + deduct bet, run animation/outcome,
+// credit payout, announce in room, +5 XP. outcomeFn returns
+// { payout, announce, result } — payout is total credits credited back.
+async function playGame(game, animate, outcomeFn) {
+  if (gameBusy) return;
+  if (!currentRoom) return toast("Join a chat room to play games 🎮");
+  const bet = gameState[game].bet;
+  if ((me.credits || 0) < bet) {
+    gameError("Not enough credits — you need 🪙 " + bet +
+      " but have 🪙 " + (me.credits || 0) + ". Claim your daily bonus or spin!");
+    return;
+  }
+  const roomId = currentRoom.id;
+  setGameBusy(true);
+  gameError("");
+  $("games-result").textContent = "";
+  try {
+    await changeCredits(-bet);
+    updateBalanceDisplays();
+    await animate();
+    const outcome = outcomeFn(bet);
+    if (outcome.payout > 0) await changeCredits(outcome.payout);
+    updateBalanceDisplays();
+    await announceGame(roomId, outcome.announce);
+    $("games-result").textContent = outcome.result;
+    toast(outcome.result);
+    addXP(5, roomId);
+  } catch (e) {
+    gameError("Something went wrong with the game. Please try again.");
+  } finally {
+    setGameBusy(false);
+    renderGameSelections();
+  }
+}
+
+async function playDice() {
+  const stage = $("dice-stage");
+  const faces = ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+  await playGame("dice", async () => {
+    stage.classList.add("rolling");
+    const cycler = setInterval(() =>
+      { stage.textContent = faces[Math.floor(Math.random() * 6)]; }, 90);
+    await sleep(950);
+    clearInterval(cycler);
+    stage.classList.remove("rolling");
+  }, (bet) => {
+    const roll = 1 + Math.floor(Math.random() * 6);
+    stage.textContent = faces[roll - 1];
+    const guess = gameState.dice.guess;
+    const won = guess === "high" ? roll >= 4 : roll <= 3;
+    const guessLabel = guess === "high" ? "High" : "Low";
+    if (won) {
+      const payout = bet * 2;
+      return {
+        payout,
+        announce: "🎲 " + me.username + " rolled " + roll + " (" + guessLabel +
+          ") and won " + payout + " credits!",
+        result: "🎲 You rolled " + roll + " — you won " + payout + " credits! 🎉"
+      };
+    }
+    return {
+      payout: 0,
+      announce: "🎲 " + me.username + " rolled " + roll + " (guessed " + guessLabel +
+        ") and lost " + bet + " credits.",
+      result: "🎲 You rolled " + roll + " — unlucky, lost " + bet + " credits."
+    };
+  });
+}
+
+async function playCricket() {
+  const stage = $("cricket-stage");
+  await playGame("cricket", async () => {
+    stage.textContent = "🏏";
+    stage.classList.add("swinging");
+    await sleep(1000);
+    stage.classList.remove("swinging");
+  }, (bet) => {
+    // Weighted outcomes: [runs|"OUT", weight]
+    const table = [[0, 28], [1, 25], [2, 18], [3, 8], [4, 9], [6, 5], ["OUT", 7]]; // ~97% return
+    let r = Math.random() * 100, outcome = 0;
+    for (const [value, weight] of table) {
+      if (r < weight) { outcome = value; break; }
+      r -= weight;
+    }
+    if (outcome === "OUT") {
+      stage.textContent = "☝️ OUT!";
+      return {
+        payout: 0,
+        announce: "🏏 " + me.username + " is OUT! Lost " + bet + " credits.",
+        result: "🏏 OUT! You lost " + bet + " credits."
+      };
+    }
+    const mult = outcome === 6 ? 3 : outcome === 4 ? 2
+      : (outcome === 3 || outcome === 2) ? 1.5 : outcome === 1 ? 1 : 0;
+    const payout = Math.round(bet * mult);
+    stage.textContent = outcome === 6 ? "🏏 SIX! 🎉"
+      : outcome === 4 ? "🏏 FOUR! 🎉" : "🏏 " + outcome + (outcome === 1 ? " run" : " runs");
+    if (outcome === 6) return {
+      payout,
+      announce: "🏏 " + me.username + " hit a SIX! Won " + payout + " credits!",
+      result: "🏏 SIX! You won " + payout + " credits! 🎉"
+    };
+    if (outcome === 4) return {
+      payout,
+      announce: "🏏 " + me.username + " hit a FOUR! Won " + payout + " credits!",
+      result: "🏏 FOUR! You won " + payout + " credits! 🎉"
+    };
+    if (outcome === 1) return {
+      payout,
+      announce: "🏏 " + me.username + " scored 1 run and got their " + bet + " credits back.",
+      result: "🏏 1 run — your " + bet + " credits back."
+    };
+    if (outcome === 0) return {
+      payout: 0,
+      announce: "🏏 " + me.username + " scored 0 and lost " + bet + " credits.",
+      result: "🏏 0 runs — lost " + bet + " credits."
+    };
+    return {
+      payout,
+      announce: "🏏 " + me.username + " scored " + outcome + " runs and won " + payout + " credits!",
+      result: "🏏 " + outcome + " runs — you won " + payout + " credits! 🎉"
+    };
+  });
+}
+
+async function playLucky() {
+  const stage = $("lucky-stage");
+  await playGame("lucky", async () => {
+    stage.classList.add("drawing");
+    const cycler = setInterval(() =>
+      { stage.textContent = "🎰 " + (1 + Math.floor(Math.random() * 10)); }, 90);
+    await sleep(950);
+    clearInterval(cycler);
+    stage.classList.remove("drawing");
+  }, (bet) => {
+    const drawn = 1 + Math.floor(Math.random() * 10);
+    const pick = gameState.lucky.number;
+    stage.textContent = "🎰 " + drawn;
+    if (drawn === pick) {
+      const payout = bet * 8;
+      return {
+        payout,
+        announce: "🎰 " + me.username + " picked " + pick + " — exact match! Won " + payout + " credits!",
+        result: "🎰 Exact match " + drawn + "! You won " + payout + " credits! 🎉"
+      };
+    }
+    if (Math.abs(drawn - pick) === 1) return {
+      payout: bet,
+      announce: "🎰 " + me.username + " picked " + pick + ", drawn " + drawn +
+        " — so close! Got their " + bet + " credits back.",
+      result: "🎰 Drawn " + drawn + " — off by one, your " + bet + " credits back."
+    };
+    return {
+      payout: 0,
+      announce: "🎰 " + me.username + " picked " + pick + ", drawn " + drawn +
+        " and lost " + bet + " credits.",
+      result: "🎰 Drawn " + drawn + " — lost " + bet + " credits."
+    };
+  });
+}
+
+/* ---------------- Credit transfer ---------------- */
+let transferBusy = false;
+let transferArmedAmount = null; // amount awaiting second-tap confirmation
+
+function transferError(msg) {
+  const el = $("transfer-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+function disarmTransfer() {
+  transferArmedAmount = null;
+  const btn = $("transfer-confirm-btn");
+  btn.disabled = false;
+  btn.textContent = "Send Credits";
+}
+function openTransfer() {
+  if (!modalUser) return;
+  $("transfer-title").textContent = "💸 Send Credits to " + modalUser.username;
+  $("transfer-amount").value = 100;
+  transferError("");
+  disarmTransfer();
+  updateBalanceDisplays();
+  $("transfer-modal").classList.remove("hidden");
+}
+async function confirmTransfer() {
+  if (transferBusy || !modalUser) return;
+  const target = modalUser;
+  const amount = Math.floor(Number($("transfer-amount").value));
+  if (!Number.isFinite(amount) || amount < 10 || amount > 10000)
+    return transferError("Enter an amount between 10 and 10,000 credits.");
+  if ((me.credits || 0) < amount)
+    return transferError("Not enough credits — you have 🪙 " + (me.credits || 0) + ".");
+  // Two-step confirm: first tap arms, second tap sends.
+  if (transferArmedAmount !== amount) {
+    transferArmedAmount = amount;
+    transferError("");
+    $("transfer-confirm-btn").textContent =
+      "Confirm: send 🪙 " + amount + " to " + target.username + "?";
+    return;
+  }
+  transferBusy = true;
+  $("transfer-confirm-btn").disabled = true;
+  $("transfer-confirm-btn").textContent = "Sending…";
+  try {
+    await changeCredits(-amount);
+    try {
+      await db.ref("users/" + target.uid + "/credits")
+        .transaction(v => (v || 0) + amount);
+    } catch (e) {
+      await changeCredits(amount); // refund if crediting them failed
+      throw e;
+    }
+    await db.ref("transfers").push({
+      fromUid: myUid, toUid: target.uid,
+      fromName: me.username, toName: target.username,
+      amount, ts: now()
+    });
+    // Notify them with a private message (best effort).
+    try {
+      const text = "💸 I sent you " + amount + " credits!";
+      await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages").push({
+        uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
+        role: me.role || "", text, ts: now()
+      });
+      await db.ref("pmThreads/" + myUid + "/" + target.uid).set({
+        username: target.username, avatar: target.avatar || "😀",
+        color: target.color || "#2a3460", role: target.role || "",
+        last: "You: " + text, ts: now()
+      });
+      await db.ref("pmThreads/" + target.uid + "/" + myUid).set({
+        username: me.username, avatar: me.avatar, color: me.color,
+        role: me.role || "", last: text, ts: now()
+      });
+    } catch (e) { /* transfer itself already succeeded */ }
+    updateBalanceDisplays();
+    $("transfer-modal").classList.add("hidden");
+    $("user-modal").classList.add("hidden");
+    toast("💸 Sent " + amount + " credits to " + target.username + "!");
+  } catch (e) {
+    transferError("Transfer failed. Please try again.");
+  } finally {
+    transferBusy = false;
+    disarmTransfer();
+  }
+}
+
 /* ---------------- Daily Spin ---------------- */
 const SPIN_PRIZES = [10, 20, 30, 50, 50, 75, 100, 100, 150, 200, 300, 500];
 function openSpin() {
@@ -932,6 +1238,29 @@ function init() {
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
   $("room-emoji-btn").addEventListener("click", () => $("room-emoji-bar").classList.toggle("hidden"));
   $("room-gift-btn").addEventListener("click", () => openGiftPicker(null));
+  $("room-games-btn").addEventListener("click", openGames);
+  document.querySelectorAll("[data-game-tab]").forEach(tab =>
+    tab.addEventListener("click", () => { if (!gameBusy) selectGameTab(tab.dataset.gameTab); }));
+  document.querySelectorAll("[data-game-bet]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      gameState[chip.dataset.gameBet].bet = Number(chip.dataset.amount);
+      renderGameSelections();
+    }));
+  document.querySelectorAll("[data-dice-guess]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      gameState.dice.guess = chip.dataset.diceGuess;
+      renderGameSelections();
+    }));
+  $("lucky-numbers").innerHTML = Array.from({ length: 10 }, (_, i) =>
+    `<button type="button" class="bet-chip" data-lucky-number="${i + 1}">${i + 1}</button>`).join("");
+  document.querySelectorAll("[data-lucky-number]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      gameState.lucky.number = Number(chip.dataset.luckyNumber);
+      renderGameSelections();
+    }));
+  $("dice-play-btn").addEventListener("click", playDice);
+  $("cricket-play-btn").addEventListener("click", playCricket);
+  $("lucky-play-btn").addEventListener("click", playLucky);
   $("room-users-btn").addEventListener("click", () => $("room-users-panel").classList.toggle("hidden"));
 
   $("pm-send-btn").addEventListener("click", sendPM);
@@ -951,6 +1280,15 @@ function init() {
   $("um-gift-btn").addEventListener("click", () => {
     if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
   });
+  $("um-send-credits-btn").addEventListener("click", openTransfer);
+  $("transfer-confirm-btn").addEventListener("click", confirmTransfer);
+  $("transfer-amount").addEventListener("input", disarmTransfer);
+  document.querySelectorAll("[data-transfer-amount]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      $("transfer-amount").value = chip.dataset.transferAmount;
+      disarmTransfer();
+      transferError("");
+    }));
 
   $("profile-save-btn").addEventListener("click", saveProfile);
   $("logout-btn").addEventListener("click", doLogout);
