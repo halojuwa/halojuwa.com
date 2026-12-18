@@ -7,13 +7,13 @@
    working DEMO mode with simulated users — no setup needed.
    ============================================================ */
 const FIREBASE_CONFIG = {
-  apiKey: "PASTE_YOUR_API_KEY_HERE",
-  authDomain: "PASTE_YOUR_PROJECT.firebaseapp.com",
-  databaseURL: "https://PASTE_YOUR_PROJECT-default-rtdb.firebaseio.com",
-  projectId: "PASTE_YOUR_PROJECT",
-  storageBucket: "PASTE_YOUR_PROJECT.appspot.com",
-  messagingSenderId: "PASTE_YOUR_SENDER_ID",
-  appId: "PASTE_YOUR_APP_ID"
+  apiKey: "AIzaSyCY-2TEWppk-NMo5OAXCpPu2xQHILzjNHQ",
+  authDomain: "heychum-5cc41.firebaseapp.com",
+  databaseURL: "https://heychum-5cc41-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "heychum-5cc41",
+  storageBucket: "heychum-5cc41.firebasestorage.app",
+  messagingSenderId: "916351324169",
+  appId: "1:916351324169:web:e4c5d0d681a425efcd68d8"
 };
 
 const DEMO_MODE = !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.indexOf("PASTE") === 0;
