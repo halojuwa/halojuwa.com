@@ -998,7 +998,10 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .upline-list { text-align: left; }
 .upline-row { align-items: center; }
 .upline-apply-btn { flex: none; min-width: 92px; padding: 10px 18px; border-radius: 999px;
-  background: linear-gradient(135deg, #ff7a18, #f43f5e); color: #fff; font-weight: 800; border: none; }
+  background: linear-gradient(135deg, #ff7a18, #f43f5e); color: #fff; font-weight: 800; border: none;
+  cursor: pointer; position: relative; z-index: 1; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent; }
+.upline-apply-btn:active:not(:disabled) { transform: scale(.96); }
 .upline-apply-btn:disabled { opacity: .45; }
 .upline-apply-btn.confirm-armed { background: #dc2626; }
 #become-cancel-btn, #merchant-promotion-cancel-btn { width: 100%; margin: 8px 0; }
