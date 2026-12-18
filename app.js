@@ -87,7 +87,7 @@ let pmFriendRequestSentUid = null;
 let staffUsers = {};       // uid -> profile, loaded in staff panel
 let staffBusy = false;
 let merchantBusy = false;
-let adminStockRequests = []; // pending seller stock requests (owner panel)
+let adminStockRequests = []; // pending merchant stock requests (owner panel)
 let adminPanelUsers = {};  // uid -> profile, loaded in admin panel
 let adminPanelBusy = false;
 let ownerReports = [];     // open user problems (owner panel)
@@ -1347,7 +1347,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Seller" + (u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : "") : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant" + (u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : "") : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -1372,9 +1372,9 @@ async function openUserModal(uid) {
   $("um-bio").textContent = u.bio || "";
   const merchantBox = $("um-merchant");
   if (isSellerRole(u.role)) {
-    merchantBox.innerHTML = "🏪 <b>Coin Seller</b> (" + roleName(u.role) + ")" +
+    merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ")" +
       (u.merchantPriceNote ? " — " + esc(u.merchantPriceNote) : "") +
-      "<br><span>Buy coins: private-chat this seller to arrange payment.</span>";
+      "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
     merchantBox.classList.remove("hidden");
     $("um-buy-btn").classList.remove("hidden");
   } else {
@@ -2939,7 +2939,7 @@ function renderAdminSelected() {
   if (isSellerRole(target.role)) {
     stockRow.classList.remove("hidden");
     $("admin-stock-meta").textContent =
-      "🏪 Seller stock: 🪙 " + (Number(target.merchantStock) || 0) +
+      "🏪 Merchant stock: 🪙 " + (Number(target.merchantStock) || 0) +
       (target.merchantPriceNote ? " · " + target.merchantPriceNote : "");
     $("admin-add-stock-btn").disabled = adminBusy;
   } else {
@@ -3064,11 +3064,11 @@ async function adminAddStock() {
   if (!requireFounder() || adminBusy) return;
   const target = adminTarget();
   if (!target || !isSellerRole(target.role))
-    return adminError("Select a seller (Head Mentor, Mentor or Merchant) first.");
+    return adminError("Select a merchant (Head Mentor, Mentor or Merchant) first.");
   const amount = Math.floor(Number($("admin-coin-amount").value));
   if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
     return adminError("Enter a stock amount between 1 and 1,000,000.");
-  if (!window.confirm("Add 🪙 " + amount + " seller stock to " +
+  if (!window.confirm("Add 🪙 " + amount + " merchant stock to " +
       target.username + "?")) return;
   setAdminBusy(true);
   adminError("");
@@ -3097,7 +3097,7 @@ function renderAdminStockRequests() {
     <div class="admin-room-row">
       <span class="room-icon" style="background:#7c2d12">🏪</span>
       <span class="card-info">
-        <span class="card-name">${esc(r.sellerName || r.merchantName || "seller")}</span>
+        <span class="card-name">${esc(r.sellerName || r.merchantName || "merchant")}</span>
         <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""}</span>
       </span>
       <span class="admin-room-actions">
@@ -3119,8 +3119,8 @@ async function decideStockRequest(requestId, approve) {
   if (!req) return;
   const amount = Number(req.amount) || 0;
   if (!window.confirm(approve
-      ? "Approve 🪙 " + amount + " stock for " + (req.sellerName || req.merchantName || "seller") + "?"
-      : "Reject stock request from " + (req.sellerName || req.merchantName || "seller") + "?")) return;
+      ? "Approve 🪙 " + amount + " stock for " + (req.sellerName || req.merchantName || "merchant") + "?"
+      : "Reject stock request from " + (req.sellerName || req.merchantName || "merchant") + "?")) return;
   setAdminBusy(true);
   adminError("");
   try {
@@ -3142,9 +3142,9 @@ async function decideStockRequest(requestId, approve) {
         { allowZero: true });
     }
     await writeAdminLog(approve ? "approve_stock" : "reject_stock",
-      { uid: req.merchantUid, username: (req.sellerName || req.merchantName || "seller") }, amount);
+      { uid: req.merchantUid, username: (req.sellerName || req.merchantName || "merchant") }, amount);
     toast(approve
-      ? "✅ Stock approved for " + (req.sellerName || req.merchantName || "seller")
+      ? "✅ Stock approved for " + (req.sellerName || req.merchantName || "merchant")
       : "✕ Stock request rejected");
     await loadAdminDataAfterAction();
   } catch (e) {
@@ -3290,7 +3290,7 @@ function adminActionLabel(action) {
     make_admin: "⭐ Made admin",
     remove_admin: "⭐ Removed admin",
     set_role: "🎖️ Role change",
-    add_stock: "🏪 Added seller stock",
+    add_stock: "🏪 Added merchant stock",
     approve_stock: "✅ Approved stock request",
     reject_stock: "✕ Rejected stock request",
     ban_user: "🚫 Banned user",
@@ -3734,13 +3734,13 @@ function renderStaffList() {
     const group = users.filter(u => u.role === role)
       .sort((a, b) => a.username.localeCompare(b.username));
     if (!group.length) return "";
-    return `<div class="staff-group">${roleName(role)} (${group.length})</div>` +
+    return `<div class="staff-group">${roleName(role)}${["head_mentor", "mentor"].includes(role) ? " · Official Staff" : ""} (${group.length})</div>` +
       group.map(u => `
       <div class="admin-room-row">
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
-          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}</span>
+          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}${["head_mentor", "mentor"].includes(u.role) ? " · Official Staff" : ""}</span>
         </span>
       </div>`).join("");
   }).join("") || `<p class="empty-note">No staff yet.</p>`;
@@ -3808,7 +3808,7 @@ async function headMentorToggleMentor(uid) {
   }
 }
 
-/* ---------------- Seller Panel (coin retail) --------------------
+/* ---------------- Merchant Panel (coin retail) ------------------
    Head Mentor, Mentor and Merchant are all sellers. Mig33 model:
    seller buys coin stock in bulk from the Owner, sells to users at
    their own retail price, keeps the profit. Stock keeps the legacy
@@ -3867,7 +3867,7 @@ async function loadMerchantData() {
           </span>
           <span class="admin-user-balance">${creditsLabel(u.credits)}<span>personal</span></span>
         </div>`).join("")
-        : `<p class="empty-note">No sellers yet. Assign Head Mentor, Mentor or Merchant in the Owner Panel.</p>`;
+        : `<p class="empty-note">No merchants yet. Assign Head Mentor, Mentor or Merchant in the Owner Panel.</p>`;
       return;
     }
     $("merchant-founder").classList.add("hidden");
@@ -3911,7 +3911,7 @@ async function loadMerchantData() {
       </div>`).join("")
       : `<p class="empty-note">No stock requests yet.</p>`;
   } catch (e) {
-    merchantError("Could not load Seller Panel data. Check your connection.");
+    merchantError("Could not load Merchant Panel data. Check your connection.");
   } finally {
     setMerchantBusy(false);
   }
@@ -3967,12 +3967,12 @@ async function merchantSell() {
       "🏪 Sold coins to " + buyer.username + " (stock)",
       { balanceAfter: stockAfter });
     recordCoinHistory(buyerUid, amount, "merchant_buy",
-      "🏪 Bought coins from seller " + me.username,
+      "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
     // PM notification to buyer (best effort).
     try {
       const text = "🏪 I sold you 🪙 " + amount +
-        " coins. Thank you for buying from seller " + me.username + "!";
+        " coins. Thank you for buying from merchant " + me.username + "!";
       await db.ref("pm/" + pmKey(myUid, buyerUid) + "/messages").push({
         uid: myUid, username: me.username, avatar: me.avatar,
         color: me.color, role: me.role || "", text, ts: now()
