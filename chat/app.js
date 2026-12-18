@@ -2089,7 +2089,7 @@ const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications
 function showView(name) {
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
-  document.querySelectorAll("#tab-bar .tab").forEach(t =>
+  document.querySelectorAll("#tab-bar .tab[data-tab]").forEach(t =>
     t.classList.toggle("active", t.dataset.tab === name));
   $("tab-bar").classList.toggle("hidden", name === "room" || name === "pm");
   closeChatPanels();
@@ -8383,6 +8383,9 @@ function init() {
   $("menu-btn").addEventListener("click", () => {
     try { renderMenuUser(); } catch (e) { /* ignore */ }
   }, true);
+  $("menu-tab-btn").addEventListener("click", () => {
+    try { renderMenuUser(); } catch (e) { /* ignore */ }
+  }, true);
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
   $("header-credits").addEventListener("click", openCoinHistory);
   $("menu-user-coins").addEventListener("click", (e) => {
@@ -8429,7 +8432,7 @@ function init() {
   $("login-password").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
   $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter") doSignup(); });
 
-  document.querySelectorAll("#tab-bar .tab").forEach(tab =>
+  document.querySelectorAll("#tab-bar .tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => showView(tab.dataset.tab)));
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
