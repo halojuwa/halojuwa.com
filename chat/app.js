@@ -2114,7 +2114,7 @@ function renderPeoples() {
    Online-only filters within sections and search alike. */
 const peoplesSectionOpen = {
   owner: true, admins: false, head_mentors: false, mentors: false,
-  merchants: false, online_now: false, new_members: false,
+  merchants: false, new_members: false,
   top20: false
 };
 function peoplesRowHTML(u) {
@@ -2164,18 +2164,18 @@ function drawPeoples() {
   } else {
     const byRole = (role) =>
       everyone.filter(u => u.role === role).sort(byOnlineXP);
-    const weekAgo = now() - 7 * 24 * 60 * 60 * 1000;
+    const nowTs = now();
+    const weekAgo = nowTs - 7 * 24 * 60 * 60 * 1000;
     const sections = [
       { id: "owner", title: "👑 Owner", users: byRole("founder") },
       { id: "admins", title: "⭐ Admin Team", users: byRole("admin") },
       { id: "head_mentors", title: "🎓 Head Mentors (HMT)", users: byRole("head_mentor") },
       { id: "mentors", title: "🧭 Mentors (MT)", users: byRole("mentor") },
       { id: "merchants", title: "🏪 Merchants (M)", users: byRole("merchant") },
-      { id: "online_now", title: "🟢 Online Now",
-        users: everyone.filter(u => u.online).sort(byOnlineXP) },
       { id: "new_members", title: "🌱 New Members",
         users: everyone
-          .filter(u => (u.createdAt || 0) >= weekAgo)
+          .filter(u => Number(u.createdAt) >= weekAgo &&
+            Number(u.createdAt) <= nowTs)
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
           .slice(0, 20) },
       { id: "top20", title: "🏆 Top 20 Levels",
