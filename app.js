@@ -152,16 +152,16 @@ const ROLE_INFO = {
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
 const roleName = (role) => ROLE_INFO[role]
   ? ROLE_INFO[role].icon + " " + ROLE_INFO[role].label : "no role";
-/* Role entry prices. Official rate: 1 NPR = 10,000 credits.
+/* Role entry prices. Official rate: 1 NPR = 500 credits.
    Promotion ladder by application (fee auto-deducted in credits
    from the applicant and paid to the Owner on approval):
    normal user → 🏪 Merchant → 🧭 Mentor → 🎓 Head Mentor (HMT).
    Owner direct-assign stays free (Owner's gift). */
-const CREDITS_PER_NPR = 10000;
+const CREDITS_PER_NPR = 500;
 const ROLE_ENTRY_FEES_NPR = {
-  merchant: 2500,       // 25,000,000 credits
-  mentor: 20000,        // 200,000,000 credits
-  head_mentor: 100000   // 1,000,000,000 credits
+  merchant: 2500,       // 1,250,000 credits
+  mentor: 20000,        // 10,000,000 credits
+  head_mentor: 100000   // 50,000,000 credits
 };
 const roleEntryFeeCredits = (role) =>
   (ROLE_ENTRY_FEES_NPR[role] || 0) * CREDITS_PER_NPR;
@@ -1401,7 +1401,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant · " + esc(u.merchantPriceNote || "1 NPR = 10,000 credits") : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant · " + esc(u.merchantPriceNote || "1 NPR = 500 credits") : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -1427,7 +1427,7 @@ async function openUserModal(uid) {
   const merchantBox = $("um-merchant");
   if (isSellerRole(u.role)) {
     merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ")" +
-      " — " + esc(u.merchantPriceNote || "1 NPR = 10,000 credits") +
+      " — " + esc(u.merchantPriceNote || "1 NPR = 500 credits") +
       "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
     merchantBox.classList.remove("hidden");
     $("um-buy-btn").classList.remove("hidden");
@@ -3399,7 +3399,7 @@ function renderAdminLogs(logs) {
    ts}. Legacy records without type are merchant applications.
    Ladder: normal user → 🏪 Merchant (2,500 NPR) → 🧭 Mentor
    (20,000 NPR) → 🎓 Head Mentor/HMT (100,000 NPR), at
-   1 NPR = 10,000 credits. One pending application per user across
+   1 NPR = 500 credits. One pending application per user across
    all types. On Owner approval the entry fee is auto-deducted in
    credits from the applicant and paid to the Owner; insufficient
    balance DECLINES the application (status rejected, applicant may
@@ -3771,7 +3771,7 @@ async function decideMerchantApplication(applicationId, approve) {
         " was auto-deducted from your credits and paid to the Owner." +
         (type === "merchant"
           ? " Open ☰ Menu → Merchant Panel, set your retail price " +
-            "(official rate 1 NPR = 10,000 credits), and request " +
+            "(official rate 1 NPR = 500 credits), and request " +
             "coin stock from the Owner to start selling. Stock is " +
             "bought separately from the entry fee."
           : type === "mentor"
