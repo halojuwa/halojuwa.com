@@ -234,6 +234,7 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .profile-bio { font-size: 15px; margin-top: 12px; line-height: 1.5; }
 .profile-stats { display: flex; justify-content: center; gap: 26px; margin-top: 16px; font-size: 13.5px; color: var(--muted); }
 .profile-stats b { display: block; font-size: 18px; color: var(--text); }
+.profile-house-fees { margin-top: 14px; font-size: 14px; font-weight: 700; color: #ffd54f; }
 .picker-row { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 6px; }
 .picker-row button {
   width: 48px; height: 48px; border-radius: 50%; font-size: 25px; background: var(--card2);
