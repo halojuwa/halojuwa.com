@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218h">
+<link rel="stylesheet" href="styles.css?v=20261218i">
 </head>
 <body>
 
@@ -87,6 +87,7 @@
       </div>
     </div>
     <h2 class="section-title">Chat rooms</h2>
+    <button id="create-room-btn" class="btn-create-room">➕ Create Room</button>
     <div id="room-list"></div>
     <h2 class="section-title">🏆 Top members</h2>
     <div id="leaderboard" class="card-list"></div>
@@ -98,8 +99,10 @@
       <button class="icon-btn" data-back="home">‹</button>
       <div class="chat-title-wrap">
         <div id="room-title" class="chat-title">Room</div>
+        <div id="room-topic" class="room-topic hidden"></div>
         <div id="room-online" class="chat-sub">0 online</div>
       </div>
+      <button id="room-admin-btn" class="icon-btn hidden" title="Room admin">⚙️</button>
       <button id="room-users-btn" class="icon-btn" title="People in room">👥</button>
     </div>
     <div id="room-users-panel" class="users-panel hidden"></div>
@@ -181,6 +184,7 @@
     <label class="field-label" for="profile-bio">Bio</label>
     <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
     <button id="profile-save-btn" class="btn-primary">Save profile</button>
+    <button id="coin-history-open-btn" class="btn-history">🪙 Coin History</button>
     <button id="admin-open-btn" class="btn-admin hidden">👑 Admin</button>
     <button id="logout-btn" class="btn-danger">Log out</button>
   </section>
@@ -343,6 +347,42 @@
   </div>
 </div>
 
+<!-- Create room modal -->
+<div id="create-room-modal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="create-room-modal">✕</button>
+    <h3>➕ Create your room</h3>
+    <p id="cr-cost" class="auth-sub">Create your own chat room.</p>
+    <label class="field-label" for="cr-name">Room name</label>
+    <input id="cr-name" class="field" type="text" maxlength="30" placeholder="e.g. Nepali Friends in Japan">
+    <label class="field-label">Room emoji</label>
+    <div id="cr-emoji-grid" class="cr-emoji-grid"></div>
+    <label class="field-label" for="cr-desc">Description <span class="optional">(optional)</span></label>
+    <input id="cr-desc" class="field" type="text" maxlength="80" placeholder="What is this room about?">
+    <p id="cr-error" class="form-error hidden"></p>
+    <button id="cr-create-btn" class="btn-primary">Create Room</button>
+  </div>
+</div>
+
+<!-- Coin history modal -->
+<div id="coin-history-modal" class="modal hidden">
+  <div class="modal-card tall">
+    <button class="modal-close" data-close="coin-history-modal">✕</button>
+    <h3>🪙 Coin History</h3>
+    <p class="auth-sub">Your latest coin changes, newest first.</p>
+    <div id="history-filters" class="history-filters">
+      <button type="button" class="history-chip active" data-history-filter="all">All</button>
+      <button type="button" class="history-chip" data-history-filter="games">🎮 Games</button>
+      <button type="button" class="history-chip" data-history-filter="fees">🏦 Fees</button>
+      <button type="button" class="history-chip" data-history-filter="gifts">🎁 Gifts</button>
+      <button type="button" class="history-chip" data-history-filter="transfers">💸 Transfers</button>
+      <button type="button" class="history-chip" data-history-filter="bonus">🎁 Bonus</button>
+      <button type="button" class="history-chip" data-history-filter="admin">👑 Admin</button>
+    </div>
+    <div id="history-list" class="history-list"></div>
+  </div>
+</div>
+
 <!-- Founder admin panel (founder role only; also guarded in app.js) -->
 <div id="admin-modal" class="modal admin-modal hidden">
   <div class="modal-card admin-card">
@@ -416,6 +456,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218h"></script>
+<script src="app.js?v=20261218i"></script>
 </body>
 </html>

@@ -71,6 +71,18 @@ let adminSelectedUid = null;
 let adminBusy = false;
 let bannedHandling = false;
 let myProfileRef = null;
+let customRooms = {};       // roomId -> customRooms/{roomId} meta
+let customRoomsLoaded = false;
+let watchedRoomCounts = {}; // roomId -> true (presence count listener attached)
+let lastRoomUsers = {};     // uid -> presence entry in current room
+let currentRoomTopic = "";
+let currentMutedUntil = 0;
+let roomEnteredAt = 0;
+let openingRoom = false;
+let pickedRoomEmoji = "💬";
+let createRoomBusy = false;
+let coinHistoryEntries = [];
+let coinHistoryFilter = "all";
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -128,6 +140,55 @@ const isFounder = () => !!(me && me.role === "founder");
 const creditsLabel = (balance, role) =>
   "🪙 " + (Number(balance) || 0) + (role === "founder" ? " ∞" : "");
 const myCreditsLabel = () => creditsLabel(me && me.credits, me && me.role);
+
+/* ---------------- Coin history ----------------
+   Every coin change is recorded at users/{uid}/coinHistory/{id}
+   {amount, balanceAfter?, type, label, ts, unlimited?}. Writes are
+   best-effort: a history failure must never break the coin action.
+   Bot-game credits/debits write their entry inside the same profile
+   transaction as the balance change (deterministic key), so retries
+   can never double-record. */
+function recordCoinHistory(uid, amount, type, label, opts) {
+  opts = opts || {};
+  if (!uid || (!amount && !opts.allowZero)) return Promise.resolve();
+  const entry = { amount: amount || 0, type: type || "other",
+    label: label || "Coin change", ts: now() };
+  if (opts.balanceAfter != null) entry.balanceAfter = opts.balanceAfter;
+  if (opts.unlimited) entry.unlimited = true;
+  return db.ref("users/" + uid + "/coinHistory").push(entry)
+    .then(() => {}).catch(() => {});
+}
+const COIN_HISTORY_FILTERS = {
+  all: null,
+  games: ["game_solo", "game_bot", "refund"],
+  fees: ["house_fee"],
+  gifts: ["gift_sent", "gift_received"],
+  transfers: ["transfer_in", "transfer_out"],
+  bonus: ["signup", "daily", "spin"],
+  admin: ["admin_add", "admin_remove"]
+};
+const COIN_HISTORY_ICONS = {
+  signup: "🎉", daily: "🎁", spin: "🎡", game_solo: "🎮", game_bot: "🃏",
+  house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
+  transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
+  admin_remove: "👑", room_create: "🏠", refund: "↩️"
+};
+// ROOM_PURE_START
+function slugifyRoomName(name) {
+  const slug = String(name || "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24)
+    .replace(/-+$/g, "");
+  return slug || "room";
+}
+function minutesLeft(untilTs, atTs) {
+  return Math.max(0, Math.ceil(((untilTs || 0) - (atTs || 0)) / 60000));
+}
+function coinHistoryMatches(entry, filter) {
+  const types = COIN_HISTORY_FILTERS[filter];
+  if (!types) return true;
+  return !!entry && types.includes(entry.type);
+}
+// ROOM_PURE_END
 function requireFounder() {
   if (isFounder()) return true;
   toast("Founder access only 👑");
@@ -141,8 +202,8 @@ async function handleBannedAccount() {
   const uid = myUid;
   try {
     if (uid) {
-      await Promise.all(ROOMS.map(room =>
-        db.ref("rooms/" + room.id + "/presence/" + uid).remove().catch(() => {})));
+      await Promise.all(allRoomIds().map(roomId =>
+        db.ref("rooms/" + roomId + "/presence/" + uid).remove().catch(() => {})));
       await db.ref("users/" + uid).update({ online: false, lastSeen: now() });
     }
   } catch (e) { /* still sign out below */ }
@@ -234,6 +295,7 @@ async function doSignup() {
     };
     await db.ref("users/" + uid).set(profile);
     await db.ref("usernames/" + username).set({ uid, email });
+    recordCoinHistory(uid, 500, "signup", "🎉 Welcome bonus", { balanceAfter: 500 });
     toast("Welcome to HeyChum, " + username + "! 🎉");
     // onAuthStateChanged takes it from here
   } catch (e) {
@@ -303,6 +365,7 @@ async function enterApp(user) {
     };
     await db.ref("users/" + myUid).set(me);
     await db.ref("usernames/" + base).set({ uid: myUid, email: user.email || "" });
+    recordCoinHistory(myUid, 500, "signup", "🎉 Welcome bonus", { balanceAfter: 500 });
   } else {
     me = snap.val();
   }
@@ -333,15 +396,23 @@ async function enterApp(user) {
     badge.textContent = n;
     badge.classList.toggle("hidden", n === 0);
   });
-  // Room online counts (real presence)
-  ROOMS.forEach(room => {
-    db.ref("rooms/" + room.id + "/presence").on("value", (s) => {
-      roomCounts[room.id] = s.exists() ? Object.keys(s.val()).length : 0;
-      const el = $("room-count-" + room.id);
-      if (el) el.textContent = roomCounts[room.id] + " online";
-      if (currentRoom && currentRoom.id === room.id)
-        $("room-online").textContent = roomCounts[room.id] + " online";
-    });
+  // Room online counts (real presence) + custom/official rooms list.
+  ROOMS.forEach(room => watchRoomCount(room.id));
+  db.ref("customRooms").on("value", (s) => {
+    customRooms = s.exists() ? s.val() : {};
+    customRoomsLoaded = true;
+    Object.keys(customRooms).forEach(watchRoomCount);
+    if (currentRoom && currentRoom.custom) {
+      if (!customRooms[currentRoom.id]) {
+        // The room was deleted while we were inside it.
+        toast("This room was deleted by its owner.");
+        showView("home");
+        return;
+      }
+      currentRoom = normalizeCustomRoom(currentRoom.id, customRooms[currentRoom.id]);
+      $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(currentRoom));
+    }
+    if (!$("view-home").classList.contains("hidden")) renderRoomList();
   });
   showView("home");
   renderMe();
@@ -354,6 +425,9 @@ function leaveApp() {
   if (myProfileRef) { myProfileRef.off(); myProfileRef = null; }
   adminUsers = {};
   adminSelectedUid = null;
+  lastRoomUsers = {};
+  currentRoomTopic = "";
+  currentMutedUntil = 0;
   $("admin-modal").classList.add("hidden");
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
@@ -416,14 +490,24 @@ async function addXP(amount, announceRoomId) {
     }
   }
 }
-async function changeCredits(delta) {
+async function changeCredits(delta, type, label) {
   // Unlimited founder coins: spending never lowers the founder balance.
   // (Callers that refund a failed spend must skip the refund for the
-  // founder, since nothing was taken — see confirmTransfer.)
-  if (delta < 0 && isFounder()) { renderMe(); return me.credits || 0; }
+  // founder, since nothing was taken — see confirmTransfer.) The
+  // nominal spend is still recorded in coin history with ∞.
+  if (!delta) return me.credits || 0;
+  if (delta < 0 && isFounder()) {
+    recordCoinHistory(myUid, delta, type || "other",
+      label || "Coins spent", { balanceAfter: me.credits || 0, unlimited: true });
+    renderMe();
+    return me.credits || 0;
+  }
   const newBal = Math.max(0, (me.credits || 0) + delta);
   me.credits = newBal; // keep local copy in sync for back-to-back debit/credit
   await db.ref("users/" + myUid).update({ credits: newBal });
+  recordCoinHistory(myUid, delta, type || (delta > 0 ? "bonus" : "other"),
+    label || (delta > 0 ? "Coins received" : "Coins spent"),
+    { balanceAfter: newBal });
   renderMe();
   return newBal;
 }
@@ -452,7 +536,12 @@ async function creditHouseFee(amount, ledgerKey, entry) {
   if (!amount || amount <= 0) return false;
   const founderUid = await resolveFounderUid();
   if (!founderUid) return false;
-  const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey);
+  const feeSource = {
+    lowcard: "LowCard", cricket: "Cricket Bot",
+    "solo-dice": "Dice", "solo-cricket": "Cricket Solo", "solo-lucky": "Lucky Number"
+  }[entry.type] || entry.type || "game";
+  const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey,
+    { type: "house_fee", label: "🏦 House fee (" + feeSource + ")" });
   if (!paid) return false;
   await recordHouseFee(ledgerKey, { ...entry, fee: amount, ts: entry.ts || now() });
   return true;
@@ -476,26 +565,75 @@ async function paySoloHouseFee(game, lost, bet, roomId) {
 
 async function claimDailyBonus() {
   if (!me || me.lastDailyBonus === todayStr()) return;
+  const newBal = (me.credits || 0) + 200;
   await db.ref("users/" + myUid).update({
-    credits: (me.credits || 0) + 200, lastDailyBonus: todayStr()
+    credits: newBal, lastDailyBonus: todayStr()
   });
+  recordCoinHistory(myUid, 200, "daily", "🎁 Daily bonus", { balanceAfter: newBal });
   toast("+200 credits! Come back tomorrow 🎁");
 }
 
 /* ---------------- Home ---------------- */
+function normalizeCustomRoom(id, meta) {
+  meta = meta || {};
+  return {
+    id, name: meta.name || "Room", icon: meta.emoji || "💬",
+    color: meta.color || "#3b2d6b", desc: meta.desc || "",
+    ownerUid: meta.ownerUid || "", ownerName: meta.ownerName || "",
+    ownerRole: meta.ownerRole || "", official: !!meta.official,
+    custom: true, createdAt: meta.createdAt || 0
+  };
+}
+// Official (founder) rooms pinned first, then the default 6, then
+// user-created rooms newest first.
+function allRooms() {
+  const customs = Object.keys(customRooms)
+    .map(id => normalizeCustomRoom(id, customRooms[id]));
+  const official = customs.filter(r => r.official)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const userRooms = customs.filter(r => !r.official)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return [...official, ...ROOMS, ...userRooms];
+}
+function allRoomIds() {
+  return [...ROOMS.map(r => r.id), ...Object.keys(customRooms)];
+}
+function watchRoomCount(roomId) {
+  if (watchedRoomCounts[roomId]) return;
+  watchedRoomCounts[roomId] = true;
+  db.ref("rooms/" + roomId + "/presence").on("value", (s) => {
+    roomCounts[roomId] = s.exists() ? Object.keys(s.val()).length : 0;
+    const el = $("room-count-" + roomId);
+    if (el) el.textContent = roomCounts[roomId] + " online";
+    if (currentRoom && currentRoom.id === roomId)
+      $("room-online").textContent = roomCounts[roomId] + " online";
+  });
+}
+function renderRoomList() {
+  const list = $("room-list");
+  if (!list) return;
+  const rooms = allRooms();
+  list.innerHTML = rooms.map(room => `
+    <button class="room-card${room.official ? " official" : ""}" data-room="${esc(room.id)}">
+      <span class="room-icon" style="background:${esc(room.color)}">${esc(room.icon)}</span>
+      <span class="room-info">
+        <span class="room-name">${esc(room.name)}${room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : ""}</span>
+        <span class="room-desc">${esc(room.desc || (room.custom ? "by " + room.ownerName : ""))}${room.custom && !room.official && room.desc ? " · by " + esc(room.ownerName) : ""}</span>
+      </span>
+      <span class="room-online" id="room-count-${esc(room.id)}">${roomCounts[room.id] || 0} online</span>
+    </button>`).join("");
+  list.querySelectorAll("[data-room]").forEach(el =>
+    el.addEventListener("click", () =>
+      openRoom(rooms.find(r => r.id === el.dataset.room))));
+  const createBtn = $("create-room-btn");
+  if (createBtn)
+    createBtn.textContent = isFounder()
+      ? "➕ Create Official Room 👑 (free)"
+      : "➕ Create Room · 🪙 500";
+}
 function renderHome() {
   renderMe();
-  $("room-list").innerHTML = ROOMS.map(room => `
-    <button class="room-card" data-room="${room.id}">
-      <span class="room-icon" style="background:${room.color}">${room.icon}</span>
-      <span class="room-info">
-        <span class="room-name">${esc(room.name)}</span>
-        <span class="room-desc">${esc(room.desc)}</span>
-      </span>
-      <span class="room-online" id="room-count-${room.id}">${roomCounts[room.id] || 0} online</span>
-    </button>`).join("");
-  document.querySelectorAll("[data-room]").forEach(el =>
-    el.addEventListener("click", () => openRoom(ROOMS.find(r => r.id === el.dataset.room))));
+  renderRoomList();
   // Leaderboard: top 10 by XP
   const ref = db.ref("users").orderByChild("xp").limitToLast(10);
   listen(ref, "value", (snap) => {
@@ -517,6 +655,199 @@ function renderHome() {
   });
 }
 
+/* ---------------- Create room + room admin powers ----------------
+   Custom rooms live at customRooms/{roomId}; chat data (presence,
+   messages, botgame, topic, kicked, muted) lives under
+   rooms/{roomId}/ exactly like the default rooms, so every room
+   feature works in them. Founder-created rooms are OFFICIAL.
+   Room owner (and the founder in ANY room) can set topic, kick and
+   mute; owner/founder can delete a custom room. Client-enforced. */
+const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
+const ROOM_CREATE_COST = 500;
+const MAX_USER_ROOMS = 5;
+function myRoomCount(roomsMap) {
+  return Object.values(roomsMap || customRooms)
+    .filter(r => r && r.ownerUid === myUid).length;
+}
+const KICK_BAN_MS = 10 * 60 * 1000;
+const MUTE_MS = 10 * 60 * 1000;
+
+function canModerateRoom(room) {
+  if (!me || !room) return false;
+  if (isFounder()) return true;
+  return !!(room.custom && room.ownerUid === myUid);
+}
+function createRoomError(msg) {
+  const el = $("cr-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+function openCreateRoom() {
+  if (!ensureNotBanned()) return;
+  createRoomError("");
+  $("cr-cost").textContent = isFounder()
+    ? "👑 Founder rooms are OFFICIAL and free to create. Rooms: " +
+      myRoomCount() + "/∞"
+    : "Creating a room costs 🪙 " + ROOM_CREATE_COST +
+      " credits. Rooms: " + myRoomCount() + "/" + MAX_USER_ROOMS +
+      ". Your balance: " + myCreditsLabel();
+  $("cr-create-btn").textContent = isFounder()
+    ? "👑 Create Official Room" : "Create Room · 🪙 " + ROOM_CREATE_COST;
+  $("cr-emoji-grid").innerHTML = ROOM_EMOJIS.map(e =>
+    `<button type="button" data-room-emoji="${e}" class="${e === pickedRoomEmoji ? "selected" : ""}">${e}</button>`).join("");
+  $("cr-emoji-grid").querySelectorAll("[data-room-emoji]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      pickedRoomEmoji = btn.dataset.roomEmoji;
+      $("cr-emoji-grid").querySelectorAll("[data-room-emoji]").forEach(b =>
+        b.classList.toggle("selected", b.dataset.roomEmoji === pickedRoomEmoji));
+    }));
+  $("create-room-modal").classList.remove("hidden");
+}
+async function createRoom() {
+  if (!ensureNotBanned() || createRoomBusy) return;
+  const name = $("cr-name").value.trim();
+  const desc = $("cr-desc").value.trim();
+  if (name.length < 3 || name.length > 30)
+    return createRoomError("Room name must be 3–30 characters.");
+  if (desc.length > 80)
+    return createRoomError("Description must be 80 characters or less.");
+  createRoomBusy = true;
+  $("cr-create-btn").disabled = true;
+  createRoomError("");
+  let charged = false;
+  try {
+    if (!isFounder()) {
+      const snap = await db.ref("customRooms").once("value");
+      const existing = snap.exists() ? snap.val() : {};
+      if (myRoomCount(existing) >= MAX_USER_ROOMS)
+        return createRoomError("You can create up to 5 rooms. Delete one to create another.");
+      if ((me.credits || 0) < ROOM_CREATE_COST)
+        return createRoomError("Not enough credits — creating a room needs 🪙 " +
+          ROOM_CREATE_COST + " but you have 🪙 " + (me.credits || 0) + ".");
+    }
+    const roomId = slugifyRoomName(name) + "-" +
+      Math.random().toString(36).slice(2, 8);
+    const meta = {
+      name, emoji: pickedRoomEmoji, desc,
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+      ownerUid: myUid, ownerName: me.username,
+      ownerRole: me.role || "", official: isFounder(), createdAt: now()
+    };
+    if (!isFounder()) {
+      await changeCredits(-ROOM_CREATE_COST, "room_create",
+        "🏠 Created room: " + name);
+      charged = true;
+    }
+    try {
+      await db.ref("customRooms/" + roomId).set(meta);
+    } catch (e) {
+      if (charged)
+        await changeCredits(ROOM_CREATE_COST, "refund",
+          "↩️ Refund: room creation failed");
+      throw e;
+    }
+    if (isFounder())
+      recordCoinHistory(myUid, 0, "room_create",
+        "👑 Created official room: " + name + " (free ∞)",
+        { balanceAfter: me.credits || 0, unlimited: true, allowZero: true });
+    customRooms[roomId] = meta;
+    watchRoomCount(roomId);
+    $("create-room-modal").classList.add("hidden");
+    $("cr-name").value = "";
+    $("cr-desc").value = "";
+    toast(meta.official
+      ? "👑 Official room created: " + name
+      : "🏠 Room created: " + name);
+    openRoom(normalizeCustomRoom(roomId, meta));
+  } catch (e) {
+    createRoomError("Could not create the room. Please try again.");
+  } finally {
+    createRoomBusy = false;
+    $("cr-create-btn").disabled = false;
+  }
+}
+async function setRoomTopic() {
+  if (!currentRoom || !canModerateRoom(currentRoom)) return;
+  const topic = window.prompt(
+    "Room topic (leave empty to clear):", currentRoomTopic || "");
+  if (topic === null) return;
+  const clean = topic.trim().slice(0, 80);
+  try {
+    if (clean) await db.ref("rooms/" + currentRoom.id + "/topic").set(clean);
+    else await db.ref("rooms/" + currentRoom.id + "/topic").remove();
+    await db.ref("rooms/" + currentRoom.id + "/messages").push({
+      system: true, ts: now(),
+      text: clean ? "📌 Topic: " + clean : "📌 Topic cleared."
+    });
+    toast(clean ? "📌 Topic set" : "📌 Topic cleared");
+  } catch (e) { toast("Could not set the topic. Try again."); }
+}
+function modTarget(uid) {
+  const target = lastRoomUsers[uid];
+  if (!target || !currentRoom || !canModerateRoom(currentRoom)) return null;
+  if (uid === myUid) { toast("You cannot moderate yourself."); return null; }
+  if (target.role === "founder") {
+    toast("👑 The founder cannot be kicked or muted.");
+    return null;
+  }
+  return target;
+}
+async function kickRoomUser(uid) {
+  const target = modTarget(uid);
+  if (!target) return;
+  if (!window.confirm("Kick " + target.username + " from " +
+      currentRoom.name + "? They cannot re-enter for 10 minutes.")) return;
+  const roomId = currentRoom.id;
+  try {
+    await db.ref("rooms/" + roomId + "/kicked/" + uid).set(now());
+    await db.ref("rooms/" + roomId + "/presence/" + uid).remove();
+    await db.ref("rooms/" + roomId + "/messages").push({
+      system: true, ts: now(),
+      text: "👢 " + target.username + " was kicked by " + me.username + "."
+    });
+    toast("👢 Kicked " + target.username);
+  } catch (e) { toast("Kick failed. Try again."); }
+}
+async function muteRoomUser(uid) {
+  const target = modTarget(uid);
+  if (!target) return;
+  if (!window.confirm("Mute " + target.username + " for 10 minutes?")) return;
+  const roomId = currentRoom.id;
+  try {
+    await db.ref("rooms/" + roomId + "/muted/" + uid).set(now() + MUTE_MS);
+    await db.ref("rooms/" + roomId + "/messages").push({
+      system: true, ts: now(),
+      text: "🔇 " + target.username + " was muted for 10 minutes by " +
+        me.username + "."
+    });
+    toast("🔇 Muted " + target.username + " for 10 minutes");
+  } catch (e) { toast("Mute failed. Try again."); }
+}
+async function deleteCurrentRoom() {
+  if (!currentRoom || !currentRoom.custom) return;
+  if (!isFounder() && currentRoom.ownerUid !== myUid) return;
+  if (!window.confirm("Delete room \"" + currentRoom.name +
+      "\"? Everyone inside will be returned home. This cannot be undone."))
+    return;
+  const roomId = currentRoom.id;
+  const roomName = currentRoom.name;
+  try {
+    await db.ref("customRooms/" + roomId).remove();
+    delete customRooms[roomId];
+    showView("home");
+    toast("🗑 Room deleted: " + roomName);
+    db.ref("rooms/" + roomId).remove().catch(() => {});
+  } catch (e) { toast("Delete failed. Try again."); }
+}
+function updateMuteUI() {
+  const input = $("room-input");
+  if (!input) return;
+  const left = minutesLeft(currentMutedUntil, now());
+  input.placeholder = left > 0
+    ? "🔇 You are muted (" + left + " min left)"
+    : "Type a message…";
+}
+
 /* ---------------- Chatroom ---------------- */
 function joinRoomPresence(room) {
   const ref = db.ref("rooms/" + room.id + "/presence/" + myUid);
@@ -533,18 +864,45 @@ function leaveRoom() {
   if (currentRoom && myUid)
     db.ref("rooms/" + currentRoom.id + "/presence/" + myUid).remove();
   currentRoom = null;
+  lastRoomUsers = {};
+  currentRoomTopic = "";
+  currentMutedUntil = 0;
+  updateMuteUI();
 }
 
-function openRoom(room) {
-  if (!ensureNotBanned()) return;
+async function openRoom(room) {
+  if (!ensureNotBanned() || !room || openingRoom) return;
+  openingRoom = true;
+  try {
+    if (!isFounder()) {
+      const kickSnap = await db.ref(
+        "rooms/" + room.id + "/kicked/" + myUid).once("value");
+      const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
+      if (kickedAt && now() - kickedAt < KICK_BAN_MS) {
+        toast("👢 You were kicked from " + room.name + ". Try again in " +
+          minutesLeft(kickedAt + KICK_BAN_MS, now()) + " min.");
+        return;
+      }
+    }
+  } catch (e) { /* if the check fails, let them in */ }
+  finally { openingRoom = false; }
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
   botGameRoomId = room.id;
   currentRoom = room;
+  roomEnteredAt = now();
+  currentRoomTopic = "";
+  currentMutedUntil = 0;
+  lastRoomUsers = {};
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
   $("tab-bar").classList.add("hidden");
   detachAll();
-  $("room-title").textContent = room.icon + " " + room.name;
+  $("room-title").innerHTML = esc(room.icon + " " + room.name) +
+    (room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
+  $("room-topic").classList.add("hidden");
+  $("room-topic").textContent = "";
+  $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(room));
+  updateMuteUI();
   $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
   $("room-messages").innerHTML = "";
   $("room-users-panel").classList.add("hidden");
@@ -566,17 +924,68 @@ function openRoom(room) {
   botTickTimer = setInterval(() => botGameTick(room.id), 1000);
   const presRef = db.ref("rooms/" + room.id + "/presence");
   listen(presRef, "value", (snap) => {
-    const users = snap.exists() ? snap.val() : {};
-    const panel = $("room-users-panel");
-    panel.innerHTML = Object.keys(users).map(uid => {
-      const u = users[uid];
-      return `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
-      </button>`;
-    }).join("") || `<span class="card-sub">Nobody here yet</span>`;
-    bindUserRows(panel);
+    lastRoomUsers = snap.exists() ? snap.val() : {};
+    renderRoomUsers();
+  });
+  listen(db.ref("rooms/" + room.id + "/topic"), "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    currentRoomTopic = snap.exists() ? String(snap.val() || "") : "";
+    const el = $("room-topic");
+    el.textContent = currentRoomTopic ? "📌 " + currentRoomTopic : "";
+    el.classList.toggle("hidden", !currentRoomTopic);
+  });
+  listen(db.ref("rooms/" + room.id + "/muted/" + myUid), "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    currentMutedUntil = snap.exists() ? Number(snap.val()) || 0 : 0;
+    updateMuteUI();
+  });
+  listen(db.ref("rooms/" + room.id + "/kicked/" + myUid), "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id || isFounder()) return;
+    const kickedAt = snap.exists() ? Number(snap.val()) || 0 : 0;
+    if (kickedAt > roomEnteredAt && now() - kickedAt < KICK_BAN_MS) {
+      toast("👢 You were kicked from " + room.name +
+        ". You can re-enter in 10 minutes.");
+      showView("home");
+    }
   });
   $("room-input").focus();
+}
+
+function renderRoomUsers() {
+  const panel = $("room-users-panel");
+  const users = lastRoomUsers || {};
+  const moderate = canModerateRoom(currentRoom);
+  let html = "";
+  if (moderate) {
+    html += `<div class="room-admin-bar">
+      <span class="admin-bar-title">⚙️ Room admin${currentRoom.official ? " · 👑 Official room" : ""}</span>
+      <button type="button" class="btn-soft" id="room-topic-btn">📌 Set topic</button>
+      ${currentRoom.custom
+        ? '<button type="button" class="btn-soft danger-soft" id="room-delete-btn">🗑 Delete room</button>'
+        : ""}
+    </div>`;
+  }
+  html += Object.keys(users).map(uid => {
+    const u = users[uid];
+    const chip = `<button class="user-chip" data-user="${uid}">
+        ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
+      </button>`;
+    if (!moderate || uid === myUid || u.role === "founder") return chip;
+    return `<span class="user-chip-wrap">${chip}
+      <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
+      <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
+    </span>`;
+  }).join("") || `<span class="card-sub">Nobody here yet</span>`;
+  panel.innerHTML = html;
+  bindUserRows(panel);
+  const topicBtn = $("room-topic-btn");
+  if (topicBtn) topicBtn.addEventListener("click", setRoomTopic);
+  const deleteBtn = $("room-delete-btn");
+  if (deleteBtn) deleteBtn.addEventListener("click", deleteCurrentRoom);
+  panel.querySelectorAll("[data-kick]").forEach(btn =>
+    btn.addEventListener("click", () => kickRoomUser(btn.dataset.kick)));
+  panel.querySelectorAll("[data-mute]").forEach(btn =>
+    btn.addEventListener("click", () => muteRoomUser(btn.dataset.mute)));
 }
 
 function renderRoomMessage(m) {
@@ -607,6 +1016,12 @@ async function sendRoomMessage() {
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !currentRoom) return;
+  if (currentMutedUntil > now()) {
+    toast("🔇 You are muted in this room. " +
+      minutesLeft(currentMutedUntil, now()) + " min left.");
+    updateMuteUI();
+    return;
+  }
   input.value = "";
   if (await handleBotCommand(text)) return;
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
@@ -644,7 +1059,8 @@ async function sendGift(gift) {
   let target = giftTarget;
   if (!target) {
     // Room gift with no chosen person: gift the room (announce only)
-    await changeCredits(-gift.price);
+    await changeCredits(-gift.price, "gift_sent",
+      "🎁 Gift: " + gift.emoji + " " + gift.name + " to the room");
     if (currentRoom) {
       await db.ref("rooms/" + currentRoom.id + "/messages").push({
         system: true, gift: true, ts: now(),
@@ -656,7 +1072,8 @@ async function sendGift(gift) {
     toast(gift.emoji + " " + gift.name + " sent!");
     return;
   }
-  await changeCredits(-gift.price);
+  await changeCredits(-gift.price, "gift_sent",
+    "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + target.username);
   await db.ref("users/" + target.uid + "/giftsReceived")
     .transaction(v => (v || 0) + 1);
   const announce = `${me.username} sent ${gift.emoji} ${gift.name} to ${target.username}!`;
@@ -1032,6 +1449,46 @@ async function saveProfile() {
   renderProfile();
 }
 
+/* ---------------- Coin history panel ---------------- */
+async function openCoinHistory() {
+  coinHistoryFilter = "all";
+  document.querySelectorAll("[data-history-filter]").forEach(chip =>
+    chip.classList.toggle("active", chip.dataset.historyFilter === "all"));
+  $("history-list").innerHTML = `<p class="empty-note">Loading…</p>`;
+  $("coin-history-modal").classList.remove("hidden");
+  try {
+    const snap = await db.ref("users/" + myUid + "/coinHistory")
+      .orderByChild("ts").limitToLast(100).once("value");
+    coinHistoryEntries = [];
+    snap.forEach(child => coinHistoryEntries.push(child.val()));
+    coinHistoryEntries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  } catch (e) {
+    coinHistoryEntries = [];
+  }
+  renderCoinHistory();
+}
+function renderCoinHistory() {
+  const entries = coinHistoryEntries
+    .filter(e => coinHistoryMatches(e, coinHistoryFilter));
+  $("history-list").innerHTML = entries.length ? entries.map(e => {
+    const amount = Number(e.amount) || 0;
+    const cls = amount > 0 ? "pos" : amount < 0 ? "neg" : "zero";
+    const sign = amount > 0 ? "+" : "";
+    return `<div class="history-row">
+      <span class="history-icon">${COIN_HISTORY_ICONS[e.type] || "🪙"}</span>
+      <span class="history-info">
+        <span class="history-label">${esc(e.label || "Coin change")}${e.unlimited ? " (unlimited ∞)" : ""}</span>
+        <span class="history-date">${e.ts ? fmtDate(e.ts) + " · " + fmtTime(e.ts) : ""}</span>
+      </span>
+      <span class="history-amount ${cls}">${sign}${amount}${e.unlimited ? " ∞" : ""}
+        ${e.balanceAfter != null
+          ? `<span class="history-balance">balance 🪙 ${esc(e.balanceAfter)}</span>` : ""}
+      </span>
+    </div>`;
+  }).join("")
+    : `<p class="empty-note">No coin history here yet. Play a game, claim your daily bonus or spin to get started! 🪙</p>`;
+}
+
 /* ---------------- Room mini-games ---------------- */
 let gameBusy = false;
 const gameState = {
@@ -1110,11 +1567,14 @@ async function playGame(game, animate, outcomeFn) {
   gameError("");
   $("games-result").textContent = "";
   try {
-    await changeCredits(-bet);
+    const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
+      lucky: "🎰 Lucky Number" }[game] || "🎮 Game";
+    await changeCredits(-bet, "game_solo", soloLabel + " bet");
     updateBalanceDisplays();
     await animate();
     const outcome = outcomeFn(bet);
-    if (outcome.payout > 0) await changeCredits(outcome.payout);
+    if (outcome.payout > 0)
+      await changeCredits(outcome.payout, "game_solo", soloLabel + " winnings");
     // Whatever part of the bet was lost is house income for the founder.
     if (outcome.payout < bet)
       await paySoloHouseFee(game, bet - outcome.payout, bet, roomId);
@@ -1603,7 +2063,28 @@ function pruneBotLedger(ledger) {
   });
   return ledger;
 }
-async function debitCreditsOnce(amount, ledgerKey) {
+function pruneCoinHistory(history) {
+  const entries = Object.entries(history || {})
+    .sort((a, b) => ((a[1] && a[1].ts) || 0) - ((b[1] && b[1].ts) || 0));
+  entries.slice(0, Math.max(0, entries.length - 200)).forEach(([key]) => {
+    delete history[key];
+  });
+  return history;
+}
+function addHistoryInProfile(profile, ledgerKey, amount, history) {
+  if (!history) return;
+  profile.coinHistory = profile.coinHistory || {};
+  const key = "h_" + String(ledgerKey).replace(/[^a-zA-Z0-9_-]/g, "_");
+  if (!profile.coinHistory[key]) {
+    profile.coinHistory[key] = {
+      amount, type: history.type || "other",
+      label: history.label || "Coin change",
+      balanceAfter: profile.credits || 0, ts: now()
+    };
+  }
+  pruneCoinHistory(profile.coinHistory);
+}
+async function debitCreditsOnce(amount, ledgerKey, history) {
   const ref = db.ref("users/" + myUid);
   await ref.once("value"); // prime the local cache before transacting
   const result = await ref.transaction((profile) => {
@@ -1615,6 +2096,7 @@ async function debitCreditsOnce(amount, ledgerKey) {
     next.credits = (next.credits || 0) - amount;
     next.botGameLedger[ledgerKey] = { amount: -amount, ts: now() };
     pruneBotLedger(next.botGameLedger);
+    addHistoryInProfile(next, ledgerKey, -amount, history);
     return next;
   });
   if (result.committed && result.snapshot.exists()) {
@@ -1623,7 +2105,7 @@ async function debitCreditsOnce(amount, ledgerKey) {
   }
   return result.committed;
 }
-async function creditUserOnce(uid, amount, xp, ledgerKey) {
+async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
   const ref = db.ref("users/" + uid);
   await ref.once("value");
   const result = await ref.transaction((profile) => {
@@ -1638,6 +2120,7 @@ async function creditUserOnce(uid, amount, xp, ledgerKey) {
     }
     next.botGameLedger[ledgerKey] = { amount, xp: xp || 0, ts: now() };
     pruneBotLedger(next.botGameLedger);
+    addHistoryInProfile(next, ledgerKey, amount, history);
     return next;
   });
   return result.committed;
@@ -1668,7 +2151,9 @@ async function startBotGame(uiType, betOverride) {
   try {
     // Founder plays free: pot still includes the bet, balance untouched.
     debited = isFounder() ? false
-      : await debitCreditsOnce(bet, "debit_" + gameId);
+      : await debitCreditsOnce(bet, "debit_" + gameId,
+          { type: "game_bot",
+            label: botGameIcon(type) + " " + botGameTitle(type) + " bet" });
     if (!isFounder() && !debited)
       return botError("Not enough credits to start this game.");
     const result = await botGameRef(roomId).transaction((current) => {
@@ -1678,16 +2163,26 @@ async function startBotGame(uiType, betOverride) {
     committed = result.committed;
     if (!committed) {
       if (debited)
-        await creditUserOnce(myUid, bet, 0, "refund_" + gameId);
+        await creditUserOnce(myUid, bet, 0, "refund_" + gameId,
+          { type: "refund",
+            label: "↩️ Refund: " + botGameTitle(type) + " bet" });
       return botError("A bot game is already running in this room." +
         (debited ? " Your bet was refunded." : ""));
     }
+    if (isFounder())
+      recordCoinHistory(myUid, -bet, "game_bot",
+        botGameIcon(type) + " " + botGameTitle(type) + " bet",
+        { balanceAfter: me.credits || 0, unlimited: true });
     selectGameTab(uiType);
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
     await processBotGameQueues(roomId);
   } catch (e) {
     if (debited && !committed) {
-      try { await creditUserOnce(myUid, bet, 0, "refund_" + gameId); } catch (ignored) {}
+      try {
+        await creditUserOnce(myUid, bet, 0, "refund_" + gameId,
+          { type: "refund",
+            label: "↩️ Refund: " + botGameTitle(type) + " bet" });
+      } catch (ignored) {}
     }
     botError("Could not start the game. Please try again.");
   } finally {
@@ -1720,7 +2215,9 @@ async function joinBotGame() {
       return botError("Not enough credits — joining needs 🪙 " + bet + ".");
     attemptId = game.gameId + "_join_" + myUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
     debited = isFounder() ? false
-      : await debitCreditsOnce(bet, "debit_" + attemptId);
+      : await debitCreditsOnce(bet, "debit_" + attemptId,
+          { type: "game_bot",
+            label: botGameIcon(game.type) + " " + botGameTitle(game.type) + " bet" });
     if (!isFounder() && !debited)
       return botError("Not enough credits to join this game.");
     const result = await botGameRef(roomId).transaction((current) =>
@@ -1728,16 +2225,25 @@ async function joinBotGame() {
     committed = result.committed;
     if (!committed) {
       if (debited)
-        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId);
+        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId,
+          { type: "refund",
+            label: "↩️ Refund: " + botGameTitle(game.type) + " bet" });
       return botError("Could not join — the game may have started." +
         (debited ? " Your bet was refunded." : ""));
     }
+    if (isFounder())
+      recordCoinHistory(myUid, -bet, "game_bot",
+        botGameIcon(game.type) + " " + botGameTitle(game.type) + " bet",
+        { balanceAfter: me.credits || 0, unlimited: true });
     selectGameTab(game.type === "cricket" ? "cricketbot" : "lowcard");
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
     await processBotGameQueues(roomId);
   } catch (e) {
     if (debited && !committed && attemptId) {
-      try { await creditUserOnce(myUid, bet, 0, "refund_" + attemptId); } catch (ignored) {}
+      try {
+        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId,
+          { type: "refund", label: "↩️ Refund: bot game bet" });
+      } catch (ignored) {}
     }
     botError("Could not join the game. Please try again.");
   } finally {
@@ -1883,8 +2389,12 @@ async function processBotGameQueues(roomId) {
               ts: payout.createdAt || now(), roomId
             });
         } else {
+          const gameLabel = botGameIcon(game.type) + " " + botGameTitle(game.type);
           paid = await creditUserOnce(
-            payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id);
+            payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id,
+            payout.reason === "refund"
+              ? { type: "refund", label: "↩️ Refund: " + gameLabel + " bet" }
+              : { type: "game_bot", label: gameLabel + " winnings 🏆" });
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
         else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
@@ -2215,6 +2725,10 @@ async function adminChangeCoins(direction) {
     if (!result.committed) throw new Error("transaction aborted");
     const after = Number(result.snapshot.val()) || 0;
     const actual = direction > 0 ? amount : Math.max(0, before - after);
+    recordCoinHistory(target.uid, direction > 0 ? actual : -actual,
+      direction > 0 ? "admin_add" : "admin_remove",
+      direction > 0 ? "👑 Admin added coins" : "👑 Admin removed coins",
+      { balanceAfter: after });
     await writeAdminLog(
       direction > 0 ? "add_coins" : "remove_coins", target, actual);
     toast(direction > 0
@@ -2280,8 +2794,8 @@ async function adminToggleBan() {
       lastSeen: now()
     });
     if (ban) {
-      await Promise.all(ROOMS.map(room =>
-        db.ref("rooms/" + room.id + "/presence/" + target.uid)
+      await Promise.all(allRoomIds().map(roomId =>
+        db.ref("rooms/" + roomId + "/presence/" + target.uid)
           .remove().catch(() => {})));
     }
     await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
@@ -2298,14 +2812,14 @@ async function adminBroadcast() {
   const input = $("admin-broadcast-input");
   const text = input.value.trim();
   if (!text) return adminError("Write an announcement first.");
-  if (!window.confirm("Send this announcement to all " + ROOMS.length + " rooms?"))
+  if (!window.confirm("Send this announcement to all " + allRoomIds().length + " rooms?"))
     return;
   setAdminBusy(true);
   adminError("");
   try {
     const ts = now();
-    await Promise.all(ROOMS.map(room =>
-      db.ref("rooms/" + room.id + "/messages").push({
+    await Promise.all(allRoomIds().map(roomId =>
+      db.ref("rooms/" + roomId + "/messages").push({
         system: true, announcement: true, ts,
         text: "📢 Announcement: " + text
       })));
@@ -2395,13 +2909,19 @@ async function confirmTransfer() {
   $("transfer-confirm-btn").disabled = true;
   $("transfer-confirm-btn").textContent = "Sending…";
   try {
-    await changeCredits(-amount);
+    await changeCredits(-amount, "transfer_out",
+      "💸 Sent to " + target.username);
     try {
-      await db.ref("users/" + target.uid + "/credits")
+      const creditResult = await db.ref("users/" + target.uid + "/credits")
         .transaction(v => (v || 0) + amount);
+      recordCoinHistory(target.uid, amount, "transfer_in",
+        "💸 Received from " + me.username,
+        { balanceAfter: Number(creditResult.snapshot.val()) || 0 });
     } catch (e) {
       // Refund if crediting them failed — founder was never deducted.
-      if (!isFounder()) await changeCredits(amount);
+      if (!isFounder())
+        await changeCredits(amount, "refund",
+          "↩️ Refund: transfer to " + target.username + " failed");
       throw e;
     }
     await db.ref("transfers").push({
@@ -2456,9 +2976,12 @@ async function doSpin() {
   wheel.classList.add("spinning");
   const prize = SPIN_PRIZES[Math.floor(Math.random() * SPIN_PRIZES.length)];
   setTimeout(async () => {
+    const newBal = (me.credits || 0) + prize;
     await db.ref("users/" + myUid).update({
-      credits: (me.credits || 0) + prize, lastSpin: todayStr()
+      credits: newBal, lastSpin: todayStr()
     });
+    recordCoinHistory(myUid, prize, "spin", "🎡 Daily Spin prize",
+      { balanceAfter: newBal });
     $("spin-result").textContent = "🎉 You won " + prize + " credits!";
     $("spin-btn").textContent = "Come back tomorrow";
   }, 1650);
@@ -2503,6 +3026,21 @@ function init() {
     m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); }));
 
   $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
+  $("create-room-btn").addEventListener("click", openCreateRoom);
+  $("cr-create-btn").addEventListener("click", createRoom);
+  $("cr-name").addEventListener("keydown", (e) => { if (e.key === "Enter") createRoom(); });
+  $("room-admin-btn").addEventListener("click", () => {
+    renderRoomUsers();
+    $("room-users-panel").classList.toggle("hidden");
+  });
+  $("coin-history-open-btn").addEventListener("click", openCoinHistory);
+  document.querySelectorAll("[data-history-filter]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      coinHistoryFilter = chip.dataset.historyFilter;
+      document.querySelectorAll("[data-history-filter]").forEach(c =>
+        c.classList.toggle("active", c === chip));
+      renderCoinHistory();
+    }));
   $("spin-open-btn").addEventListener("click", openSpin);
   $("spin-btn").addEventListener("click", doSpin);
 
