@@ -668,16 +668,24 @@ textarea.field { font-family: inherit; resize: none; }
 
 /* ---------- App header + main menu drawer ---------- */
 #app-header {
-  position: sticky; top: 0; z-index: 40;
+  /* Above every panel/modal (100/150) so ☰ is always tappable;
+     only the menu overlay/drawer (170/180), toast, loading,
+     banned and splash screens sit higher. Header itself lets
+     taps pass through; its buttons take them. */
+  position: sticky; top: 0; z-index: 160;
+  pointer-events: none;
   display: flex; align-items: center; gap: 10px;
   padding: 10px 14px;
   background: rgba(11,16,38,.92);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid rgba(255,255,255,.07);
 }
+#app-header button { pointer-events: auto; }
 .menu-btn {
-  width: 42px; height: 42px; border-radius: 12px; flex: none;
-  position: relative; z-index: 1; cursor: pointer;
+  width: 48px; height: 48px; min-width: 48px; min-height: 48px;
+  border-radius: 12px; flex: none;
+  position: relative; z-index: 161; cursor: pointer;
+  pointer-events: auto;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   background: var(--grad); color: #fff;
   font-size: 20px; font-weight: 900; line-height: 1;
@@ -694,14 +702,14 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .header-credits:active { transform: scale(.94); background: rgba(255,213,77,.28); }
 .menu-overlay {
-  position: fixed; inset: 0; z-index: 90;
+  position: fixed; inset: 0; z-index: 170;
   background: rgba(3,5,16,.62);
   opacity: 0; transition: opacity .25s ease;
   pointer-events: none;
 }
 .menu-overlay.show { opacity: 1; pointer-events: auto; }
 .menu-drawer {
-  position: fixed; top: 0; left: 0; bottom: 0; z-index: 95;
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 180;
   width: min(300px, 84vw);
   background: linear-gradient(180deg, #1b2340 0%, #11172f 100%);
   border-right: 1px solid rgba(255,255,255,.08);
