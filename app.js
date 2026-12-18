@@ -102,6 +102,12 @@ let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle
 let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
 let authResolved = false;     // first onAuthStateChanged callback seen
+let verifyUser = null;        // auth user waiting on email verification
+let verifyResendTimer = null; // resend cooldown interval
+let verifyResendUntil = 0;    // resend cooldown end timestamp
+let sentFriendRequests = {};  // uid -> true, requests I sent this session
+let incomingFriendRequests = {}; // uid -> request, live from renderFriends
+let friendSearchToken = 0;    // guards async friend-search renders
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -272,6 +278,8 @@ function roleBadge(role, large) {
   return `<span class="role-badge ${role}${large ? " large" : ""}" title="${info.label}">` +
     `${info.icon} ${info.short}</span>`;
 }
+const verifiedBadge = (user, large) => user && user.emailVerified
+  ? `<span class="verified-badge${large ? " large" : ""}" title="Email verified">✅ Verified</span>` : "";
 /* MigX ID colours (chatroom only): Owner gold, Admin orange,
    Head Mentor black, Mentor red, Merchant purple, room moderator
    (normal-role room owner in their OWN room) yellow, normal user
@@ -524,6 +532,92 @@ function fillCountries() {
 function showAuth(which) {
   $("login-card").classList.toggle("hidden", which !== "login");
   $("signup-card").classList.toggle("hidden", which !== "signup");
+  $("verify-card").classList.toggle("hidden", which !== "verify");
+}
+
+/* ---------------- Email verification ----------------
+   New accounts must verify their email before entering the app.
+   NOTE: Firebase's free tier sends a verification LINK, not a
+   numeric code (a code needs a paid backend/mail service); the
+   link verifies the same thing. Accounts created before this
+   deploy (no emailVerified flag, older createdAt) are
+   grandfathered so existing users are never locked out. */
+const EMAIL_VERIFICATION_SINCE = 1797593537000; // 2026-12-18 20:32 JST deploy
+function needsEmailVerification(user, profile) {
+  if (!user || user.emailVerified) return false;
+  if (profile && profile.emailVerified === true) return false;
+  // Grandfathered: pre-existing account without the flag.
+  if (profile && profile.emailVerified === undefined &&
+      (profile.createdAt || 0) < EMAIL_VERIFICATION_SINCE) return false;
+  return true;
+}
+function showVerifyScreen(user, email) {
+  verifyUser = user || auth.currentUser;
+  hideSplash();
+  $("banned-screen").classList.add("hidden");
+  $("app-screen").classList.add("hidden");
+  $("auth-screen").classList.remove("hidden");
+  showAuth("verify");
+  $("verify-email-text").textContent =
+    "📧 Verify your email — we sent a verification link to " +
+    (email || (verifyUser && verifyUser.email) || "your email") +
+    ". Open it, then tap below.";
+  authError("verify-error", "");
+  updateVerifyResendBtn();
+}
+function updateVerifyResendBtn() {
+  const btn = $("verify-resend-btn");
+  if (!btn) return;
+  const left = Math.ceil((verifyResendUntil - now()) / 1000);
+  if (left > 0) {
+    btn.disabled = true;
+    btn.textContent = "🔁 Resend email (" + left + "s)";
+  } else {
+    btn.disabled = false;
+    btn.textContent = "🔁 Resend email";
+    if (verifyResendTimer) { clearInterval(verifyResendTimer); verifyResendTimer = null; }
+  }
+}
+function startVerifyResendCooldown() {
+  verifyResendUntil = now() + 60000;
+  updateVerifyResendBtn();
+  if (verifyResendTimer) clearInterval(verifyResendTimer);
+  verifyResendTimer = setInterval(updateVerifyResendBtn, 1000);
+}
+async function resendVerificationEmail() {
+  const user = auth.currentUser || verifyUser;
+  if (!user) return authError("verify-error", "Please sign in again.");
+  if (now() < verifyResendUntil) return updateVerifyResendBtn();
+  loading(true);
+  try {
+    await user.sendEmailVerification();
+    startVerifyResendCooldown();
+    authError("verify-error", "");
+    toast("📧 Verification email sent again.");
+  } catch (e) {
+    authError("verify-error", friendlyAuthError(e));
+  } finally { loading(false); }
+}
+async function checkEmailVerified() {
+  const user = auth.currentUser || verifyUser;
+  if (!user) return authError("verify-error", "Please sign in again.");
+  loading(true);
+  try {
+    await user.reload();
+    if (!user.emailVerified) {
+      authError("verify-error",
+        "Not verified yet. Open the link in your email, then tap again.");
+      return;
+    }
+    await db.ref("users/" + user.uid + "/emailVerified").set(true)
+      .catch(() => {});
+    if (me && myUid === user.uid) me.emailVerified = true;
+    verifyUser = null;
+    toast("✅ Email verified. Welcome to HeyChum!");
+    await enterApp(user);
+  } catch (e) {
+    authError("verify-error", friendlyAuthError(e));
+  } finally { loading(false); }
 }
 function authError(elId, msg) {
   const el = $(elId);
@@ -583,15 +677,22 @@ async function doSignup() {
       avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)],
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
       bio: "", xp: 0, level: 1, credits: 500,
-      giftsReceived: 0, friends: {},
+      giftsReceived: 0, friends: {}, emailVerified: false,
       createdAt: now(), lastSeen: now(), online: true,
       lastDailyBonus: "", lastSpin: ""
     };
     await db.ref("users/" + uid).set(profile);
     await db.ref("usernames/" + username).set({ uid, email });
     recordCoinHistory(uid, 500, "signup", "🎉 Welcome bonus", { balanceAfter: 500 });
-    toast("Welcome to HeyChum, " + username + "! 🎉");
-    // onAuthStateChanged takes it from here
+    // Email verification gate: Firebase free tier sends a LINK
+    // (not a numeric code). enterApp also gates on this, so an
+    // unverified new account cannot reach the app.
+    try {
+      await cred.user.sendEmailVerification();
+      startVerifyResendCooldown();
+    } catch (e) { /* verify screen offers Resend */ }
+    showVerifyScreen(cred.user, email);
+    toast("📧 Verify your email to enter HeyChum.");
   } catch (e) {
     authError("signup-error", friendlyAuthError(e));
   } finally {
@@ -655,7 +756,8 @@ async function enterApp(user) {
     me = {
       username: base, email: user.email || "", gender: "Other", country: "Nepal", dob: "",
       referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1, credits: 500,
-      giftsReceived: 0, friends: {}, createdAt: now(), lastSeen: now(), online: true,
+      giftsReceived: 0, friends: {}, emailVerified: !!user.emailVerified,
+      createdAt: now(), lastSeen: now(), online: true,
       lastDailyBonus: "", lastSpin: ""
     };
     await db.ref("users/" + myUid).set(me);
@@ -669,6 +771,18 @@ async function enterApp(user) {
     await handleBannedAccount();
     return;
   }
+  // Email verification gate for NEW accounts. Existing accounts
+  // (no flag, created before the deploy) are grandfathered and
+  // get the flag set silently; verified auth users get it too.
+  if (needsEmailVerification(user, me)) {
+    showVerifyScreen(user, me.email || user.email);
+    return;
+  }
+  if (me.emailVerified !== true) {
+    me.emailVerified = true;
+    db.ref("users/" + myUid + "/emailVerified").set(true).catch(() => {});
+  }
+  verifyUser = null;
   bannedHandling = false;
   $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
@@ -753,6 +867,9 @@ function leaveApp() {
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
+  verifyUser = null; verifyResendUntil = 0;
+  if (verifyResendTimer) { clearInterval(verifyResendTimer); verifyResendTimer = null; }
+  sentFriendRequests = {}; incomingFriendRequests = {};
   currentViewName = "feed";
   hideSplash();
   $("app-screen").classList.add("hidden");
@@ -1703,12 +1820,20 @@ function renderPeoples() {
 function drawPeoples() {
   const q = $("peoples-search").value.trim().toLowerCase();
   const onlineOnly = $("peoples-online-only").checked;
+  // Default list: role users ONLY (Owner/Admin/HMT/MT/M), sorted
+  // by role rank then online. Normal U users are hidden until a
+  // username search, which finds ANY user. (Merchant rank is 0
+  // in ROLE_INFO, so count it as 1 here, above normal users.)
+  const peoplesRank = (u) => roleRank(u.role) || (u.role === "merchant" ? 1 : 0);
   const users = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username)
-    .filter(u => !q || u.username.toLowerCase().includes(q))
+    .filter(u => q ? u.username.toLowerCase().includes(q) : !!ROLE_INFO[u.role])
     .filter(u => !onlineOnly || u.online)
-    .sort((a, b) => (b.online - a.online) || ((b.xp || 0) - (a.xp || 0)));
+    .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) ||
+      ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      ((b.xp || 0) - (a.xp || 0)) ||
+      a.username.localeCompare(b.username));
   $("peoples-list").innerHTML = users.length ? users.map(u => `
     <button class="card-row" data-user="${u.uid}">
       ${avatarHTML(u)}
@@ -1718,7 +1843,7 @@ function drawPeoples() {
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
-    : `<p class="empty-note">No people found.</p>`;
+    : `<p class="empty-note">${q ? "No people found." : "No Owner, Admin, HMT, MT or M yet. Search username to find anyone."}</p>`;
   bindUserRows($("peoples-list"));
 }
 
@@ -1733,7 +1858,7 @@ async function openUserModal(uid) {
   }
   modalUser = { uid, ...u };
   $("um-avatar").outerHTML = avatarHTML(u, "huge").replace('class="avatar', 'id="um-avatar" class="avatar');
-  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + " " + flagOf(u.country);
+  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + verifiedBadge(u) + " " + flagOf(u.country);
   $("um-meta").textContent =
     `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
   $("um-bio").textContent = u.bio || "";
@@ -1760,16 +1885,100 @@ async function openUserModal(uid) {
   $("user-modal").classList.remove("hidden");
 }
 
-async function sendFriendRequest() {
-  if (!ensureNotBanned() || !modalUser) return;
-  await db.ref("friendRequests/" + modalUser.uid + "/" + myUid).set({
+async function sendFriendRequestTo(target) {
+  if (!ensureNotBanned() || !target || target.uid === myUid) return false;
+  if (me.friends && me.friends[target.uid]) return false;
+  await db.ref("friendRequests/" + target.uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", ts: now()
   });
-  notifyUser(modalUser.uid, "🤝", "Friend request",
+  sentFriendRequests[target.uid] = true;
+  notifyUser(target.uid, "🤝", "Friend request",
     me.username + " wants to be your friend", "friend_request");
-  toast("Friend request sent to " + modalUser.username + " 🤝");
-  $("um-friend-btn").textContent = "Request sent ✓";
-  $("um-friend-btn").disabled = true;
+  toast("Friend request sent to " + target.username + " 🤝");
+  return true;
+}
+async function sendFriendRequest() {
+  if (!modalUser) return;
+  if (await sendFriendRequestTo(modalUser)) {
+    $("um-friend-btn").textContent = "Request sent ✓";
+    $("um-friend-btn").disabled = true;
+    drawFriendSearch();
+  }
+}
+
+/* Friends-tab username search: find ANY user and add them.
+   Results show Add Friend / Requested / Friends / Accept state;
+   tapping the user opens their profile. */
+async function drawFriendSearch() {
+  const box = $("friends-search-results");
+  const input = $("friends-search");
+  if (!box || !input || !me) return;
+  const q = input.value.trim().toLowerCase();
+  const token = ++friendSearchToken;
+  if (!q) { box.innerHTML = ""; return; }
+  const matches = Object.keys(allUsers)
+    .map(uid => ({ uid, ...allUsers[uid] }))
+    .filter(u => u.username && u.uid !== myUid &&
+      u.username.toLowerCase().includes(q))
+    .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      ((b.xp || 0) - (a.xp || 0)) || a.username.localeCompare(b.username))
+    .slice(0, 20);
+  // Outgoing-request state for matches not sent this session.
+  const unknown = matches.filter(u =>
+    !(me.friends && me.friends[u.uid]) && !sentFriendRequests[u.uid] &&
+    !incomingFriendRequests[u.uid]);
+  if (unknown.length) {
+    await Promise.all(unknown.map(async (u) => {
+      try {
+        const snap = await db.ref("friendRequests/" + u.uid + "/" + myUid).once("value");
+        if (snap.exists()) sentFriendRequests[u.uid] = true;
+      } catch (e) { /* state stays Add Friend */ }
+    }));
+    if (token !== friendSearchToken) return; // newer search won
+  }
+  box.innerHTML = matches.length ? matches.map(u => {
+    const isFriend = !!(me.friends && me.friends[u.uid]);
+    const requested = !!sentFriendRequests[u.uid];
+    const incoming = !!incomingFriendRequests[u.uid];
+    const btn = isFriend
+      ? `<button class="btn-soft" disabled>✓ Friends</button>`
+      : incoming
+        ? `<button class="btn-soft" data-accept-search="${u.uid}">Accept</button>`
+        : requested
+          ? `<button class="btn-soft" disabled>Requested ✓</button>`
+          : `<button class="btn-soft" data-add-friend="${u.uid}">➕ Add Friend</button>`;
+    return `<div class="card-row">
+      <button class="friend-search-info" data-user="${u.uid}">
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "offline"}</span>
+        </span>
+      </button>
+      <span class="card-actions">${btn}</span>
+    </div>`;
+  }).join("")
+    : `<p class="empty-note">No users match "${esc(q)}".</p>`;
+  bindUserRows(box);
+  box.querySelectorAll("[data-add-friend]").forEach(el =>
+    el.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const u = allUsers[el.dataset.addFriend];
+      if (!u) return;
+      el.disabled = true;
+      el.textContent = "Sending…";
+      try {
+        await sendFriendRequestTo({ uid: el.dataset.addFriend, username: u.username });
+      } catch (err) { toast("Could not send request. Try again."); }
+      drawFriendSearch();
+    }));
+  box.querySelectorAll("[data-accept-search]").forEach(el =>
+    el.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      el.disabled = true;
+      await acceptRequest(el.dataset.acceptSearch).catch(() => {});
+      drawFriendSearch();
+    }));
 }
 
 /* ---------------- Friends ---------------- */
@@ -1777,6 +1986,7 @@ function renderFriends() {
   // Requests
   listen(db.ref("friendRequests/" + myUid), "value", (snap) => {
     const reqs = snap.exists() ? snap.val() : {};
+    incomingFriendRequests = reqs;
     const ids = Object.keys(reqs);
     $("requests-list").innerHTML = ids.length ? ids.map(uid => `
       <div class="card-row">
@@ -1796,6 +2006,7 @@ function renderFriends() {
     document.querySelectorAll("[data-decline]").forEach(el =>
       el.addEventListener("click", () =>
         db.ref("friendRequests/" + myUid + "/" + el.dataset.decline).remove()));
+    drawFriendSearch();
   });
   // Friends list (live profiles)
   listen(db.ref("users").limitToLast(500), "value", (snap) => {
@@ -1811,9 +2022,10 @@ function renderFriends() {
         </span>
         <span>💬</span>
       </button>`;
-    }).join("") : `<p class="empty-note">No friends yet. Find people in Peoples! 👥</p>`;
+    }).join("") : `<p class="empty-note">No friends yet. Search a username above to add new friends! 🤝</p>`;
     document.querySelectorAll("[data-pm]").forEach(el =>
       el.addEventListener("click", () => openPM(el.dataset.pm)));
+    drawFriendSearch();
   });
   // PM threads
   listen(db.ref("pmThreads/" + myUid), "value", (snap) => {
@@ -1838,6 +2050,7 @@ async function acceptRequest(fromUid) {
   await db.ref("users/" + myUid + "/friends/" + fromUid).set(true);
   await db.ref("users/" + fromUid + "/friends/" + myUid).set(true);
   await db.ref("friendRequests/" + myUid + "/" + fromUid).remove();
+  delete incomingFriendRequests[fromUid];
   notifyUser(fromUid, "🤝", "Friend request accepted",
     me.username + " accepted your friend request", "friend_accepted");
   toast("You are now friends! 🤝");
@@ -2010,7 +2223,7 @@ function renderProfile() {
   $("profile-avatar").outerHTML =
     avatarHTML({ ...me, online: undefined }, "huge").replace('class="avatar', 'id="profile-avatar" class="avatar');
   $("profile-username").textContent = me.username + " " + flagOf(me.country);
-  $("profile-badge").innerHTML = roleBadge(me.role, true);
+  $("profile-badge").innerHTML = roleBadge(me.role, true) + verifiedBadge(me, true);
   $("profile-meta").textContent =
     `${me.gender || ""} · ${me.country || ""} · Joined ${fmtDate(me.createdAt || now())}`;
   $("profile-xp-fill").style.width = xpProgress(me.xp) + "%";
@@ -5564,17 +5777,11 @@ function refreshPmMoreSheet() {
   }
 }
 async function sendFriendRequestFromPM() {
-  if (!ensureNotBanned() || !currentPM) return;
-  if (me.friends && me.friends[currentPM.uid]) return;
-  await db.ref("friendRequests/" + currentPM.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color,
-    role: me.role || "", ts: now()
-  });
-  notifyUser(currentPM.uid, "🤝", "Friend request",
-    me.username + " wants to be your friend", "friend_request");
-  pmFriendRequestSentUid = currentPM.uid;
-  refreshPmMoreSheet();
-  toast("Friend request sent to " + currentPM.username + " 🤝");
+  if (!currentPM) return;
+  if (await sendFriendRequestTo(currentPM)) {
+    pmFriendRequestSentUid = currentPM.uid;
+    refreshPmMoreSheet();
+  }
 }
 function roomChatAction(action, btn) {
   flashChatTab(btn);
@@ -5648,6 +5855,9 @@ function init() {
     toast("Be kind, no spam, no abuse. HeyChum is for ages 13+.");
   });
   $("login-btn").addEventListener("click", doLogin);
+  $("verify-check-btn").addEventListener("click", checkEmailVerified);
+  $("verify-resend-btn").addEventListener("click", resendVerificationEmail);
+  $("verify-logout-btn").addEventListener("click", doLogout);
   $("signup-btn").addEventListener("click", doSignup);
   $("login-password").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
   $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter") doSignup(); });
@@ -5780,6 +5990,7 @@ function init() {
   });
 
   $("peoples-search").addEventListener("input", drawPeoples);
+  $("friends-search").addEventListener("input", drawFriendSearch);
   $("peoples-online-only").addEventListener("change", drawPeoples);
 
   $("feed-post-btn").addEventListener("click", createPost);
