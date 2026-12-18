@@ -146,11 +146,11 @@ function avatarHTML(user, cls) {
    they are seller users only (coin retail + promotion ladder),
    treated like normal users for moderation. Staff = founder/admin. */
 const ROLE_INFO = {
-  founder:     { icon: "👑", label: "Owner",       rank: 5 },
-  admin:       { icon: "⭐", label: "Admin",       rank: 4 },
-  head_mentor: { icon: "🎓", label: "Head Mentor", rank: 3 },
-  mentor:      { icon: "🧭", label: "Mentor",      rank: 2 },
-  merchant:    { icon: "🏪", label: "Merchant",    rank: 0 }
+  founder:     { icon: "👑", label: "Owner",       short: "Owner", rank: 5 },
+  admin:       { icon: "⭐", label: "Admin",       short: "Admin", rank: 4 },
+  head_mentor: { icon: "🎓", label: "Head Mentor", short: "HMT",   rank: 3 },
+  mentor:      { icon: "🧭", label: "Mentor",      short: "MT",    rank: 2 },
+  merchant:    { icon: "🏪", label: "Merchant",    short: "M",     rank: 0 }
 };
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
 const roleName = (role) => ROLE_INFO[role]
@@ -187,9 +187,10 @@ const nextPromotionRole = () => !me ? null
   : null;
 function roleBadge(role, large) {
   const info = ROLE_INFO[role];
-  if (!info) return "";
-  return `<span class="role-badge ${role}${large ? " large" : ""}">` +
-    `${info.icon} ${info.label}</span>`;
+  if (!info)
+    return `<span class="role-badge user${large ? " large" : ""}" title="User">U</span>`;
+  return `<span class="role-badge ${role}${large ? " large" : ""}" title="${info.label}">` +
+    `${info.icon} ${info.short}</span>`;
 }
 /* MigX ID colours (chatroom only): Owner gold, Admin orange,
    Head Mentor black, Mentor red, Merchant purple, room moderator
@@ -240,7 +241,7 @@ const isNormalUser = () => !!(me && !me.role);
 // Founder coins behave like everyone else's: bets, gifts and
 // transfers deduct normally. When the balance runs low the founder
 // reloads via the Owner Panel ("Reload my coins" / add-coins).
-const creditsLabel = (balance) => "🪙 " + (Number(balance) || 0);
+const creditsLabel = (balance) => "🪙 " + fmtCredits(balance);
 const myCreditsLabel = () => creditsLabel(me && me.credits);
 
 /* ---------------- Coin history ----------------
@@ -1370,10 +1371,10 @@ function renderRoomUsers() {
       <span class="room-id-name id-founder">👑 Owner</span>
       <span class="room-id-name id-admin">⭐ Admin</span>
       <span class="room-id-name id-head_mentor">🎓 HMT</span>
-      <span class="room-id-name id-mentor">🧭 Mentor</span>
-      <span class="room-id-name id-merchant">🏪 Merchant</span>
+      <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
+      <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
       <span class="room-id-name id-room-mod">🛡️ Room Mod</span>
-      <span class="room-id-name id-user">👤 User</span>
+      <span class="room-id-name id-user" title="User">👤 U</span>
     </div>`;
   panel.innerHTML = html;
   bindUserRows(panel);
@@ -1525,7 +1526,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant · " + esc(u.merchantPriceNote || "1 NPR = 500 credits") : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 M · " + esc(u.merchantPriceNote || "1 NPR = 500 credits") : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -3075,16 +3076,29 @@ function renderAdminUsers() {
   const q = $("admin-search").value.trim().toLowerCase();
   const staffRank = (u) => roleRank(u.role) ||
     (u.role === "merchant" ? 1 : 0);
-  const users = Object.keys(adminUsers)
+  const all = Object.keys(adminUsers)
     .map(uid => ({ uid, ...adminUsers[uid] }))
-    .filter(u => u.username)
-    .filter(u => !q || u.username.toLowerCase().includes(q))
-    .sort((a, b) =>
+    .filter(u => u.username);
+  // Default (no search): Owner self + Admin & Head Mentor only.
+  // Searching looks through ALL users by username.
+  const shown = q
+    ? all.filter(u => u.username.toLowerCase().includes(q))
+    : all.filter(u => u.uid === myUid ||
+        u.role === "admin" || u.role === "head_mentor");
+  const users = shown.sort((a, b) =>
       (staffRank(b) - staffRank(a)) ||
       ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) ||
       a.username.localeCompare(b.username));
-  $("admin-users-list").innerHTML = users.length ? users.map(u => `
+  const adminHmtCount = all.filter(u =>
+    u.role === "admin" || u.role === "head_mentor").length;
+  $("admin-users-heading").textContent = q
+    ? "🔍 Search results (" + users.length + ")"
+    : "⭐ Admin & 🎓 Head Mentor (" + adminHmtCount + ")";
+  $("admin-users-sub").textContent = q
+    ? "Searching all users. Clear the search to see Admin & Head Mentor only."
+    : "Showing Admin & Head Mentor only. Search to find any user.";
+  const rows = users.map(u => `
     <button type="button" class="admin-user-row${u.uid === adminSelectedUid ? " selected" : ""}" data-admin-user="${esc(u.uid)}">
       ${avatarHTML(u)}
       <span class="card-info">
@@ -3092,8 +3106,12 @@ function renderAdminUsers() {
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"} · ${esc(u.country || "")}</span>
       </span>
       <span class="admin-user-balance">${creditsLabel(u.credits)}<span>credits</span></span>
-    </button>`).join("")
-    : `<p class="empty-note">No users found.</p>`;
+    </button>`).join("");
+  const emptyNote = q
+    ? (users.length ? "" : `<p class="empty-note">No users found.</p>`)
+    : (adminHmtCount ? ""
+      : `<p class="empty-note">No Admin / Head Mentor yet. Search to find any user.</p>`);
+  $("admin-users-list").innerHTML = rows + emptyNote;
   document.querySelectorAll("[data-admin-user]").forEach(el =>
     el.addEventListener("click", () => selectAdminUser(el.dataset.adminUser)));
 }
@@ -4499,7 +4517,7 @@ async function loadMerchantData() {
           ${avatarHTML(u)}
           <span class="card-info">
             <span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
-            <span class="card-sub">stock 🪙 ${Number(u.merchantStock) || 0}${u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : ""}</span>
+            <span class="card-sub">stock 🪙 ${fmtCredits(u.merchantStock)}${u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : ""}</span>
           </span>
           <span class="admin-user-balance">${creditsLabel(u.credits)}<span>personal</span></span>
         </div>`).join("")
