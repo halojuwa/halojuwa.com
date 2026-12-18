@@ -171,11 +171,16 @@ const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
 const RENEWAL_MIN_POINTS = 300;
 const TRAIL_RATE = 0.02;
 const TAG_MS = 30 * 24 * 60 * 60 * 1000;
+/* Role colour tiers (owner direction 2026-12-18): a seller's
+   chatroom ID colour follows cycle points — 300 🟣 Purple,
+   600 🩷 Pink, 1,000 🔴 Red. Below 300 the normal role colour
+   shows (HMT black / MT red / M purple) and the role is at
+   risk: 300 is also the minimum to renew. */
 const RENEWAL_TIERS = [
   { key: "starter", icon: "🌱", label: "Starter", min: 0 },
-  { key: "bronze",  icon: "🥉", label: "Bronze",  min: 300 },
-  { key: "silver",  icon: "🥈", label: "Silver",  min: 600 },
-  { key: "gold",    icon: "🥇", label: "Gold",    min: 1000 }
+  { key: "purple",  icon: "🟣", label: "Purple",  min: 300 },
+  { key: "pink",    icon: "🩷", label: "Pink",    min: 600 },
+  { key: "red",     icon: "🔴", label: "Red",     min: 1000 }
 ];
 function tierForPoints(points) {
   const pts = Number(points) || 0;
@@ -187,20 +192,84 @@ function nextTierForPoints(points) {
   const pts = Number(points) || 0;
   return RENEWAL_TIERS.find(t => pts < t.min) || null;
 }
-// Points from raw task counters. Caps keep any single task from
-// carrying a renewal alone; selling + trail are unlimited.
+// Points from raw task counters (owner's exact rates
+// 2026-12-18). Caps keep any single task from carrying a
+// renewal alone; selling + trail are unlimited.
+//   Send gifts:     100 pts for 100 gifts sent (count, cap 100)
+//   Receive gifts:  100 pts for 100,000 value received (cap 100)
+//   Play games:     200 pts for 3,500 games (cap 200)
+//   Premium gifts:  200 pts for 10 premium gifts sent (cap 200)
+//   Trail received: 20 pts per 100,000, unlimited
+// Legacy counters (giftSentValue / gamesPlayed from the first
+// points version) still count until the new counter exists, so
+// existing cycle data migrates without losing points.
+const giftsSentCountOf = (t) => t && t.giftsSentCount != null
+  ? Number(t.giftsSentCount) || 0
+  : Math.min(100, Math.floor((Number(t && t.giftSentValue) || 0) / 10000));
+const gamesCountOf = (t) => t && t.gamesCount != null
+  ? Number(t.gamesCount) || 0
+  : Number(t && t.gamesPlayed) || 0;
 function renewalTaskPoints(tasks) {
   const t = tasks || {};
   const sell = Math.floor((Number(t.sellCoins) || 0) / 100000) * 10;
-  const giftSent = Math.min(100,
-    Math.floor((Number(t.giftSentValue) || 0) / 10000));
+  const giftSent = Math.min(100, giftsSentCountOf(t));
   const giftReceived = Math.min(100,
-    Math.floor((Number(t.giftReceivedValue) || 0) / 10000));
-  const games = Math.min(100, Number(t.gamesPlayed) || 0);
+    Math.floor((Number(t.giftReceivedValue) || 0) / 1000));
+  const games = Math.min(200,
+    Math.floor(gamesCountOf(t) * 200 / 3500));
+  const premium = Math.min(200,
+    (Number(t.premiumSentCount) || 0) * 20);
   const invites = Math.min(200, (Number(t.invitesVerified) || 0) * 50);
   const trail = Math.floor((Number(t.trailCommission) || 0) / 100000) * 20;
-  return { sell, giftSent, giftReceived, games, invites, trail,
-    total: sell + giftSent + giftReceived + games + invites + trail };
+  return { sell, giftSent, giftReceived, games, premium, invites,
+    trail, total: sell + giftSent + giftReceived + games + premium +
+      invites + trail };
+}
+// Chatroom ID colour class for a seller by cycle points, or ""
+// below 300 (normal role colour then). Badge is unchanged.
+function tierColourClass(role, points) {
+  if (!["head_mentor", "mentor", "merchant"].includes(role)) return "";
+  const pts = Number(points) || 0;
+  if (pts >= 1000) return "id-tier-red";
+  if (pts >= 600) return "id-tier-pink";
+  if (pts >= 300) return "id-tier-purple";
+  return "";
+}
+// Which tags must be (re)created from my sales records: every
+// stock sale tags its buyer under the seller for 30 days, even
+// when the buyer is a seller/HMT. A newer tag by another seller
+// is never stolen; an existing tag of mine that already covers
+// the latest sale is left alone (idempotent backfill).
+function planTagBackfill(sales, existingTags, sellerUid, sellerName, at) {
+  const latest = {};
+  for (const s of sales || []) {
+    if (!s || !s.buyerUid || s.buyerUid === sellerUid) continue;
+    if ((s.sellerUid || s.merchantUid) !== sellerUid) continue;
+    const ts = Number(s.ts) || 0;
+    if (!ts || ts > at || at - ts > TAG_MS) continue;
+    if (!latest[s.buyerUid] || ts > latest[s.buyerUid].ts)
+      latest[s.buyerUid] = { ...s, ts };
+  }
+  const plan = [];
+  for (const buyerUid of Object.keys(latest)) {
+    const sale = latest[buyerUid];
+    const cur = existingTags && existingTags[buyerUid];
+    const expiresAt = sale.ts + TAG_MS;
+    if (cur && cur.sellerUid === sellerUid &&
+        (Number(cur.expiresAt) || 0) >= expiresAt) continue;
+    if (cur && cur.sellerUid !== sellerUid &&
+        (Number(cur.taggedAt) || 0) > sale.ts) continue;
+    const keep = cur && cur.sellerUid === sellerUid &&
+      tagIsActive(cur, at);
+    plan.push({ buyerUid, tag: {
+      sellerUid, sellerName: sellerName || "",
+      buyerName: sale.buyerName || (cur && cur.buyerName) || "",
+      taggedAt: keep ? (cur.taggedAt || sale.ts) : sale.ts,
+      expiresAt,
+      spending: keep ? (Number(cur.spending) || 0) : 0
+    } });
+  }
+  return plan;
 }
 const cyclePointsOf = (cycle) =>
   cycle ? renewalTaskPoints(cycle.tasks).total : 0;
@@ -616,16 +685,20 @@ function roomBadgesHTML(user, uid) {
   const rolePart = staff && !ROLE_INFO[role] ? "" : roleBadge(role);
   return staff + rolePart + verifiedBadge(user);
 }
-function roomIdClass(role, uid, verified) {
-  // Role colour always wins (HMT black, MT red, M purple,
+function roomIdClass(role, uid, verified, cyclePoints) {
+  // Seller role colour by renewal tier (300 🟣 / 600 🩷 /
+  // 1,000 🔴) wins over the plain role colour; badge unchanged.
+  const tierCls = tierColourClass(role, cyclePoints);
+  if (tierCls) return "room-id-name " + tierCls;
+  // Role colour otherwise (HMT black, MT red, M purple,
   // A orange, O gold) — including in the user's own room.
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
   // S teal only for a normal (U) room owner in their own room.
   if (isRoomStaff(role, uid)) return "room-id-name id-staff";
   return "room-id-name id-user";
 }
-function roomIdNameHTML(username, role, uid, verified) {
-  return `<span class="${roomIdClass(role, uid, verified)}">${esc(username)}</span>`;
+function roomIdNameHTML(username, role, uid, verified, cyclePoints) {
+  return `<span class="${roomIdClass(role, uid, verified, cyclePoints)}">${esc(username)}</span>`;
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
@@ -734,8 +807,9 @@ async function notifyOwner(icon, title, body, type) {
    failure must never break a sale, gift or game. */
 const freshCycle = (start) => ({
   start: start || now(), points: 0,
-  tasks: { sellCoins: 0, giftSentValue: 0, giftReceivedValue: 0,
-    gamesPlayed: 0, invitesVerified: 0, trailCommission: 0 },
+  tasks: { sellCoins: 0, giftsSentCount: 0, giftReceivedValue: 0,
+    gamesCount: 0, premiumSentCount: 0, invitesVerified: 0,
+    trailCommission: 0 },
   trailCycle: 0
 });
 const tierBadgeHTML = (profile) => {
@@ -773,6 +847,11 @@ async function awardCycleTask(uid, taskKey, delta) {
     await db.ref("users/" + uid + "/cycle").transaction(cur => {
       if (!cur || !cur.start) return cur;
       const cycle = { ...cur, tasks: { ...(cur.tasks || {}) } };
+      // Migrate legacy counters once, keeping earned points.
+      if (cycle.tasks.giftsSentCount == null)
+        cycle.tasks.giftsSentCount = giftsSentCountOf(cycle.tasks);
+      if (cycle.tasks.gamesCount == null)
+        cycle.tasks.gamesCount = gamesCountOf(cycle.tasks);
       cycle.tasks[taskKey] = (Number(cycle.tasks[taskKey]) || 0) + delta;
       if (taskKey === "trailCommission")
         cycle.trailCycle = (Number(cycle.trailCycle) || 0) + delta;
@@ -787,23 +866,60 @@ async function awardCycleTask(uid, taskKey, delta) {
   } catch (e) { /* best effort */ }
 }
 // Tag a buyer under their seller for 30 days (re-sale renews).
-// Spending total carries over only while the same tag is active.
-async function tagBuyerUnderSeller(buyerUid, buyerName) {
+// Every stock sale tags — buyer may be a normal user, Merchant,
+// Mentor or HMT. Spending carries over only while the same tag
+// is active. Awaited by the sale path (the old fire-and-forget
+// call raced the panel reload, so the tag looked missing) and
+// returns whether the tag landed.
+async function tagBuyerUnderSeller(buyerUid, buyerName,
+    sellerUid, sellerName) {
   try {
-    if (!buyerUid || buyerUid === myUid || !isSeller()) return;
+    const sUid = sellerUid || myUid;
+    if (!buyerUid || buyerUid === sUid || !sUid) return false;
+    if (sUid === myUid && !isSeller()) return false;
     const ref = db.ref("tags/" + buyerUid);
     const snap = await ref.once("value").catch(() => null);
     const cur = snap && snap.exists() ? snap.val() : null;
-    const keepSpending = cur && cur.sellerUid === myUid &&
+    const keepSpending = cur && cur.sellerUid === sUid &&
       tagIsActive(cur, now());
     await ref.set({
-      sellerUid: myUid, sellerName: me.username,
+      sellerUid: sUid,
+      sellerName: sellerName || (me ? me.username : ""),
       buyerName: buyerName || "",
       taggedAt: keepSpending ? (cur.taggedAt || now()) : now(),
       expiresAt: now() + TAG_MS,
       spending: keepSpending ? (Number(cur.spending) || 0) : 0
     });
-  } catch (e) { /* best effort */ }
+    return true;
+  } catch (e) { return false; }
+}
+// Backfill tags missing from sales records (last 30 days) when
+// the Merchant Panel opens. Idempotent: planTagBackfill only
+// returns tags that are missing/short, so repeat opens write
+// nothing. Returns the merged tag list for display.
+async function backfillMyTags(sales, myTags) {
+  const existing = {};
+  for (const t of myTags || []) existing[t.buyerUid] = t;
+  // Also check buyers I sold to whose tag may belong to another
+  // seller now, so a newer tag is never stolen.
+  const buyerUids = [...new Set((sales || [])
+    .filter(s => s && s.buyerUid && s.buyerUid !== myUid &&
+      (s.sellerUid || s.merchantUid) === myUid)
+    .map(s => s.buyerUid))].filter(uid => !existing[uid]);
+  await Promise.all(buyerUids.map(async uid => {
+    const snap = await db.ref("tags/" + uid).once("value")
+      .catch(() => null);
+    if (snap && snap.exists()) existing[uid] = snap.val();
+  }));
+  const plan = planTagBackfill(sales, existing, myUid,
+    me ? me.username : "", now());
+  for (const { buyerUid, tag } of plan) {
+    await db.ref("tags/" + buyerUid).set(tag).catch(() => {});
+    existing[buyerUid] = tag;
+  }
+  return Object.keys(existing)
+    .filter(uid => existing[uid].sellerUid === myUid)
+    .map(uid => ({ buyerUid: uid, ...existing[uid] }));
 }
 // A tagged user's gift spending / game bet pays 2% trail
 // commission into the tagger's STOCK (minted by the system, like
@@ -2555,6 +2671,7 @@ function joinRoomPresence(room) {
   ref.set({
     username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
+    cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
     emailVerified: !!me.emailVerified, ts: now()
   });
 }
@@ -2682,7 +2799,7 @@ function renderRoomUsers() {
   html += Object.keys(users).map(uid => {
     const u = users[uid];
     const chip = `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
+        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
     if (!moderate || uid === myUid || !canModTarget(u.role)) return chip;
     return `<span class="user-chip-wrap">${chip}
@@ -2698,6 +2815,9 @@ function renderRoomUsers() {
       <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
       <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
       <span class="room-id-name id-user" title="User">U</span>
+      <span class="room-id-name id-tier-purple" title="Seller 300+ pts">🟣 300</span>
+      <span class="room-id-name id-tier-pink" title="Seller 600+ pts">🩷 600</span>
+      <span class="room-id-name id-tier-red" title="Seller 1,000+ pts">🔴 1,000</span>
     </div>`;
   panel.innerHTML = html;
   bindUserRows(panel);
@@ -2730,7 +2850,7 @@ function renderRoomMessage(m) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
       <div class="msg-text">${esc(m.text)}</div>
       <div class="msg-time">${fmtTime(m.ts)}</div>
     </div>`;
@@ -2755,6 +2875,7 @@ async function sendRoomMessage() {
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
+    cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
     emailVerified: !!me.emailVerified, text, ts: now()
   });
   addXP(5, currentRoom.id);
@@ -2797,7 +2918,8 @@ async function sendGift(gift) {
       });
     }
     addXP(10, currentRoom && currentRoom.id);
-    awardCycleTask(myUid, "giftSentValue", gift.price);
+    awardCycleTask(myUid, "giftsSentCount", 1);
+    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     payTrailCommission(gift.price, "sent a gift");
     $("gift-modal").classList.add("hidden");
     toast(gift.emoji + " " + gift.name + " sent!");
@@ -2819,7 +2941,8 @@ async function sendGift(gift) {
   }
   addXP(10, currentRoom && currentRoom.id);
   if (currentRoom) {
-    awardCycleTask(myUid, "giftSentValue", gift.price);
+    awardCycleTask(myUid, "giftsSentCount", 1);
+    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     awardCycleTask(target.uid, "giftReceivedValue", gift.price);
   }
   payTrailCommission(gift.price, "sent a gift");
@@ -2862,7 +2985,7 @@ function peoplesRowHTML(u) {
       <button type="button" class="peoples-row-main" data-user="${u.uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-name"><span class="${roomIdClass(u.role, u.uid, u.emailVerified, cyclePointsOf(u.cycle))}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
           <span class="card-sub">Lv. ${levelFromXP(u.xp)}${u.country ? " · " + esc(u.country) : ""}</span>
           ${status ? `<span class="card-sub peoples-bio">${esc(status)}</span>` : ""}
         </span>
@@ -3598,7 +3721,7 @@ async function playGame(game, animate, outcomeFn) {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
     await changeCredits(-bet, "game_solo", soloLabel + " bet");
-    awardCycleTask(myUid, "gamesPlayed", 1);
+    awardCycleTask(myUid, "gamesCount", 1);
     payTrailCommission(bet, "placed a game bet");
     updateBalanceDisplays();
     await animate();
@@ -4391,7 +4514,7 @@ async function startBotGame(uiType, betOverride) {
       return botError("A bot game is already running in this room." +
         (debited ? " Your bet was refunded." : ""));
     }
-    awardCycleTask(myUid, "gamesPlayed", 1);
+    awardCycleTask(myUid, "gamesCount", 1);
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(uiType);
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
@@ -4452,7 +4575,7 @@ async function joinBotGame() {
       return botError("Could not join — the game may have started." +
         (debited ? " Your bet was refunded." : ""));
     }
-    awardCycleTask(myUid, "gamesPlayed", 1);
+    awardCycleTask(myUid, "gamesCount", 1);
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(botUiType(game.type));
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
@@ -5765,7 +5888,7 @@ function uplineChoiceRowHTML(u, type, pending) {
     <div class="admin-room-row upline-row">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)}</span>
+        <span class="card-name"><span class="${roomIdClass(u.role, u.uid, u.emailVerified, cyclePointsOf(u.cycle))}">${esc(u.username)}</span>${roleBadge(u.role)}</span>
         <span class="card-sub">Lv. ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}${u.country ? " · " + esc(u.country) : ""}</span>
       </span>
       <button type="button" class="upline-apply-btn"
@@ -7184,12 +7307,12 @@ function renderRenewalPanel(profile, tags) {
     <div class="renewal-sub">${next
       ? fmtCredits(next.min - pts.total) + " pts to " + next.icon +
         " " + next.label
-      : "🏆 Top tier reached"}</div>
+      : "🔴 Top tier reached"}</div>
     <div class="renewal-grid">
       <div><b>${daysLeft} day${daysLeft === 1 ? "" : "s"}</b><span>left in cycle</span></div>
       <div><b>${pts.total >= RENEWAL_MIN_POINTS ? "✅ Safe" : "⚠️ " + keepPct + "%"}</b><span>min ${RENEWAL_MIN_POINTS} pts to keep role</span></div>
       <div><b>${tier.icon} ${tier.label}</b><span>tier now</span></div>
-      <div><b>${next ? next.icon + " " + next.label : "🏆 Gold"}</b><span>next tier</span></div>
+      <div><b>${next ? next.icon + " " + next.label : "🔴 Red"}</b><span>next tier</span></div>
     </div>
     <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (stock kept).</p>`;
   const taskRows = [
@@ -7198,20 +7321,27 @@ function renderRenewalPanel(profile, tags) {
       pts: pts.sell, cap: null, pct: Math.min(100,
         ((Number(tasks.sellCoins) || 0) % 100000) / 1000) },
     { icon: "🎁", label: "Send gifts in chatrooms",
-      progress: "🪙 " + fmtCredits(tasks.giftSentValue) + " gift value",
+      progress: fmtCredits(giftsSentCountOf(tasks)) +
+        " / 100 gifts sent · 100 pts for 100 gifts",
       pts: pts.giftSent, cap: 100, pct: pts.giftSent },
     { icon: "💝", label: "Receive gifts in chatrooms",
-      progress: "🪙 " + fmtCredits(tasks.giftReceivedValue) + " gift value",
+      progress: "🪙 " + fmtCredits(tasks.giftReceivedValue) +
+        " / 100,000 received · 100 pts for 100,000",
       pts: pts.giftReceived, cap: 100, pct: pts.giftReceived },
     { icon: "🎮", label: "Play games in chatrooms",
-      progress: fmtCredits(tasks.gamesPlayed) + " games played",
-      pts: pts.games, cap: 100, pct: pts.games },
+      progress: fmtCredits(gamesCountOf(tasks)) +
+        " / 3,500 games played · 200 pts for 3,500 games",
+      pts: pts.games, cap: 200, pct: pts.games / 2 },
+    { icon: "👑", label: "Send premium gifts",
+      progress: fmtCredits(tasks.premiumSentCount) +
+        " / 10 premium gifts · 200 pts for 10 (premium gifts coming soon)",
+      pts: pts.premium, cap: 200, pct: pts.premium / 2 },
     { icon: "🎁", label: "Invite friends (email verified)",
       progress: fmtCredits(tasks.invitesVerified) + " friends joined",
       pts: pts.invites, cap: 200, pct: pts.invites / 2 },
     { icon: "🏷️", label: "Trail commission earned",
       progress: "🪙 " + fmtCredits(tasks.trailCommission) +
-        " commission · +20 pts per 100,000",
+        " trail received · +20 pts per 100,000, unlimited",
       pts: pts.trail, cap: null, pct: Math.min(100,
         ((Number(tasks.trailCommission) || 0) % 100000) / 1000) }
   ];
@@ -7366,9 +7496,14 @@ async function loadMerchantData() {
       me.roleSince = fresh.roleSince || me.roleSince;
       me.trailAllTime = Number(fresh.trailAllTime) || 0;
     }
-    const myTags = [];
+    let myTags = [];
     if (tagsSnap) tagsSnap.forEach(child =>
       myTags.push({ buyerUid: child.key, ...child.val() }));
+    const sales = [];
+    salesSnap.forEach(child => sales.push({ id: child.key, ...child.val() }));
+    sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    // Repair any sale whose tag never landed (last 30 days).
+    myTags = await backfillMyTags(sales, myTags).catch(() => myTags);
     renderRenewalPanel(fresh, myTags);
     renderMerchantPromotion(myApps);
     renderMerchantDownline();
@@ -7381,9 +7516,6 @@ async function loadMerchantData() {
       "🪙 " + fmtCredits(fresh.credits);
     updateMerchantMoveCalc();
     $("merchant-price-input").value = fresh.merchantPriceNote || "";
-    const sales = [];
-    salesSnap.forEach(child => sales.push({ id: child.key, ...child.val() }));
-    sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $("merchant-total-sold").textContent =
       "🪙 " + fmtCredits(
         sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0));
@@ -7474,7 +7606,11 @@ async function merchantSell() {
       "🏪 Bought coins from merchant " + me.username,
       { balanceAfter: buyerAfter });
     awardCycleTask(myUid, "sellCoins", amount);
-    tagBuyerUnderSeller(buyerUid, buyer.username);
+    const tagged = await tagBuyerUnderSeller(buyerUid,
+      buyer.username, myUid, me.username);
+    if (!tagged)
+      toast("⚠️ Sale done, but tagging " + buyer.username +
+        " failed — it will repair when you reopen the panel.");
     notifyUser(buyerUid, "🏪", "Coins received",
       "Merchant " + me.username + " sold you 🪙 " + amount + " coins",
       "merchant_buy");
