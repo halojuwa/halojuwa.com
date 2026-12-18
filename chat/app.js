@@ -448,22 +448,26 @@ function roleBadge(role, large) {
   return `<span class="role-badge ${role}${large ? " large" : ""}" title="${info.label}">` +
     `${info.icon} ${info.short}</span>`;
 }
-const verifiedBadge = (user, large) => user && user.emailVerified
+/* Verified V badge: OWNER ONLY for now (owner direction
+   2026-12-18). Email verification still gates signup, but no V
+   badge / green name is shown for anyone else until the verified
+   system is redesigned later. emailVerified data is untouched. */
+const verifiedBadge = (user, large) =>
+  user && user.role === "founder" && user.emailVerified
   ? `<span class="verified-badge${large ? " large" : ""}" title="Verified">V</span>` : "";
 /* Letter badges: 👑 O Owner · ⭐ A Admin · 🛡️ S Staff (room
-   moderator = normal/seller room owner in their OWN room) ·
-   🎓 HMT · 🧭 MT · 🏪 M · U user · V verified.
-   Chatroom ID colours: O gold, A orange, S teal, HMT black,
-   MT red, M purple, V green (verified normal user; role colours
-   override for O/A/HMT/MT/M), U blue. S teal wins over seller
-   colours in the moderator's own room; O/A keep their colours. */
+   moderator = NORMAL (U) room owner in their OWN room only —
+   seller/staff roles never get S: HMT/MT/M/A/O always keep their
+   own badge and colour, even in their own room) ·
+   🎓 HMT · 🧭 MT · 🏪 M · U user · V verified (Owner only).
+   Chatroom ID colours: O gold, A orange, S teal (normal room
+   owner only), HMT black, MT red, M purple, U blue. */
 const isRoomStaff = (role, uid) => !!(currentRoom && currentRoom.custom &&
-  uid && currentRoom.ownerUid === uid &&
-  role !== "founder" && role !== "admin");
+  uid && currentRoom.ownerUid === uid && !role);
 const staffBadge = (role, uid) => isRoomStaff(role, uid)
   ? `<span class="role-badge staff" title="Staff (room moderator)">🛡️ S</span>` : "";
-// Chatroom badge set: S replaces U for a normal room moderator;
-// sellers keep their role badge next to S. V added when verified.
+// Chatroom badge set: S replaces U for a normal room moderator
+// (the only case isRoomStaff is true). V only for the Owner.
 function roomBadgesHTML(user, uid) {
   const role = user && user.role;
   const staff = staffBadge(role, uid);
@@ -471,11 +475,11 @@ function roomBadgesHTML(user, uid) {
   return staff + rolePart + verifiedBadge(user);
 }
 function roomIdClass(role, uid, verified) {
-  if (role === "founder" || role === "admin")
-    return "room-id-name id-" + role;
-  if (isRoomStaff(role, uid)) return "room-id-name id-staff";
+  // Role colour always wins (HMT black, MT red, M purple,
+  // A orange, O gold) — including in the user's own room.
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
-  if (verified) return "room-id-name id-verified";
+  // S teal only for a normal (U) room owner in their own room.
+  if (isRoomStaff(role, uid)) return "room-id-name id-staff";
   return "room-id-name id-user";
 }
 function roomIdNameHTML(username, role, uid, verified) {
@@ -1960,11 +1964,10 @@ function renderRoomUsers() {
   html += `<div class="room-id-legend">
       <span class="room-id-name id-founder" title="Owner">👑 O</span>
       <span class="room-id-name id-admin" title="Admin">⭐ A</span>
-      <span class="room-id-name id-staff" title="Staff (room moderator)">🛡️ S</span>
+      <span class="room-id-name id-staff" title="Staff (normal room owner in own room)">🛡️ S</span>
       <span class="room-id-name id-head_mentor" title="Head Mentor">🎓 HMT</span>
       <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
       <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
-      <span class="room-id-name id-verified" title="Verified">V</span>
       <span class="room-id-name id-user" title="User">U</span>
     </div>`;
   panel.innerHTML = html;
@@ -2112,7 +2115,7 @@ function renderPeoples() {
 const peoplesSectionOpen = {
   owner: true, admins: false, head_mentors: false, mentors: false,
   merchants: false, online_now: false, new_members: false,
-  verified: false, top20: false
+  top20: false
 };
 function peoplesRowHTML(u) {
   const status = (u.bio || "").trim() ||
@@ -2123,7 +2126,7 @@ function peoplesRowHTML(u) {
       <button type="button" class="peoples-row-main" data-user="${u.uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : (u.emailVerified ? "id-verified" : "id-user")}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
           <span class="card-sub">Lv. ${levelFromXP(u.xp)}${u.country ? " · " + esc(u.country) : ""}</span>
           ${status ? `<span class="card-sub peoples-bio">${esc(status)}</span>` : ""}
         </span>
@@ -2175,8 +2178,6 @@ function drawPeoples() {
           .filter(u => (u.createdAt || 0) >= weekAgo)
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
           .slice(0, 20) },
-      { id: "verified", title: "✅ Verified",
-        users: everyone.filter(u => u.emailVerified).sort(byOnlineXP) },
       { id: "top20", title: "🏆 Top 20 Levels",
         users: everyone
           .filter(u => u.role !== "founder" && u.role !== "admin")
@@ -4298,8 +4299,13 @@ async function adminChangeCoins(direction, reloadAmount) {
   const amount = reloadAmount
     ? Math.floor(Number(reloadAmount))
     : Math.floor(Number($("admin-coin-amount").value));
-  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
-    return adminError("Enter a coin amount between 1 and 1,000,000.");
+  // Owner reload is unlimited (any positive amount); the
+  // 1,000,000 cap only applies to add/remove on other users.
+  if (!Number.isFinite(amount) || amount < 1 ||
+      (!reloadAmount && amount > 1000000))
+    return adminError(reloadAmount
+      ? "Enter a reload amount of at least 1 coin."
+      : "Enter a coin amount between 1 and 1,000,000.");
   if (direction < 0 && !window.confirm(
       "Remove " + amount + " coins from " + target.username + "?"))
     return;
@@ -4327,7 +4333,8 @@ async function adminChangeCoins(direction, reloadAmount) {
         : direction > 0 ? "add_coins" : "remove_coins", target, actual);
     if (target.uid === myUid && me) { me.credits = after; renderMe(); }
     toast(reloadAmount
-      ? "🔄 Reloaded +" + actual + " coins — balance 🪙 " + after
+      ? "🔄 Reloaded +" + fmtCredits(actual) +
+        " coins — balance 🪙 " + fmtCredits(after)
       : direction > 0
         ? "➕ Added " + actual + " coins to " + target.username
         : "➖ Removed " + actual + " coins from " + target.username);
@@ -7085,6 +7092,18 @@ function init() {
   document.querySelectorAll("[data-admin-reload]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminChangeCoins(1, Number(btn.dataset.adminReload))));
+  $("admin-reload-custom-btn").addEventListener("click", () => {
+    if (!requireFounder()) return;
+    const raw = $("admin-reload-amount").value.trim();
+    const amount = Math.floor(Number(raw));
+    if (!raw || !Number.isFinite(amount) || amount < 1)
+      return adminError("Enter a reload amount of at least 1 coin.");
+    adminError("");
+    adminChangeCoins(1, amount);
+  });
+  $("admin-reload-amount").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("admin-reload-custom-btn").click();
+  });
   document.querySelectorAll("[data-admin-role]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminSetRole(btn.dataset.adminRole || null, btn)));

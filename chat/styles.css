@@ -518,6 +518,9 @@ textarea.field { font-family: inherit; resize: none; }
 .admin-reload { margin-top: 14px; }
 .admin-reload-label { font-weight: 900; font-size: 15px; color: #ffd54d; }
 .admin-reload .bet-chip:disabled { opacity: .45; }
+.admin-reload-custom { display: flex; gap: 8px; margin-top: 10px; }
+.admin-reload-custom .field { flex: 1; min-width: 0; margin: 0; }
+.admin-reload-custom .btn-primary { flex: 0 0 auto; width: auto; padding: 0 20px; }
 .admin-heading { font-size: 18px; margin: 26px 0 12px; }
 .admin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .admin-list.compact { gap: 0; }
@@ -837,7 +840,6 @@ textarea.field { font-family: inherit; resize: none; }
 .room-id-name.id-mentor { color: #ff2d2d; }
 .room-id-name.id-merchant { color: #b26bff; }
 .room-id-name.id-staff { color: #00d4c5; }
-.room-id-name.id-verified { color: #2ecc71; }
 .room-id-name.id-user { color: #3fa9f5; }
 .room-id-legend {
   flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px 12px;
