@@ -1817,34 +1817,107 @@ function renderPeoples() {
     drawPeoples();
   });
 }
+/* Peoples grouped sections (MigX-style): collapsible groups with
+   count pill + chevron. Staff expanded by default, the rest
+   collapsed; open/closed state persists in-memory for the
+   session. Searching switches to flat results (any user);
+   Online-only filters within sections and search alike. */
+const peoplesSectionOpen = {
+  staff: true, admins: false, head_mentors: false, mentors: false,
+  merchants: false, power: false, verified: false, top20: false
+};
+function peoplesRowHTML(u) {
+  const status = (u.bio || "").trim() ||
+    (isSellerRole(u.role) && u.merchantPriceNote
+      ? "🏪 " + u.merchantPriceNote : "");
+  return `
+    <div class="card-row peoples-row">
+      <button type="button" class="peoples-row-main" data-user="${u.uid}">
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-sub">Lv. ${levelFromXP(u.xp)}${u.country ? " · " + esc(u.country) : ""}</span>
+          ${status ? `<span class="card-sub peoples-bio">${esc(status)}</span>` : ""}
+        </span>
+      </button>
+      ${u.uid === myUid ? "" :
+        `<button type="button" class="peoples-chat-btn" data-peoples-chat="${u.uid}" aria-label="Chat with ${esc(u.username)}" title="Chat">💬</button>`}
+    </div>`;
+}
 function drawPeoples() {
   const q = $("peoples-search").value.trim().toLowerCase();
   const onlineOnly = $("peoples-online-only").checked;
-  // Default list: role users ONLY (Owner/Admin/HMT/MT/M), sorted
-  // by role rank then online. Normal U users are hidden until a
-  // username search, which finds ANY user. (Merchant rank is 0
-  // in ROLE_INFO, so count it as 1 here, above normal users.)
-  const peoplesRank = (u) => roleRank(u.role) || (u.role === "merchant" ? 1 : 0);
-  const users = Object.keys(allUsers)
+  const byOnlineXP = (a, b) =>
+    ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+    ((b.xp || 0) - (a.xp || 0)) ||
+    a.username.localeCompare(b.username);
+  const byLevelXP = (a, b) =>
+    (levelFromXP(b.xp) - levelFromXP(a.xp)) ||
+    ((b.xp || 0) - (a.xp || 0)) ||
+    a.username.localeCompare(b.username);
+  const everyone = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username)
-    .filter(u => q ? u.username.toLowerCase().includes(q) : !!ROLE_INFO[u.role])
-    .filter(u => !onlineOnly || u.online)
-    .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) ||
-      ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
-      ((b.xp || 0) - (a.xp || 0)) ||
-      a.username.localeCompare(b.username));
-  $("peoples-list").innerHTML = users.length ? users.map(u => `
-    <button class="card-row" data-user="${u.uid}">
-      ${avatarHTML(u)}
-      <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) && u.merchantPriceNote ? " · 🏪 M · " + esc(u.merchantPriceNote) : isSellerRole(u.role) ? " · 🏪 M" : ""}</span>
-      </span>
-      <span class="room-online">${u.online ? "● online" : "offline"}</span>
-    </button>`).join("")
-    : `<p class="empty-note">${q ? "No people found." : "No Owner, Admin, HMT, MT or M yet. Search username to find anyone."}</p>`;
-  bindUserRows($("peoples-list"));
+    .filter(u => !onlineOnly || u.online);
+  const list = $("peoples-list");
+  if (q) {
+    // Search mode: flat results, ANY user, sections replaced.
+    const peoplesRank = (u) =>
+      roleRank(u.role) || (u.role === "merchant" ? 1 : 0);
+    const users = everyone
+      .filter(u => u.username.toLowerCase().includes(q))
+      .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) || byOnlineXP(a, b));
+    list.innerHTML = users.length
+      ? users.map(peoplesRowHTML).join("")
+      : `<p class="empty-note">No people found.</p>`;
+  } else {
+    const byRole = (role) =>
+      everyone.filter(u => u.role === role).sort(byOnlineXP);
+    const sections = [
+      { id: "staff", title: "👑 Staff", users: byRole("founder") },
+      { id: "admins", title: "⭐ Admins", users: byRole("admin") },
+      { id: "head_mentors", title: "🎓 Head Mentors", users: byRole("head_mentor") },
+      { id: "mentors", title: "🧭 Mentors", users: byRole("mentor") },
+      { id: "merchants", title: "🏪 Merchants", users: byRole("merchant") },
+      { id: "power", title: "⚡ Power User",
+        users: everyone
+          .filter(u => u.role !== "founder" && u.role !== "admin" &&
+            levelFromXP(u.xp) >= 10)
+          .sort(byLevelXP).slice(0, 20) },
+      { id: "verified", title: "✅ Verified",
+        users: everyone.filter(u => u.emailVerified).sort(byOnlineXP) },
+      { id: "top20", title: "🏆 Top 20 Levels",
+        users: [...everyone].sort(byLevelXP).slice(0, 20) }
+    ];
+    list.innerHTML = sections.map(s => {
+      const open = !!peoplesSectionOpen[s.id];
+      return `
+      <div class="peoples-section">
+        <button type="button" class="peoples-section-head"
+          data-peoples-section="${s.id}" aria-expanded="${open}">
+          <span class="peoples-section-title">${s.title}</span>
+          <span class="peoples-count">${s.users.length}</span>
+          <span class="peoples-chevron">${open ? "⌃" : "⌄"}</span>
+        </button>
+        ${open ? `<div class="peoples-section-body">${
+          s.users.length ? s.users.map(peoplesRowHTML).join("")
+            : `<p class="empty-note peoples-empty">No one yet.</p>`
+        }</div>` : ""}
+      </div>`;
+    }).join("");
+    list.querySelectorAll("[data-peoples-section]").forEach(el =>
+      el.addEventListener("click", () => {
+        const id = el.dataset.peoplesSection;
+        peoplesSectionOpen[id] = !peoplesSectionOpen[id];
+        drawPeoples();
+      }));
+  }
+  bindUserRows(list);
+  list.querySelectorAll("[data-peoples-chat]").forEach(el =>
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPM(el.dataset.peoplesChat);
+    }));
 }
 
 async function openUserModal(uid) {
