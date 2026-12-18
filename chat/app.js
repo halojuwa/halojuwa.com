@@ -1375,6 +1375,65 @@ function friendlyAuthError(e) {
   return "Something went wrong (" + (code || "unknown") + "). Please screenshot this and send it to us.";
 }
 
+/* Date of birth: Year / Month / Day dropdowns (no calendar sliding) */
+const DOB_MONTH_NAMES = ["January","February","March","April","May","June",
+  "July","August","September","October","November","December"];
+function dobDaysInMonth(year, month) { // month 1-12
+  return new Date(year, month, 0).getDate();
+}
+/* Pure validation: parts -> {ok, iso} or {ok:false, error}.
+   Real date only, not in the future, exact 13th birthday reached. */
+function dobFromParts(year, month, day, today) {
+  year = Number(year); month = Number(month); day = Number(day);
+  if (!year || !month || !day)
+    return { ok: false, error: "Please choose your date of birth (year, month and day)." };
+  if (month < 1 || month > 12 || day < 1 || day > dobDaysInMonth(year, month))
+    return { ok: false, error: "That date of birth is not a real date. Please check it." };
+  const t = today ? new Date(today) : new Date();
+  const dob = new Date(year, month - 1, day);
+  if (dob > t)
+    return { ok: false, error: "Date of birth cannot be in the future." };
+  const thirteenth = new Date(year + 13, month - 1, day);
+  if (t < thirteenth)
+    return { ok: false, error: "You must be at least 13 years old to join HeyChum." };
+  const iso = year + "-" + String(month).padStart(2, "0") + "-" +
+    String(day).padStart(2, "0");
+  return { ok: true, iso };
+}
+function fillDobSelects() {
+  const ySel = $("su-dob-year"), mSel = $("su-dob-month"), dSel = $("su-dob-day");
+  if (!ySel || !mSel || !dSel) return;
+  const thisYear = new Date().getFullYear();
+  for (let y = thisYear; y >= 1950; y--) {
+    const o = document.createElement("option");
+    o.value = String(y); o.textContent = String(y);
+    ySel.appendChild(o);
+  }
+  DOB_MONTH_NAMES.forEach((name, i) => {
+    const o = document.createElement("option");
+    o.value = String(i + 1); o.textContent = name;
+    mSel.appendChild(o);
+  });
+  updateDobDays();
+  ySel.addEventListener("change", updateDobDays);
+  mSel.addEventListener("change", updateDobDays);
+}
+function updateDobDays() {
+  const ySel = $("su-dob-year"), mSel = $("su-dob-month"), dSel = $("su-dob-day");
+  if (!ySel || !mSel || !dSel) return;
+  const year = Number(ySel.value) || 2000; // leap-safe default length
+  const month = Number(mSel.value) || 1;
+  const maxDay = dobDaysInMonth(year, month);
+  const prev = Number(dSel.value) || 0;
+  dSel.innerHTML = '<option value="">Day</option>';
+  for (let d = 1; d <= maxDay; d++) {
+    const o = document.createElement("option");
+    o.value = String(d); o.textContent = String(d);
+    dSel.appendChild(o);
+  }
+  if (prev >= 1 && prev <= maxDay) dSel.value = String(prev);
+}
+
 async function doSignup() {
   authError("signup-error", "");
   const username = $("su-username").value.trim().toLowerCase();
@@ -1382,7 +1441,9 @@ async function doSignup() {
   const email = $("su-email").value.trim();
   const gender = $("su-gender").value;
   const country = $("su-country").value;
-  const dob = $("su-dob").value;
+  const dobResult = dobFromParts($("su-dob-year").value,
+    $("su-dob-month").value, $("su-dob-day").value);
+  const dob = dobResult.ok ? dobResult.iso : "";
   const referral = normalizeReferralCode($("su-referral").value);
 
   if (!/^[a-z0-9_]{3,20}$/.test(username))
@@ -1391,11 +1452,8 @@ async function doSignup() {
     return authError("signup-error", "Password must be at least 6 characters.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return authError("signup-error", "Please enter a valid email address.");
-  if (!dob)
-    return authError("signup-error", "Please enter your date of birth.");
-  const age = (Date.now() - new Date(dob).getTime()) / (365.25 * 24 * 3600 * 1000);
-  if (age < 13)
-    return authError("signup-error", "You must be at least 13 years old to join HeyChum.");
+  if (!dobResult.ok)
+    return authError("signup-error", dobResult.error);
   if (!$("su-agree").checked)
     return authError("signup-error", "Please agree to the Terms of Service.");
 
@@ -1833,22 +1891,33 @@ function renderMenuUser() {
   $("menu-spin-label").textContent =
     me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
 }
+let menuCloseTimer = null;
 function openMenu() {
-  if (!me) return;
-  renderMenuUser();
-  $("menu-overlay").classList.remove("hidden");
-  // next frame so the slide transition runs
-  requestAnimationFrame(() => {
-    $("menu-overlay").classList.add("show");
-    $("menu-drawer").classList.add("open");
-    $("menu-drawer").setAttribute("aria-hidden", "false");
-  });
+  // Never let a render error or a pending close-timer leave the
+  // drawer shut / an invisible overlay eating every tap.
+  if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null; }
+  try { renderMenuUser(); } catch (e) { /* drawer still opens */ }
+  const overlay = $("menu-overlay"), drawer = $("menu-drawer");
+  overlay.classList.remove("hidden");
+  // Force reflow so the slide/fade transition still runs, then open
+  // synchronously (no requestAnimationFrame dependency: a throttled
+  // rAF left the opacity-0 overlay covering the whole screen).
+  void overlay.offsetWidth;
+  overlay.classList.add("show");
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
 }
 function closeMenu() {
-  $("menu-overlay").classList.remove("show");
-  $("menu-drawer").classList.remove("open");
-  $("menu-drawer").setAttribute("aria-hidden", "true");
-  setTimeout(() => $("menu-overlay").classList.add("hidden"), 260);
+  const overlay = $("menu-overlay"), drawer = $("menu-drawer");
+  overlay.classList.remove("show");
+  drawer.classList.remove("open");
+  drawer.setAttribute("aria-hidden", "true");
+  if (menuCloseTimer) clearTimeout(menuCloseTimer);
+  menuCloseTimer = setTimeout(() => {
+    menuCloseTimer = null;
+    // Only hide if it was not reopened meanwhile.
+    if (!drawer.classList.contains("open")) overlay.classList.add("hidden");
+  }, 260);
 }
 function menuAction(action) {
   closeMenu();
@@ -8254,6 +8323,30 @@ function pmChatAction(action, btn) {
 
 /* ---------------- Init & bindings ---------------- */
 function init() {
+  // Menu + DOB bind FIRST: if anything later in init throws, the
+  // ☰ button and signup dropdowns must still work for every role.
+  fillDobSelects();
+  $("menu-btn").addEventListener("click", openMenu);
+  $("menu-close-btn").addEventListener("click", closeMenu);
+  $("menu-overlay").addEventListener("click", closeMenu);
+  $("menu-user-card").addEventListener("click", () => menuAction("profile"));
+  $("header-credits").addEventListener("click", openCoinHistory);
+  $("menu-user-coins").addEventListener("click", (e) => {
+    e.stopPropagation();
+    menuAction("coin-history");
+  });
+  $("menu-user-coins").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault(); e.stopPropagation();
+      menuAction("coin-history");
+    }
+  });
+  document.querySelectorAll("[data-menu]").forEach(item =>
+    item.addEventListener("click", () => menuAction(item.dataset.menu)));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenu();
+  });
+
   fillCountries();
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
   // the signup referral field and land on the signup form.
@@ -8311,27 +8404,6 @@ function init() {
     if (document.visibilityState === "hidden") saveViewState();
   });
   window.addEventListener("beforeunload", () => saveViewState());
-
-  $("menu-btn").addEventListener("click", openMenu);
-  $("menu-close-btn").addEventListener("click", closeMenu);
-  $("menu-overlay").addEventListener("click", closeMenu);
-  $("menu-user-card").addEventListener("click", () => menuAction("profile"));
-  $("header-credits").addEventListener("click", openCoinHistory);
-  $("menu-user-coins").addEventListener("click", (e) => {
-    e.stopPropagation();
-    menuAction("coin-history");
-  });
-  $("menu-user-coins").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault(); e.stopPropagation();
-      menuAction("coin-history");
-    }
-  });
-  document.querySelectorAll("[data-menu]").forEach(item =>
-    item.addEventListener("click", () => menuAction(item.dataset.menu)));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
-  });
 
   document.querySelectorAll("[data-home-link]").forEach(btn =>
     btn.addEventListener("click", () => {
