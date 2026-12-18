@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218d">
+<link rel="stylesheet" href="styles.css?v=20261218e">
 </head>
 <body>
 
@@ -253,12 +253,40 @@
     <h3>🎮 Room Games</h3>
     <p class="auth-sub">Your balance: <span id="games-balance">🪙 0</span> · Results are announced in the room!</p>
     <div class="game-tabs">
-      <button type="button" class="game-tab active" data-game-tab="dice">🎲 Dice</button>
-      <button type="button" class="game-tab" data-game-tab="cricket">🏏 Cricket</button>
+      <button type="button" class="game-tab active" data-game-tab="lowcard">🃏 LowCard</button>
+      <button type="button" class="game-tab" data-game-tab="cricketbot">🏏 Cricket Bot</button>
+      <button type="button" class="game-tab" data-game-tab="dice">🎲 Dice</button>
+      <button type="button" class="game-tab" data-game-tab="cricket">🏏 Cricket Solo</button>
       <button type="button" class="game-tab" data-game-tab="lucky">🎰 Lucky</button>
     </div>
 
-    <section id="game-dice" class="game-pane">
+    <section id="game-lowcard" class="game-pane">
+      <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the pot (5% bot fee).</p>
+      <label class="field-label">Start a LowCard game — bet per player</label>
+      <div class="bet-row" id="lowcard-bets"><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="250">🪙 250</button></div>
+      <button id="lowcard-start-btn" class="btn-primary game-play-btn">🃏 Start LowCard</button>
+      <div id="lowcard-status" class="bot-status"></div>
+      <div class="bot-actions">
+        <button id="lowcard-join-btn" class="btn-soft">➕ Join Game</button>
+        <button id="lowcard-draw-btn" class="btn-soft">🃏 Draw Card</button>
+      </div>
+      <p class="game-payouts">Chat commands: <b>!start lowcard 50</b> · <b>!j</b> join · <b>!d</b> draw</p>
+    </section>
+
+    <section id="game-cricketbot" class="game-pane hidden">
+      <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the pot (5% bot fee).</p>
+      <label class="field-label">Start a Cricket Bot game — bet per player</label>
+      <div class="bet-row" id="cricketbot-bets"><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="250">🪙 250</button></div>
+      <button id="cricketbot-start-btn" class="btn-primary game-play-btn">🏏 Start Cricket Bot</button>
+      <div id="cricketbot-status" class="bot-status"></div>
+      <div class="bot-actions">
+        <button id="cricketbot-join-btn" class="btn-soft">➕ Join Game</button>
+        <button id="cricketbot-draw-btn" class="btn-soft">🏏 Draw Card</button>
+      </div>
+      <p class="game-payouts">Chat commands: <b>!start cricket 50</b> · <b>!j</b> join · <b>!d</b> draw</p>
+    </section>
+
+    <section id="game-dice" class="game-pane hidden">
       <div id="dice-stage" class="game-stage">🎲</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="dice-bets"><button type="button" class="bet-chip" data-game-bet="dice" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="100">🪙 100</button></div>
@@ -319,6 +347,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218d"></script>
+<script src="app.js?v=20261218e"></script>
 </body>
 </html>
