@@ -84,6 +84,10 @@ let createRoomBusy = false;
 let coinHistoryEntries = [];
 let coinHistoryFilter = "all";
 let pmFriendRequestSentUid = null;
+let staffUsers = {};       // uid -> profile, loaded in staff panel
+let staffBusy = false;
+let merchantBusy = false;
+let adminStockRequests = []; // pending merchant stock requests (founder panel)
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -126,18 +130,39 @@ function avatarHTML(user, cls) {
     ? `<span class="online-dot${user.online ? "" : " off"}"></span>` : "";
   return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${esc(emoji)}${dot}</div>`;
 }
+/* MigX/mig33-style staff roles. A user holds ONE role at a time
+   (users/{uid}/role): founder (owner), admin, head_mentor, mentor,
+   merchant. Moderation staff = founder/admin/head_mentor/mentor;
+   merchants sell coins and have no moderation powers. */
+const ROLE_INFO = {
+  founder:     { icon: "👑", label: "Owner",       rank: 5 },
+  admin:       { icon: "⭐", label: "Admin",       rank: 4 },
+  head_mentor: { icon: "🎓", label: "Head Mentor", rank: 3 },
+  mentor:      { icon: "🧭", label: "Mentor",      rank: 2 },
+  merchant:    { icon: "🏪", label: "Merchant",    rank: 0 }
+};
+const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
+const roleName = (role) => ROLE_INFO[role]
+  ? ROLE_INFO[role].icon + " " + ROLE_INFO[role].label : "no role";
 function roleBadge(role, large) {
-  if (role === "founder")
-    return `<span class="role-badge founder${large ? " large" : ""}">👑 Founder</span>`;
-  if (role === "admin")
-    return `<span class="role-badge admin${large ? " large" : ""}">⭐ Admin</span>`;
-  return "";
+  const info = ROLE_INFO[role];
+  if (!info) return "";
+  return `<span class="role-badge ${role}${large ? " large" : ""}">` +
+    `${info.icon} ${info.label}</span>`;
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
-// Staff = founder (owner) or admin. Only staff may rename/delete
-// custom rooms, and only staff see Create Room in the ☰ menu.
-const isStaff = () => !!(me && (me.role === "founder" || me.role === "admin"));
+const isAdmin = () => !!(me && me.role === "admin");
+const isHeadMentor = () => !!(me && me.role === "head_mentor");
+const isMentor = () => !!(me && me.role === "mentor");
+const isMerchant = () => !!(me && me.role === "merchant");
+// Moderation staff: kick/mute/topic in any room, bypass kick/mute
+// blocks, Create Room in the ☰ menu. Merchants are NOT staff.
+const isStaff = () => !!(me &&
+  ["founder", "admin", "head_mentor", "mentor"].includes(me.role));
+// Rename/delete custom rooms stays founder/admin only (mentors and
+// room owners cannot).
+const canRenameDeleteRooms = () => isFounder() || isAdmin();
 // Founder coins behave like everyone else's: bets, gifts and
 // transfers deduct normally. When the balance runs low the founder
 // reloads via the Admin Panel ("Reload my coins" / add-coins).
@@ -169,13 +194,15 @@ const COIN_HISTORY_FILTERS = {
   gifts: ["gift_sent", "gift_received"],
   transfers: ["transfer_in", "transfer_out"],
   bonus: ["signup", "daily", "spin"],
-  admin: ["admin_add", "admin_remove"]
+  admin: ["admin_add", "admin_remove"],
+  merchant: ["merchant_sale", "merchant_buy", "merchant_stock"]
 };
 const COIN_HISTORY_ICONS = {
   signup: "🎉", daily: "🎁", spin: "🎡", game_solo: "🎮", game_bot: "🃏",
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
-  admin_remove: "👑", room_create: "🏠", refund: "↩️"
+  admin_remove: "👑", room_create: "🏠", refund: "↩️",
+  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪"
 };
 // ROOM_PURE_START
 function slugifyRoomName(name) {
@@ -438,6 +465,8 @@ function leaveApp() {
   currentRoomTopic = "";
   currentMutedUntil = 0;
   $("admin-modal").classList.add("hidden");
+  $("staff-modal").classList.add("hidden");
+  $("merchant-modal").classList.add("hidden");
   $("menu-drawer").classList.remove("open");
   $("menu-overlay").classList.remove("show");
   $("menu-overlay").classList.add("hidden");
@@ -486,6 +515,13 @@ function renderMe() {
   spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin";
   $("admin-open-btn").classList.toggle("hidden", !isFounder());
   if (!isFounder()) $("admin-modal").classList.add("hidden");
+  $("staff-open-btn").classList.toggle("hidden",
+    !(isAdmin() || isHeadMentor() || isMentor()));
+  if (!isStaff() || isFounder()) $("staff-modal").classList.add("hidden");
+  $("merchant-open-btn").classList.toggle("hidden",
+    !(isMerchant() || isFounder()));
+  if (!isMerchant() && !isFounder())
+    $("merchant-modal").classList.add("hidden");
   renderMenuUser();
 }
 
@@ -500,6 +536,10 @@ function renderMenuUser() {
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-user-coins").textContent = myCreditsLabel();
   $("menu-admin-item").classList.toggle("hidden", !isFounder());
+  $("menu-staff-item").classList.toggle("hidden",
+    !(isAdmin() || isHeadMentor() || isMentor()));
+  $("menu-merchant-item").classList.toggle("hidden",
+    !(isMerchant() || isFounder()));
   // Normal users create rooms from Home only, not from the menu.
   $("menu-create-room-item").classList.toggle("hidden", !isStaff());
   $("menu-bonus-label").textContent =
@@ -548,6 +588,10 @@ function menuAction(action) {
     toast("💸 Tap a person, then choose Send Credits");
   } else if (action === "admin") {
     if (isFounder()) openAdminPanel();
+  } else if (action === "staff-panel") {
+    if (isAdmin() || isHeadMentor() || isMentor()) openStaffPanel();
+  } else if (action === "merchant-panel") {
+    if (isMerchant() || isFounder()) openMerchantPanel();
   } else if (action === "about") {
     $("about-modal").classList.remove("hidden");
   } else if (action === "logout") {
@@ -739,9 +783,9 @@ function renderHome() {
    rooms/{roomId}/ exactly like the default rooms, so every room
    feature works in them. Founder-created rooms are OFFICIAL.
    Room owner can set topic, kick and mute in their own room;
-   staff (founder/admin) can moderate ANY room. Owners can NOT
-   rename or delete their room — only founder/admin staff can.
-   Client-enforced. */
+   moderation staff (founder/admin/head mentor/mentor) can
+   moderate ANY room. Owners and mentors can NOT rename or delete
+   rooms — only founder/admin can. Client-enforced. */
 const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
 const ROOM_CREATE_COST = 500;
 const MAX_USER_ROOMS = 5;
@@ -774,7 +818,7 @@ function openCreateRoom() {
   $("cr-create-btn").textContent = isFounder()
     ? "👑 Create Official Room" : "Create Room · 🪙 " + ROOM_CREATE_COST;
   // Normal users (incl. room owners) cannot rename/delete later.
-  $("cr-note").classList.toggle("hidden", isStaff());
+  $("cr-note").classList.toggle("hidden", canRenameDeleteRooms());
   $("cr-emoji-grid").innerHTML = ROOM_EMOJIS.map(e =>
     `<button type="button" data-room-emoji="${e}" class="${e === pickedRoomEmoji ? "selected" : ""}">${e}</button>`).join("");
   $("cr-emoji-grid").querySelectorAll("[data-room-emoji]").forEach(btn =>
@@ -864,16 +908,24 @@ async function setRoomTopic() {
     toast(clean ? "📌 Topic set" : "📌 Topic cleared");
   } catch (e) { toast("Could not set the topic. Try again."); }
 }
+// Who may kick/mute whom: staff outrank lower staff (admin > head
+// mentor > mentor > normal/merchant); a normal room owner may only
+// moderate normal users and merchants, never staff.
+function canModTarget(targetRole) {
+  if (targetRole === "founder") return false;
+  if (isStaff()) return roleRank(me.role) > roleRank(targetRole);
+  return roleRank(targetRole) === 0; // room owner in own room
+}
 function modTarget(uid) {
   const target = lastRoomUsers[uid];
   if (!target || !currentRoom || !canModerateRoom(currentRoom)) return null;
   if (uid === myUid) { toast("You cannot moderate yourself."); return null; }
   if (target.role === "founder") {
-    toast("👑 The founder cannot be kicked or muted.");
+    toast("👑 The owner cannot be kicked or muted.");
     return null;
   }
-  if (target.role === "admin" && !isFounder()) {
-    toast("⭐ Admin staff cannot be kicked or muted.");
+  if (!canModTarget(target.role)) {
+    toast(roleName(target.role) + " staff cannot be kicked or muted by you.");
     return null;
   }
   return target;
@@ -909,10 +961,10 @@ async function muteRoomUser(uid) {
     toast("🔇 Muted " + target.username + " for 10 minutes");
   } catch (e) { toast("Mute failed. Try again."); }
 }
-// Rename/delete are STAFF-ONLY (founder/admin). Room owners keep
-// topic/kick/mute in their own room but cannot rename or delete it.
+// Rename/delete are founder/admin ONLY. Room owners and mentors
+// keep topic/kick/mute but cannot rename or delete rooms.
 async function staffRenameRoom(roomId) {
-  if (!isStaff() || !customRooms[roomId]) return false;
+  if (!canRenameDeleteRooms() || !customRooms[roomId]) return false;
   const meta = customRooms[roomId];
   const nameInput = window.prompt("New room name:", meta.name || "");
   if (nameInput === null) return false;
@@ -943,7 +995,7 @@ async function staffRenameRoom(roomId) {
   } catch (e) { toast("Rename failed. Try again."); return false; }
 }
 async function staffDeleteRoom(roomId) {
-  if (!isStaff() || !customRooms[roomId]) return false;
+  if (!canRenameDeleteRooms() || !customRooms[roomId]) return false;
   const meta = customRooms[roomId];
   if (!window.confirm("Delete room \"" + (meta.name || roomId) +
       "\"? Everyone inside will be returned home. This cannot be undone."))
@@ -1084,7 +1136,7 @@ function renderRoomUsers() {
     html += `<div class="room-admin-bar">
       <span class="admin-bar-title">⚙️ Room admin${currentRoom.official ? " · 👑 Official room" : ""}</span>
       <button type="button" class="btn-soft" id="room-topic-btn">📌 Set topic</button>
-      ${currentRoom.custom && isStaff()
+      ${currentRoom.custom && canRenameDeleteRooms()
         ? '<button type="button" class="btn-soft" id="room-rename-btn">✏️ Rename room</button>' +
           '<button type="button" class="btn-soft danger-soft" id="room-delete-btn">🗑 Delete room</button>'
         : ""}
@@ -1095,8 +1147,7 @@ function renderRoomUsers() {
     const chip = `<button class="user-chip" data-user="${uid}">
         ${avatarHTML(u)} ${esc(u.username)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
-    if (!moderate || uid === myUid || u.role === "founder" ||
-        (u.role === "admin" && !isFounder())) return chip;
+    if (!moderate || uid === myUid || !canModTarget(u.role)) return chip;
     return `<span class="user-chip-wrap">${chip}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
@@ -1250,7 +1301,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${u.role === "merchant" && u.merchantPriceNote ? " · 🏪 " + esc(u.merchantPriceNote) : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -1273,6 +1324,17 @@ async function openUserModal(uid) {
   $("um-meta").textContent =
     `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
   $("um-bio").textContent = u.bio || "";
+  const merchantBox = $("um-merchant");
+  if (u.role === "merchant") {
+    merchantBox.innerHTML = "🏪 <b>Merchant</b>" +
+      (u.merchantPriceNote ? " — " + esc(u.merchantPriceNote) : "") +
+      "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
+    merchantBox.classList.remove("hidden");
+    $("um-buy-btn").classList.remove("hidden");
+  } else {
+    merchantBox.classList.add("hidden");
+    $("um-buy-btn").classList.add("hidden");
+  }
   $("um-stats").innerHTML = `
     <span><b>${levelFromXP(u.xp)}</b>Level</span>
     <span><b>${u.xp || 0}</b>XP</span>
@@ -2716,10 +2778,11 @@ async function loadAdminData() {
   setAdminBusy(true);
   adminError("");
   try {
-    const [usersSnap, feesSnap, logsSnap] = await Promise.all([
+    const [usersSnap, feesSnap, logsSnap, reqSnap] = await Promise.all([
       db.ref("users").once("value"),
       db.ref("houseFees").orderByChild("ts").limitToLast(500).once("value"),
-      db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value")
+      db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value"),
+      db.ref("stockRequests").orderByChild("ts").limitToLast(50).once("value")
     ]);
     if (!requireFounder()) return;
     adminUsers = usersSnap.exists() ? usersSnap.val() : {};
@@ -2740,10 +2803,17 @@ async function loadAdminData() {
     $("admin-stat-rooms").textContent =
       ROOMS.reduce((sum, room) => sum + (roomCounts[room.id] || 0), 0);
 
+    adminStockRequests = [];
+    reqSnap.forEach(child =>
+      adminStockRequests.push({ id: child.key, ...child.val() }));
+    adminStockRequests = adminStockRequests
+      .filter(r => r.status === "pending")
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (adminSelectedUid && !adminUsers[adminSelectedUid]) adminSelectedUid = null;
     renderAdminUsers();
     renderAdminSelected();
     renderAdminRooms();
+    renderAdminStockRequests();
     renderAdminFees(fees.slice(0, 20));
     renderAdminLogs(logs);
   } catch (e) {
@@ -2755,13 +2825,14 @@ async function loadAdminData() {
 function renderAdminUsers() {
   if (!requireFounder()) return;
   const q = $("admin-search").value.trim().toLowerCase();
-  const roleRank = (u) => u.role === "founder" ? 2 : u.role === "admin" ? 1 : 0;
+  const staffRank = (u) => roleRank(u.role) ||
+    (u.role === "merchant" ? 1 : 0);
   const users = Object.keys(adminUsers)
     .map(uid => ({ uid, ...adminUsers[uid] }))
     .filter(u => u.username)
     .filter(u => !q || u.username.toLowerCase().includes(q))
     .sort((a, b) =>
-      (roleRank(b) - roleRank(a)) ||
+      (staffRank(b) - staffRank(a)) ||
       ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) ||
       a.username.localeCompare(b.username));
@@ -2805,26 +2876,54 @@ function renderAdminSelected() {
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
   $("admin-selected-meta").textContent =
     `Level ${levelFromXP(target.xp)} · ${creditsLabel(target.credits)} credits · ` +
-    `${target.online ? "online" : "offline"} · ${target.country || ""}`;
+    `${target.online ? "online" : "offline"} · ${target.country || ""}` +
+    (target.role ? " · " + roleName(target.role) : "");
   const protectedTarget = target.uid === myUid || target.role === "founder";
-  const roleBtn = $("admin-role-btn");
-  roleBtn.textContent = target.role === "admin" ? "⭐ Remove Admin" : "⭐ Make Admin";
-  roleBtn.disabled = adminBusy || protectedTarget;
+  document.querySelectorAll("[data-admin-role]").forEach(btn => {
+    const r = btn.dataset.adminRole || null;
+    btn.disabled = adminBusy || protectedTarget ||
+      (target.role || null) === r;
+    btn.classList.toggle("selected", (target.role || null) === r);
+  });
+  const stockRow = $("admin-stock-row");
+  if (target.role === "merchant") {
+    stockRow.classList.remove("hidden");
+    $("admin-stock-meta").textContent =
+      "🏪 Merchant stock: 🪙 " + (Number(target.merchantStock) || 0) +
+      (target.merchantPriceNote ? " · " + target.merchantPriceNote : "");
+    $("admin-add-stock-btn").disabled = adminBusy;
+  } else {
+    stockRow.classList.add("hidden");
+  }
   const banBtn = $("admin-ban-btn");
   banBtn.textContent = target.banned ? "✅ Unban user" : "🚫 Ban user";
   banBtn.disabled = adminBusy || protectedTarget;
   $("admin-add-coins-btn").disabled = adminBusy;
   $("admin-remove-coins-btn").disabled = adminBusy;
 }
-async function writeAdminLog(action, target, amount) {
-  await db.ref("adminLogs").push({
+async function writeAdminLog(action, target, amount, detail) {
+  const entry = {
     action,
     adminUid: myUid,
+    adminName: me ? me.username : "",
     targetUid: target ? target.uid : "",
     targetName: target ? target.username : "",
     amount: amount || 0,
     ts: now()
-  });
+  };
+  if (detail) entry.detail = detail;
+  await db.ref("adminLogs").push(entry);
+}
+// Shared role setter (founder panel + head-mentor staff panel).
+// Founder role can never be granted or removed here.
+async function setUserRole(target, role) {
+  const result = await db.ref("users/" + target.uid + "/role")
+    .transaction(cur => cur === "founder" ? cur : role);
+  if (!result.committed || result.snapshot.val() === "founder")
+    throw new Error("protected role");
+  await writeAdminLog("set_role", target, 0,
+    (target.role ? roleName(target.role) : "no role") +
+    " → " + (role ? roleName(role) : "no role"));
 }
 // reloadAmount (from the "🔄 Reload my coins" buttons) tops up the
 // founder's own account through this same path: transaction, coin
@@ -2884,33 +2983,138 @@ async function loadAdminDataAfterAction() {
   await loadAdminData();
   adminBusy = true; // caller's finally will release it
 }
-async function adminToggleRole() {
+async function adminSetRole(role) {
   if (!requireFounder() || adminBusy) return;
   const target = adminTarget();
   if (!target) return adminError("Select a user first.");
   if (target.uid === myUid || target.role === "founder")
-    return adminError("The founder role cannot be changed here.");
-  const makeAdmin = target.role !== "admin";
-  if (!window.confirm((makeAdmin ? "Make " : "Remove admin from ") +
-      target.username + "?")) return;
+    return adminError("The owner role cannot be changed here.");
+  if ((target.role || null) === role) return;
+  if (!window.confirm(role
+      ? "Make " + target.username + " " + roleName(role) + "?" +
+        (target.role ? " (replaces " + roleName(target.role) + ")" : "")
+      : "Remove " + roleName(target.role) + " role from " +
+        target.username + "?")) return;
   setAdminBusy(true);
   adminError("");
   try {
-    const desired = makeAdmin ? "admin" : null;
-    const result = await db.ref("users/" + target.uid + "/role")
-      .transaction(cur => cur === "founder" ? cur : desired);
-    if (!result.committed || result.snapshot.val() === "founder")
-      throw new Error("protected role");
-    await writeAdminLog(makeAdmin ? "make_admin" : "remove_admin", target, 0);
-    toast(makeAdmin
-      ? "⭐ " + target.username + " is now Admin"
-      : "⭐ Admin removed from " + target.username);
+    await setUserRole(target, role);
+    toast(role
+      ? roleName(role) + ": " + target.username
+      : "Role removed from " + target.username);
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("Role change failed. Please try again.");
   } finally {
     setAdminBusy(false);
   }
+}
+// Founder tops up a merchant's sellable stock directly (wholesale).
+async function adminAddStock() {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target || target.role !== "merchant")
+    return adminError("Select a merchant first.");
+  const amount = Math.floor(Number($("admin-coin-amount").value));
+  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
+    return adminError("Enter a stock amount between 1 and 1,000,000.");
+  if (!window.confirm("Add 🪙 " + amount + " merchant stock to " +
+      target.username + "?")) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const result = await db.ref("users/" + target.uid + "/merchantStock")
+      .transaction(cur => (Number(cur) || 0) + amount);
+    const after = Number(result.snapshot.val()) || 0;
+    recordCoinHistory(target.uid, 0, "merchant_stock",
+      "🏪 Stock top-up from Owner: +" + amount + " stock (now " + after + ")",
+      { allowZero: true });
+    await writeAdminLog("add_stock", target, amount);
+    toast("🏪 +" + amount + " stock for " + target.username +
+      " (now 🪙 " + after + ")");
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Stock top-up failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+function renderAdminStockRequests() {
+  const list = $("admin-stock-requests-list");
+  if (!list || !requireFounder()) return;
+  list.innerHTML = adminStockRequests.length
+    ? adminStockRequests.map(r => `
+    <div class="admin-room-row">
+      <span class="room-icon" style="background:#7c2d12">🏪</span>
+      <span class="card-info">
+        <span class="card-name">${esc(r.merchantName || "merchant")}</span>
+        <span class="card-sub">requests 🪙 ${Number(r.amount) || 0} stock · ${r.ts ? fmtDate(r.ts) + " " + fmtTime(r.ts) : ""}</span>
+      </span>
+      <span class="admin-room-actions">
+        <button type="button" class="btn-soft" data-stock-approve="${esc(r.id)}">✅ Approve</button>
+        <button type="button" class="btn-soft danger-soft" data-stock-reject="${esc(r.id)}">✕ Reject</button>
+      </span>
+    </div>`).join("")
+    : `<p class="empty-note">No pending stock requests.</p>`;
+  list.querySelectorAll("[data-stock-approve]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideStockRequest(btn.dataset.stockApprove, true)));
+  list.querySelectorAll("[data-stock-reject]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideStockRequest(btn.dataset.stockReject, false)));
+}
+async function decideStockRequest(requestId, approve) {
+  if (!requireFounder() || adminBusy) return;
+  const req = adminStockRequests.find(r => r.id === requestId);
+  if (!req) return;
+  const amount = Number(req.amount) || 0;
+  if (!window.confirm(approve
+      ? "Approve 🪙 " + amount + " stock for " + req.merchantName + "?"
+      : "Reject stock request from " + req.merchantName + "?")) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    // Claim the request first so a double-tap cannot grant twice.
+    const claim = await db.ref("stockRequests/" + requestId + "/status")
+      .transaction(cur => cur === "pending"
+        ? (approve ? "approved" : "rejected") : undefined);
+    if (!claim.committed) throw new Error("already decided");
+    await db.ref("stockRequests/" + requestId).update({
+      decidedBy: myUid, decidedAt: now()
+    });
+    if (approve) {
+      const result = await db.ref(
+        "users/" + req.merchantUid + "/merchantStock")
+        .transaction(cur => (Number(cur) || 0) + amount);
+      const after = Number(result.snapshot.val()) || 0;
+      recordCoinHistory(req.merchantUid, 0, "merchant_stock",
+        "🏪 Stock request approved: +" + amount + " stock (now " + after + ")",
+        { allowZero: true });
+    }
+    await writeAdminLog(approve ? "approve_stock" : "reject_stock",
+      { uid: req.merchantUid, username: req.merchantName }, amount);
+    toast(approve
+      ? "✅ Stock approved for " + req.merchantName
+      : "✕ Stock request rejected");
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Could not decide the request. Refresh and try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function setUserBanned(target, ban) {
+  await db.ref("users/" + target.uid).update({
+    banned: ban,
+    online: ban ? false : !!target.online,
+    lastSeen: now()
+  });
+  if (ban) {
+    await Promise.all(allRoomIds().map(roomId =>
+      db.ref("rooms/" + roomId + "/presence/" + target.uid)
+        .remove().catch(() => {})));
+  }
+  await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
 }
 async function adminToggleBan() {
   if (!requireFounder() || adminBusy) return;
@@ -2925,17 +3129,7 @@ async function adminToggleBan() {
   setAdminBusy(true);
   adminError("");
   try {
-    await db.ref("users/" + target.uid).update({
-      banned: ban,
-      online: ban ? false : !!target.online,
-      lastSeen: now()
-    });
-    if (ban) {
-      await Promise.all(allRoomIds().map(roomId =>
-        db.ref("rooms/" + roomId + "/presence/" + target.uid)
-          .remove().catch(() => {})));
-    }
-    await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
+    await setUserBanned(target, ban);
     toast(ban ? "🚫 Banned " + target.username : "✅ Unbanned " + target.username);
     await loadAdminDataAfterAction();
   } catch (e) {
@@ -3027,6 +3221,10 @@ function adminActionLabel(action) {
     remove_coins: "➖ Removed coins",
     make_admin: "⭐ Made admin",
     remove_admin: "⭐ Removed admin",
+    set_role: "🎖️ Role change",
+    add_stock: "🏪 Added merchant stock",
+    approve_stock: "✅ Approved stock request",
+    reject_stock: "✕ Rejected stock request",
     ban_user: "🚫 Banned user",
     unban_user: "✅ Unbanned user",
     broadcast: "📢 Broadcast",
@@ -3040,9 +3238,407 @@ function renderAdminLogs(logs) {
       <b>${adminActionLabel(log.action)}</b>
       ${log.targetName ? " · " + esc(log.targetName) : ""}
       ${log.amount ? " · 🪙 " + esc(log.amount) : ""}
+      ${log.detail ? " · " + esc(log.detail) : ""}
       <div class="card-sub">${log.ts ? fmtDate(log.ts) + " · " + fmtTime(log.ts) : ""}</div>
     </div>`).join("")
     : `<p class="empty-note">No admin actions yet.</p>`;
+}
+
+
+/* ---------------- Staff panel (admin / head mentor / mentor) ----
+   Mentors: view staff + logs, kick/mute/topic inside rooms.
+   Head mentors: also assign/remove MENTOR role only.
+   Admins: also ban/unban. Founder uses the Admin Panel instead.
+   Client-enforced until RTDB rules are hardened. */
+function staffError(msg) {
+  const el = $("staff-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+function setStaffBusy(busy) {
+  staffBusy = busy;
+  document.querySelectorAll("#staff-modal button:not(.modal-close)")
+    .forEach(btn => { btn.disabled = busy; });
+}
+async function openStaffPanel() {
+  if (!(isAdmin() || isHeadMentor() || isMentor())) return;
+  staffError("");
+  $("staff-role-line").innerHTML =
+    "You are " + roleBadge(me.role) +
+    (isAdmin() ? " — you can ban/unban users."
+      : isHeadMentor() ? " — you can assign/remove 🧭 Mentors."
+      : " — kick/mute/topic inside chatrooms.");
+  $("staff-modal").classList.remove("hidden");
+  await loadStaffData();
+}
+async function loadStaffData() {
+  if (staffBusy) return;
+  setStaffBusy(true);
+  staffError("");
+  try {
+    const [usersSnap, logsSnap] = await Promise.all([
+      db.ref("users").once("value"),
+      db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value")
+    ]);
+    staffUsers = usersSnap.exists() ? usersSnap.val() : {};
+    const users = Object.values(staffUsers).filter(u => u && u.username);
+    $("staff-stat-online").textContent = users.filter(u => u.online).length;
+    $("staff-stat-rooms").textContent =
+      allRoomIds().reduce((sum, id) => sum + (roomCounts[id] || 0), 0);
+    $("staff-stat-total-rooms").textContent = allRoomIds().length;
+    renderStaffList();
+    renderStaffUsers();
+    const logs = [];
+    logsSnap.forEach(child => logs.push({ id: child.key, ...child.val() }));
+    logs.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    $("staff-logs-list").innerHTML = logs.length ? logs.map(log => `
+      <div class="admin-record">
+        <b>${adminActionLabel(log.action)}</b>
+        ${log.targetName ? " · " + esc(log.targetName) : ""}
+        ${log.amount ? " · 🪙 " + esc(log.amount) : ""}
+        ${log.detail ? " · " + esc(log.detail) : ""}
+        <div class="card-sub">${log.adminName ? "by " + esc(log.adminName) + " · " : ""}${log.ts ? fmtDate(log.ts) + " · " + fmtTime(log.ts) : ""}</div>
+      </div>`).join("")
+      : `<p class="empty-note">No staff actions yet.</p>`;
+  } catch (e) {
+    staffError("Could not load staff data. Check your connection.");
+  } finally {
+    setStaffBusy(false);
+  }
+}
+function renderStaffList() {
+  const order = ["founder", "admin", "head_mentor", "mentor", "merchant"];
+  const users = Object.keys(staffUsers)
+    .map(uid => ({ uid, ...staffUsers[uid] }))
+    .filter(u => u.username && ROLE_INFO[u.role]);
+  $("staff-list").innerHTML = order.map(role => {
+    const group = users.filter(u => u.role === role)
+      .sort((a, b) => a.username.localeCompare(b.username));
+    if (!group.length) return "";
+    return `<div class="staff-group">${roleName(role)} (${group.length})</div>` +
+      group.map(u => `
+      <div class="admin-room-row">
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}</span>
+        </span>
+      </div>`).join("");
+  }).join("") || `<p class="empty-note">No staff yet.</p>`;
+}
+function renderStaffUsers() {
+  const q = $("staff-search").value.trim().toLowerCase();
+  const users = Object.keys(staffUsers)
+    .map(uid => ({ uid, ...staffUsers[uid] }))
+    .filter(u => u.username)
+    .filter(u => !q || u.username.toLowerCase().includes(q))
+    .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      a.username.localeCompare(b.username))
+    .slice(0, 60);
+  $("staff-users-list").innerHTML = users.length ? users.map(u => {
+    let action = "";
+    if (isAdmin() && u.uid !== myUid && roleRank(u.role) < roleRank("admin"))
+      action = `<button type="button" class="btn-soft${u.banned ? "" : " danger-soft"}" data-staff-ban="${esc(u.uid)}">${u.banned ? "✅ Unban" : "🚫 Ban"}</button>`;
+    else if (isHeadMentor() && u.uid !== myUid && u.role !== "founder" &&
+        u.role !== "admin" && u.role !== "head_mentor")
+      action = u.role === "mentor"
+        ? `<button type="button" class="btn-soft danger-soft" data-staff-mentor="${esc(u.uid)}">Remove 🧭 Mentor</button>`
+        : `<button type="button" class="btn-soft" data-staff-mentor="${esc(u.uid)}">Make 🧭 Mentor</button>`;
+    return `
+    <div class="admin-room-row">
+      ${avatarHTML(u)}
+      <span class="card-info">
+        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
+        <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}</span>
+      </span>
+      <span class="admin-room-actions">${action}</span>
+    </div>`;
+  }).join("") : `<p class="empty-note">No users found.</p>`;
+  $("staff-users-list").querySelectorAll("[data-staff-ban]").forEach(btn =>
+    btn.addEventListener("click", () => staffToggleBan(btn.dataset.staffBan)));
+  $("staff-users-list").querySelectorAll("[data-staff-mentor]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      headMentorToggleMentor(btn.dataset.staffMentor)));
+}
+async function staffToggleBan(uid) {
+  if (!isAdmin() || staffBusy) return;
+  const target = { uid, ...(staffUsers[uid] || {}) };
+  if (!target.username || uid === myUid ||
+      roleRank(target.role) >= roleRank("admin")) return;
+  const ban = !target.banned;
+  if (!window.confirm(ban
+      ? "Ban " + target.username + "? They will be signed out."
+      : "Unban " + target.username + "?")) return;
+  setStaffBusy(true);
+  staffError("");
+  try {
+    await setUserBanned(target, ban);
+    toast(ban ? "🚫 Banned " + target.username
+      : "✅ Unbanned " + target.username);
+    staffBusy = false;
+    await loadStaffData();
+  } catch (e) {
+    staffError("Ban change failed. Try again.");
+  } finally {
+    setStaffBusy(false);
+  }
+}
+async function headMentorToggleMentor(uid) {
+  if (!isHeadMentor() || staffBusy) return;
+  const target = { uid, ...(staffUsers[uid] || {}) };
+  if (!target.username || uid === myUid ||
+      ["founder", "admin", "head_mentor"].includes(target.role)) return;
+  const make = target.role !== "mentor";
+  if (!window.confirm(make
+      ? "Make " + target.username + " 🧭 Mentor?" +
+        (target.role ? " (replaces " + roleName(target.role) + ")" : "")
+      : "Remove 🧭 Mentor from " + target.username + "?")) return;
+  setStaffBusy(true);
+  staffError("");
+  try {
+    await setUserRole(target, make ? "mentor" : null);
+    toast(make ? "🧭 " + target.username + " is now Mentor"
+      : "🧭 Mentor removed from " + target.username);
+    staffBusy = false;
+    await loadStaffData();
+  } catch (e) {
+    staffError("Role change failed. Try again.");
+  } finally {
+    setStaffBusy(false);
+  }
+}
+
+/* ---------------- Merchant panel (coin retail) ------------------
+   Mig33 model: merchant buys coin stock in bulk from the Owner,
+   sells to users at their own retail price, keeps the profit.
+   Stock (users/{uid}/merchantStock) is separate from personal
+   credits. Founder view lists all merchants. */
+function merchantError(msg) {
+  const el = $("merchant-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+  if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function setMerchantBusy(busy) {
+  merchantBusy = busy;
+  document.querySelectorAll("#merchant-modal button:not(.modal-close)")
+    .forEach(btn => { btn.disabled = busy; });
+}
+async function openMerchantPanel() {
+  if (!isMerchant() && !isFounder()) return;
+  merchantError("");
+  $("merchant-modal").classList.remove("hidden");
+  await loadMerchantData();
+}
+async function loadMerchantData() {
+  if (merchantBusy) return;
+  setMerchantBusy(true);
+  merchantError("");
+  try {
+    if (isFounder() && !isMerchant()) {
+      $("merchant-own").classList.add("hidden");
+      $("merchant-founder").classList.remove("hidden");
+      const [usersSnap, reqSnap] = await Promise.all([
+        db.ref("users").once("value"),
+        db.ref("stockRequests").orderByChild("ts").limitToLast(50)
+          .once("value")
+      ]);
+      const users = usersSnap.exists() ? usersSnap.val() : {};
+      const merchants = Object.keys(users)
+        .map(uid => ({ uid, ...users[uid] }))
+        .filter(u => u.username && u.role === "merchant")
+        .sort((a, b) => (Number(b.merchantStock) || 0) -
+          (Number(a.merchantStock) || 0));
+      let pending = 0;
+      reqSnap.forEach(child => {
+        if (child.val() && child.val().status === "pending") pending++;
+      });
+      $("merchant-founder-note").textContent = pending
+        ? "⏳ " + pending + " stock request(s) waiting — approve them in the Admin Panel."
+        : "Approve stock requests and add stock in the Admin Panel.";
+      $("merchant-list").innerHTML = merchants.length
+        ? merchants.map(u => `
+        <div class="admin-room-row">
+          ${avatarHTML(u)}
+          <span class="card-info">
+            <span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
+            <span class="card-sub">stock 🪙 ${Number(u.merchantStock) || 0}${u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : ""}</span>
+          </span>
+          <span class="admin-user-balance">${creditsLabel(u.credits)}<span>personal</span></span>
+        </div>`).join("")
+        : `<p class="empty-note">No merchants yet. Assign 🏪 Merchant role in the Admin Panel.</p>`;
+      return;
+    }
+    $("merchant-founder").classList.add("hidden");
+    $("merchant-own").classList.remove("hidden");
+    const [meSnap, salesSnap, reqSnap] = await Promise.all([
+      db.ref("users/" + myUid).once("value"),
+      db.ref("sales").orderByChild("merchantUid").equalTo(myUid)
+        .once("value"),
+      db.ref("stockRequests").orderByChild("merchantUid").equalTo(myUid)
+        .once("value")
+    ]);
+    const fresh = meSnap.exists() ? meSnap.val() : {};
+    if (me) {
+      me.merchantStock = Number(fresh.merchantStock) || 0;
+      me.merchantPriceNote = fresh.merchantPriceNote || "";
+    }
+    $("merchant-stock").textContent = "🪙 " + (Number(fresh.merchantStock) || 0);
+    $("merchant-price-input").value = fresh.merchantPriceNote || "";
+    const sales = [];
+    salesSnap.forEach(child => sales.push({ id: child.key, ...child.val() }));
+    sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    $("merchant-total-sold").textContent =
+      "🪙 " + sales.reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+    $("merchant-sales-list").innerHTML = sales.length
+      ? sales.slice(0, 50).map(x => `
+      <div class="admin-record">
+        <b>🪙 ${Number(x.amount) || 0}</b> → ${esc(x.buyerName || "user")}
+        <div class="card-sub">${x.ts ? fmtDate(x.ts) + " · " + fmtTime(x.ts) : ""}</div>
+      </div>`).join("")
+      : `<p class="empty-note">No sales yet. Share your price and sell!</p>`;
+    const reqs = [];
+    reqSnap.forEach(child => reqs.push({ id: child.key, ...child.val() }));
+    reqs.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    $("merchant-requests-list").innerHTML = reqs.length
+      ? reqs.slice(0, 10).map(r => `
+      <div class="admin-record">
+        <b>🪙 ${Number(r.amount) || 0}</b> stock —
+        ${r.status === "pending" ? "⏳ waiting for Owner"
+          : r.status === "approved" ? "✅ approved" : "✕ rejected"}
+        <div class="card-sub">${r.ts ? fmtDate(r.ts) + " · " + fmtTime(r.ts) : ""}</div>
+      </div>`).join("")
+      : `<p class="empty-note">No stock requests yet.</p>`;
+  } catch (e) {
+    merchantError("Could not load merchant data. Check your connection.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
+async function merchantSell() {
+  if (!isMerchant() || merchantBusy || !ensureNotBanned()) return;
+  const buyerName = $("merchant-buyer-input").value.trim().toLowerCase();
+  const amount = Math.floor(Number($("merchant-sell-amount").value));
+  if (!buyerName) return merchantError("Enter the buyer's username.");
+  if (!Number.isFinite(amount) || amount < 1 || amount > 100000)
+    return merchantError("Enter an amount between 1 and 100,000 coins.");
+  if (buyerName === (me.username || "").toLowerCase())
+    return merchantError("You cannot sell coins to yourself.");
+  merchantError("");
+  setMerchantBusy(true);
+  try {
+    const nameSnap = await db.ref("usernames/" + buyerName).once("value");
+    if (!nameSnap.exists() || !nameSnap.val().uid)
+      return merchantError("User \"" + buyerName + "\" not found.");
+    const buyerUid = nameSnap.val().uid;
+    const buyerSnap = await db.ref("users/" + buyerUid).once("value");
+    if (!buyerSnap.exists()) return merchantError("Buyer profile not found.");
+    const buyer = { uid: buyerUid, ...buyerSnap.val() };
+    if (buyer.banned) return merchantError("That user is banned.");
+    if (!window.confirm("Sell 🪙 " + amount + " coins to " +
+        buyer.username + " from your stock?")) return;
+    // Deduct stock first (abort if not enough), then credit buyer.
+    const stockResult = await db.ref("users/" + myUid + "/merchantStock")
+      .transaction(cur => {
+        const stock = Number(cur) || 0;
+        return stock >= amount ? stock - amount : undefined;
+      });
+    if (!stockResult.committed)
+      return merchantError("Not enough stock. Request a top-up from the Owner.");
+    const stockAfter = Number(stockResult.snapshot.val()) || 0;
+    let buyerAfter;
+    try {
+      const creditResult = await db.ref("users/" + buyerUid + "/credits")
+        .transaction(cur => (Number(cur) || 0) + amount);
+      buyerAfter = Number(creditResult.snapshot.val()) || 0;
+    } catch (e) {
+      await db.ref("users/" + myUid + "/merchantStock")
+        .transaction(cur => (Number(cur) || 0) + amount).catch(() => {});
+      throw e;
+    }
+    if (me) me.merchantStock = stockAfter;
+    await db.ref("sales").push({
+      merchantUid: myUid, merchantName: me.username,
+      buyerUid, buyerName: buyer.username, amount, ts: now()
+    });
+    recordCoinHistory(myUid, -amount, "merchant_sale",
+      "🏪 Sold coins to " + buyer.username + " (stock)",
+      { balanceAfter: stockAfter });
+    recordCoinHistory(buyerUid, amount, "merchant_buy",
+      "🏪 Bought coins from merchant " + me.username,
+      { balanceAfter: buyerAfter });
+    // PM notification to buyer (best effort).
+    try {
+      const text = "🏪 I sold you 🪙 " + amount +
+        " coins. Thank you for buying from merchant " + me.username + "!";
+      await db.ref("pm/" + pmKey(myUid, buyerUid) + "/messages").push({
+        uid: myUid, username: me.username, avatar: me.avatar,
+        color: me.color, role: me.role || "", text, ts: now()
+      });
+      await db.ref("pmThreads/" + myUid + "/" + buyerUid).set({
+        username: buyer.username, avatar: buyer.avatar || "😀",
+        color: buyer.color || "#2a3460", role: buyer.role || "",
+        last: "You: " + text, ts: now()
+      });
+      await db.ref("pmThreads/" + buyerUid + "/" + myUid).set({
+        username: me.username, avatar: me.avatar, color: me.color,
+        role: me.role || "", last: text, ts: now()
+      });
+    } catch (e) { /* sale itself already succeeded */ }
+    $("merchant-buyer-input").value = "";
+    toast("🏪 Sold 🪙 " + amount + " to " + buyer.username +
+      " — stock left 🪙 " + stockAfter);
+    merchantBusy = false;
+    await loadMerchantData();
+  } catch (e) {
+    merchantError("Sale failed. Please try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
+async function merchantRequestStock() {
+  if (!isMerchant() || merchantBusy) return;
+  const amount = Math.floor(Number($("merchant-request-amount").value));
+  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
+    return merchantError("Enter a stock amount between 1 and 1,000,000.");
+  merchantError("");
+  setMerchantBusy(true);
+  try {
+    const pendingSnap = await db.ref("stockRequests")
+      .orderByChild("merchantUid").equalTo(myUid).once("value");
+    let hasPending = false;
+    pendingSnap.forEach(child => {
+      if (child.val() && child.val().status === "pending") hasPending = true;
+    });
+    if (hasPending)
+      return merchantError("You already have a pending request. Wait for the Owner.");
+    await db.ref("stockRequests").push({
+      merchantUid: myUid, merchantName: me.username,
+      amount, status: "pending", ts: now()
+    });
+    toast("⏳ Stock request sent to the Owner: 🪙 " + amount);
+    merchantBusy = false;
+    await loadMerchantData();
+  } catch (e) {
+    merchantError("Request failed. Please try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
+async function merchantSavePrice() {
+  if (!isMerchant() || merchantBusy) return;
+  const note = $("merchant-price-input").value.trim().slice(0, 60);
+  setMerchantBusy(true);
+  merchantError("");
+  try {
+    await db.ref("users/" + myUid).update({ merchantPriceNote: note });
+    if (me) me.merchantPriceNote = note;
+    toast(note ? "🏪 Price saved: " + note : "🏪 Price note cleared");
+  } catch (e) {
+    merchantError("Could not save price. Try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
 }
 
 /* ---------------- Credit transfer ---------------- */
@@ -3471,7 +4067,25 @@ function init() {
   document.querySelectorAll("[data-admin-reload]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminChangeCoins(1, Number(btn.dataset.adminReload))));
-  $("admin-role-btn").addEventListener("click", adminToggleRole);
+  document.querySelectorAll("[data-admin-role]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      adminSetRole(btn.dataset.adminRole || null)));
+  $("admin-add-stock-btn").addEventListener("click", adminAddStock);
+  $("staff-open-btn").addEventListener("click", openStaffPanel);
+  $("merchant-open-btn").addEventListener("click", openMerchantPanel);
+  $("staff-refresh-btn").addEventListener("click", loadStaffData);
+  $("staff-search").addEventListener("input", renderStaffUsers);
+  $("merchant-refresh-btn").addEventListener("click", loadMerchantData);
+  $("merchant-sell-btn").addEventListener("click", merchantSell);
+  $("merchant-request-btn").addEventListener("click", merchantRequestStock);
+  $("merchant-price-btn").addEventListener("click", merchantSavePrice);
+  $("merchant-admin-btn").addEventListener("click", () => {
+    $("merchant-modal").classList.add("hidden");
+    openAdminPanel();
+  });
+  $("um-buy-btn").addEventListener("click", () => {
+    if (modalUser) openPM(modalUser.uid);
+  });
   $("admin-ban-btn").addEventListener("click", adminToggleBan);
   $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
   $("banned-ok-btn").addEventListener("click", () => {

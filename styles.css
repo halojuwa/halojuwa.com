@@ -694,3 +694,40 @@ textarea.field { font-family: inherit; resize: none; }
 .menu-item.danger { color: #ff8a80; }
 .about-line { font-size: 14.5px; margin: 8px 0; }
 .about-line.muted { color: var(--muted); }
+
+/* Staff roles + merchant */
+.role-badge.head_mentor { background: linear-gradient(135deg, #5eead4, #0d9488); color: #04211d; box-shadow: 0 1px 6px rgba(13,148,136,.45); }
+.role-badge.mentor { background: linear-gradient(135deg, #86efac, #16a34a); color: #052e12; box-shadow: 0 1px 6px rgba(22,163,74,.45); }
+.role-badge.merchant { background: linear-gradient(135deg, #fdba74, #ea580c); color: #431407; box-shadow: 0 1px 6px rgba(234,88,12,.45); }
+.menu-item.staff-panel { color: #5eead4; }
+.menu-item.merchant { color: #fdba74; }
+.btn-staff {
+  width: 100%; margin-top: 14px; padding: 15px; border-radius: 999px; border: none;
+  background: linear-gradient(135deg, #5eead4, #0d9488); color: #04211d;
+  font-weight: 900; font-size: 16px;
+}
+.btn-merchant {
+  width: 100%; margin-top: 14px; padding: 15px; border-radius: 999px; border: none;
+  background: linear-gradient(135deg, #fdba74, #ea580c); color: #431407;
+  font-weight: 900; font-size: 16px;
+}
+.admin-role-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.admin-role-row .btn-soft {
+  flex: 1 1 30%; background: var(--field); color: var(--text); border: 2px solid transparent;
+  padding: 11px 6px; font-size: 13.5px;
+}
+.admin-role-row .btn-soft.selected { border-color: #ffb300; color: #ffd54d; }
+.admin-role-row .btn-soft:disabled { opacity: .55; }
+.admin-role-row .danger-soft { background: rgba(255,59,48,.16); color: #ff8a80; }
+.admin-stock-row { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.admin-stock-row .btn-soft { background: rgba(234,88,12,.22); color: #fdba74; border: none; padding: 12px; }
+.admin-stock-row .btn-soft:disabled { opacity: .5; }
+.staff-group { font-weight: 900; color: #5eead4; margin: 14px 0 2px; font-size: 14.5px; }
+.um-merchant {
+  margin: 12px 0 4px; padding: 12px 14px; border-radius: 16px; text-align: center;
+  background: rgba(234,88,12,.16); border: 1px solid rgba(234,88,12,.45);
+  color: #ffedd5; font-size: 14.5px; line-height: 1.5;
+}
+.um-merchant span { color: var(--muted); font-size: 13px; }
+#staff-error, #merchant-error { text-align: left; }
+#merchant-sell-amount, #merchant-request-amount { text-align: center; font-size: 19px; font-weight: 900; }
