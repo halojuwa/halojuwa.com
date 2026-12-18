@@ -171,6 +171,22 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .room-name, .card-name { font-weight: 800; font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-desc, .card-sub { color: var(--muted); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .room-online { color: var(--green); font-size: 13px; font-weight: 700; flex: none; }
+.room-card-main {
+  display: flex; align-items: center; gap: 13px; flex: 1 1 auto;
+  min-width: 0; text-align: left; padding: 0;
+}
+.room-card-main .room-name, .room-card-main .room-desc { display: block; }
+.room-fav-btn {
+  flex: none; font-size: 22px; line-height: 1; color: var(--muted);
+  padding: 10px 2px 10px 8px; margin: -6px -4px -6px 0;
+}
+.room-fav-btn.is-fav { color: #f59e0b; }
+.room-fav-btn:active { transform: scale(1.2); }
+.room-type-label {
+  display: inline-block; vertical-align: 2px; margin-left: 8px;
+  font-size: 11px; font-weight: 800; color: var(--muted);
+  background: var(--field); border-radius: 999px; padding: 2px 8px;
+}
 .card-actions { display: flex; gap: 8px; flex: none; }
 .card-actions .btn-soft { flex: none; padding: 9px 14px; font-size: 13.5px; }
 .empty-note { color: var(--muted); text-align: center; padding: 26px 10px; font-size: 14.5px; }
