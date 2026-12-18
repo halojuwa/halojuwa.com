@@ -802,7 +802,7 @@ textarea.field { font-family: inherit; resize: none; }
 }
 #become-merchant-message, #merchant-promotion-message { font-family: inherit; resize: vertical; }
 #become-merchant-error { text-align: left; }
-#become-merchant-apply-btn:disabled, #merchant-promotion-btn:disabled { opacity: .55; }
+#become-merchant-apply-btn:disabled, #become-mentor-apply-btn:disabled, #merchant-promotion-btn:disabled { opacity: .55; }
 
 
 /* MigX chatroom ID colours */

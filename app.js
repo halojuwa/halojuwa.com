@@ -209,11 +209,12 @@ const canApproveStockFor = (requesterRole, approverRole) =>
    OUTSIDE the app (bank/payment), and on approval credits stock
    is deducted FROM THE APPROVER and given to the applicant's
    merchantStock (selling stock, not personal balance). The
-   applicant needs NO credit balance. Ladder: normal user →
-   🏪 Merchant (pays Mentor 2,500 NPR, receives 2,500 × 200 =
-   500,000 stock) → 🧭 Mentor (pays HMT 20,000 NPR, receives
-   20,000 × 350 = 7,000,000 stock) → 🎓 Head Mentor/HMT (pays
-   Owner 100,000 NPR, receives 100,000 × 500 = 50,000,000 stock).
+   applicant needs NO credit balance. Entry: normal user →
+   🏪 Merchant directly, or normal user → 🧭 Mentor directly
+   through a Head Mentor; then Merchant → Mentor and
+   Mentor → 🎓 Head Mentor/HMT. Amounts are approver-panel
+   business only — applicant-facing UI shows role + how it
+   works, never amounts.
    Approver source: Owner deducts personal credits; Mentor/HMT
    approvers deduct their own merchantStock. Owner direct-assign
    stays free (no stock given). */
@@ -224,13 +225,12 @@ const ROLE_CASH_NPR = {
 const roleEntryStockCredits = (role) =>
   (ROLE_CASH_NPR[role] || 0) * buyRateForRole(role);
 const fmtCredits = (n) => (Number(n) || 0).toLocaleString("en-US");
-// Stock amount shown in credits; cash amount only in the apply
-// explanation (no price table in panels).
+// Stock/cash labels are for APPROVER panels and records only.
+// Applicant-facing UI (Become page, promotion blocks, pending
+// status, apply buttons) shows no amounts.
 const roleStockLabel = (role) => ROLE_CASH_NPR[role]
   ? "🪙 " + fmtCredits(roleEntryStockCredits(role)) + " credits stock"
   : "";
-const roleCashLabel = (role) => ROLE_CASH_NPR[role]
-  ? fmtCredits(ROLE_CASH_NPR[role]) + " NPR" : "";
 // Who may approve each role application (whoever approves pays
 // the stock). Founder (Owner) may approve any level.
 const ROLE_APPROVER_ROLES = {
@@ -247,11 +247,18 @@ const roleUplineName = (type) => type === "merchant" ? "Mentor"
 const roleApproversLabel = (type) => type === "merchant"
   ? "a Mentor, HMT or the Owner"
   : type === "mentor" ? "a Head Mentor or the Owner" : "the Owner";
-// Which current role may apply for each promotion. Legacy
-// applications without a type field are merchant applications.
-const PROMOTION_FROM_ROLE = {
-  merchant: null, mentor: "merchant", head_mentor: "mentor"
+// Which current roles may apply for each role. Normal (blue/U)
+// users may apply Merchant directly OR Mentor directly through
+// a Head Mentor; Merchants may apply Mentor; Mentors may apply
+// Head Mentor. Legacy applications without a type field are
+// merchant applications.
+const PROMOTION_FROM_ROLES = {
+  merchant: [null],
+  mentor: [null, "merchant"],
+  head_mentor: ["mentor"]
 };
+const canApplyForRole = (type, role) =>
+  (PROMOTION_FROM_ROLES[type] || []).includes(role || null);
 const applicationTypeRole = (app) =>
   app && ROLE_CASH_NPR[app.type] != null ? app.type : "merchant";
 const nextPromotionRole = () => !me ? null
@@ -3780,8 +3787,10 @@ function renderAdminLogs(logs) {
    merchantApplications/{pushId} {uid, username, type, fromRole,
    message, cashNpr, stockCredits, status: pending|approved|
    rejected, ts}. Legacy records without type are merchant
-   applications. Ladder: normal user → 🏪 Merchant → 🧭 Mentor →
-   🎓 Head Mentor/HMT. Cash is paid to the upline OUTSIDE the app;
+   applications. Entry: normal user → 🏪 Merchant directly or
+   → 🧭 Mentor directly through HMT; Merchant → Mentor;
+   Mentor → 🎓 Head Mentor/HMT. Cash is paid to the upline
+   OUTSIDE the app;
    on approval the approver's stock (Owner: personal credits) is
    deducted and the applicant receives it as merchantStock — the
    applicant needs no balance, and approver-insufficient leaves
@@ -3804,8 +3813,7 @@ async function loadMyMerchantApplications() {
 }
 // Shared submit for every ladder step. Returns true when sent.
 async function submitRoleApplication(type, message) {
-  const fromRole = PROMOTION_FROM_ROLE[type];
-  if ((me.role || null) !== fromRole)
+  if (!canApplyForRole(type, me.role || null))
     throw new Error("not eligible for " + type);
   // Re-check fresh so a second pending application (any type)
   // cannot slip in.
@@ -3822,71 +3830,88 @@ async function submitRoleApplication(type, message) {
   notifyRoleApprovers(type);
   return true;
 }
+// Normal (blue/U) users: two direct options — 🏪 Merchant, or
+// 🧭 Mentor through a Head Mentor. No amounts are shown here;
+// the upline explains details after applying.
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
   becomeMerchantError("");
   $("become-merchant-modal").classList.remove("hidden");
   saveViewState();
   const statusEl = $("become-merchant-status");
-  const applyBtn = $("become-merchant-apply-btn");
-  const feeLine = "Pay " + roleCashLabel("merchant") +
-    " cash to a Mentor outside the app (bank/payment). On " +
-    "approval you receive " + roleStockLabel("merchant") +
-    " in your Merchant Panel — no credit balance needed.";
+  const merchantBtn = $("become-merchant-apply-btn");
+  const mentorBtn = $("become-mentor-apply-btn");
+  const setButtons = (disabled, pendingType) => {
+    merchantBtn.disabled = disabled;
+    mentorBtn.disabled = disabled;
+    merchantBtn.textContent = pendingType === "merchant"
+      ? "⏳ Merchant application pending" : "🏪 Apply Merchant";
+    mentorBtn.textContent = pendingType === "mentor"
+      ? "⏳ Mentor application pending"
+      : "🧭 Apply Mentor (through HMT)";
+  };
   statusEl.classList.remove("hidden");
   statusEl.textContent = "⏳ Checking your application status…";
-  applyBtn.disabled = true;
+  setButtons(true, null);
   try {
     const apps = await loadMyMerchantApplications();
     if (!isNormalUser()) return;
     const latest = apps[0];
     if (latest && latest.status === "pending") {
-      statusEl.textContent = "⏳ Application pending — " +
-        roleApproversLabel("merchant") + " is reviewing it. " +
-        "You will get a private chat when it is decided. " + feeLine;
-      applyBtn.disabled = true;
-      applyBtn.textContent = "⏳ Application pending";
+      const pType = applicationTypeRole(latest);
+      statusEl.textContent = "⏳ " + roleName(pType) +
+        " application pending — " + roleApproversLabel(pType) +
+        " is reviewing it and will contact you. You will get a " +
+        "private chat when it is decided.";
+      setButtons(true, pType);
     } else {
       statusEl.textContent = (latest && latest.status === "rejected"
         ? "✕ Your last application was not approved. " +
-          "You can apply again below. "
-        : "") + feeLine;
-      applyBtn.disabled = false;
-      applyBtn.textContent = "🏪 Apply to become Merchant (receive " +
-        roleStockLabel("merchant") + ")";
+          "You can apply again below."
+        : "Apply for Merchant, or apply Mentor directly through " +
+          "a Head Mentor. Your upline will contact you and " +
+          "explain how it works.");
+      setButtons(false, null);
     }
   } catch (e) {
-    statusEl.textContent = feeLine;
-    applyBtn.disabled = false;
+    statusEl.textContent = "Apply for Merchant, or apply Mentor " +
+      "directly through a Head Mentor. Your upline will contact " +
+      "you and explain how it works.";
+    setButtons(false, null);
     becomeMerchantError("Could not check your application status. You can still apply below.");
   }
 }
-async function submitMerchantApplication() {
+async function submitMerchantApplication(type) {
   if (!me || !isNormalUser() || becomeMerchantBusy ||
       !ensureNotBanned()) return;
+  if (type !== "merchant" && type !== "mentor") return;
   const message = $("become-merchant-message").value;
   becomeMerchantBusy = true;
   $("become-merchant-apply-btn").disabled = true;
+  $("become-mentor-apply-btn").disabled = true;
   becomeMerchantError("");
   try {
-    const sent = await submitRoleApplication("merchant", message);
+    const sent = await submitRoleApplication(type, message);
     if (!sent) {
       becomeMerchantError("⏳ You already have a pending application. Please wait for your upline's decision.");
       await openBecomeMerchant();
       return;
     }
     $("become-merchant-message").value = "";
-    toast("🏪 Merchant application sent to your upline! On approval " +
-      "you receive " + roleStockLabel("merchant"));
+    toast(roleName(type) + " application sent! " +
+      roleApproversLabel(type) + " will contact you.");
     await openBecomeMerchant();
   } catch (e) {
     becomeMerchantError("Could not send your application. Check your connection and try again.");
     $("become-merchant-apply-btn").disabled = false;
+    $("become-mentor-apply-btn").disabled = false;
   } finally {
     becomeMerchantBusy = false;
   }
 }
 // Merchant Panel promotion block (Merchant → Mentor → HMT).
+// No amounts here — role + how it works only; the upline
+// explains details after applying.
 function renderMerchantPromotion(myApps) {
   const info = $("merchant-promotion-info");
   const statusEl = $("merchant-promotion-status");
@@ -3900,38 +3925,38 @@ function renderMerchantPromotion(myApps) {
     const pType = applicationTypeRole(pending);
     statusEl.textContent = "⏳ " + roleName(pType) +
       " application pending — " + roleApproversLabel(pType) +
-      " is reviewing it. On approval you receive " +
-      roleStockLabel(pType) + " from your upline.";
+      " is reviewing it and will contact you. On approval you " +
+      "receive selling stock from your upline.";
   }
   if (!type || type === "merchant") {
-    // Head Mentor is the top of the ladder.
-    info.textContent = "🎓 You are Head Mentor (HMT) — top of the " +
-      "seller promotion ladder. Keep selling from the Merchant Panel!";
+    // Head Mentor is the top seller role.
+    info.textContent = "🎓 You are Head Mentor (HMT) — top " +
+      "seller role. Keep selling and guiding your Mentors and " +
+      "Merchants from the Merchant Panel!";
     form.classList.add("hidden");
     return;
   }
   form.classList.remove("hidden");
   btn.disabled = !!pending;
   if (type === "mentor") {
-    info.innerHTML = "🧭 <b>Apply for Mentor</b> — pay <b>" +
-      roleCashLabel("mentor") + " cash to a Head Mentor</b> " +
-      "outside the app (bank/payment). On approval, <b>" +
-      roleStockLabel("mentor") + "</b> is deducted from the HMT " +
-      "and added to your stock. Mentors are seller users (not " +
-      "staff) with a red ID in chatrooms, and keep selling " +
-      "credits. No credit balance needed.";
-    btn.textContent = "🧭 Apply for Mentor (receive " +
-      roleStockLabel("mentor") + ")";
+    info.innerHTML = "🧭 <b>Apply for Mentor (through HMT)</b> — " +
+      "Mentors are higher seller users (not staff) with a red ID " +
+      "in chatrooms. How it works: apply here → a Head Mentor " +
+      "contacts you → payment is arranged outside the app → on " +
+      "approval you receive selling stock, sell credits to users " +
+      "and Merchants, guide your Merchants, and earn profit at " +
+      "your level. No credit balance needed to apply.";
+    btn.textContent = "🧭 Apply for Mentor";
   } else {
     info.innerHTML = "🎓 <b>Become Head Mentor (HMT)</b> — HMT is " +
       "by <b>direct contact with the Owner only</b>. Message the " +
-      "Owner first, then apply here. Pay <b>" +
-      roleCashLabel("head_mentor") + " cash to the Owner</b> " +
-      "outside the app (bank/payment). On approval, <b>" +
-      roleStockLabel("head_mentor") + "</b> is deducted from " +
-      "the Owner and added to your stock. No credit balance needed.";
-    btn.textContent = "🎓 Apply for Head Mentor (receive " +
-      roleStockLabel("head_mentor") + ")";
+      "Owner first, then apply here. How it works: apply → the " +
+      "Owner contacts you → payment is arranged outside the app " +
+      "→ on approval you receive selling stock, supply Mentors " +
+      "and Merchants, guide your sellers, and earn profit at the " +
+      "top level. HMT ID shows black in chatrooms. No credit " +
+      "balance needed to apply.";
+    btn.textContent = "🎓 Apply for Head Mentor";
   }
   if (pending) btn.textContent = "⏳ Application pending";
 }
@@ -3949,8 +3974,8 @@ async function submitPromotionApplication() {
       return;
     }
     $("merchant-promotion-message").value = "";
-    toast(roleName(type) + " application sent to your upline! On " +
-      "approval you receive " + roleStockLabel(type));
+    toast(roleName(type) + " application sent! " +
+      roleApproversLabel(type) + " will contact you.");
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
@@ -4086,7 +4111,7 @@ async function decideRoleApplicationCore(app, approve) {
     return { removed: false,
       error: "Could not load the applicant. Refresh and try again." };
   }
-  if (approve && (applicant.role || null) !== PROMOTION_FROM_ROLE[type]) {
+  if (approve && !canApplyForRole(type, applicant.role || null)) {
     // Stale application (role changed since applying, e.g. already
     // promoted): decline + remove it instead of leaving it stuck.
     const claim = await db.ref(
@@ -4189,17 +4214,17 @@ async function decideRoleApplicationCore(app, approve) {
         ? " · stock given " + roleStockLabel(type) : "")).catch(() => {});
     await sendDirectPM(app.uid, approve
       ? "🎉 Congratulations! " + me.username + " approved you as " +
-        roleName(type) + ". " + roleStockLabel(type) +
-        " was added to your Merchant Panel stock." +
+        roleName(type) + ". Selling stock was added to your " +
+        "Merchant Panel." +
         (type === "merchant"
           ? " Open ☰ Menu → Merchant Panel, set your price note, " +
             "and start selling coins to users."
           : type === "mentor"
-            ? " Keep selling from ☰ Menu → Merchant Panel. Your ID " +
-              "is now red in chatrooms."
-            : " You are now Head Mentor (HMT), top seller rank. Keep " +
-              "selling from ☰ Menu → Merchant Panel. Your ID is now " +
-              "black in chatrooms.")
+            ? " Open ☰ Menu → Merchant Panel to sell credits and " +
+              "supply your Merchants. Your ID is now red in chatrooms."
+            : " You are now Head Mentor (HMT), top seller role. " +
+              "Open ☰ Menu → Merchant Panel to sell and guide your " +
+              "sellers. Your ID is now black in chatrooms.")
       : "🎖️ Your " + roleName(type) + " application was not " +
         "approved this time. No credits were deducted. Stay active " +
         "in HeyChum and you can apply again later.")
@@ -4208,7 +4233,7 @@ async function decideRoleApplicationCore(app, approve) {
       approve ? "Application approved" : "Application not approved",
       approve
         ? me.username + " approved you as " + roleName(type) +
-          ". " + roleStockLabel(type) + " added to your stock."
+          ". Selling stock was added to your Merchant Panel."
         : "Your " + roleName(type) +
           " application was not approved. No credits were deducted.",
       "role_decision");
@@ -5816,7 +5841,10 @@ function init() {
     openAdminPanel();
   });
   $("become-merchant-open-btn").addEventListener("click", openBecomeMerchant);
-  $("become-merchant-apply-btn").addEventListener("click", submitMerchantApplication);
+  $("become-merchant-apply-btn").addEventListener("click",
+    () => submitMerchantApplication("merchant"));
+  $("become-mentor-apply-btn").addEventListener("click",
+    () => submitMerchantApplication("mentor"));
   $("help-open-btn").addEventListener("click", openHelp);
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);

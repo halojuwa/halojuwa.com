@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218af">
+<link rel="stylesheet" href="styles.css?v=20261218ag">
 </head>
 <body>
 
@@ -246,7 +246,7 @@
     <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
     <button id="staff-open-btn" class="btn-staff hidden">🛡️ Staff Panel</button>
     <button id="merchant-open-btn" class="btn-merchant hidden">🏪 Merchant Panel</button>
-    <button id="become-merchant-open-btn" class="btn-merchant hidden">🏪 Become a Merchant</button>
+    <button id="become-merchant-open-btn" class="btn-merchant hidden">🎖️ Apply Merchant / Mentor</button>
     <button id="help-open-btn" class="btn-help">🆘 Help / Report Problem</button>
     <button id="logout-btn" class="btn-danger">Log out</button>
   </section>
@@ -674,30 +674,33 @@
   </div>
 </div>
 
-<!-- Become a Merchant (normal users) -->
+<!-- Apply Merchant / Mentor (normal users) -->
 <div id="become-merchant-modal" class="modal hidden">
   <div class="modal-card">
     <button class="modal-close" data-close="become-merchant-modal">✕</button>
-    <h3>🏪 Become a Merchant</h3>
-    <p class="auth-sub">Merchants are HeyChum's coin retailers. You buy coin stock from your upline, sell credits to users, and keep the profit.</p>
-    <p class="merchant-req"><b>🎖️ Promotion ladder</b><br>
-      🏪 Merchant → 🧭 Mentor (Merchant applies) → 🎓 Head Mentor / HMT (Mentor applies, direct contact with the Owner only)<br>
-      You pay cash to your upline <b>outside the app</b> (bank/payment), and on approval credits stock is given to you from your upline. No credit balance needed.</p>
+    <h3>🎖️ Become a Seller</h3>
+    <p class="auth-sub">Normal users can apply directly for either seller role. Choose the role that fits you — your upline will contact you and explain the details.</p>
+    <p class="merchant-req"><b>🏪 Merchant (M)</b><br>
+      HeyChum's coin retailer. You receive selling stock from your upline, sell credits to users, help your buyers, and keep the profit from your sales. Your ID shows purple in chatrooms with the 🏪 M badge.</p>
+    <p class="merchant-req"><b>🧭 Mentor (MT) — apply through a Head Mentor</b><br>
+      A higher seller role. You receive selling stock through a Head Mentor (HMT), sell credits to users and to Merchants below you, guide your Merchants, and earn profit at your level. Your ID shows red in chatrooms with the 🧭 MT badge.</p>
     <p class="merchant-req"><b>How it works</b><br>
-      1️⃣ Apply below — a Mentor, HMT or the Owner reviews your application.<br>
-      2️⃣ Pay 2,500 NPR cash to a Mentor outside the app (bank/payment).<br>
-      3️⃣ On approval, 🪙 500,000 credits stock is deducted from your upline and added to your Merchant Panel stock, with the 🏪 Merchant badge.<br>
-      4️⃣ Sell coins to users from your stock and keep the profit. Later, apply for 🧭 Mentor from the Merchant Panel.</p>
+      1️⃣ Apply for Merchant or Mentor below.<br>
+      2️⃣ Your upline reviews your application and contacts you.<br>
+      3️⃣ Payment is arranged with your upline outside the app.<br>
+      4️⃣ On approval you get the role badge and selling stock in your Merchant Panel.<br>
+      5️⃣ Sell credits to users (Mentors also supply Merchants) and earn profit. No credit balance is needed to apply.</p>
     <p class="merchant-req"><b>Requirements</b><br>
-      ✅ Pay 2,500 NPR cash to a Mentor outside the app<br>
       ✅ Be an active, trusted HeyChum member<br>
       ✅ Sell honestly to buyers<br>
-      ✅ Help buyers who have coin problems</p>
+      ✅ Help buyers who have coin problems<br>
+      ✅ Follow your upline's guidance</p>
     <div id="become-merchant-status" class="merchant-status hidden"></div>
     <label class="field-label" for="become-merchant-message">Message to your upline <span class="optional">(optional)</span></label>
     <textarea id="become-merchant-message" class="field" rows="3" maxlength="300" placeholder="e.g. I am active every day and want to sell coins in my area…"></textarea>
     <p id="become-merchant-error" class="form-error hidden"></p>
-    <button id="become-merchant-apply-btn" class="btn-primary">🏪 Apply to become Merchant (receive 🪙 500,000 credits stock)</button>
+    <button id="become-merchant-apply-btn" class="btn-primary">🏪 Apply Merchant</button>
+    <button id="become-mentor-apply-btn" class="btn-primary">🧭 Apply Mentor (through HMT)</button>
   </div>
 </div>
 
@@ -765,7 +768,7 @@
     <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel"><span class="menu-icon">⭐</span>Admin Panel</button>
     <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel"><span class="menu-icon">🛡️</span>Staff Panel</button>
     <button id="menu-seller-item" class="menu-item merchant hidden" data-menu="seller-panel"><span class="menu-icon">🏪</span>Merchant Panel</button>
-    <button id="menu-become-merchant-item" class="menu-item merchant hidden" data-menu="become-merchant"><span class="menu-icon">🏪</span>Become a Merchant</button>
+    <button id="menu-become-merchant-item" class="menu-item merchant hidden" data-menu="become-merchant"><span class="menu-icon">🎖️</span>Apply Merchant / Mentor</button>
     <button class="menu-item help" data-menu="help"><span class="menu-icon">🆘</span>Help / Report Problem</button>
     <div class="menu-divider"></div>
     <button class="menu-item" data-menu="about"><span class="menu-icon">ℹ️</span>About HeyChum</button>
@@ -780,7 +783,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.18af</b></p>
+    <p class="about-line">Version <b>2026.12.18ag</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -793,6 +796,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218af"></script>
+<script src="app.js?v=20261218ag"></script>
 </body>
 </html>
