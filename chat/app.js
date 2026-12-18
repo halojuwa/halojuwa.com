@@ -152,6 +152,36 @@ const ROLE_INFO = {
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
 const roleName = (role) => ROLE_INFO[role]
   ? ROLE_INFO[role].icon + " " + ROLE_INFO[role].label : "no role";
+/* Role entry prices. Official rate: 1 NPR = 10,000 credits.
+   Promotion ladder by application (fee auto-deducted in credits
+   from the applicant and paid to the Owner on approval):
+   normal user → 🏪 Merchant → 🧭 Mentor → 🎓 Head Mentor (HMT).
+   Owner direct-assign stays free (Owner's gift). */
+const CREDITS_PER_NPR = 10000;
+const ROLE_ENTRY_FEES_NPR = {
+  merchant: 2500,       // 25,000,000 credits
+  mentor: 20000,        // 200,000,000 credits
+  head_mentor: 100000   // 1,000,000,000 credits
+};
+const roleEntryFeeCredits = (role) =>
+  (ROLE_ENTRY_FEES_NPR[role] || 0) * CREDITS_PER_NPR;
+const fmtCredits = (n) => (Number(n) || 0).toLocaleString("en-US");
+const roleFeeLabel = (role) => ROLE_ENTRY_FEES_NPR[role]
+  ? fmtCredits(ROLE_ENTRY_FEES_NPR[role]) + " NPR = " +
+    fmtCredits(roleEntryFeeCredits(role)) + " credits"
+  : "";
+// Which current role may apply for each promotion. Legacy
+// applications without a type field are merchant applications.
+const PROMOTION_FROM_ROLE = {
+  merchant: null, mentor: "merchant", head_mentor: "mentor"
+};
+const applicationTypeRole = (app) =>
+  app && ROLE_ENTRY_FEES_NPR[app.type] != null ? app.type : "merchant";
+const nextPromotionRole = () => !me ? null
+  : !me.role ? "merchant"
+  : me.role === "merchant" ? "mentor"
+  : me.role === "mentor" ? "head_mentor"
+  : null;
 function roleBadge(role, large) {
   const info = ROLE_INFO[role];
   if (!info) return "";
@@ -216,14 +246,15 @@ const COIN_HISTORY_FILTERS = {
   transfers: ["transfer_in", "transfer_out"],
   bonus: ["signup", "daily", "spin"],
   admin: ["admin_add", "admin_remove"],
-  merchant: ["merchant_sale", "merchant_buy", "merchant_stock"]
+  merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee"]
 };
 const COIN_HISTORY_ICONS = {
   signup: "🎉", daily: "🎁", spin: "🎡", game_solo: "🎮", game_bot: "🃏",
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
-  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪"
+  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪",
+  role_fee: "🎖️"
 };
 // ROOM_PURE_START
 function slugifyRoomName(name) {
@@ -1346,7 +1377,7 @@ function drawPeoples() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant" + (u.merchantPriceNote ? " · " + esc(u.merchantPriceNote) : "") : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}${isSellerRole(u.role) ? " · 🏪 Merchant · " + esc(u.merchantPriceNote || "1 NPR = 10,000 credits") : ""}</span>
       </span>
       <span class="room-online">${u.online ? "● online" : "offline"}</span>
     </button>`).join("")
@@ -1372,7 +1403,7 @@ async function openUserModal(uid) {
   const merchantBox = $("um-merchant");
   if (isSellerRole(u.role)) {
     merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ")" +
-      (u.merchantPriceNote ? " — " + esc(u.merchantPriceNote) : "") +
+      " — " + esc(u.merchantPriceNote || "1 NPR = 10,000 credits") +
       "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
     merchantBox.classList.remove("hidden");
     $("um-buy-btn").classList.remove("hidden");
@@ -2973,14 +3004,15 @@ async function writeAdminLog(action, target, amount, detail) {
 }
 // Shared role setter (founder panel + head-mentor staff panel).
 // Founder role can never be granted or removed here.
-async function setUserRole(target, role) {
+async function setUserRole(target, role, detailSuffix) {
   const result = await db.ref("users/" + target.uid + "/role")
     .transaction(cur => cur === "founder" ? cur : role);
   if (!result.committed || result.snapshot.val() === "founder")
     throw new Error("protected role");
   await writeAdminLog("set_role", target, 0,
     (target.role ? roleName(target.role) : "no role") +
-    " → " + (role ? roleName(role) : "no role"));
+    " → " + (role ? roleName(role) : "no role") +
+    (detailSuffix ? " " + detailSuffix : "")).catch(() => {});
 }
 // reloadAmount (from the "🔄 Reload my coins" buttons) tops up the
 // founder's own account through this same path: transaction, coin
@@ -3049,13 +3081,19 @@ async function adminSetRole(role) {
   if ((target.role || null) === role) return;
   if (!window.confirm(role
       ? "Make " + target.username + " " + roleName(role) + "?" +
-        (target.role ? " (replaces " + roleName(target.role) + ")" : "")
+        (target.role ? " (replaces " + roleName(target.role) + ")" : "") +
+        (ROLE_ENTRY_FEES_NPR[role]
+          ? "\n\nDirect assign by Owner is FREE — no entry fee " +
+            "deducted. (By application it costs " +
+            roleFeeLabel(role) + ".)"
+          : "")
       : "Remove " + roleName(target.role) + " role from " +
         target.username + "?")) return;
   setAdminBusy(true);
   adminError("");
   try {
-    await setUserRole(target, role);
+    await setUserRole(target, role,
+      ROLE_ENTRY_FEES_NPR[role] ? "(direct assign by Owner, free)" : "");
     toast(role
       ? roleName(role) + ": " + target.username
       : "Role removed from " + target.username);
@@ -3310,7 +3348,9 @@ function adminActionLabel(action) {
     mute_user: "🔇 Muted user",
     resolve_report: "✅ Solved user problem",
     approve_merchant: "🏪 Approved merchant application",
-    reject_merchant: "✕ Rejected merchant application"
+    reject_merchant: "✕ Rejected merchant application",
+    approve_role: "🎖️ Approved role application (fee paid)",
+    reject_role: "✕ Rejected role application"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
@@ -3328,12 +3368,18 @@ function renderAdminLogs(logs) {
 
 
 
-/* ---------------- Become a Merchant ----------------
-   Normal users (no role) apply at
-   merchantApplications/{pushId} {uid, username, message,
-   status: pending|approved|rejected, ts}. One pending application
-   at a time. The Owner approves/rejects in the Owner Panel;
-   approval grants the merchant role and PMs the user. */
+/* ------------- Role applications / promotion ladder -------------
+   merchantApplications/{pushId} {uid, username, type, fromRole,
+   message, feeNpr, feeCredits, status: pending|approved|rejected,
+   ts}. Legacy records without type are merchant applications.
+   Ladder: normal user → 🏪 Merchant (2,500 NPR) → 🧭 Mentor
+   (20,000 NPR) → 🎓 Head Mentor/HMT (100,000 NPR), at
+   1 NPR = 10,000 credits. One pending application per user across
+   all types. On Owner approval the entry fee is auto-deducted in
+   credits from the applicant and paid to the Owner; insufficient
+   balance blocks approval (application stays pending). The fee is
+   the entry price only — coin stock is bought separately through
+   stock requests. Owner direct-assign remains free. */
 function becomeMerchantError(msg) {
   const el = $("become-merchant-error");
   el.textContent = msg || "";
@@ -3346,12 +3392,34 @@ async function loadMyMerchantApplications() {
   snap.forEach(child => apps.push({ id: child.key, ...child.val() }));
   return apps.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
+// Shared submit for every ladder step. Returns true when sent.
+async function submitRoleApplication(type, message) {
+  const fromRole = PROMOTION_FROM_ROLE[type];
+  if ((me.role || null) !== fromRole)
+    throw new Error("not eligible for " + type);
+  // Re-check fresh so a second pending application (any type)
+  // cannot slip in.
+  const apps = await loadMyMerchantApplications();
+  if (apps.some(a => a.status === "pending")) return false;
+  await db.ref("merchantApplications").push({
+    uid: myUid, username: me.username, type,
+    fromRole: me.role || null,
+    message: String(message || "").trim().slice(0, 300),
+    feeNpr: ROLE_ENTRY_FEES_NPR[type],
+    feeCredits: roleEntryFeeCredits(type),
+    status: "pending", ts: now()
+  });
+  return true;
+}
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
   becomeMerchantError("");
   $("become-merchant-modal").classList.remove("hidden");
   const statusEl = $("become-merchant-status");
   const applyBtn = $("become-merchant-apply-btn");
+  const feeLine = "Entry fee on approval: " + roleFeeLabel("merchant") +
+    ", auto-deducted from your credits and paid to the Owner. " +
+    "Your balance: 🪙 " + fmtCredits(me.credits) + " credits.";
   statusEl.classList.remove("hidden");
   statusEl.textContent = "⏳ Checking your application status…";
   applyBtn.disabled = true;
@@ -3361,22 +3429,21 @@ async function openBecomeMerchant() {
     const latest = apps[0];
     if (latest && latest.status === "pending") {
       statusEl.textContent = "⏳ Application pending — the Owner is " +
-        "reviewing it. You will get a private chat when it is decided.";
+        "reviewing it. You will get a private chat when it is decided. " +
+        feeLine;
       applyBtn.disabled = true;
       applyBtn.textContent = "⏳ Application pending";
-    } else if (latest && latest.status === "rejected") {
-      statusEl.textContent = "✕ Your last application was not approved. " +
-        "You can apply again below.";
-      applyBtn.disabled = false;
-      applyBtn.textContent = "🏪 Apply to become Merchant";
     } else {
-      statusEl.classList.add("hidden");
-      statusEl.textContent = "";
+      statusEl.textContent = (latest && latest.status === "rejected"
+        ? "✕ Your last application was not approved. " +
+          "You can apply again below. "
+        : "") + feeLine;
       applyBtn.disabled = false;
-      applyBtn.textContent = "🏪 Apply to become Merchant";
+      applyBtn.textContent = "🏪 Apply to become Merchant (" +
+        roleFeeLabel("merchant") + ")";
     }
   } catch (e) {
-    statusEl.classList.add("hidden");
+    statusEl.textContent = feeLine;
     applyBtn.disabled = false;
     becomeMerchantError("Could not check your application status. You can still apply below.");
   }
@@ -3384,24 +3451,20 @@ async function openBecomeMerchant() {
 async function submitMerchantApplication() {
   if (!me || !isNormalUser() || becomeMerchantBusy ||
       !ensureNotBanned()) return;
-  const message = $("become-merchant-message").value.trim().slice(0, 300);
+  const message = $("become-merchant-message").value;
   becomeMerchantBusy = true;
   $("become-merchant-apply-btn").disabled = true;
   becomeMerchantError("");
   try {
-    // Re-check fresh so a second pending application cannot slip in.
-    const apps = await loadMyMerchantApplications();
-    if (apps.some(a => a.status === "pending")) {
+    const sent = await submitRoleApplication("merchant", message);
+    if (!sent) {
       becomeMerchantError("⏳ You already have a pending application. Please wait for the Owner's decision.");
       await openBecomeMerchant();
       return;
     }
-    await db.ref("merchantApplications").push({
-      uid: myUid, username: me.username, message,
-      status: "pending", ts: now()
-    });
     $("become-merchant-message").value = "";
-    toast("🏪 Merchant application sent to the Owner!");
+    toast("🏪 Merchant application sent to the Owner! Fee on approval: " +
+      roleFeeLabel("merchant"));
     await openBecomeMerchant();
   } catch (e) {
     becomeMerchantError("Could not send your application. Check your connection and try again.");
@@ -3410,24 +3473,101 @@ async function submitMerchantApplication() {
     becomeMerchantBusy = false;
   }
 }
+// Merchant Panel promotion block (Merchant → Mentor → HMT).
+function renderMerchantPromotion(myApps) {
+  const info = $("merchant-promotion-info");
+  const statusEl = $("merchant-promotion-status");
+  const form = $("merchant-promotion-form");
+  const btn = $("merchant-promotion-btn");
+  if (!info || !statusEl || !form || !btn) return;
+  const type = nextPromotionRole();
+  const pending = (myApps || []).find(a => a.status === "pending");
+  statusEl.classList.toggle("hidden", !pending);
+  if (pending) {
+    const pType = applicationTypeRole(pending);
+    statusEl.textContent = "⏳ " + roleName(pType) +
+      " application pending — the Owner is reviewing it. On approval " +
+      roleFeeLabel(pType) + " is auto-deducted from your credits " +
+      "and paid to the Owner.";
+  }
+  if (!type || type === "merchant") {
+    // Head Mentor is the top of the ladder.
+    info.textContent = "🎓 You are Head Mentor (HMT) — top of the " +
+      "promotion ladder. Thank you for helping the Owner!";
+    form.classList.add("hidden");
+    return;
+  }
+  form.classList.remove("hidden");
+  btn.disabled = !!pending;
+  if (type === "mentor") {
+    info.innerHTML = "🧭 <b>Apply for Mentor</b> — entry fee " +
+      "<b>" + roleFeeLabel("mentor") + "</b>, auto-deducted from " +
+      "your credits and paid to the Owner when approved. Mentors " +
+      "are Official Staff (help the Owner, solve user problems) " +
+      "and keep selling credits. Your balance: 🪙 " +
+      fmtCredits(me.credits) + " credits.";
+    btn.textContent = "🧭 Apply for Mentor (" + roleFeeLabel("mentor") + ")";
+  } else {
+    info.innerHTML = "🎓 <b>Become Head Mentor (HMT)</b> — HMT is " +
+      "by <b>direct contact with Staff/Owner only</b>. Message the " +
+      "Owner/Staff first, then apply here. Entry fee <b>" +
+      roleFeeLabel("head_mentor") + "</b>, auto-deducted from " +
+      "your credits and paid to the Owner when approved. " +
+      "Your balance: 🪙 " + fmtCredits(me.credits) + " credits.";
+    btn.textContent = "🎓 Apply for Head Mentor (" +
+      roleFeeLabel("head_mentor") + ")";
+  }
+  if (pending) btn.textContent = "⏳ Application pending";
+}
+async function submitPromotionApplication() {
+  if (!me || merchantBusy || !ensureNotBanned()) return;
+  const type = nextPromotionRole();
+  if (!type || type === "merchant") return;
+  merchantError("");
+  setMerchantBusy(true);
+  try {
+    const sent = await submitRoleApplication(
+      type, $("merchant-promotion-message").value);
+    if (!sent) {
+      merchantError("⏳ You already have a pending application. Please wait for the Owner's decision.");
+      return;
+    }
+    $("merchant-promotion-message").value = "";
+    toast(roleName(type) + " application sent to the Owner! Fee on " +
+      "approval: " + roleFeeLabel(type));
+    merchantBusy = false;
+    await loadMerchantData();
+  } catch (e) {
+    merchantError("Could not send your application. Check your connection and try again.");
+  } finally {
+    setMerchantBusy(false);
+  }
+}
 function renderMerchantApplications() {
   const list = $("admin-merchant-applications-list");
   if (!list || !requireFounder()) return;
   list.innerHTML = adminMerchantApplications.length
-    ? adminMerchantApplications.map(a => `
+    ? adminMerchantApplications.map(a => {
+      const type = applicationTypeRole(a);
+      const applicant = adminUsers[a.uid] || {};
+      const balance = Number(applicant.credits) || 0;
+      const fee = roleEntryFeeCredits(type);
+      return `
     <div class="report-row">
       <div class="report-head">
-        <span class="card-name">🏪 ${esc(a.username || "user")}</span>
+        <span class="card-name">${esc(a.username || "user")} → ${roleName(type)}</span>
         <span class="report-category">⏳ pending</span>
       </div>
-      <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""}</div>
+      <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"} · now ${applicant.role ? roleName(applicant.role) : "normal user"}</div>
+      <div class="card-sub">Entry fee: <b>${roleFeeLabel(type)}</b> · applicant balance: 🪙 ${fmtCredits(balance)} credits${balance < fee ? " ⚠️ not enough" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
-        <button type="button" class="btn-soft" data-merchant-app-approve="${esc(a.id)}">✅ Approve — make Merchant</button>
+        <button type="button" class="btn-soft" data-merchant-app-approve="${esc(a.id)}">✅ Approve — deduct ${fmtCredits(fee)} credits &amp; make ${ROLE_INFO[type].label}</button>
         <button type="button" class="btn-soft danger-soft" data-merchant-app-reject="${esc(a.id)}">✕ Reject</button>
       </div>
-    </div>`).join("")
-    : `<p class="empty-note">No pending merchant applications.</p>`;
+    </div>`;
+    }).join("")
+    : `<p class="empty-note">No pending role applications.</p>`;
   list.querySelectorAll("[data-merchant-app-approve]").forEach(btn =>
     btn.addEventListener("click", () =>
       decideMerchantApplication(btn.dataset.merchantAppApprove, true)));
@@ -3435,20 +3575,67 @@ function renderMerchantApplications() {
     btn.addEventListener("click", () =>
       decideMerchantApplication(btn.dataset.merchantAppReject, false)));
 }
+// Transactional credit adjust. With requireSufficient, aborts
+// (committed=false) when the balance cannot cover a debit.
+async function adjustUserCredits(uid, delta, requireSufficient) {
+  const result = await db.ref("users/" + uid + "/credits")
+    .transaction(cur => {
+      const balance = Number(cur) || 0;
+      if (requireSufficient && balance + delta < 0) return undefined;
+      return balance + delta;
+    });
+  return {
+    committed: result.committed,
+    after: Number(result.snapshot.val()) || 0
+  };
+}
 async function decideMerchantApplication(applicationId, approve) {
   if (!requireFounder() || adminBusy) return;
   const app = adminMerchantApplications.find(a => a.id === applicationId);
   if (!app) return;
-  const applicant = adminUsers[app.uid] || {};
-  if (approve && applicant.role)
-    return adminError((app.username || "This user") + " already has the " +
-      roleName(applicant.role) + " role. Refresh the panel.");
+  const type = applicationTypeRole(app);
+  const fee = roleEntryFeeCredits(type);
+  const applicantName = app.username || "user";
+  // Fresh applicant profile: ladder eligibility + balance.
+  let applicant = {};
+  try {
+    const snap = await db.ref("users/" + app.uid).once("value");
+    applicant = snap.exists() ? snap.val() : {};
+  } catch (e) {
+    return adminError("Could not load the applicant. Refresh and try again.");
+  }
+  if (approve && (applicant.role || null) !== PROMOTION_FROM_ROLE[type])
+    return adminError(applicantName + " is now " +
+      (applicant.role ? roleName(applicant.role) : "a normal user") +
+      " and cannot become " + roleName(type) +
+      " from there. Refresh the panel.");
+  const balance = Number(applicant.credits) || 0;
+  if (approve && balance < fee) {
+    // Blocked, not rejected: application stays pending.
+    adminError("⚠️ Cannot approve: " + applicantName + " has 🪙 " +
+      fmtCredits(balance) + " credits but the " + ROLE_INFO[type].label +
+      " entry fee is " + roleFeeLabel(type) +
+      ". Application stays pending.");
+    await sendDirectPM(app.uid,
+      "🎖️ Your " + roleName(type) + " application is waiting: you " +
+      "need " + fmtCredits(fee) + " credits (" +
+      fmtCredits(ROLE_ENTRY_FEES_NPR[type]) + " NPR) for the entry " +
+      "fee, auto-deducted on approval. Your balance is 🪙 " +
+      fmtCredits(balance) + " credits. Buy credits from a merchant, " +
+      "then tell the Owner.").catch(() => {});
+    return;
+  }
   if (!window.confirm(approve
-      ? "Approve " + (app.username || "user") + " as 🏪 Merchant?"
-      : "Reject merchant application from " + (app.username || "user") + "?"))
+      ? "Approve " + applicantName + " as " + roleName(type) + "?\n\n" +
+        "Entry fee " + roleFeeLabel(type) + " will be auto-deducted " +
+        "from " + applicantName + " and paid to you (Owner)."
+      : "Reject " + roleName(type) + " application from " +
+        applicantName + "? No credits will be deducted."))
     return;
   setAdminBusy(true);
   adminError("");
+  let claimed = false, deducted = null, ownerCredited = null,
+    roleGranted = false;
   try {
     // Claim first so a double-tap cannot decide twice.
     const claim = await db.ref(
@@ -3456,28 +3643,93 @@ async function decideMerchantApplication(applicationId, approve) {
       .transaction(cur => cur === "pending"
         ? (approve ? "approved" : "rejected") : undefined);
     if (!claim.committed) throw new Error("already decided");
-    await db.ref("merchantApplications/" + applicationId).update({
-      decidedBy: myUid, decidedByName: me.username, decidedAt: now()
-    });
-    if (approve)
+    claimed = true;
+    if (approve) {
+      deducted = await adjustUserCredits(app.uid, -fee, true);
+      if (!deducted.committed) {
+        // Balance dropped since the check: un-claim, stay pending.
+        await db.ref("merchantApplications/" + applicationId + "/status")
+          .set("pending").catch(() => {});
+        claimed = false;
+        adminError("⚠️ Cannot approve: " + applicantName +
+          " no longer has " + fmtCredits(fee) + " credits (" +
+          fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
+          " NPR). Application stays pending.");
+        await sendDirectPM(app.uid,
+          "🎖️ Your " + roleName(type) + " application is waiting: " +
+          "you need " + fmtCredits(fee) + " credits (" +
+          fmtCredits(ROLE_ENTRY_FEES_NPR[type]) +
+          " NPR) for the entry fee.").catch(() => {});
+        return;
+      }
+      ownerCredited = await adjustUserCredits(myUid, fee, false);
+      if (!ownerCredited.committed)
+        throw new Error("owner credit failed");
       await setUserRole(
-        { uid: app.uid, username: app.username || "user", role: null },
-        "merchant");
+        { uid: app.uid, username: applicantName,
+          role: applicant.role || null },
+        type, "(application, fee " + roleFeeLabel(type) + " paid)");
+      roleGranted = true;
+      recordCoinHistory(app.uid, -fee, "role_fee",
+        "🎖️ " + roleName(type) + " entry fee (" + roleFeeLabel(type) +
+        ") paid to Owner",
+        { balanceAfter: deducted.after });
+      recordCoinHistory(myUid, fee, "role_fee",
+        "🎖️ " + roleName(type) + " entry fee (" + roleFeeLabel(type) +
+        ") from " + applicantName,
+        { balanceAfter: ownerCredited.after });
+      if (me) { me.credits = ownerCredited.after; renderMe(); }
+    }
+    // Record-keeping is best-effort once money/role have moved.
+    await db.ref("merchantApplications/" + applicationId).update({
+      decidedBy: myUid, decidedByName: me.username, decidedAt: now(),
+      ...(approve ? { feePaidCredits: fee,
+        feePaidNpr: ROLE_ENTRY_FEES_NPR[type] } : {})
+    }).catch(() => {});
     await writeAdminLog(
-      approve ? "approve_merchant" : "reject_merchant",
-      { uid: app.uid, username: app.username || "user" }, 0);
+      approve ? "approve_role" : "reject_role",
+      { uid: app.uid, username: applicantName },
+      approve ? fee : 0,
+      roleName(type) + (approve
+        ? " · fee " + roleFeeLabel(type) : "")).catch(() => {});
     await sendDirectPM(app.uid, approve
-      ? "🎉 Congratulations! The Owner approved you as a 🏪 Merchant. " +
-        "Open ☰ Menu → Merchant Panel, set your retail price, and " +
-        "request coin stock from the Owner to start selling."
-      : "🏪 Your merchant application was not approved this time. " +
-        "Stay active in HeyChum and you can apply again later.")
+      ? "🎉 Congratulations! The Owner approved you as " +
+        roleName(type) + ". Entry fee " + roleFeeLabel(type) +
+        " was auto-deducted from your credits and paid to the Owner." +
+        (type === "merchant"
+          ? " Open ☰ Menu → Merchant Panel, set your retail price " +
+            "(official rate 1 NPR = 10,000 credits), and request " +
+            "coin stock from the Owner to start selling. Stock is " +
+            "bought separately from the entry fee."
+          : type === "mentor"
+            ? " You are now Official Staff — see ☰ Menu → Staff " +
+              "Panel, and keep selling from the Merchant Panel."
+            : " You are now Head Mentor (HMT) — lead the mentors " +
+              "from ☰ Menu → Staff Panel.")
+      : "🎖️ Your " + roleName(type) + " application was not " +
+        "approved this time. No credits were deducted. Stay active " +
+        "in HeyChum and you can apply again later.")
       .catch(() => {});
     toast(approve
-      ? "🏪 " + (app.username || "User") + " is now a Merchant"
-      : "✕ Merchant application rejected");
+      ? roleName(type) + ": " + applicantName + " (fee 🪙 " +
+        fmtCredits(fee) + " paid to you)"
+      : "✕ " + roleName(type) + " application rejected");
     await loadAdminDataAfterAction();
   } catch (e) {
+    if (roleGranted) {
+      // Fee paid + role granted: never roll back into a free role.
+      adminError(roleName(type) + " granted to " + applicantName +
+        " and fee paid, but a final step failed. Refresh the panel.");
+      return;
+    }
+    // Roll back money + claim so nothing is half-applied.
+    if (ownerCredited && ownerCredited.committed)
+      await adjustUserCredits(myUid, -fee, false).catch(() => {});
+    if (deducted && deducted.committed)
+      await adjustUserCredits(app.uid, fee, false).catch(() => {});
+    if (claimed)
+      await db.ref("merchantApplications/" + applicationId + "/status")
+        .set("pending").catch(() => {});
     adminError("Could not decide the application. Refresh and try again.");
   } finally {
     setAdminBusy(false);
@@ -4038,18 +4290,21 @@ async function loadMerchantData() {
     }
     $("merchant-founder").classList.add("hidden");
     $("merchant-own").classList.remove("hidden");
-    const [meSnap, salesSnap, reqSnap] = await Promise.all([
+    const [meSnap, salesSnap, reqSnap, myApps] = await Promise.all([
       db.ref("users/" + myUid).once("value"),
       db.ref("sales").orderByChild("merchantUid").equalTo(myUid)
         .once("value"),
       db.ref("stockRequests").orderByChild("merchantUid").equalTo(myUid)
-        .once("value")
+        .once("value"),
+      loadMyMerchantApplications().catch(() => [])
     ]);
     const fresh = meSnap.exists() ? meSnap.val() : {};
     if (me) {
+      me.credits = Number(fresh.credits) || 0;
       me.merchantStock = Number(fresh.merchantStock) || 0;
       me.merchantPriceNote = fresh.merchantPriceNote || "";
     }
+    renderMerchantPromotion(myApps);
     $("merchant-stock").textContent = "🪙 " + (Number(fresh.merchantStock) || 0);
     $("merchant-price-input").value = fresh.merchantPriceNote || "";
     const sales = [];
@@ -4654,6 +4909,7 @@ function init() {
   $("merchant-sell-btn").addEventListener("click", merchantSell);
   $("merchant-request-btn").addEventListener("click", merchantRequestStock);
   $("merchant-price-btn").addEventListener("click", merchantSavePrice);
+  $("merchant-promotion-btn").addEventListener("click", submitPromotionApplication);
   $("merchant-admin-btn").addEventListener("click", () => {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();

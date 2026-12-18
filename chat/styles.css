@@ -778,6 +778,6 @@ textarea.field { font-family: inherit; resize: none; }
   color: #ffd54d; border-radius: 14px; padding: 12px 14px;
   font-size: 14.5px; line-height: 1.5; margin: 10px 0;
 }
-#become-merchant-message { font-family: inherit; resize: vertical; }
+#become-merchant-message, #merchant-promotion-message { font-family: inherit; resize: vertical; }
 #become-merchant-error { text-align: left; }
-#become-merchant-apply-btn:disabled { opacity: .55; }
+#become-merchant-apply-btn:disabled, #merchant-promotion-btn:disabled { opacity: .55; }
