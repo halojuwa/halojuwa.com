@@ -316,13 +316,16 @@ const canApproveRoleFor = (type, approverRole) =>
    Only that upline — or the Owner — may decide it. Legacy
    untargeted applications stay decidable by any eligible upline
    (and the Owner sees/decides all). */
-// Owner is NOT a choose-upline option for Merchant/Mentor —
-// applicants pick a Mentor/HMT; the Owner still sees/decides
-// every application from the Owner Panel and can assign any
-// role there. Only the Mentor → HMT promotion targets the
-// Owner directly (HMT is by direct contact with the Owner).
+// Choose-upline lists are strict by level: Merchant applicants
+// choose ONLY a Mentor (MT) — never an HMT (gaurav is HMT, not a
+// Mentor, so he must not appear in the Merchant list) and never
+// the Owner. Mentor applicants choose ONLY a Head Mentor (HMT).
+// The Owner still sees/decides every application from the Owner
+// Panel and can assign any role there. Only the Mentor → HMT
+// promotion targets the Owner directly (HMT is by direct
+// contact with the Owner).
 const UPLINE_CHOICE_ROLES = {
-  merchant: ["mentor", "head_mentor"],
+  merchant: ["mentor"],
   mentor: ["head_mentor"],
   head_mentor: ["founder"]
 };
@@ -335,7 +338,7 @@ const canDecideRoleApplication = (app) =>
 const roleUplineName = (type) => type === "merchant" ? "Mentor"
   : type === "mentor" ? "Head Mentor (HMT)" : "Owner";
 const roleApproversLabel = (type) => type === "merchant"
-  ? "a Mentor, HMT or the Owner"
+  ? "a Mentor or the Owner"
   : type === "mentor" ? "a Head Mentor or the Owner" : "the Owner";
 // Which current roles may apply for each role. Normal (blue/U)
 // users may apply Merchant directly OR Mentor directly through
@@ -4908,6 +4911,58 @@ function expiryTimeLeftLabel(rec) {
   const m = Math.floor((left % 3600000) / 60000);
   return "⏰ expires in " + h + "h " + m + "m if no action";
 }
+function pendingTimeLeftLabel(rec) {
+  if (!rec || !rec.ts) return "time left unknown";
+  const left = rec.ts + APPLICATION_EXPIRY_MS - now();
+  if (left <= 0) return "expired";
+  const h = Math.floor(left / 3600000);
+  const m = Math.floor((left % 3600000) / 60000);
+  return h + "h " + m + "m left";
+}
+// Big clear pending card text: a user with a pending application
+// (e.g. kushma's Mentor application) must see at a glance why
+// every Apply button is disabled.
+function pendingApplicationText(pending) {
+  const pType = applicationTypeRole(pending);
+  const applied = pending.ts
+    ? fmtDate(pending.ts) + " " + fmtTime(pending.ts)
+    : "time unknown";
+  return "⏳ Your " + roleName(pType) +
+    " application is pending (applied " + applied + ", " +
+    pendingTimeLeftLabel(pending) +
+    ") — you cannot apply again until it is approved, declined, " +
+    "expired or you cancel." +
+    (pending.targetName
+      ? " Applied to " + pending.targetName + "."
+      : " " + roleApproversLabel(pType) + " is reviewing it.") +
+    " On approval you receive " + roleStockLabel(pType) +
+    " and are tagged under your upline. They will contact you; " +
+    "you will get a private chat when it is decided. " +
+    "Tap ✕ Cancel below to cancel and apply again.";
+}
+function uplineEmptyText(type) {
+  if (type === "merchant")
+    return "No Mentor yet — check again later";
+  if (type === "mentor")
+    return "No Head Mentor yet — check again later";
+  return "No " + roleUplineName(type) +
+    " available yet. Please check again later.";
+}
+// Inline error right under the tapped Apply button's row, so a
+// failure is visible where the user tapped (plus toast + the
+// page-level error line).
+function showApplyErrorNear(btn, msg) {
+  if (!btn || !btn.closest) return;
+  const row = btn.closest(".upline-row");
+  if (!row || !row.parentNode) return;
+  row.parentNode.querySelectorAll(".upline-apply-error")
+    .forEach(el => el.remove());
+  const el = document.createElement("p");
+  el.className = "form-error upline-apply-error";
+  el.textContent = msg;
+  row.after(el);
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
 async function expireOneRecord(path, rec, onExpired) {
   const claim = await claimPendingStatus(
     path + "/" + rec.id + "/status", "expired");
@@ -5056,8 +5111,6 @@ async function loadUplineCandidates(type) {
       a.username.localeCompare(b.username));
 }
 function uplineChoiceRowHTML(u, type, pending) {
-  const isPendingTarget = !!(pending && pending.targetUid === u.uid &&
-    applicationTypeRole(pending) === type);
   return `
     <div class="admin-room-row upline-row">
       ${avatarHTML(u)}
@@ -5068,7 +5121,7 @@ function uplineChoiceRowHTML(u, type, pending) {
       <button type="button" class="upline-apply-btn"
         data-apply-upline="${esc(u.uid)}" data-apply-type="${type}"
         data-apply-name="${esc(u.username)}" data-apply-role="${esc(u.role || "")}"
-        ${pending ? "disabled" : ""}>${isPendingTarget ? "⏳ Pending" : "Apply"}</button>
+        ${pending ? `disabled title="You already have a pending application — cancel it above to apply again"` : ""}>${pending ? "⏳ Pending" : "Apply"}</button>
     </div>`;
 }
 async function renderUplineChooser(listId, type, pending, onApply) {
@@ -5083,9 +5136,12 @@ async function renderUplineChooser(listId, type, pending, onApply) {
     return;
   }
   if (!$(listId)) return;
-  list.innerHTML = candidates.length
+  const pendingNote = pending
+    ? `<p class="upline-pending-note">⏳ Apply is paused — your ${esc(roleName(applicationTypeRole(pending)))} application is pending. Cancel it above if you want to apply again.</p>`
+    : "";
+  list.innerHTML = pendingNote + (candidates.length
     ? candidates.map(u => uplineChoiceRowHTML(u, type, pending)).join("")
-    : `<p class="empty-note">No ${esc(roleUplineName(type))} available yet. Please check again later.</p>`;
+    : `<p class="empty-note">${esc(uplineEmptyText(type))}</p>`);
   list.querySelectorAll("[data-apply-upline]").forEach(btn =>
     btn.addEventListener("click", () => onApply(type, {
       uid: btn.dataset.applyUpline,
@@ -5094,8 +5150,9 @@ async function renderUplineChooser(listId, type, pending, onApply) {
     }, btn)));
 }
 // Normal (blue/U) users: choose-upline apply — 🏪 Merchant via a
-// chosen Mentor/HMT, or 🧭 Mentor via a chosen HMT. The Owner is
-// never a choice here (Owner Panel assign/decide is unchanged).
+// chosen Mentor (MT) only, or 🧭 Mentor via a chosen HMT only.
+// The Owner is never a choice here (Owner Panel assign/decide
+// is unchanged).
 // Credit stock amount shown; NPR cash amount never shown.
 async function openBecomeMerchant() {
   if (!me || !isNormalUser() || !ensureNotBanned()) return;
@@ -5105,8 +5162,12 @@ async function openBecomeMerchant() {
   const statusEl = $("become-merchant-status");
   const cancelBtn = $("become-cancel-btn");
   statusEl.classList.remove("hidden");
+  statusEl.classList.remove("pending-application-card");
   statusEl.textContent = "⏳ Checking your application status…";
   cancelBtn.classList.add("hidden");
+  cancelBtn.disabled = false;
+  cancelBtn.textContent = "✕ Cancel my pending application";
+  $("become-merchant-message").disabled = false;
   let pending = null;
   try {
     await expireOldApplications();
@@ -5115,30 +5176,29 @@ async function openBecomeMerchant() {
     const latest = apps.find(a => isLivePending(a)) || apps[0];
     if (latest && isLivePending(latest)) {
       pending = latest;
-      const pType = applicationTypeRole(latest);
-      statusEl.textContent = "⏳ " + roleName(pType) +
-        " application pending" +
-        (latest.targetName ? " — applied to " + latest.targetName
-          : " — " + roleApproversLabel(pType) + " is reviewing it") +
-        ". They will contact you. On approval you receive " +
-        roleStockLabel(pType) + " and are tagged under your upline. " +
-        "You will get a private chat when it is decided. " +
-        expiryTimeLeftLabel(latest) + ". You can cancel below " +
-        "any time before it is approved.";
+      statusEl.classList.add("pending-application-card");
+      statusEl.textContent = pendingApplicationText(latest);
+      statusEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      $("become-merchant-message").disabled = true;
       cancelBtn.classList.remove("hidden");
       cancelBtn.onclick = async () => {
-        if (becomeMerchantBusy) return;
-        if (!twoTapConfirm(cancelBtn,
-            "⚠️ Tap again to cancel application")) return;
+        if (becomeMerchantBusy) { toast("⏳ Please wait…"); return; }
         becomeMerchantBusy = true;
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = "⏳ Cancelling…";
         try {
           const done = await cancelMyRoleApplication(latest.id);
-          toast(done ? "✕ Application cancelled — choose another upline"
-            : "Application was already decided — refreshing");
+          toast(done
+            ? "✕ Application cancelled — you can apply again below"
+            : "Application was already decided — refreshing", 4000);
           uplineCandidatesCache = null;
-          await openBecomeMerchant();
+          becomeMerchantBusy = false;
+          await openBecomeMerchant(); // lists re-enable
         } catch (e) {
-          becomeMerchantError("Could not cancel. Check your connection and try again.");
+          becomeMerchantError("❌ Could not cancel. Check your connection and tap Cancel again.");
+          toast("❌ Could not cancel application", 4000);
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "✕ Cancel my pending application";
         } finally {
           becomeMerchantBusy = false;
         }
@@ -5181,6 +5241,7 @@ async function submitMerchantApplication(type, target, btn) {
   if ((type !== "merchant" && type !== "mentor") ||
       !target || !target.uid) {
     becomeMerchantError("❌ Could not read that upline. Close and reopen this page, then tap Apply again.");
+    showApplyErrorNear(btn, "❌ Could not send application. Close and reopen this page, then tap Apply again.");
     toast("❌ Could not send application");
     return;
   }
@@ -5200,9 +5261,9 @@ async function submitMerchantApplication(type, target, btn) {
   try {
     const sent = await submitRoleApplication(type, message, target);
     if (!sent) {
-      toast("⏳ Already have a pending application", 4000);
+      toast("⏳ You already have a pending application — see the card at the top", 5000);
       becomeMerchantBusy = false;
-      await openBecomeMerchant(); // status card shows the pending one
+      await openBecomeMerchant(); // pending card at top explains
       return;
     }
     $("become-merchant-message").value = "";
@@ -5215,6 +5276,7 @@ async function submitMerchantApplication(type, target, btn) {
     // Do NOT reopen here: openBecomeMerchant clears the error
     // line, which hid this failure. Re-enable and show it.
     becomeMerchantError("❌ Could not send your application. Check your connection and tap Apply again.");
+    showApplyErrorNear(btn, "❌ Could not send your application. Check your connection and tap Apply again.");
     toast("❌ Could not send application — tap Apply again", 4000);
     statusEl.textContent = "Choose your upline below and tap Apply. " +
       "Your upline will contact you and explain how it works.";
@@ -5246,15 +5308,16 @@ function renderMerchantPromotion(myApps) {
   if (cancelBtn) {
     cancelBtn.classList.toggle("hidden", !pending);
     cancelBtn.disabled = false;
+    cancelBtn.textContent = "✕ Cancel my pending application";
     cancelBtn.onclick = pending ? async () => {
       if (merchantBusy) { toast("Please wait…"); return; }
-      if (!twoTapConfirm(cancelBtn,
-          "⚠️ Tap again to cancel application")) return;
+      cancelBtn.textContent = "⏳ Cancelling…";
       setMerchantBusy(true);
       try {
         const done = await cancelMyRoleApplication(pending.id);
-        toast(done ? "✕ Application cancelled — choose another upline"
-          : "Application was already decided — refreshing");
+        toast(done
+          ? "✕ Application cancelled — you can apply again below"
+          : "Application was already decided — refreshing", 4000);
         merchantBusy = false;
         await loadMerchantData();
       } catch (e) {
@@ -5265,17 +5328,8 @@ function renderMerchantPromotion(myApps) {
       }
     } : null;
   }
-  if (pending) {
-    const pType = applicationTypeRole(pending);
-    statusEl.textContent = "⏳ " + roleName(pType) +
-      " application pending" +
-      (pending.targetName ? " — applied to " + pending.targetName
-        : " — " + roleApproversLabel(pType) + " is reviewing it") +
-      " and will contact you. On approval you receive " +
-      roleStockLabel(pType) + " from your upline. " +
-      expiryTimeLeftLabel(pending) + ". You can cancel below " +
-      "any time before it is approved.";
-  }
+  statusEl.classList.toggle("pending-application-card", !!pending);
+  if (pending) statusEl.textContent = pendingApplicationText(pending);
   if (!type || type === "merchant") {
     // Head Mentor is the top seller role.
     info.textContent = "🎓 You are Head Mentor (HMT) — top " +
@@ -5315,6 +5369,7 @@ async function submitPromotionApplication(type, target, btn) {
   type = type || nextPromotionRole();
   if (!type || type === "merchant" || !target || !target.uid) {
     merchantError("❌ Could not read that upline. Reopen the Merchant Panel and tap Apply again.");
+    showApplyErrorNear(btn, "❌ Could not send application. Reopen the Merchant Panel and tap Apply again.");
     return;
   }
   merchantError("");
@@ -5332,7 +5387,7 @@ async function submitPromotionApplication(type, target, btn) {
     const sent = await submitRoleApplication(
       type, $("merchant-promotion-message").value, target);
     if (!sent) {
-      toast("⏳ Already have a pending application", 4000);
+      toast("⏳ You already have a pending application — see the pending card", 5000);
       merchantBusy = false;
       await loadMerchantData(); // status card shows the pending one
       return;
@@ -5345,6 +5400,7 @@ async function submitPromotionApplication(type, target, btn) {
     await loadMerchantData(); // status card flips to ⏳ Pending
   } catch (e) {
     merchantError("❌ Could not send your application. Check your connection and tap Apply again.");
+    showApplyErrorNear(btn, "❌ Could not send your application. Check your connection and tap Apply again.");
     if (btn) btn.textContent = "Apply";
     if (statusEl) statusEl.classList.add("hidden");
   } finally {
