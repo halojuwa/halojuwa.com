@@ -429,6 +429,9 @@ function leaveApp() {
   currentRoomTopic = "";
   currentMutedUntil = 0;
   $("admin-modal").classList.add("hidden");
+  $("menu-drawer").classList.remove("open");
+  $("menu-overlay").classList.remove("show");
+  $("menu-overlay").classList.add("hidden");
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
   $("app-screen").classList.add("hidden");
@@ -443,6 +446,7 @@ function showView(name) {
   document.querySelectorAll("#tab-bar .tab").forEach(t =>
     t.classList.toggle("active", t.dataset.tab === name));
   $("tab-bar").classList.toggle("hidden", name === "room" || name === "pm");
+  $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
   if (name !== "room" && currentRoom) leaveRoom();
   if (name !== "pm") currentPM = null;
   detachAll();
@@ -471,6 +475,68 @@ function renderMe() {
   spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin";
   $("admin-open-btn").classList.toggle("hidden", !isFounder());
   if (!isFounder()) $("admin-modal").classList.add("hidden");
+  renderMenuUser();
+}
+
+/* ---------------- Main menu drawer ---------------- */
+function renderMenuUser() {
+  if (!me) return;
+  const lvl = levelFromXP(me.xp);
+  $("header-credits").textContent = myCreditsLabel();
+  $("menu-avatar").textContent = me.avatar || "😀";
+  $("menu-avatar").style.background = (me.color || "#2a3460") + "55";
+  $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role);
+  $("menu-user-meta").textContent = "Lv " + lvl + " · " + myCreditsLabel();
+  $("menu-admin-item").classList.toggle("hidden", !isFounder());
+  $("menu-bonus-label").textContent =
+    me.lastDailyBonus === todayStr() ? "Daily Bonus claimed ✓" : "Daily Bonus +200";
+  $("menu-spin-label").textContent =
+    me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
+}
+function openMenu() {
+  if (!me) return;
+  renderMenuUser();
+  $("menu-overlay").classList.remove("hidden");
+  // next frame so the slide transition runs
+  requestAnimationFrame(() => {
+    $("menu-overlay").classList.add("show");
+    $("menu-drawer").classList.add("open");
+    $("menu-drawer").setAttribute("aria-hidden", "false");
+  });
+}
+function closeMenu() {
+  $("menu-overlay").classList.remove("show");
+  $("menu-drawer").classList.remove("open");
+  $("menu-drawer").setAttribute("aria-hidden", "true");
+  setTimeout(() => $("menu-overlay").classList.add("hidden"), 260);
+}
+function menuAction(action) {
+  closeMenu();
+  if (["home", "peoples", "feed", "friends", "profile"].includes(action)) {
+    showView(action);
+  } else if (action === "create-room") {
+    openCreateRoom();
+  } else if (action === "coin-history") {
+    openCoinHistory();
+  } else if (action === "leaderboard") {
+    showView("home");
+    setTimeout(() => $("leaderboard").scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  } else if (action === "spin") {
+    openSpin();
+  } else if (action === "daily-bonus") {
+    if (me && me.lastDailyBonus === todayStr())
+      toast("🎁 Daily bonus already claimed — come back tomorrow!");
+    else claimDailyBonus();
+  } else if (action === "send-credits") {
+    showView("peoples");
+    toast("💸 Tap a person, then choose Send Credits");
+  } else if (action === "admin") {
+    if (isFounder()) openAdminPanel();
+  } else if (action === "about") {
+    $("about-modal").classList.remove("hidden");
+  } else if (action === "logout") {
+    if (window.confirm("Log out of HeyChum?")) doLogout();
+  }
 }
 
 /* ---------------- XP & credits ---------------- */
@@ -3024,6 +3090,16 @@ function init() {
     btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden")));
   document.querySelectorAll(".modal").forEach(m =>
     m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); }));
+
+  $("menu-btn").addEventListener("click", openMenu);
+  $("menu-close-btn").addEventListener("click", closeMenu);
+  $("menu-overlay").addEventListener("click", closeMenu);
+  $("menu-user-card").addEventListener("click", () => menuAction("profile"));
+  document.querySelectorAll("[data-menu]").forEach(item =>
+    item.addEventListener("click", () => menuAction(item.dataset.menu)));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenu();
+  });
 
   $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
   $("create-room-btn").addEventListener("click", openCreateRoom);
