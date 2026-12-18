@@ -138,10 +138,10 @@ function avatarHTML(user, cls) {
   return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${esc(emoji)}${dot}</div>`;
 }
 /* MigX/mig33-style roles. A user holds ONE role at a time
-   (users/{uid}/role): founder (Owner, all powers), admin (rooms),
-   head_mentor + mentor (staff supervision/help + coin sellers),
-   merchant (coin seller only). Moderation staff =
-   founder/admin/head_mentor/mentor. */
+   (users/{uid}/role): founder (Owner, all powers) and admin are
+   the ONLY staff. Head Mentor, Mentor and Merchant are NOT staff —
+   they are seller users only (coin retail + promotion ladder),
+   treated like normal users for moderation. Staff = founder/admin. */
 const ROLE_INFO = {
   founder:     { icon: "👑", label: "Owner",       rank: 5 },
   admin:       { icon: "⭐", label: "Admin",       rank: 4 },
@@ -215,15 +215,20 @@ const SELLER_ROLES = ["head_mentor", "mentor", "merchant"];
 const isSellerRole = (role) => SELLER_ROLES.includes(role);
 const isSeller = () => !!(me && isSellerRole(me.role));
 const canUseSellerPanel = () => isSeller() || isFounder();
-// Staff Panel is only for Head Mentor/Mentor: they supervise actions
-// and solve user problems. Admin has the separate room Admin Panel.
-const isMentorStaff = () => isHeadMentor() || isMentor();
-const canResolveReports = () => isFounder() || isMentorStaff();
-// Moderation staff: kick/mute/topic in any room, bypass kick/mute
-// blocks, Create Room in the ☰ menu. Merchants are NOT staff.
-const isStaff = () => !!(me &&
-  ["founder", "admin", "head_mentor", "mentor"].includes(me.role));
-// Rename/delete custom rooms stays founder/admin only (mentors and
+// Staff = Owner + Admin ONLY. Head Mentor/Mentor/Merchant are
+// seller users, never staff: no Staff Panel, no room moderation
+// beyond their own room, no kick/mute bypass, no Create Room menu
+// item, no reports queue. Admin gets the 🛡️ Staff Panel (problems
+// queue, supervision log, staff team) on top of the Admin Panel;
+// the Owner keeps everything inside the Owner Panel.
+const isStaff = () => isFounder() || isAdmin();
+const canUseStaffPanel = () => isAdmin();
+const canResolveReports = () => isStaff();
+// Moderation rank: founder > admin > everyone else (normal users
+// and all sellers rank 0, so they can be kicked/muted like users).
+const modRank = (role) =>
+  role === "founder" ? 2 : role === "admin" ? 1 : 0;
+// Rename/delete custom rooms stays founder/admin only (sellers and
 // room owners cannot).
 const canRenameDeleteRooms = () => isFounder() || isAdmin();
 // Normal users (no role) see "Become a Merchant" instead of the
@@ -590,8 +595,8 @@ function renderMe() {
   if (!isFounder()) $("admin-modal").classList.add("hidden");
   $("admin-panel-open-btn").classList.toggle("hidden", !isAdmin());
   if (!isAdmin()) $("admin-panel-modal").classList.add("hidden");
-  $("staff-open-btn").classList.toggle("hidden", !isMentorStaff());
-  if (!isMentorStaff()) $("staff-modal").classList.add("hidden");
+  $("staff-open-btn").classList.toggle("hidden", !canUseStaffPanel());
+  if (!canUseStaffPanel()) $("staff-modal").classList.add("hidden");
   $("merchant-open-btn").classList.toggle("hidden", !canUseSellerPanel());
   if (!canUseSellerPanel())
     $("merchant-modal").classList.add("hidden");
@@ -613,7 +618,7 @@ function renderMenuUser() {
   $("menu-user-coins").textContent = myCreditsLabel();
   $("menu-owner-item").classList.toggle("hidden", !isFounder());
   $("menu-admin-panel-item").classList.toggle("hidden", !isAdmin());
-  $("menu-staff-item").classList.toggle("hidden", !isMentorStaff());
+  $("menu-staff-item").classList.toggle("hidden", !canUseStaffPanel());
   $("menu-seller-item").classList.toggle("hidden", !canUseSellerPanel());
   $("menu-become-merchant-item").classList.toggle("hidden", !isNormalUser());
   // Normal users create rooms from the Chatrooms tab only, not from the menu.
@@ -667,7 +672,7 @@ function menuAction(action) {
   } else if (action === "admin-panel") {
     if (isAdmin()) openAdminRoomPanel();
   } else if (action === "staff-panel") {
-    if (isMentorStaff()) openStaffPanel();
+    if (canUseStaffPanel()) openStaffPanel();
   } else if (action === "seller-panel") {
     if (canUseSellerPanel()) openMerchantPanel();
   } else if (action === "become-merchant") {
@@ -867,9 +872,9 @@ function renderHome() {
    messages, botgame, topic, kicked, muted) lives under
    rooms/{roomId}/ exactly like the default rooms, so every room
    feature works in them. Founder-created rooms are OFFICIAL.
-   Room owner can set topic, kick and mute in their own room;
-   moderation staff (founder/admin/head mentor/mentor) can
-   moderate ANY room. Owners and mentors can NOT rename or delete
+   Room owner (any user, sellers included) can set topic, kick and
+   mute in their own room; staff (founder/admin ONLY) can moderate
+   ANY room. Sellers and room owners can NOT rename or delete
    rooms — only founder/admin can. Client-enforced. */
 const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
 const MAX_USER_ROOMS = 5;
@@ -995,13 +1000,14 @@ async function setRoomTopic() {
   if (!currentRoom) return;
   await setRoomTopicById(currentRoom);
 }
-// Who may kick/mute whom: staff outrank lower staff (admin > head
-// mentor > mentor > normal/merchant); a normal room owner may only
-// moderate normal users and merchants, never staff.
+// Who may kick/mute whom: founder > admin > room owner (own room).
+// Sellers (HMT/Mentor/Merchant) are normal users here: admin and
+// room owners may kick/mute them. Nobody moderates the Owner, and
+// a room owner never moderates staff.
 function canModTarget(targetRole) {
   if (targetRole === "founder") return false;
-  if (isStaff()) return roleRank(me.role) > roleRank(targetRole);
-  return roleRank(targetRole) === 0; // room owner in own room
+  if (isStaff()) return modRank(me.role) > modRank(targetRole);
+  return modRank(targetRole) === 0; // room owner in own room
 }
 function modTarget(uid) {
   const target = lastRoomUsers[uid];
@@ -1012,7 +1018,7 @@ function modTarget(uid) {
     return null;
   }
   if (!canModTarget(target.role)) {
-    toast(roleName(target.role) + " staff cannot be kicked or muted by you.");
+    toast(roleName(target.role) + " cannot be kicked or muted by you.");
     return null;
   }
   return target;
@@ -1052,8 +1058,9 @@ async function muteRoomUser(uid) {
     toast("🔇 Muted " + target.username + " for 10 minutes");
   } catch (e) { toast("Mute failed. Try again."); }
 }
-// Rename/delete are founder/admin ONLY. Room owners and mentors
-// keep topic/kick/mute but cannot rename or delete rooms.
+// Rename/delete are founder/admin ONLY. Room owners (incl. sellers
+// in their own room) keep topic/kick/mute there but cannot rename
+// or delete rooms.
 async function staffRenameRoom(roomId) {
   if (!canRenameDeleteRooms() || !customRooms[roomId]) return false;
   const meta = customRooms[roomId];
@@ -3026,7 +3033,7 @@ async function writeAdminLog(action, target, amount, detail) {
   if (detail) entry.detail = detail;
   await db.ref("adminLogs").push(entry);
 }
-// Shared role setter (founder panel + head-mentor staff panel).
+// Role setter (Owner Panel / application approval only).
 // Founder role can never be granted or removed here.
 async function setUserRole(target, role, detailSuffix) {
   const result = await db.ref("users/" + target.uid + "/role")
@@ -3519,7 +3526,7 @@ function renderMerchantPromotion(myApps) {
   if (!type || type === "merchant") {
     // Head Mentor is the top of the ladder.
     info.textContent = "🎓 You are Head Mentor (HMT) — top of the " +
-      "promotion ladder. Thank you for helping the Owner!";
+      "seller promotion ladder. Keep selling from the Merchant Panel!";
     form.classList.add("hidden");
     return;
   }
@@ -3529,14 +3536,14 @@ function renderMerchantPromotion(myApps) {
     info.innerHTML = "🧭 <b>Apply for Mentor</b> — entry fee " +
       "<b>" + roleFeeLabel("mentor") + "</b>, auto-deducted from " +
       "your credits and paid to the Owner when approved. Mentors " +
-      "are Official Staff (help the Owner, solve user problems) " +
+      "are seller users (not staff) with a red ID in chatrooms, " +
       "and keep selling credits. Your balance: 🪙 " +
       fmtCredits(me.credits) + " credits.";
     btn.textContent = "🧭 Apply for Mentor (" + roleFeeLabel("mentor") + ")";
   } else {
     info.innerHTML = "🎓 <b>Become Head Mentor (HMT)</b> — HMT is " +
-      "by <b>direct contact with Staff/Owner only</b>. Message the " +
-      "Owner/Staff first, then apply here. Entry fee <b>" +
+      "by <b>direct contact with the Owner only</b>. Message the " +
+      "Owner first, then apply here. Entry fee <b>" +
       roleFeeLabel("head_mentor") + "</b>, auto-deducted from " +
       "your credits and paid to the Owner when approved. " +
       "Your balance: 🪙 " + fmtCredits(me.credits) + " credits.";
@@ -3775,10 +3782,11 @@ async function decideMerchantApplication(applicationId, approve) {
             "coin stock from the Owner to start selling. Stock is " +
             "bought separately from the entry fee."
           : type === "mentor"
-            ? " You are now Official Staff — see ☰ Menu → Staff " +
-              "Panel, and keep selling from the Merchant Panel."
-            : " You are now Head Mentor (HMT) — lead the mentors " +
-              "from ☰ Menu → Staff Panel.")
+            ? " Keep selling from ☰ Menu → Merchant Panel. Your ID " +
+              "is now red in chatrooms."
+            : " You are now Head Mentor (HMT), top seller rank. Keep " +
+              "selling from ☰ Menu → Merchant Panel. Your ID is now " +
+              "black in chatrooms.")
       : "🎖️ Your " + roleName(type) + " application was not " +
         "approved this time. No credits were deducted. Stay active " +
         "in HeyChum and you can apply again later.")
@@ -3810,9 +3818,9 @@ async function decideMerchantApplication(applicationId, approve) {
 }
 
 /* ---------------- Help / user problems ----------------
-   Any user can report a problem to reports/{pushId}. Owner, Head
-   Mentors and Mentors see the open queue and resolve it with a
-   reply note sent by PM. */
+   Any user can report a problem to reports/{pushId}. Staff only
+   (Owner in the Owner Panel, Admin in the Staff Panel) see the
+   open queue and resolve it with a reply note sent by PM. */
 function helpError(msg) {
   const el = $("help-error");
   el.textContent = msg || "";
@@ -3842,7 +3850,7 @@ async function submitHelpReport() {
     });
     $("help-message").value = "";
     $("help-modal").classList.add("hidden");
-    toast("🆘 Problem sent to staff. They will reply by private chat.");
+    toast("🆘 Problem sent to the Owner/Admin staff. They will reply by private chat.");
   } catch (e) {
     helpError("Could not send your problem. Check your connection and try again.");
   } finally {
@@ -3923,7 +3931,7 @@ async function resolveReport(report, note, context) {
   setBusy(true);
   showError("");
   try {
-    // Claim first so two staff members cannot resolve/PM twice.
+    // Claim first so Owner/Admin cannot resolve/PM twice.
     const claim = await db.ref("reports/" + report.id + "/status")
       .transaction(cur => cur === "open" ? "resolved" : undefined);
     if (!claim.committed) throw new Error("already resolved");
@@ -3955,9 +3963,10 @@ async function resolveReport(report, note, context) {
 
 /* ---------------- Admin Panel (⭐ Admin, room-focused) --------
    Admins look after Official Rooms and manage all chatrooms:
-   enter/topic/rename/delete, broadcast, and ban/unban NORMAL
-   users only. No coin minting, role assigning or stock approval —
-   those are Owner-only. Client-enforced. */
+   enter/topic/rename/delete, broadcast, and ban/unban users
+   (sellers included — they are users, not staff; never the Owner
+   or another Admin). No coin minting, role assigning or stock
+   approval — those are Owner-only. Client-enforced. */
 function adminPanelError(msg) {
   const el = $("admin-panel-error");
   el.textContent = msg || "";
@@ -4087,8 +4096,9 @@ function renderAdminPanelUsers() {
       a.username.localeCompare(b.username))
     .slice(0, 60);
   $("admin-panel-users-list").innerHTML = users.length ? users.map(u => {
-    // Normal users only: no role, or merchant seller. Never staff/owner.
-    const canBan = u.uid !== myUid && (!u.role || u.role === "merchant");
+    // Users only (normal + sellers). Never Owner/Admin staff.
+    const canBan = u.uid !== myUid &&
+      u.role !== "founder" && u.role !== "admin";
     return `
     <div class="admin-room-row">
       ${avatarHTML(u)}
@@ -4110,7 +4120,7 @@ async function adminPanelToggleBan(uid) {
   if (!isAdmin() || adminPanelBusy) return;
   const target = { uid, ...(adminPanelUsers[uid] || {}) };
   if (!target.username || uid === myUid ||
-      (target.role && target.role !== "merchant")) return;
+      target.role === "founder" || target.role === "admin") return;
   const ban = !target.banned;
   if (!window.confirm(ban
       ? "Ban " + target.username + "? They will be signed out."
@@ -4151,11 +4161,13 @@ async function adminPanelBroadcast() {
   }
 }
 
-/* ---------------- Staff Panel (Head Mentor / Mentor) ----------
-   Staff supervise admin/staff actions and solve user problems.
-   Mentors: problems, supervision logs, PM users, room moderation.
-   Head Mentors: also assign/remove MENTOR role only.
-   Admins use the separate room Admin Panel; Owner has all powers.
+/* ---------------- Staff Panel (⭐ Admin only) -----------------
+   Staff = Owner + Admin ONLY. Head Mentor/Mentor/Merchant are
+   seller users and never see this panel. Admin gets it on top of
+   the room Admin Panel: user problems queue, supervision log,
+   staff team, PM users. The Owner keeps everything (problems,
+   logs, roles, coins) inside the Owner Panel. Mentor is gained
+   only by application to the Owner or Owner direct assign.
    Client-enforced until RTDB rules are hardened. */
 function staffError(msg) {
   const el = $("staff-error");
@@ -4168,18 +4180,17 @@ function setStaffBusy(busy) {
     .forEach(btn => { btn.disabled = busy; });
 }
 async function openStaffPanel() {
-  if (!isMentorStaff()) return;
+  if (!canUseStaffPanel()) return;
   staffError("");
   $("staff-role-line").innerHTML =
     "You are " + roleBadge(me.role) +
-    (isHeadMentor()
-      ? " — supervise staff, solve user problems, assign/remove 🧭 Mentors."
-      : " — supervise staff, solve user problems, help users by PM.");
+    " — Official Staff with the Owner: solve user problems, " +
+    "watch the supervision log, help users by PM.";
   $("staff-modal").classList.remove("hidden");
   await loadStaffData();
 }
 async function loadStaffData() {
-  if (staffBusy) return;
+  if (!canUseStaffPanel() || staffBusy) return;
   setStaffBusy(true);
   staffError("");
   try {
@@ -4209,7 +4220,7 @@ async function loadStaffData() {
         ${log.detail ? " · " + esc(log.detail) : ""}
         <div class="card-sub">${log.adminName ? "by " + esc(log.adminName) + " · " : ""}${log.ts ? fmtDate(log.ts) + " · " + fmtTime(log.ts) : ""}</div>
       </div>`).join("")
-      : `<p class="empty-note">No staff actions yet.</p>`;
+      : `<p class="empty-note">No Owner/Admin actions yet.</p>`;
   } catch (e) {
     staffError("Could not load staff data. Check your connection.");
   } finally {
@@ -4217,7 +4228,7 @@ async function loadStaffData() {
   }
 }
 function renderStaffList() {
-  const order = ["founder", "admin", "head_mentor", "mentor", "merchant"];
+  const order = ["founder", "admin"]; // staff team = Owner + Admins
   const users = Object.keys(staffUsers)
     .map(uid => ({ uid, ...staffUsers[uid] }))
     .filter(u => u.username && ROLE_INFO[u.role]);
@@ -4225,13 +4236,13 @@ function renderStaffList() {
     const group = users.filter(u => u.role === role)
       .sort((a, b) => a.username.localeCompare(b.username));
     if (!group.length) return "";
-    return `<div class="staff-group">${roleName(role)}${["head_mentor", "mentor"].includes(role) ? " · Official Staff" : ""} (${group.length})</div>` +
+    return `<div class="staff-group">${roleName(role)} · Official Staff (${group.length})</div>` +
       group.map(u => `
       <div class="admin-room-row">
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
-          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}${["head_mentor", "mentor"].includes(u.role) ? " · Official Staff" : ""}</span>
+          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)} · Official Staff</span>
         </span>
       </div>`).join("");
   }).join("") || `<p class="empty-note">No staff yet.</p>`;
@@ -4246,13 +4257,8 @@ function renderStaffUsers() {
       a.username.localeCompare(b.username))
     .slice(0, 60);
   $("staff-users-list").innerHTML = users.length ? users.map(u => {
-    let action = u.uid === myUid ? ""
+    const action = u.uid === myUid ? ""
       : `<button type="button" class="btn-soft" data-staff-pm="${esc(u.uid)}">💬 PM</button>`;
-    if (isHeadMentor() && u.uid !== myUid && u.role !== "founder" &&
-        u.role !== "admin" && u.role !== "head_mentor")
-      action += u.role === "mentor"
-        ? `<button type="button" class="btn-soft danger-soft" data-staff-mentor="${esc(u.uid)}">Remove 🧭 Mentor</button>`
-        : `<button type="button" class="btn-soft" data-staff-mentor="${esc(u.uid)}">Make 🧭 Mentor</button>`;
     return `
     <div class="admin-room-row">
       ${avatarHTML(u)}
@@ -4270,35 +4276,7 @@ function renderStaffUsers() {
       $("staff-modal").classList.add("hidden");
       openPM(uid);
     }));
-  $("staff-users-list").querySelectorAll("[data-staff-mentor]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      headMentorToggleMentor(btn.dataset.staffMentor)));
 }
-async function headMentorToggleMentor(uid) {
-  if (!isHeadMentor() || staffBusy) return;
-  const target = { uid, ...(staffUsers[uid] || {}) };
-  if (!target.username || uid === myUid ||
-      ["founder", "admin", "head_mentor"].includes(target.role)) return;
-  const make = target.role !== "mentor";
-  if (!window.confirm(make
-      ? "Make " + target.username + " 🧭 Mentor?" +
-        (target.role ? " (replaces " + roleName(target.role) + ")" : "")
-      : "Remove 🧭 Mentor from " + target.username + "?")) return;
-  setStaffBusy(true);
-  staffError("");
-  try {
-    await setUserRole(target, make ? "mentor" : null);
-    toast(make ? "🧭 " + target.username + " is now Mentor"
-      : "🧭 Mentor removed from " + target.username);
-    staffBusy = false;
-    await loadStaffData();
-  } catch (e) {
-    staffError("Role change failed. Try again.");
-  } finally {
-    setStaffBusy(false);
-  }
-}
-
 /* ---------------- Merchant Panel (coin retail) ------------------
    Head Mentor, Mentor and Merchant are all sellers. Mig33 model:
    seller buys coin stock in bulk from the Owner, sells to users at
