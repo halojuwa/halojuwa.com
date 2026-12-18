@@ -1,10 +1,8 @@
 /* ============================================================
-   HeyChum — Mig33-style social chat
-   ------------------------------------------------------------
-   HOW TO GO LIVE (real multi-user chat):
-   Paste your Firebase config below, replacing the placeholder.
-   Steps are in README.md. Until then the app runs in a fully
-   working DEMO mode with simulated users — no setup needed.
+   HeyChum v2 — Mig33/MigX-style social chat with real accounts
+   Username + password (Firebase Auth), chatrooms, peoples,
+   feed, friends, gifts, levels, daily spin. All live via
+   Firebase Realtime Database. No demo data.
    ============================================================ */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCY-2TEWppk-NMo5OAXCpPu2xQHILzjNHQ",
@@ -16,22 +14,19 @@ const FIREBASE_CONFIG = {
   appId: "1:916351324169:web:e4c5d0d681a425efcd68d8"
 };
 
-const DEMO_MODE = !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.indexOf("PASTE") === 0;
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth = firebase.auth();
+const db = firebase.database();
 
 /* ---------------- Static data ---------------- */
 const ROOMS = [
-  { id: "global",  name: "Global Lounge", icon: "🌍", color: "#ede9fe", desc: "Everyone welcome — say hello!", baseOnline: 128 },
-  { id: "nepal",   name: "Nepal",         icon: "🇳🇵", color: "#fee2e2", desc: "Namaste! Nepali friends here", baseOnline: 86 },
-  { id: "japan",   name: "Japan",         icon: "🇯🇵", color: "#fce7f3", desc: "Life in Japan, work & study", baseOnline: 64 },
-  { id: "friends", name: "Make Friends",  icon: "🤝", color: "#dcfce7", desc: "New here? Find your people", baseOnline: 97 },
-  { id: "music",   name: "Music",         icon: "🎵", color: "#dbeafe", desc: "Songs, singers & playlists", baseOnline: 45 },
-  { id: "games",   name: "Games",         icon: "🎮", color: "#fef3c7", desc: "Gamers corner — squad up", baseOnline: 58 }
+  { id: "global",  name: "Global Lounge", icon: "🌍", color: "#3b2d6b", desc: "Everyone welcome — say hello!" },
+  { id: "nepal",   name: "Nepal",         icon: "🇳🇵", color: "#5b2333", desc: "Namaste! Nepali friends here" },
+  { id: "japan",   name: "Japan",         icon: "🇯🇵", color: "#5b2a4a", desc: "Life in Japan, work & study" },
+  { id: "friends", name: "Make Friends",  icon: "🤝", color: "#1e4634", desc: "New here? Find your people" },
+  { id: "music",   name: "Music",         icon: "🎵", color: "#1e3a5f", desc: "Songs, singers & playlists" },
+  { id: "games",   name: "Games",         icon: "🎮", color: "#57451a", desc: "Gamers corner — squad up" }
 ];
-
-const AVATARS = ["😀","😎","🥰","🦁","🐼","🦊","🐯","🌸","⭐","🔥","🎧","⚽"];
-const COLORS = ["#8b5cf6","#ec4899","#2563eb","#16a34a","#f59e0b","#dc2626","#0891b2","#db2777"];
-const EMOJIS = ["😀","😂","🥰","😍","😎","🤔","😴","🥳","😭","🔥","❤️","💯","👍","👏","🙏","🎉","🌹","☕","🍜","⚽","🎵","⭐","🌙","☀️","🐼","🦁","🍀","💎","👑","🚀","😜","🤗"];
-
 const GIFTS = [
   { id: "rose",    emoji: "🌹", name: "Rose",    price: 10 },
   { id: "coffee",  emoji: "☕", name: "Coffee",  price: 15 },
@@ -40,618 +35,920 @@ const GIFTS = [
   { id: "crown",   emoji: "👑", name: "Crown",   price: 100 },
   { id: "diamond", emoji: "💎", name: "Diamond", price: 250 }
 ];
-
-/* Simulated users for DEMO mode */
-const DEMO_USERS = [
-  { nick: "Sita_KTM",   avatar: "🌸", color: "#ec4899", level: 14, bio: "From Kathmandu, living in Tokyo 🇯🇵" },
-  { nick: "Rajesh99",   avatar: "🦁", color: "#f59e0b", level: 22, bio: "Mig33 old user, back again!" },
-  { nick: "YukiChan",   avatar: "🐼", color: "#0891b2", level: 9,  bio: "Learning English, be nice please" },
-  { nick: "BikashNP",   avatar: "😎", color: "#2563eb", level: 17, bio: "Student life in Osaka" },
-  { nick: "PriyaQueen", avatar: "⭐", color: "#db2777", level: 31, bio: "Gift me a crown 👑" },
-  { nick: "Hiro_Tokyo", avatar: "🎧", color: "#16a34a", level: 12, bio: "Music lover, DJ on weekends" },
-  { nick: "Anisha",     avatar: "🥰", color: "#8b5cf6", level: 7,  bio: "New here, hi everyone!" },
-  { nick: "GamerDip",   avatar: "🔥", color: "#dc2626", level: 19, bio: "PUBG squad leader" },
-  { nick: "MayaSmile",  avatar: "😀", color: "#16a34a", level: 11, bio: "Smile, it confuses people 😊" },
-  { nick: "KenjiSan",   avatar: "🦊", color: "#2563eb", level: 15, bio: "Salaryman by day, chatter by night" },
-  { nick: "SunitaR",    avatar: "🌸", color: "#f59e0b", level: 8,  bio: "Pokhara girl 🌄" },
-  { nick: "ArjunPro",   avatar: "⚽", color: "#0891b2", level: 26, bio: "Football is life" }
+const AVATARS = ["😀","😎","🥰","😇","🤩","😺","🦁","🐼","🦊","🐸","🌸","⭐","🔥","💎","🎧","⚽","🚀","🍀","🦋","🐯"];
+const COLORS = ["#ff2e7e","#2563eb","#7c3aed","#059669","#d97706","#dc2626","#0891b2","#db2777"];
+const EMOJIS = ["😀","😂","🥰","😍","😎","🤔","😢","😡","👍","👏","🙏","🔥","❤️","💔","🎉","🌹","☕","🍰","👑","💎","⭐","🌙","☀️","🇳🇵","🇯🇵","👋","🤝","💪","🎵","⚽","🚀","😴"];
+const COUNTRIES = [
+  ["Nepal","🇳🇵"],["Japan","🇯🇵"],["India","🇮🇳"],["Bangladesh","🇧🇩"],["Pakistan","🇵🇰"],
+  ["Sri Lanka","🇱🇰"],["Bhutan","🇧🇹"],["Myanmar","🇲🇲"],["Thailand","🇹🇭"],["Vietnam","🇻🇳"],
+  ["Philippines","🇵🇭"],["Indonesia","🇮🇩"],["Malaysia","🇲🇾"],["Singapore","🇸🇬"],["China","🇨🇳"],
+  ["South Korea","🇰🇷"],["Australia","🇦🇺"],["United States","🇺🇸"],["United Kingdom","🇬🇧"],
+  ["Canada","🇨🇦"],["Germany","🇩🇪"],["France","🇫🇷"],["Italy","🇮🇹"],["Spain","🇪🇸"],
+  ["UAE","🇦🇪"],["Qatar","🇶🇦"],["Saudi Arabia","🇸🇦"],["Kuwait","🇰🇼"],["Brazil","🇧🇷"],["Other","🌍"]
 ];
-
-const DEMO_LINES = [
-  "hello everyone 👋", "hi hi! how is everyone today?", "anyone from Nepal here? 🇳🇵",
-  "good evening all 🌙", "I just leveled up!! 🎉", "who wants to be friends?",
-  "this room is fun 😂", "namaste 🙏", "what are you all doing?",
-  "send me a rose please 🌹", "lol that was funny", "new here, be nice 😊",
-  "Japan weather is so cold today 🥶", "who is online now?", "good morning ☀️",
-  "I miss old Mig33 days", "level up party!! 🥳", "anyone studying Japanese?",
-  "my shift just finished, finally free", "hello from Tokyo!", "hello from Kathmandu!",
-  "gift for the room ❤️", "who likes music? 🎵", "nice to meet you all",
-  "brb, making tea ☕", "back! did I miss anything?", "haha 😂😂",
-  "welcome new friends 🤝", "what's your level?", "almost level 20, let's gooo 🔥"
-];
-
-const DEMO_PM_REPLIES = [
-  "hey! thanks for messaging 😊", "hi hi! where are you from?",
-  "I'm good, how about you?", "nice to meet you!", "haha 😂",
-  "are you new on HeyChum?", "let's chat in the room too!",
-  "what do you do in Japan?", "cool! tell me more", "😊😊"
-];
+const flagOf = (country) => (COUNTRIES.find(c => c[0] === country) || ["","🌍"])[1];
 
 /* ---------------- State ---------------- */
-let me = null;              // {nick, avatar, color, bio, xp, credits}
-let currentRoom = null;     // room object or null
-let currentPM = null;       // user object or null
-let giftTarget = null;      // user object or null (= whole room)
-let profileUser = null;
-let demoTimer = null;
-let roomUsers = {};         // nick -> user (current room)
-let pmThreads = {};         // nick -> {user, messages:[], last}
-let db = null;              // Firebase database ref root
-let firebaseListeners = []; // refs to detach
+let me = null;            // my profile object (users/{uid})
+let myUid = null;
+let currentRoom = null;
+let currentPM = null;     // {uid, username, avatar, color, level}
+let modalUser = null;     // user shown in profile modal {uid, ...profile}
+let giftTarget = null;    // {uid, username} or null = room gift picker chooses
+let commentsPostId = null;
+let allUsers = {};        // uid -> profile (for peoples/leaderboard)
+let listeners = [];       // {ref, event} to detach on view change
+let roomCounts = {};      // roomId -> online count
 
+/* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const now = () => Date.now();
-
-function levelFromXP(xp) { return Math.floor(Math.sqrt(xp / 50)) + 1; }
-function xpForLevel(level) { return 50 * (level - 1) * (level - 1); }
-function xpProgress(xp) {
-  const lvl = levelFromXP(xp);
-  const cur = xpForLevel(lvl), next = xpForLevel(lvl + 1);
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const levelFromXP = (xp) => Math.floor(Math.sqrt((xp || 0) / 100)) + 1;
+const xpForLevel = (lvl) => 100 * (lvl - 1) * (lvl - 1);
+const xpProgress = (xp) => {
+  const lvl = levelFromXP(xp), cur = xpForLevel(lvl), next = xpForLevel(lvl + 1);
   return Math.min(100, Math.round(((xp - cur) / (next - cur)) * 100));
-}
-function timeStr(ts) {
-  const d = new Date(ts);
-  let h = d.getHours(); const m = ("0" + d.getMinutes()).slice(-2);
-  const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
-  return h + ":" + m + " " + ap;
-}
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
+};
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const fmtDate = (ts) => new Date(ts).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+const pmKey = (a, b) => [a, b].sort().join("__");
 
-/* ---------------- Persistence ---------------- */
-function saveMe() { if (me) localStorage.setItem("heychum_me", JSON.stringify(me)); }
-function loadMe() {
-  try { return JSON.parse(localStorage.getItem("heychum_me")); } catch (e) { return null; }
-}
-function savePMs() { localStorage.setItem("heychum_pms", JSON.stringify(pmThreads)); }
-function loadPMs() {
-  try { pmThreads = JSON.parse(localStorage.getItem("heychum_pms")) || {}; } catch (e) { pmThreads = {}; }
-}
-
-/* ---------------- Toast ---------------- */
 let toastTimer = null;
-function toast(text) {
+function toast(msg) {
   const t = $("toast");
-  t.textContent = text;
+  t.textContent = msg;
   t.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
+const loading = (on) => $("loading").classList.toggle("hidden", !on);
 
-/* ---------------- Screens ---------------- */
-function showScreen(id) {
-  document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
-  $(id).classList.add("active");
+function listen(ref, event, cb) {
+  ref.on(event, cb);
+  listeners.push({ ref, event });
+}
+function detachAll() {
+  listeners.forEach(l => l.ref.off(l.event));
+  listeners = [];
+}
+function avatarHTML(user, cls) {
+  const color = (user && user.color) || "#2a3460";
+  const emoji = (user && user.avatar) || "😀";
+  const dot = user && "online" in user
+    ? `<span class="online-dot${user.online ? "" : " off"}"></span>` : "";
+  return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${esc(emoji)}${dot}</div>`;
+}
+function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
+
+/* ---------------- Auth screens ---------------- */
+function fillCountries() {
+  $("su-country").innerHTML = COUNTRIES.map(([name, flag]) =>
+    `<option value="${esc(name)}"${name === "Nepal" ? " selected" : ""}>${flag} ${esc(name)}</option>`).join("");
+}
+function showAuth(which) {
+  $("login-card").classList.toggle("hidden", which !== "login");
+  $("signup-card").classList.toggle("hidden", which !== "signup");
+}
+function authError(elId, msg) {
+  const el = $(elId);
+  el.textContent = msg;
+  el.classList.toggle("hidden", !msg);
+}
+function friendlyAuthError(e) {
+  const code = (e && e.code) || "";
+  if (code.includes("email-already-in-use")) return "That email is already registered. Try signing in.";
+  if (code.includes("invalid-email")) return "Please enter a valid email address.";
+  if (code.includes("weak-password")) return "Password is too weak — use at least 6 characters.";
+  if (code.includes("wrong-password") || code.includes("invalid-credential") || code.includes("invalid-login-credentials"))
+    return "Wrong username or password.";
+  if (code.includes("user-not-found")) return "Wrong username or password.";
+  if (code.includes("too-many-requests")) return "Too many tries. Please wait a bit and try again.";
+  if (code.includes("network")) return "Network problem. Check your connection and try again.";
+  if (code.includes("operation-not-allowed")) return "Sign-up is not enabled yet. Please try again later.";
+  return "Something went wrong. Please try again.";
 }
 
-/* ---------------- Login ---------------- */
-let chosenAvatar = AVATARS[0];
-let chosenColor = COLORS[0];
+async function doSignup() {
+  authError("signup-error", "");
+  const username = $("su-username").value.trim().toLowerCase();
+  const password = $("su-password").value;
+  const email = $("su-email").value.trim();
+  const gender = $("su-gender").value;
+  const country = $("su-country").value;
+  const dob = $("su-dob").value;
+  const referral = $("su-referral").value.trim().toLowerCase();
 
-function buildPickers() {
-  const ap = $("avatar-picker");
-  AVATARS.forEach((a) => {
-    const b = document.createElement("button");
-    b.className = "avatar-opt" + (a === chosenAvatar ? " selected" : "");
-    b.textContent = a;
-    b.onclick = () => {
-      chosenAvatar = a;
-      ap.querySelectorAll(".avatar-opt").forEach((x) => x.classList.remove("selected"));
-      b.classList.add("selected");
-    };
-    ap.appendChild(b);
-  });
-  const cp = $("color-picker");
-  COLORS.forEach((c) => {
-    const b = document.createElement("button");
-    b.className = "color-opt" + (c === chosenColor ? " selected" : "");
-    b.style.background = c;
-    b.onclick = () => {
-      chosenColor = c;
-      cp.querySelectorAll(".color-opt").forEach((x) => x.classList.remove("selected"));
-      b.classList.add("selected");
-    };
-    cp.appendChild(b);
-  });
-}
+  if (!/^[a-z0-9_]{3,20}$/.test(username))
+    return authError("signup-error", "Username must be 3–20 characters: letters, numbers or _ only.");
+  if (password.length < 6)
+    return authError("signup-error", "Password must be at least 6 characters.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return authError("signup-error", "Please enter a valid email address.");
+  if (!dob)
+    return authError("signup-error", "Please enter your date of birth.");
+  const age = (Date.now() - new Date(dob).getTime()) / (365.25 * 24 * 3600 * 1000);
+  if (age < 13)
+    return authError("signup-error", "You must be at least 13 years old to join HeyChum.");
+  if (!$("su-agree").checked)
+    return authError("signup-error", "Please agree to the Terms of Service.");
 
-function enterApp() {
-  const nick = $("nick-input").value.trim().replace(/\s+/g, "_");
-  if (nick.length < 2) { $("login-error").textContent = "Please choose a nickname (at least 2 characters)."; return; }
-  const saved = loadMe();
-  if (saved && saved.nick === nick) {
-    me = saved;
-    me.avatar = chosenAvatar; me.color = chosenColor;
-  } else {
-    me = { nick: nick, avatar: chosenAvatar, color: chosenColor, bio: "", xp: 0, credits: 500 };
-  }
-  saveMe();
-  loadPMs();
-  initBackend();
-  renderRooms();
-  showScreen("screen-rooms");
-  toast("Welcome, " + me.nick + "! 🎉");
-}
-
-/* ---------------- Backend (Firebase or Demo) ---------------- */
-function initBackend() {
-  if (DEMO_MODE) { $("demo-banner").classList.remove("hidden"); return; }
+  loading(true);
   try {
-    firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
+    const taken = await db.ref("usernames/" + username).once("value");
+    if (taken.exists()) {
+      loading(false);
+      return authError("signup-error", "That username is already taken. Try another one.");
+    }
+    const cred = await auth.createUserWithEmailAndPassword(email, password);
+    const uid = cred.user.uid;
+    const profile = {
+      username, email, gender, country, dob, referral: referral || "",
+      avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)],
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+      bio: "", xp: 0, level: 1, credits: 500,
+      giftsReceived: 0, friends: {},
+      createdAt: now(), lastSeen: now(), online: true,
+      lastDailyBonus: "", lastSpin: ""
+    };
+    await db.ref("users/" + uid).set(profile);
+    await db.ref("usernames/" + username).set({ uid, email });
+    toast("Welcome to HeyChum, " + username + "! 🎉");
+    // onAuthStateChanged takes it from here
   } catch (e) {
-    console.warn("Firebase init failed, falling back to demo mode.", e);
-    $("demo-banner").classList.remove("hidden");
+    authError("signup-error", friendlyAuthError(e));
+  } finally {
+    loading(false);
   }
 }
-const LIVE = () => !DEMO_MODE && db !== null;
 
-function detachFirebase() {
-  firebaseListeners.forEach((ref) => ref.off());
-  firebaseListeners = [];
+async function doLogin() {
+  authError("login-error", "");
+  const username = $("login-username").value.trim().toLowerCase();
+  const password = $("login-password").value;
+  if (!username || !password)
+    return authError("login-error", "Enter your username and password.");
+  loading(true);
+  try {
+    const snap = await db.ref("usernames/" + username).once("value");
+    if (!snap.exists()) {
+      loading(false);
+      return authError("login-error", "Wrong username or password.");
+    }
+    const email = snap.val().email;
+    const persistence = $("login-remember").checked
+      ? firebase.auth.Auth.Persistence.LOCAL
+      : firebase.auth.Auth.Persistence.SESSION;
+    await auth.setPersistence(persistence);
+    await auth.signInWithEmailAndPassword(email, password);
+  } catch (e) {
+    authError("login-error", friendlyAuthError(e));
+  } finally {
+    loading(false);
+  }
 }
 
-/* ---------------- Rooms screen ---------------- */
-function onlineCount(room) {
-  if (LIVE()) return room.liveOnline != null ? room.liveOnline : "—";
-  return room.baseOnline + Math.floor(Math.random() * 15) - 5;
+async function doLogout() {
+  try {
+    if (myUid) await db.ref("users/" + myUid).update({ online: false, lastSeen: now() });
+  } catch (e) { /* ignore */ }
+  detachAll();
+  await auth.signOut();
 }
 
-function renderRooms() {
-  $("credits-badge").textContent = "🪙 " + me.credits;
-  $("me-avatar").textContent = me.avatar;
-  $("me-avatar").style.background = me.color + "33";
-  $("me-name").textContent = me.nick;
-  $("me-name").style.color = me.color;
-  $("me-xp-bar").style.width = xpProgress(me.xp) + "%";
-  $("me-level").textContent = "Level " + levelFromXP(me.xp) + " · " + me.xp + " XP";
-
-  const today = new Date().toDateString();
-  const claimed = localStorage.getItem("heychum_bonus_date") === today;
-  const dailyBtn = $("btn-daily");
-  dailyBtn.disabled = claimed;
-  dailyBtn.textContent = claimed ? "🎁 Claimed ✓" : "🎁 Daily Bonus";
-
-  const list = $("room-list");
-  list.innerHTML = "";
-  ROOMS.forEach((room) => {
-    const card = document.createElement("button");
-    card.className = "room-card";
-    card.innerHTML =
-      '<span class="room-icon" style="background:' + room.color + '">' + room.icon + "</span>" +
-      '<span class="room-info"><span class="room-name">' + esc(room.name) + "</span><br>" +
-      '<span class="room-desc">' + esc(room.desc) + "</span></span>" +
-      '<span class="room-online">' + onlineCount(room) + " online</span>";
-    card.onclick = () => joinRoom(room);
-    list.appendChild(card);
+/* ---------------- Presence & session ---------------- */
+function setupPresence() {
+  const myRef = db.ref("users/" + myUid);
+  db.ref(".info/connected").on("value", (snap) => {
+    if (snap.val() === true) {
+      myRef.onDisconnect().update({ online: false, lastSeen: firebase.database.ServerValue.TIMESTAMP });
+      myRef.update({ online: true, lastSeen: now() });
+      if (currentRoom) joinRoomPresence(currentRoom);
+    }
   });
-
-  renderPMList();
 }
 
-function renderPMList() {
-  const list = $("pm-list");
-  const nicks = Object.keys(pmThreads);
-  if (!nicks.length) {
-    list.innerHTML = '<p class="empty-note">No private chats yet. Tap a user inside a room to message them.</p>';
+async function enterApp(user) {
+  myUid = user.uid;
+  const snap = await db.ref("users/" + myUid).once("value");
+  if (!snap.exists()) {
+    // Auth account exists but profile missing (interrupted signup) — create a basic one.
+    const base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase() || "user";
+    me = {
+      username: base, email: user.email || "", gender: "Other", country: "Nepal", dob: "",
+      referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1, credits: 500,
+      giftsReceived: 0, friends: {}, createdAt: now(), lastSeen: now(), online: true,
+      lastDailyBonus: "", lastSpin: ""
+    };
+    await db.ref("users/" + myUid).set(me);
+    await db.ref("usernames/" + base).set({ uid: myUid, email: user.email || "" });
+  } else {
+    me = snap.val();
+  }
+  me.friends = me.friends || {};
+  $("auth-screen").classList.add("hidden");
+  $("app-screen").classList.remove("hidden");
+  setupPresence();
+  // Keep my profile fresh (credits/xp/friends change from many places)
+  db.ref("users/" + myUid).on("value", (s) => {
+    if (s.exists()) { me = s.val(); me.friends = me.friends || {}; renderMe(); }
+  });
+  // Friend request badge
+  db.ref("friendRequests/" + myUid).on("value", (s) => {
+    const n = s.exists() ? Object.keys(s.val()).length : 0;
+    const badge = $("friends-badge");
+    badge.textContent = n;
+    badge.classList.toggle("hidden", n === 0);
+  });
+  // Room online counts (real presence)
+  ROOMS.forEach(room => {
+    db.ref("rooms/" + room.id + "/presence").on("value", (s) => {
+      roomCounts[room.id] = s.exists() ? Object.keys(s.val()).length : 0;
+      const el = $("room-count-" + room.id);
+      if (el) el.textContent = roomCounts[room.id] + " online";
+      if (currentRoom && currentRoom.id === room.id)
+        $("room-online").textContent = roomCounts[room.id] + " online";
+    });
+  });
+  showView("home");
+  renderMe();
+}
+
+function leaveApp() {
+  detachAll();
+  me = null; myUid = null; currentRoom = null; currentPM = null;
+  $("app-screen").classList.add("hidden");
+  $("auth-screen").classList.remove("hidden");
+  showAuth("login");
+}
+
+/* ---------------- Navigation ---------------- */
+const VIEWS = ["home", "room", "peoples", "feed", "friends", "pm", "profile"];
+function showView(name) {
+  VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
+  document.querySelectorAll("#tab-bar .tab").forEach(t =>
+    t.classList.toggle("active", t.dataset.tab === name));
+  $("tab-bar").classList.toggle("hidden", name === "room" || name === "pm");
+  if (name !== "room" && currentRoom) leaveRoom();
+  if (name !== "pm") currentPM = null;
+  detachAll();
+  if (name === "home") renderHome();
+  if (name === "peoples") renderPeoples();
+  if (name === "feed") renderFeed();
+  if (name === "friends") renderFriends();
+  if (name === "profile") renderProfile();
+}
+
+function renderMe() {
+  if (!me) return;
+  const lvl = levelFromXP(me.xp);
+  $("me-avatar").textContent = me.avatar || "😀";
+  $("me-avatar").style.background = (me.color || "#2a3460") + "55";
+  $("me-username").textContent = me.username;
+  $("me-level").textContent = "Lv " + lvl;
+  $("me-credits").textContent = "🪙 " + (me.credits || 0);
+  $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
+  const bonusBtn = $("daily-bonus-btn");
+  const claimed = me.lastDailyBonus === todayStr();
+  bonusBtn.disabled = claimed;
+  bonusBtn.textContent = claimed ? "🎁 Bonus claimed ✓" : "🎁 Daily bonus +200";
+  const spinBtn = $("spin-open-btn");
+  spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin";
+}
+
+/* ---------------- XP & credits ---------------- */
+async function addXP(amount, announceRoomId) {
+  if (!me) return;
+  const before = levelFromXP(me.xp);
+  const newXP = (me.xp || 0) + amount;
+  const after = levelFromXP(newXP);
+  await db.ref("users/" + myUid).update({ xp: newXP, level: after });
+  if (after > before) {
+    toast("🎉 Level up! You are now level " + after);
+    if (announceRoomId) {
+      db.ref("rooms/" + announceRoomId + "/messages").push({
+        system: true, ts: now(),
+        text: "🎉 " + me.username + " reached level " + after + "!"
+      });
+    }
+  }
+}
+async function changeCredits(delta) {
+  const newBal = Math.max(0, (me.credits || 0) + delta);
+  await db.ref("users/" + myUid).update({ credits: newBal });
+  return newBal;
+}
+
+async function claimDailyBonus() {
+  if (!me || me.lastDailyBonus === todayStr()) return;
+  await db.ref("users/" + myUid).update({
+    credits: (me.credits || 0) + 200, lastDailyBonus: todayStr()
+  });
+  toast("+200 credits! Come back tomorrow 🎁");
+}
+
+/* ---------------- Home ---------------- */
+function renderHome() {
+  renderMe();
+  $("room-list").innerHTML = ROOMS.map(room => `
+    <button class="room-card" data-room="${room.id}">
+      <span class="room-icon" style="background:${room.color}">${room.icon}</span>
+      <span class="room-info">
+        <span class="room-name">${esc(room.name)}</span>
+        <span class="room-desc">${esc(room.desc)}</span>
+      </span>
+      <span class="room-online" id="room-count-${room.id}">${roomCounts[room.id] || 0} online</span>
+    </button>`).join("");
+  document.querySelectorAll("[data-room]").forEach(el =>
+    el.addEventListener("click", () => openRoom(ROOMS.find(r => r.id === el.dataset.room))));
+  // Leaderboard: top 10 by XP
+  const ref = db.ref("users").orderByChild("xp").limitToLast(10);
+  listen(ref, "value", (snap) => {
+    const users = [];
+    snap.forEach(child => users.push({ uid: child.key, ...child.val() }));
+    users.sort((a, b) => (b.xp || 0) - (a.xp || 0));
+    $("leaderboard").innerHTML = users.length ? users.map((u, i) => `
+      <button class="card-row" data-user="${u.uid}">
+        <span style="font-weight:900;width:26px;text-align:center">${["🥇","🥈","🥉"][i] || (i + 1)}</span>
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username)} ${flagOf(u.country)}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.xp || 0} XP</span>
+        </span>
+        <span class="room-online">${u.online ? "● online" : ""}</span>
+      </button>`).join("")
+      : `<p class="empty-note">No members yet — be the first!</p>`;
+    bindUserRows($("leaderboard"));
+  });
+}
+
+/* ---------------- Chatroom ---------------- */
+function joinRoomPresence(room) {
+  const ref = db.ref("rooms/" + room.id + "/presence/" + myUid);
+  ref.onDisconnect().remove();
+  ref.set({
+    username: me.username, avatar: me.avatar, color: me.color,
+    level: levelFromXP(me.xp), ts: now()
+  });
+}
+function leaveRoom() {
+  if (currentRoom && myUid)
+    db.ref("rooms/" + currentRoom.id + "/presence/" + myUid).remove();
+  currentRoom = null;
+}
+
+function openRoom(room) {
+  currentRoom = room;
+  VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
+  $("tab-bar").classList.add("hidden");
+  detachAll();
+  $("room-title").textContent = room.icon + " " + room.name;
+  $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
+  $("room-messages").innerHTML = "";
+  $("room-users-panel").classList.add("hidden");
+  joinRoomPresence(room);
+
+  const msgsRef = db.ref("rooms/" + room.id + "/messages").limitToLast(80);
+  listen(msgsRef, "child_added", (snap) => {
+    renderRoomMessage(snap.val());
+    scrollBottom($("room-messages"));
+  });
+  const presRef = db.ref("rooms/" + room.id + "/presence");
+  listen(presRef, "value", (snap) => {
+    const users = snap.exists() ? snap.val() : {};
+    const panel = $("room-users-panel");
+    panel.innerHTML = Object.keys(users).map(uid => {
+      const u = users[uid];
+      return `<button class="user-chip" data-user="${uid}">
+        ${avatarHTML(u)} ${esc(u.username)} <span class="level-badge">Lv ${u.level || 1}</span>
+      </button>`;
+    }).join("") || `<span class="card-sub">Nobody here yet</span>`;
+    bindUserRows(panel);
+  });
+  $("room-input").focus();
+}
+
+function renderRoomMessage(m) {
+  const box = $("room-messages");
+  if (m.system) {
+    const div = document.createElement("div");
+    div.className = "system-msg" + (m.gift ? " gift" : "");
+    div.textContent = m.text;
+    box.appendChild(div);
     return;
   }
-  list.innerHTML = "";
-  nicks.sort((a, b) => (pmThreads[b].lastTs || 0) - (pmThreads[a].lastTs || 0)).forEach((nick) => {
-    const t = pmThreads[nick];
-    const card = document.createElement("button");
-    card.className = "pm-card";
-    card.innerHTML =
-      '<span class="pm-avatar" style="background:' + t.user.color + '33">' + t.user.avatar + "</span>" +
-      '<span class="pm-info"><span class="pm-name">' + esc(nick) + "</span><br>" +
-      '<span class="pm-last">' + esc(t.last || "") + "</span></span>" +
-      '<span class="level-badge">Lv ' + t.user.level + "</span>";
-    card.onclick = () => openPM(t.user);
-    list.appendChild(card);
-  });
+  const mine = m.uid === myUid;
+  const div = document.createElement("div");
+  div.className = "msg" + (mine ? " mine" : "");
+  div.innerHTML = `
+    <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
+    <div class="msg-body">
+      <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      <div class="msg-text">${esc(m.text)}</div>
+      <div class="msg-time">${fmtTime(m.ts)}</div>
+    </div>`;
+  bindUserRows(div);
+  box.appendChild(div);
 }
 
-function claimDaily() {
-  const today = new Date().toDateString();
-  if (localStorage.getItem("heychum_bonus_date") === today) { toast("Already claimed today. Come back tomorrow! 🌙"); return; }
-  localStorage.setItem("heychum_bonus_date", today);
-  me.credits += 200;
-  saveMe(); renderRooms();
-  toast("+200 credits! 🪙 Balance: " + me.credits);
-}
-
-/* ---------------- XP ---------------- */
-function gainXP(amount) {
-  const before = levelFromXP(me.xp);
-  me.xp += amount;
-  const after = levelFromXP(me.xp);
-  saveMe();
-  if (after > before) {
-    toast("🎉 Level up! You are now Level " + after);
-    if (currentRoom) systemMessage("🎉 " + me.nick + " reached Level " + after + "!", false);
-  }
-}
-
-/* ---------------- Chat rendering ---------------- */
-function clearMessages() { $("messages").innerHTML = ""; }
-function scrollMessages() {
-  const m = $("messages");
-  m.scrollTop = m.scrollHeight;
-}
-
-function systemMessage(text, isGift) {
-  const wrap = document.createElement("div");
-  wrap.className = "msg system";
-  wrap.innerHTML = '<div class="system-note' + (isGift ? " gift" : "") + '">' + esc(text) + "</div>";
-  $("messages").appendChild(wrap);
-  scrollMessages();
-}
-
-function renderMessage(msg) {
-  // msg: {nick, avatar, color, level, text, ts}
-  const mine = msg.nick === me.nick;
-  const wrap = document.createElement("div");
-  wrap.className = "msg" + (mine ? " mine" : "");
-  wrap.innerHTML =
-    '<button class="msg-avatar" style="background:' + msg.color + '33">' + msg.avatar + "</button>" +
-    '<div class="msg-body">' +
-      '<div class="msg-meta"><span class="msg-nick" style="color:' + msg.color + '">' + esc(msg.nick) + "</span>" +
-      '<span class="level-badge">Lv ' + msg.level + "</span><span>" + timeStr(msg.ts) + "</span></div>" +
-      '<div class="msg-bubble">' + esc(msg.text) + "</div>" +
-    "</div>";
-  const user = { nick: msg.nick, avatar: msg.avatar, color: msg.color, level: msg.level, bio: msg.bio || "" };
-  wrap.querySelector(".msg-avatar").onclick = () => openProfile(user);
-  wrap.querySelector(".msg-nick").onclick = () => openProfile(user);
-  $("messages").appendChild(wrap);
-  scrollMessages();
-}
-
-function renderUserPanel() {
-  const list = $("user-list");
-  list.innerHTML = "";
-  Object.values(roomUsers).sort((a, b) => b.level - a.level).forEach((u) => {
-    const chip = document.createElement("button");
-    chip.className = "user-chip";
-    chip.innerHTML =
-      '<span class="chip-avatar" style="background:' + u.color + '33">' + u.avatar + "</span>" +
-      esc(u.nick) + ' <span class="level-badge">Lv ' + u.level + "</span>";
-    chip.onclick = () => openProfile(u);
-    list.appendChild(chip);
-  });
-  if (currentRoom) {
-    $("chat-subtitle").textContent = Object.keys(roomUsers).length + " chatting now · tap 👥 for users";
-  }
-}
-
-/* ---------------- Rooms: join / leave ---------------- */
-function joinRoom(room) {
-  currentRoom = room; currentPM = null;
-  $("chat-title").textContent = room.icon + " " + room.name;
-  $("btn-users").style.visibility = "visible";
-  $("user-panel").classList.add("hidden");
-  $("emoji-panel").classList.add("hidden");
-  clearMessages();
-  showScreen("screen-chat");
-  systemMessage("Welcome to " + room.name + "! Be kind and have fun 💬", false);
-
-  if (LIVE()) joinRoomLive(room); else joinRoomDemo(room);
-}
-
-function leaveChat() {
-  stopDemo();
-  detachFirebase();
-  if (LIVE() && currentRoom) {
-    db.ref("rooms/" + currentRoom.id + "/users/" + me.nick).remove();
-  }
-  currentRoom = null; currentPM = null; roomUsers = {};
-  renderRooms();
-  showScreen("screen-rooms");
-}
-
-/* ----- Demo room ----- */
-function joinRoomDemo(room) {
-  roomUsers = {};
-  roomUsers[me.nick] = { nick: me.nick, avatar: me.avatar, color: me.color, level: levelFromXP(me.xp), bio: me.bio };
-  const shuffled = DEMO_USERS.slice().sort(() => Math.random() - 0.5);
-  shuffled.slice(0, 7).forEach((u) => { roomUsers[u.nick] = u; });
-  renderUserPanel();
-
-  // Seed a little history so the room feels alive
-  const others = Object.values(roomUsers).filter((u) => u.nick !== me.nick);
-  for (let i = 0; i < 5; i++) {
-    const u = pick(others);
-    renderMessage({ nick: u.nick, avatar: u.avatar, color: u.color, level: u.level, bio: u.bio, text: pick(DEMO_LINES), ts: now() - (5 - i) * 60000 });
-  }
-  setTimeout(() => systemMessage("👋 " + pick(others).nick + " says welcome, " + me.nick + "!", false), 1200);
-
-  stopDemo();
-  demoTimer = setInterval(() => {
-    if (!currentRoom) return;
-    const u = pick(Object.values(roomUsers).filter((x) => x.nick !== me.nick));
-    if (Math.random() < 0.12) {
-      const g = pick(GIFTS);
-      const target = pick(Object.values(roomUsers));
-      systemMessage(u.avatar + " " + u.nick + " sent " + g.emoji + " " + g.name + " to " + target.nick + "!", true);
-    } else {
-      renderMessage({ nick: u.nick, avatar: u.avatar, color: u.color, level: u.level, bio: u.bio, text: pick(DEMO_LINES), ts: now() });
-    }
-  }, 4200);
-}
-function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; } }
-
-/* ----- Live (Firebase) room ----- */
-function joinRoomLive(room) {
-  roomUsers = {};
-  const usersRef = db.ref("rooms/" + room.id + "/users");
-  const myRef = usersRef.child(me.nick);
-  myRef.set({ nick: me.nick, avatar: me.avatar, color: me.color, level: levelFromXP(me.xp), bio: me.bio || "" });
-  myRef.onDisconnect().remove();
-
-  usersRef.on("value", (snap) => {
-    roomUsers = snap.val() || {};
-    renderUserPanel();
-  });
-  firebaseListeners.push(usersRef);
-
-  const msgsRef = db.ref("rooms/" + room.id + "/messages").limitToLast(60);
-  msgsRef.on("child_added", (snap) => {
-    const m = snap.val();
-    if (m.system) systemMessage(m.text, !!m.gift);
-    else renderMessage(m);
-  });
-  firebaseListeners.push(msgsRef);
-}
-
-/* ---------------- Private messages ---------------- */
-function openPM(user) {
-  if (user.nick === me.nick) { openProfile(user); return; }
-  stopDemo(); detachFirebase();
-  if (LIVE() && currentRoom) db.ref("rooms/" + currentRoom.id + "/users/" + me.nick).remove();
-  currentRoom = null; currentPM = user;
-  $("chat-title").textContent = user.avatar + " " + user.nick;
-  $("chat-subtitle").textContent = "Level " + user.level + " · private chat";
-  $("btn-users").style.visibility = "hidden";
-  $("user-panel").classList.add("hidden");
-  $("emoji-panel").classList.add("hidden");
-  clearMessages();
-  showScreen("screen-chat");
-  closeModal("modal-profile");
-
-  if (!pmThreads[user.nick]) {
-    pmThreads[user.nick] = { user: user, messages: [], last: "", lastTs: 0 };
-    savePMs();
-  }
-  if (LIVE()) openPMLive(user);
-  else {
-    pmThreads[user.nick].messages.forEach(renderMessage);
-    if (!pmThreads[user.nick].messages.length) {
-      systemMessage("Say hello to " + user.nick + "! 💌", false);
-    }
-  }
-}
-
-function pmKey(a, b) { return [a, b].sort().join("__"); }
-function openPMLive(user) {
-  const ref = db.ref("pm/" + pmKey(me.nick, user.nick) + "/messages").limitToLast(80);
-  ref.on("child_added", (snap) => {
-    const m = snap.val();
-    if (m.system) systemMessage(m.text, !!m.gift);
-    else renderMessage(m);
-    rememberPM(user, m);
-  });
-  firebaseListeners.push(ref);
-}
-
-function rememberPM(user, msg) {
-  if (!pmThreads[user.nick]) pmThreads[user.nick] = { user: user, messages: [], last: "", lastTs: 0 };
-  const t = pmThreads[user.nick];
-  t.user = user;
-  if (!LIVE()) t.messages.push(msg);
-  t.last = (msg.nick === me.nick ? "You: " : "") + msg.text;
-  t.lastTs = msg.ts;
-  savePMs();
-}
-
-/* ---------------- Sending ---------------- */
-function myMsg(text) {
-  return { nick: me.nick, avatar: me.avatar, color: me.color, level: levelFromXP(me.xp), bio: me.bio || "", text: text, ts: now() };
-}
-
-function sendMessage() {
-  const input = $("msg-input");
+async function sendRoomMessage() {
+  const input = $("room-input");
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || !currentRoom) return;
   input.value = "";
-  $("emoji-panel").classList.add("hidden");
-  const msg = myMsg(text);
-  gainXP(5);
-
-  if (currentRoom) {
-    if (LIVE()) db.ref("rooms/" + currentRoom.id + "/messages").push(msg);
-    else {
-      renderMessage(msg);
-      maybeDemoReply();
-    }
-  } else if (currentPM) {
-    if (LIVE()) {
-      db.ref("pm/" + pmKey(me.nick, currentPM.nick) + "/messages").push(msg);
-    } else {
-      renderMessage(msg);
-      rememberPM(currentPM, msg);
-      const partner = currentPM;
-      setTimeout(() => {
-        if (!currentPM || currentPM.nick !== partner.nick) return;
-        const reply = { nick: partner.nick, avatar: partner.avatar, color: partner.color, level: partner.level, bio: partner.bio || "", text: pick(DEMO_PM_REPLIES), ts: now() };
-        renderMessage(reply);
-        rememberPM(partner, reply);
-      }, 1400 + Math.random() * 1600);
-    }
-  }
-}
-
-function maybeDemoReply() {
-  if (Math.random() > 0.55) return;
-  const others = Object.values(roomUsers).filter((u) => u.nick !== me.nick);
-  if (!others.length) return;
-  const u = pick(others);
-  setTimeout(() => {
-    if (!currentRoom) return;
-    renderMessage({ nick: u.nick, avatar: u.avatar, color: u.color, level: u.level, bio: u.bio, text: pick(DEMO_LINES), ts: now() });
-  }, 1500 + Math.random() * 2000);
+  await db.ref("rooms/" + currentRoom.id + "/messages").push({
+    uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
+    level: levelFromXP(me.xp), text, ts: now()
+  });
+  addXP(5, currentRoom.id);
 }
 
 /* ---------------- Gifts ---------------- */
-function openGiftModal(target) {
+function openGiftPicker(target) {
+  // target: {uid, username} — in a room with no target, user picks from room presence first
   giftTarget = target || null;
-  $("gift-to").textContent = giftTarget
-    ? "To: " + giftTarget.avatar + " " + giftTarget.nick
-    : (currentPM ? "To: " + currentPM.avatar + " " + currentPM.nick : "To: everyone in " + (currentRoom ? currentRoom.name : "the room"));
-  $("gift-balance").textContent = "🪙 " + me.credits;
-  $("gift-error").textContent = "";
-  const grid = $("gift-grid");
-  grid.innerHTML = "";
-  GIFTS.forEach((g) => {
-    const b = document.createElement("button");
-    b.className = "gift-item";
-    b.innerHTML = '<span class="gift-emoji">' + g.emoji + '</span><span class="gift-name">' + g.name + '</span><span class="gift-price">🪙 ' + g.price + "</span>";
-    b.onclick = () => sendGift(g);
-    grid.appendChild(b);
-  });
-  $("modal-gift").classList.remove("hidden");
+  $("gift-title").textContent = giftTarget
+    ? "Send a gift to " + giftTarget.username
+    : "Send a gift in " + (currentRoom ? currentRoom.name : "chat");
+  $("gift-balance").textContent = "🪙 " + (me.credits || 0);
+  $("gift-grid").innerHTML = GIFTS.map(g => `
+    <button class="gift-item" data-gift="${g.id}">
+      <div class="g-emoji">${g.emoji}</div>
+      <div class="g-name">${g.name}</div>
+      <div class="g-price">🪙 ${g.price}</div>
+    </button>`).join("");
+  document.querySelectorAll("[data-gift]").forEach(el =>
+    el.addEventListener("click", () => sendGift(GIFTS.find(g => g.id === el.dataset.gift))));
+  $("gift-modal").classList.remove("hidden");
 }
 
-function sendGift(gift) {
-  if (me.credits < gift.price) {
-    $("gift-error").textContent = "Not enough credits! Claim your daily bonus 🎁";
+async function sendGift(gift) {
+  if ((me.credits || 0) < gift.price) {
+    toast("Not enough credits for " + gift.name + " 🪙");
     return;
   }
-  me.credits -= gift.price;
-  saveMe();
-  gainXP(10);
-  closeModal("modal-gift");
-
-  const targetName = giftTarget ? giftTarget.nick : (currentPM ? currentPM.nick : "the room");
-  const text = me.avatar + " " + me.nick + " sent " + gift.emoji + " " + gift.name + " to " + targetName + "!";
-
-  if (currentRoom) {
-    if (LIVE()) db.ref("rooms/" + currentRoom.id + "/messages").push({ system: true, gift: true, text: text, ts: now() });
-    else {
-      systemMessage(text, true);
-      const others = Object.values(roomUsers).filter((u) => u.nick !== me.nick);
-      if (others.length && Math.random() < 0.8) {
-        const u = giftTarget && roomUsers[giftTarget.nick] ? giftTarget : pick(others);
-        setTimeout(() => {
-          if (!currentRoom) return;
-          renderMessage({ nick: u.nick, avatar: u.avatar, color: u.color, level: u.level, bio: u.bio, text: "thank you for the " + gift.emoji + " !! 🥰", ts: now() });
-        }, 1300);
-      }
+  let target = giftTarget;
+  if (!target) {
+    // Room gift with no chosen person: gift the room (announce only)
+    await changeCredits(-gift.price);
+    if (currentRoom) {
+      await db.ref("rooms/" + currentRoom.id + "/messages").push({
+        system: true, gift: true, ts: now(),
+        text: `${me.username} sent a ${gift.emoji} ${gift.name} to the room!`
+      });
     }
-  } else if (currentPM) {
-    if (LIVE()) db.ref("pm/" + pmKey(me.nick, currentPM.nick) + "/messages").push({ system: true, gift: true, text: text, ts: now() });
-    else {
-      systemMessage(text, true);
-      const partner = currentPM;
-      setTimeout(() => {
-        if (!currentPM || currentPM.nick !== partner.nick) return;
-        const reply = { nick: partner.nick, avatar: partner.avatar, color: partner.color, level: partner.level, bio: partner.bio || "", text: "wow, thank you for the " + gift.emoji + " " + gift.name + "! 🥰", ts: now() };
-        renderMessage(reply);
-        rememberPM(partner, reply);
-      }, 1300);
-    }
+    addXP(10, currentRoom && currentRoom.id);
+    $("gift-modal").classList.add("hidden");
+    toast(gift.emoji + " " + gift.name + " sent!");
+    return;
   }
-  toast(gift.emoji + " " + gift.name + " sent! Balance: 🪙 " + me.credits);
+  await changeCredits(-gift.price);
+  await db.ref("users/" + target.uid + "/giftsReceived")
+    .transaction(v => (v || 0) + 1);
+  const announce = `${me.username} sent ${gift.emoji} ${gift.name} to ${target.username}!`;
+  if (currentRoom) {
+    await db.ref("rooms/" + currentRoom.id + "/messages").push({
+      system: true, gift: true, ts: now(), text: announce
+    });
+  } else {
+    toast(gift.emoji + " " + gift.name + " sent to " + target.username + "!");
+  }
+  addXP(10, currentRoom && currentRoom.id);
+  $("gift-modal").classList.add("hidden");
+}
+
+/* ---------------- Peoples & user modal ---------------- */
+function bindUserRows(container) {
+  container.querySelectorAll("[data-user]").forEach(el => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openUserModal(el.dataset.user);
+    });
+  });
+}
+
+function renderPeoples() {
+  const ref = db.ref("users").limitToLast(500);
+  listen(ref, "value", (snap) => {
+    allUsers = snap.exists() ? snap.val() : {};
+    drawPeoples();
+  });
+}
+function drawPeoples() {
+  const q = $("peoples-search").value.trim().toLowerCase();
+  const onlineOnly = $("peoples-online-only").checked;
+  const users = Object.keys(allUsers)
+    .map(uid => ({ uid, ...allUsers[uid] }))
+    .filter(u => u.username)
+    .filter(u => !q || u.username.toLowerCase().includes(q))
+    .filter(u => !onlineOnly || u.online)
+    .sort((a, b) => (b.online - a.online) || ((b.xp || 0) - (a.xp || 0)));
+  $("peoples-list").innerHTML = users.length ? users.map(u => `
+    <button class="card-row" data-user="${u.uid}">
+      ${avatarHTML(u)}
+      <span class="card-info">
+        <span class="card-name">${esc(u.username)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${esc(u.gender || "")} · ${esc(u.country || "")}</span>
+      </span>
+      <span class="room-online">${u.online ? "● online" : "offline"}</span>
+    </button>`).join("")
+    : `<p class="empty-note">No people found.</p>`;
+  bindUserRows($("peoples-list"));
+}
+
+async function openUserModal(uid) {
+  if (!uid) return;
+  if (uid === myUid) { showView("profile"); return; }
+  let u = allUsers[uid];
+  if (!u) {
+    const snap = await db.ref("users/" + uid).once("value");
+    if (!snap.exists()) return toast("User not found.");
+    u = snap.val();
+  }
+  modalUser = { uid, ...u };
+  $("um-avatar").outerHTML = avatarHTML(u, "huge").replace('class="avatar', 'id="um-avatar" class="avatar');
+  $("um-username").textContent = u.username + " " + flagOf(u.country);
+  $("um-meta").textContent =
+    `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
+  $("um-bio").textContent = u.bio || "";
+  $("um-stats").innerHTML = `
+    <span><b>${levelFromXP(u.xp)}</b>Level</span>
+    <span><b>${u.xp || 0}</b>XP</span>
+    <span><b>${u.giftsReceived || 0}</b>Gifts</span>
+    <span><b>${Object.keys(u.friends || {}).length}</b>Friends</span>`;
+  const isFriend = !!(me.friends && me.friends[uid]);
+  const friendBtn = $("um-friend-btn");
+  friendBtn.textContent = isFriend ? "✓ Friends" : "➕ Add Friend";
+  friendBtn.disabled = isFriend;
+  $("user-modal").classList.remove("hidden");
+}
+
+async function sendFriendRequest() {
+  if (!modalUser) return;
+  await db.ref("friendRequests/" + modalUser.uid + "/" + myUid).set({
+    username: me.username, avatar: me.avatar, color: me.color, ts: now()
+  });
+  toast("Friend request sent to " + modalUser.username + " 🤝");
+  $("um-friend-btn").textContent = "Request sent ✓";
+  $("um-friend-btn").disabled = true;
+}
+
+/* ---------------- Friends ---------------- */
+function renderFriends() {
+  // Requests
+  listen(db.ref("friendRequests/" + myUid), "value", (snap) => {
+    const reqs = snap.exists() ? snap.val() : {};
+    const ids = Object.keys(reqs);
+    $("requests-list").innerHTML = ids.length ? ids.map(uid => `
+      <div class="card-row">
+        ${avatarHTML(reqs[uid])}
+        <span class="card-info">
+          <span class="card-name">${esc(reqs[uid].username)}</span>
+          <span class="card-sub">wants to be your friend</span>
+        </span>
+        <span class="card-actions">
+          <button class="btn-soft" data-accept="${uid}">Accept</button>
+          <button class="btn-soft" data-decline="${uid}">Decline</button>
+        </span>
+      </div>`).join("")
+      : `<p class="empty-note">No friend requests.</p>`;
+    document.querySelectorAll("[data-accept]").forEach(el =>
+      el.addEventListener("click", () => acceptRequest(el.dataset.accept)));
+    document.querySelectorAll("[data-decline]").forEach(el =>
+      el.addEventListener("click", () =>
+        db.ref("friendRequests/" + myUid + "/" + el.dataset.decline).remove()));
+  });
+  // Friends list (live profiles)
+  listen(db.ref("users").limitToLast(500), "value", (snap) => {
+    allUsers = snap.exists() ? snap.val() : {};
+    const friendIds = Object.keys(me.friends || {});
+    $("friends-list").innerHTML = friendIds.length ? friendIds.map(uid => {
+      const u = allUsers[uid] || { username: "…", avatar: "😀" };
+      return `<button class="card-row" data-pm="${uid}">
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username)} ${flagOf(u.country)}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "online" : "offline"}</span>
+        </span>
+        <span>💬</span>
+      </button>`;
+    }).join("") : `<p class="empty-note">No friends yet. Find people in Peoples! 👥</p>`;
+    document.querySelectorAll("[data-pm]").forEach(el =>
+      el.addEventListener("click", () => openPM(el.dataset.pm)));
+  });
+  // PM threads
+  listen(db.ref("pmThreads/" + myUid), "value", (snap) => {
+    const threads = snap.exists() ? snap.val() : {};
+    const ids = Object.keys(threads).sort((a, b) => (threads[b].ts || 0) - (threads[a].ts || 0));
+    $("pm-threads").innerHTML = ids.length ? ids.map(uid => `
+      <button class="card-row" data-pm="${uid}">
+        ${avatarHTML(threads[uid])}
+        <span class="card-info">
+          <span class="card-name">${esc(threads[uid].username)}</span>
+          <span class="card-sub">${esc(threads[uid].last || "")}</span>
+        </span>
+        <span class="card-sub">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
+      </button>`).join("")
+      : `<p class="empty-note">No private chats yet.</p>`;
+    document.querySelectorAll("#pm-threads [data-pm]").forEach(el =>
+      el.addEventListener("click", () => openPM(el.dataset.pm)));
+  });
+}
+
+async function acceptRequest(fromUid) {
+  await db.ref("users/" + myUid + "/friends/" + fromUid).set(true);
+  await db.ref("users/" + fromUid + "/friends/" + myUid).set(true);
+  await db.ref("friendRequests/" + myUid + "/" + fromUid).remove();
+  toast("You are now friends! 🤝");
+}
+
+/* ---------------- Private chat ---------------- */
+async function openPM(uid) {
+  let u = allUsers[uid] || (modalUser && modalUser.uid === uid ? modalUser : null);
+  if (!u) {
+    const snap = await db.ref("users/" + uid).once("value");
+    if (!snap.exists()) return toast("User not found.");
+    u = snap.val();
+  }
+  currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp) };
+  $("user-modal").classList.add("hidden");
+  VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
+  $("tab-bar").classList.add("hidden");
+  if (currentRoom) leaveRoom();
+  detachAll();
+  $("pm-title").textContent = u.username;
+  $("pm-sub").textContent = u.online ? "🟢 online" : "offline";
+  $("pm-messages").innerHTML = "";
+  const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
+  listen(ref, "child_added", (snap) => {
+    const m = snap.val();
+    const mine = m.uid === myUid;
+    const div = document.createElement("div");
+    div.className = "msg" + (mine ? " mine" : "");
+    div.innerHTML = `
+      ${avatarHTML(m)}
+      <div class="msg-body">
+        <div class="msg-text">${esc(m.text)}</div>
+        <div class="msg-time">${fmtTime(m.ts)}</div>
+      </div>`;
+    $("pm-messages").appendChild(div);
+    scrollBottom($("pm-messages"));
+  });
+  $("pm-input").focus();
+}
+
+async function sendPM() {
+  const input = $("pm-input");
+  const text = input.value.trim();
+  if (!text || !currentPM) return;
+  input.value = "";
+  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, text, ts: now() };
+  await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
+  await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
+    username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color,
+    last: "You: " + text, ts: now()
+  });
+  await db.ref("pmThreads/" + currentPM.uid + "/" + myUid).set({
+    username: me.username, avatar: me.avatar, color: me.color, last: text, ts: now()
+  });
+  addXP(2);
+}
+
+/* ---------------- Feed ---------------- */
+function renderFeed() {
+  const ref = db.ref("posts").orderByChild("ts").limitToLast(50);
+  listen(ref, "value", (snap) => {
+    const posts = [];
+    snap.forEach(child => posts.push({ id: child.key, ...child.val() }));
+    posts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    $("feed-list").innerHTML = posts.length ? posts.map(p => {
+      const likes = p.likes || {};
+      const liked = !!likes[myUid];
+      const commentCount = p.comments ? Object.keys(p.comments).length : 0;
+      return `<article class="post-card">
+        <div class="post-head">
+          <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
+          <span class="card-info">
+            <span class="card-name">${esc(p.username)} <span class="level-badge">Lv ${p.level || 1}</span></span>
+            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
+          </span>
+        </div>
+        <p class="post-text">${esc(p.text)}</p>
+        <div class="post-actions">
+          <button data-like="${p.id}" class="${liked ? "liked" : ""}">${liked ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
+          <button data-comments="${p.id}">💬 ${commentCount} comments</button>
+        </div>
+      </article>`;
+    }).join("") : `<p class="empty-note">No posts yet. Write the first one! ✍️</p>`;
+    bindUserRows($("feed-list"));
+    document.querySelectorAll("[data-like]").forEach(el =>
+      el.addEventListener("click", () => toggleLike(el.dataset.like)));
+    document.querySelectorAll("[data-comments]").forEach(el =>
+      el.addEventListener("click", () => openComments(el.dataset.comments)));
+  });
+}
+
+async function createPost() {
+  const input = $("feed-input");
+  const text = input.value.trim();
+  if (!text) return toast("Write something first ✍️");
+  input.value = "";
+  await db.ref("posts").push({
+    uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
+    level: levelFromXP(me.xp), text, ts: now(), likes: {}, comments: {}
+  });
+  addXP(10);
+  toast("Posted! 📰");
+}
+
+async function toggleLike(postId) {
+  const ref = db.ref("posts/" + postId + "/likes/" + myUid);
+  const snap = await ref.once("value");
+  if (snap.exists()) await ref.remove();
+  else await ref.set(true);
+}
+
+function openComments(postId) {
+  commentsPostId = postId;
+  $("comments-list").innerHTML = "";
+  const ref = db.ref("posts/" + postId + "/comments").limitToLast(100);
+  ref.off();
+  ref.on("child_added", (snap) => {
+    const c = snap.val();
+    const div = document.createElement("div");
+    div.className = "comment";
+    div.innerHTML = `${avatarHTML(c)}
+      <div class="comment-body">
+        <div class="msg-name">${esc(c.username)}</div>
+        <div class="msg-text">${esc(c.text)}</div>
+        <div class="msg-time">${fmtTime(c.ts)}</div>
+      </div>`;
+    $("comments-list").appendChild(div);
+    scrollBottom($("comments-list"));
+  });
+  listeners.push({ ref, event: "child_added" });
+  $("comments-modal").classList.remove("hidden");
+  $("comment-input").focus();
+}
+
+async function sendComment() {
+  const input = $("comment-input");
+  const text = input.value.trim();
+  if (!text || !commentsPostId) return;
+  input.value = "";
+  await db.ref("posts/" + commentsPostId + "/comments").push({
+    uid: myUid, username: me.username, avatar: me.avatar, color: me.color, text, ts: now()
+  });
+  addXP(3);
 }
 
 /* ---------------- Profile ---------------- */
-function openProfile(user) {
-  profileUser = user;
-  const isMe = user.nick === me.nick;
-  $("profile-avatar").textContent = isMe ? me.avatar : user.avatar;
-  $("profile-avatar").style.background = (isMe ? me.color : user.color) + "33";
-  $("profile-name").textContent = user.nick;
-  $("profile-name").style.color = isMe ? me.color : user.color;
-  $("profile-level").textContent = "⭐ Level " + (isMe ? levelFromXP(me.xp) : user.level) + (isMe ? " · 🪙 " + me.credits + " credits" : "");
-  $("profile-bio").textContent = (isMe ? me.bio : user.bio) || "No bio yet.";
-  $("profile-edit").classList.toggle("hidden", !isMe);
-  $("profile-actions").classList.toggle("hidden", isMe);
-  if (isMe) $("bio-input").value = me.bio || "";
-  $("modal-profile").classList.remove("hidden");
+let pickedAvatar = null, pickedColor = null;
+function renderProfile() {
+  if (!me) return;
+  pickedAvatar = me.avatar; pickedColor = me.color;
+  $("profile-avatar").outerHTML =
+    avatarHTML({ ...me, online: undefined }, "huge").replace('class="avatar', 'id="profile-avatar" class="avatar');
+  $("profile-username").textContent = me.username + " " + flagOf(me.country);
+  $("profile-meta").textContent =
+    `${me.gender || ""} · ${me.country || ""} · Joined ${fmtDate(me.createdAt || now())}`;
+  $("profile-xp-fill").style.width = xpProgress(me.xp) + "%";
+  $("profile-stats").innerHTML = `
+    <span><b>${levelFromXP(me.xp)}</b>Level</span>
+    <span><b>${me.xp || 0}</b>XP</span>
+    <span><b>🪙 ${me.credits || 0}</b>Credits</span>
+    <span><b>${me.giftsReceived || 0}</b>Gifts</span>
+    <span><b>${Object.keys(me.friends || {}).length}</b>Friends</span>`;
+  $("profile-bio").value = me.bio || "";
+  $("avatar-picker").innerHTML = AVATARS.map(a =>
+    `<button data-avatar="${a}" class="${a === pickedAvatar ? "selected" : ""}">${a}</button>`).join("");
+  $("color-picker").innerHTML = COLORS.map(c =>
+    `<button data-color="${c}" class="swatch ${c === pickedColor ? "selected" : ""}" style="background:${c}">●</button>`).join("");
+  document.querySelectorAll("[data-avatar]").forEach(el =>
+    el.addEventListener("click", () => {
+      pickedAvatar = el.dataset.avatar;
+      document.querySelectorAll("[data-avatar]").forEach(b =>
+        b.classList.toggle("selected", b.dataset.avatar === pickedAvatar));
+    }));
+  document.querySelectorAll("[data-color]").forEach(el =>
+    el.addEventListener("click", () => {
+      pickedColor = el.dataset.color;
+      document.querySelectorAll("[data-color]").forEach(b =>
+        b.classList.toggle("selected", b.dataset.color === pickedColor));
+    }));
 }
 
-function saveBio() {
-  me.bio = $("bio-input").value.trim();
-  saveMe();
-  $("profile-bio").textContent = me.bio || "No bio yet.";
-  toast("Bio saved ✓");
+async function saveProfile() {
+  await db.ref("users/" + myUid).update({
+    avatar: pickedAvatar || me.avatar,
+    color: pickedColor || me.color,
+    bio: $("profile-bio").value.trim()
+  });
+  toast("Profile saved ✓");
+  renderProfile();
 }
 
-function closeModal(id) { $(id).classList.add("hidden"); }
+/* ---------------- Daily Spin ---------------- */
+const SPIN_PRIZES = [10, 20, 30, 50, 50, 75, 100, 100, 150, 200, 300, 500];
+function openSpin() {
+  $("spin-result").textContent = "";
+  const used = me.lastSpin === todayStr();
+  $("spin-btn").disabled = used;
+  $("spin-btn").textContent = used ? "Come back tomorrow" : "Spin";
+  $("spin-modal").classList.remove("hidden");
+}
+async function doSpin() {
+  if (me.lastSpin === todayStr()) return;
+  $("spin-btn").disabled = true;
+  const wheel = $("spin-wheel");
+  wheel.classList.remove("spinning");
+  void wheel.offsetWidth; // restart animation
+  wheel.classList.add("spinning");
+  const prize = SPIN_PRIZES[Math.floor(Math.random() * SPIN_PRIZES.length)];
+  setTimeout(async () => {
+    await db.ref("users/" + myUid).update({
+      credits: (me.credits || 0) + prize, lastSpin: todayStr()
+    });
+    $("spin-result").textContent = "🎉 You won " + prize + " credits!";
+    $("spin-btn").textContent = "Come back tomorrow";
+  }, 1650);
+}
 
-/* ---------------- Emoji picker ---------------- */
-function buildEmojiPanel() {
-  const panel = $("emoji-panel");
-  EMOJIS.forEach((e) => {
-    const b = document.createElement("button");
-    b.textContent = e;
-    b.onclick = () => { $("msg-input").value += e; $("msg-input").focus(); };
-    panel.appendChild(b);
+/* ---------------- Emoji bars ---------------- */
+function buildEmojiBar(barId, inputId) {
+  const bar = $(barId);
+  bar.innerHTML = EMOJIS.map(e => `<button type="button">${e}</button>`).join("");
+  bar.querySelectorAll("button").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const input = $(inputId);
+      input.value += btn.textContent;
+      input.focus();
+    }));
+}
+
+/* ---------------- Init & bindings ---------------- */
+function init() {
+  fillCountries();
+  buildEmojiBar("room-emoji-bar", "room-input");
+  buildEmojiBar("pm-emoji-bar", "pm-input");
+
+  $("show-signup").addEventListener("click", (e) => { e.preventDefault(); showAuth("signup"); });
+  $("show-login").addEventListener("click", (e) => { e.preventDefault(); showAuth("login"); });
+  $("terms-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    toast("Be kind, no spam, no abuse. HeyChum is for ages 13+.");
+  });
+  $("login-btn").addEventListener("click", doLogin);
+  $("signup-btn").addEventListener("click", doSignup);
+  $("login-password").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
+  $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter") doSignup(); });
+
+  document.querySelectorAll("#tab-bar .tab").forEach(tab =>
+    tab.addEventListener("click", () => showView(tab.dataset.tab)));
+  document.querySelectorAll("[data-back]").forEach(btn =>
+    btn.addEventListener("click", () => showView(btn.dataset.back)));
+  document.querySelectorAll("[data-close]").forEach(btn =>
+    btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden")));
+  document.querySelectorAll(".modal").forEach(m =>
+    m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); }));
+
+  $("daily-bonus-btn").addEventListener("click", claimDailyBonus);
+  $("spin-open-btn").addEventListener("click", openSpin);
+  $("spin-btn").addEventListener("click", doSpin);
+
+  $("room-send-btn").addEventListener("click", sendRoomMessage);
+  $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
+  $("room-emoji-btn").addEventListener("click", () => $("room-emoji-bar").classList.toggle("hidden"));
+  $("room-gift-btn").addEventListener("click", () => openGiftPicker(null));
+  $("room-users-btn").addEventListener("click", () => $("room-users-panel").classList.toggle("hidden"));
+
+  $("pm-send-btn").addEventListener("click", sendPM);
+  $("pm-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendPM(); });
+  $("pm-emoji-btn").addEventListener("click", () => $("pm-emoji-bar").classList.toggle("hidden"));
+  $("pm-profile-btn").addEventListener("click", () => { if (currentPM) openUserModal(currentPM.uid); });
+
+  $("peoples-search").addEventListener("input", drawPeoples);
+  $("peoples-online-only").addEventListener("change", drawPeoples);
+
+  $("feed-post-btn").addEventListener("click", createPost);
+  $("comment-send-btn").addEventListener("click", sendComment);
+  $("comment-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendComment(); });
+
+  $("um-friend-btn").addEventListener("click", sendFriendRequest);
+  $("um-pm-btn").addEventListener("click", () => { if (modalUser) openPM(modalUser.uid); });
+  $("um-gift-btn").addEventListener("click", () => {
+    if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
+  });
+
+  $("profile-save-btn").addEventListener("click", saveProfile);
+  $("logout-btn").addEventListener("click", doLogout);
+
+  auth.onAuthStateChanged((user) => {
+    if (user) enterApp(user);
+    else leaveApp();
   });
 }
 
-/* ---------------- Wire up ---------------- */
-document.addEventListener("DOMContentLoaded", () => {
-  buildPickers();
-  buildEmojiPanel();
-
-  const saved = loadMe();
-  if (saved) {
-    $("nick-input").value = saved.nick;
-    chosenAvatar = saved.avatar || chosenAvatar;
-    chosenColor = saved.color || chosenColor;
-    buildPickersRefresh();
-  }
-
-  $("btn-enter").onclick = enterApp;
-  $("nick-input").addEventListener("keydown", (e) => { if (e.key === "Enter") enterApp(); });
-  $("btn-daily").onclick = claimDaily;
-  $("btn-my-profile").onclick = () => openProfile({ nick: me.nick });
-  $("btn-back").onclick = leaveChat;
-  $("btn-users").onclick = () => $("user-panel").classList.toggle("hidden");
-  $("btn-send").onclick = sendMessage;
-  $("msg-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendMessage(); });
-  $("btn-emoji").onclick = () => $("emoji-panel").classList.toggle("hidden");
-  $("btn-gift").onclick = () => openGiftModal(currentPM || null);
-  $("btn-save-bio").onclick = saveBio;
-  $("btn-profile-pm").onclick = () => { if (profileUser) openPM(profileUser); };
-  $("btn-profile-gift").onclick = () => { closeModal("modal-profile"); openGiftModal(profileUser); };
-
-  document.querySelectorAll("[data-close]").forEach((b) => {
-    b.onclick = () => closeModal(b.getAttribute("data-close"));
-  });
-  document.querySelectorAll(".modal").forEach((m) => {
-    m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); });
-  });
-
-  // Keep room online counts feeling alive in demo mode
-  setInterval(() => {
-    if (DEMO_MODE && $("screen-rooms").classList.contains("active") && me) renderRooms();
-  }, 30000);
-});
-
-function buildPickersRefresh() {
-  $("avatar-picker").innerHTML = "";
-  $("color-picker").innerHTML = "";
-  buildPickers();
-}
+document.addEventListener("DOMContentLoaded", init);

@@ -3,137 +3,252 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HeyChum — Chat, Make Friends</title>
-<meta name="description" content="HeyChum is a fun social chat app. Join chatrooms, make friends, send gifts and level up!">
+<title>HeyChum — Chat, play and make friends</title>
+<meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
 <link rel="stylesheet" href="styles.css">
-<!-- Firebase (compat SDK). The app runs in DEMO mode until a real config is pasted into app.js -->
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
 
-<div id="app">
+<!-- ===================== AUTH ===================== -->
+<div id="auth-screen">
+  <header class="auth-header">
+    <div class="logo-badge"><span class="logo-star">★</span> HeyChum <span class="logo-dot">●</span></div>
+    <p class="catchphrase">Chat, play and make friends</p>
+  </header>
 
-  <!-- ============ LOGIN SCREEN ============ -->
-  <section id="screen-login" class="screen active">
-    <div class="login-card">
-      <div class="logo">💬</div>
-      <h1 class="app-name">Hey<span>Chum</span></h1>
-      <p class="tagline">Chat rooms · New friends · Gifts · Levels</p>
+  <main class="auth-wrap">
+    <!-- Login -->
+    <section id="login-card" class="auth-card">
+      <h1>Welcome to HeyChum</h1>
+      <p class="auth-sub">Sign in to your account</p>
+      <label class="field-label" for="login-username">Username</label>
+      <input id="login-username" class="field" type="text" autocomplete="username" placeholder="Your username" maxlength="20">
+      <label class="field-label" for="login-password">Password</label>
+      <input id="login-password" class="field" type="password" autocomplete="current-password" placeholder="Your password">
+      <label class="check-row"><input id="login-remember" type="checkbox" checked> Remember me</label>
+      <p id="login-error" class="form-error hidden"></p>
+      <button id="login-btn" class="btn-primary">Sign in</button>
+      <p class="auth-switch">No account? <a href="#" id="show-signup">Create one</a></p>
+    </section>
 
-      <label class="field-label" for="nick-input">Choose your nickname</label>
-      <input id="nick-input" type="text" maxlength="16" placeholder="e.g. Chum" autocomplete="off">
+    <!-- Signup -->
+    <section id="signup-card" class="auth-card hidden">
+      <h1>Create your account</h1>
+      <p class="auth-sub">Join HeyChum and start chatting in seconds.</p>
+      <label class="field-label" for="su-username">Username</label>
+      <input id="su-username" class="field" type="text" autocomplete="username" placeholder="3–20 letters, numbers, _" maxlength="20">
+      <label class="field-label" for="su-password">Password</label>
+      <input id="su-password" class="field" type="password" autocomplete="new-password" placeholder="At least 6 characters">
+      <label class="field-label" for="su-email">Email</label>
+      <input id="su-email" class="field" type="email" autocomplete="email" placeholder="you@example.com">
+      <label class="field-label" for="su-gender">Gender</label>
+      <select id="su-gender" class="field">
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Other">Other</option>
+      </select>
+      <label class="field-label" for="su-country">Country</label>
+      <select id="su-country" class="field"></select>
+      <label class="field-label" for="su-dob">Date of birth</label>
+      <input id="su-dob" class="field" type="date">
+      <label class="field-label" for="su-referral">Referral code <span class="optional">(optional)</span></label>
+      <input id="su-referral" class="field" type="text" placeholder="Friend's username" maxlength="20">
+      <label class="check-row"><input id="su-agree" type="checkbox"> I agree to the Terms of Service</label>
+      <p id="signup-error" class="form-error hidden"></p>
+      <button id="signup-btn" class="btn-primary">Create account</button>
+      <p class="auth-switch">Already have an account? <a href="#" id="show-login">Sign in</a></p>
+    </section>
 
-      <label class="field-label">Pick your avatar</label>
-      <div id="avatar-picker" class="avatar-picker"></div>
+    <footer class="auth-footer">
+      <a href="privacy.html">Privacy Policy</a> · <a href="#" id="terms-link">Terms</a> · <a href="mailto:support@halojuwa.com">Support</a>
+      <p>© 2026 HeyChum</p>
+    </footer>
+  </main>
+</div>
 
-      <label class="field-label">Pick your color</label>
-      <div id="color-picker" class="color-picker"></div>
+<!-- ===================== APP ===================== -->
+<div id="app-screen" class="hidden">
 
-      <button id="btn-enter" class="btn-primary">Enter HeyChum 🚀</button>
-      <p id="login-error" class="error-text"></p>
-      <p class="login-note">No password needed. Just pick a name and start chatting!</p>
+  <!-- HOME -->
+  <section id="view-home" class="view">
+    <div class="home-hero">
+      <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
+      <div class="me-card">
+        <div id="me-avatar" class="avatar big">😀</div>
+        <div class="me-info">
+          <div id="me-username" class="me-name">—</div>
+          <div class="me-meta"><span id="me-level" class="level-badge">Lv 1</span> <span id="me-credits">🪙 0</span></div>
+          <div class="xp-bar"><div id="me-xp-fill"></div></div>
+        </div>
+      </div>
+      <div class="home-actions">
+        <button id="daily-bonus-btn" class="btn-soft">🎁 Daily bonus +200</button>
+        <button id="spin-open-btn" class="btn-soft">🎡 Daily Spin</button>
+      </div>
     </div>
+    <h2 class="section-title">Chat rooms</h2>
+    <div id="room-list"></div>
+    <h2 class="section-title">🏆 Top members</h2>
+    <div id="leaderboard" class="card-list"></div>
   </section>
 
-  <!-- ============ ROOMS SCREEN ============ -->
-  <section id="screen-rooms" class="screen">
-    <header class="topbar">
-      <div class="topbar-title">💬 HeyChum</div>
-      <div class="topbar-right">
-        <span id="credits-badge" class="credits-badge" title="Your credits">🪙 0</span>
-        <button id="btn-my-profile" class="icon-btn" title="My profile">👤</button>
+  <!-- ROOM -->
+  <section id="view-room" class="view hidden">
+    <div class="chat-header">
+      <button class="icon-btn" data-back="home">‹</button>
+      <div class="chat-title-wrap">
+        <div id="room-title" class="chat-title">Room</div>
+        <div id="room-online" class="chat-sub">0 online</div>
       </div>
-    </header>
-
-    <div id="demo-banner" class="demo-banner hidden">
-      🧪 DEMO MODE — chatting with simulated users. Connect Firebase for real friends (see README).
+      <button id="room-users-btn" class="icon-btn" title="People in room">👥</button>
     </div>
-
-    <div class="me-strip">
-      <span id="me-avatar" class="me-avatar">😀</span>
-      <div class="me-info">
-        <div id="me-name" class="me-name">Guest</div>
-        <div class="xp-bar-wrap"><div id="me-xp-bar" class="xp-bar"></div></div>
-        <div id="me-level" class="me-level">Level 1</div>
-      </div>
-      <button id="btn-daily" class="btn-small">🎁 Daily Bonus</button>
-    </div>
-
-    <h2 class="section-title">Chat Rooms</h2>
-    <div id="room-list" class="room-list"></div>
-
-    <h2 class="section-title">Private Messages</h2>
-    <div id="pm-list" class="pm-list">
-      <p class="empty-note">No private chats yet. Tap a user inside a room to message them.</p>
-    </div>
-  </section>
-
-  <!-- ============ CHAT SCREEN (room or PM) ============ -->
-  <section id="screen-chat" class="screen">
-    <header class="topbar">
-      <button id="btn-back" class="icon-btn">←</button>
-      <div class="chat-head-info">
-        <div id="chat-title" class="chat-title">Room</div>
-        <div id="chat-subtitle" class="chat-subtitle"></div>
-      </div>
-      <button id="btn-users" class="icon-btn" title="Users in room">👥</button>
-    </header>
-
-    <div id="user-panel" class="user-panel hidden">
-      <div class="user-panel-head">Online in this room</div>
-      <div id="user-list" class="user-list"></div>
-    </div>
-
-    <div id="messages" class="messages"></div>
-
-    <div id="emoji-panel" class="emoji-panel hidden"></div>
-
+    <div id="room-users-panel" class="users-panel hidden"></div>
+    <div id="room-messages" class="messages"></div>
+    <div id="room-emoji-bar" class="emoji-bar hidden"></div>
     <div class="composer">
-      <button id="btn-emoji" class="icon-btn" title="Emojis">😊</button>
-      <button id="btn-gift" class="icon-btn" title="Send a gift">🎁</button>
-      <input id="msg-input" type="text" maxlength="300" placeholder="Type a message..." autocomplete="off">
-      <button id="btn-send" class="btn-send">Send</button>
+      <button id="room-emoji-btn" class="icon-btn">😀</button>
+      <button id="room-gift-btn" class="icon-btn">🎁</button>
+      <input id="room-input" type="text" placeholder="Type a message…" maxlength="500">
+      <button id="room-send-btn" class="send-btn">➤</button>
     </div>
   </section>
 
+  <!-- PEOPLES -->
+  <section id="view-peoples" class="view hidden">
+    <h2 class="page-title">Peoples</h2>
+    <input id="peoples-search" class="field" type="text" placeholder="🔍 Search username…">
+    <label class="check-row"><input id="peoples-online-only" type="checkbox"> Online only</label>
+    <div id="peoples-list" class="card-list"></div>
+  </section>
+
+  <!-- FEED -->
+  <section id="view-feed" class="view hidden">
+    <h2 class="page-title">Feed</h2>
+    <div class="composer-card">
+      <textarea id="feed-input" rows="2" maxlength="500" placeholder="Share something with everyone…"></textarea>
+      <button id="feed-post-btn" class="btn-primary small">Post</button>
+    </div>
+    <div id="feed-list"></div>
+  </section>
+
+  <!-- FRIENDS -->
+  <section id="view-friends" class="view hidden">
+    <h2 class="page-title">Friends</h2>
+    <h3 class="section-title">Friend requests</h3>
+    <div id="requests-list" class="card-list"></div>
+    <h3 class="section-title">My friends</h3>
+    <div id="friends-list" class="card-list"></div>
+    <h3 class="section-title">Private chats</h3>
+    <div id="pm-threads" class="card-list"></div>
+  </section>
+
+  <!-- PM -->
+  <section id="view-pm" class="view hidden">
+    <div class="chat-header">
+      <button class="icon-btn" data-back="friends">‹</button>
+      <div class="chat-title-wrap">
+        <div id="pm-title" class="chat-title">Chat</div>
+        <div id="pm-sub" class="chat-sub"></div>
+      </div>
+      <button id="pm-profile-btn" class="icon-btn" title="Profile">👤</button>
+    </div>
+    <div id="pm-messages" class="messages"></div>
+    <div id="pm-emoji-bar" class="emoji-bar hidden"></div>
+    <div class="composer">
+      <button id="pm-emoji-btn" class="icon-btn">😀</button>
+      <input id="pm-input" type="text" placeholder="Type a message…" maxlength="500">
+      <button id="pm-send-btn" class="send-btn">➤</button>
+    </div>
+  </section>
+
+  <!-- PROFILE (mine) -->
+  <section id="view-profile" class="view hidden">
+    <h2 class="page-title">My Profile</h2>
+    <div class="profile-card">
+      <div id="profile-avatar" class="avatar huge">😀</div>
+      <div id="profile-username" class="profile-name">—</div>
+      <div id="profile-meta" class="profile-meta"></div>
+      <div class="xp-bar wide"><div id="profile-xp-fill"></div></div>
+      <div id="profile-stats" class="profile-stats"></div>
+    </div>
+    <label class="field-label">Avatar</label>
+    <div id="avatar-picker" class="picker-row"></div>
+    <label class="field-label">Color</label>
+    <div id="color-picker" class="picker-row"></div>
+    <label class="field-label" for="profile-bio">Bio</label>
+    <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
+    <button id="profile-save-btn" class="btn-primary">Save profile</button>
+    <button id="logout-btn" class="btn-danger">Log out</button>
+  </section>
+
+  <!-- Bottom tab bar -->
+  <nav id="tab-bar">
+    <button class="tab active" data-tab="home"><span>🏠</span>Home</button>
+    <button class="tab" data-tab="peoples"><span>👥</span>Peoples</button>
+    <button class="tab" data-tab="feed"><span>📰</span>Feed</button>
+    <button class="tab" data-tab="friends"><span>🤝</span>Friends<i id="friends-badge" class="tab-badge hidden">0</i></button>
+    <button class="tab" data-tab="profile"><span>👤</span>Profile</button>
+  </nav>
 </div>
 
-<!-- ============ PROFILE MODAL ============ -->
-<div id="modal-profile" class="modal hidden">
+<!-- User profile modal -->
+<div id="user-modal" class="modal hidden">
   <div class="modal-card">
-    <button class="modal-close" data-close="modal-profile">✕</button>
-    <div id="profile-avatar" class="profile-avatar">😀</div>
-    <h3 id="profile-name">Name</h3>
-    <p id="profile-level" class="profile-level">Level 1</p>
-    <p id="profile-bio" class="profile-bio"></p>
-    <div id="profile-edit" class="hidden">
-      <label class="field-label" for="bio-input">Your bio</label>
-      <input id="bio-input" type="text" maxlength="80" placeholder="Say something about you...">
-      <button id="btn-save-bio" class="btn-primary">Save Bio</button>
-    </div>
-    <div id="profile-actions">
-      <button id="btn-profile-pm" class="btn-primary">💌 Private Message</button>
-      <button id="btn-profile-gift" class="btn-secondary">🎁 Send Gift</button>
+    <button class="modal-close" data-close="user-modal">✕</button>
+    <div id="um-avatar" class="avatar huge">😀</div>
+    <div id="um-username" class="profile-name">—</div>
+    <div id="um-meta" class="profile-meta"></div>
+    <p id="um-bio" class="profile-bio"></p>
+    <div id="um-stats" class="profile-stats"></div>
+    <div class="modal-actions">
+      <button id="um-friend-btn" class="btn-soft">➕ Add Friend</button>
+      <button id="um-pm-btn" class="btn-soft">💬 Private Chat</button>
+      <button id="um-gift-btn" class="btn-soft">🎁 Send Gift</button>
     </div>
   </div>
 </div>
 
-<!-- ============ GIFT MODAL ============ -->
-<div id="modal-gift" class="modal hidden">
+<!-- Gift modal -->
+<div id="gift-modal" class="modal hidden">
   <div class="modal-card">
-    <button class="modal-close" data-close="modal-gift">✕</button>
-    <h3>🎁 Send a Gift</h3>
-    <p id="gift-to" class="gift-to"></p>
-    <p class="gift-balance">Your balance: <strong id="gift-balance">🪙 0</strong></p>
+    <button class="modal-close" data-close="gift-modal">✕</button>
+    <h3 id="gift-title">Send a gift</h3>
+    <p class="auth-sub">Your balance: <span id="gift-balance">🪙 0</span></p>
     <div id="gift-grid" class="gift-grid"></div>
-    <p id="gift-error" class="error-text"></p>
   </div>
 </div>
 
-<!-- ============ TOAST ============ -->
-<div id="toast" class="toast hidden"></div>
+<!-- Spin modal -->
+<div id="spin-modal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="spin-modal">✕</button>
+    <h3>🎡 Daily Spin</h3>
+    <p class="auth-sub">Win 10–500 credits. One free spin every day!</p>
+    <div id="spin-wheel">🎡</div>
+    <p id="spin-result" class="spin-result"></p>
+    <button id="spin-btn" class="btn-primary">Spin</button>
+  </div>
+</div>
 
+<!-- Comments modal -->
+<div id="comments-modal" class="modal hidden">
+  <div class="modal-card tall">
+    <button class="modal-close" data-close="comments-modal">✕</button>
+    <h3>Comments</h3>
+    <div id="comments-list" class="comments-list"></div>
+    <div class="composer inline">
+      <input id="comment-input" type="text" placeholder="Write a comment…" maxlength="300">
+      <button id="comment-send-btn" class="send-btn">➤</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<div id="loading" class="loading hidden"><div class="spinner"></div></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
