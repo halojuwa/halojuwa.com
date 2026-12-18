@@ -731,3 +731,30 @@ textarea.field { font-family: inherit; resize: none; }
 .um-merchant span { color: var(--muted); font-size: 13px; }
 #staff-error, #merchant-error { text-align: left; }
 #merchant-sell-amount, #merchant-request-amount { text-align: center; font-size: 19px; font-weight: 900; }
+
+/* Panel redesign: Owner / Admin / Staff / Seller / Help */
+.btn-admin-panel, .btn-help {
+  width: 100%; border: none; border-radius: 14px; padding: 14px;
+  font-size: 16px; font-weight: 900; cursor: pointer; margin-top: 10px;
+}
+.btn-admin-panel { background: linear-gradient(135deg, #a78bfa, #7c3aed); color: #fff; }
+.btn-help { background: rgba(255, 59, 48, .16); color: #ff8a80; }
+.menu-item.admin-panel { color: #c4b5fd; }
+.menu-item.help { color: #ff8a80; }
+.report-row {
+  background: var(--card2); border: 1px solid var(--border);
+  border-radius: 14px; padding: 12px;
+}
+.report-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.report-category {
+  flex: none; background: rgba(255, 59, 48, .16); color: #ff8a80;
+  border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 900;
+}
+.report-message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 9px 0; line-height: 1.45; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.report-actions .btn-soft { flex: 1 1 42%; padding: 10px 8px; }
+.report-note { margin-top: 4px; }
+#help-message { font-family: inherit; resize: vertical; }
+#admin-panel-error, #help-error { text-align: left; }
+
+.admin-room-actions { flex-wrap: wrap; justify-content: flex-end; }

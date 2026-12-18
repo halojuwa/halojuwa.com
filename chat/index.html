@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261218o">
+<link rel="stylesheet" href="styles.css?v=20261218p">
 </head>
 <body>
 
@@ -219,9 +219,11 @@
     <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
     <button id="profile-save-btn" class="btn-primary">Save profile</button>
     <button id="coin-history-open-btn" class="btn-history">🪙 Coin History</button>
-    <button id="admin-open-btn" class="btn-admin hidden">👑 Admin</button>
+    <button id="admin-open-btn" class="btn-admin hidden">👑 Owner Panel</button>
+    <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
     <button id="staff-open-btn" class="btn-staff hidden">🛡️ Staff Panel</button>
-    <button id="merchant-open-btn" class="btn-merchant hidden">🏪 Merchant Panel</button>
+    <button id="merchant-open-btn" class="btn-merchant hidden">🏪 Seller Panel</button>
+    <button id="help-open-btn" class="btn-help">🆘 Help / Report Problem</button>
     <button id="logout-btn" class="btn-danger">Log out</button>
   </section>
 
@@ -417,18 +419,18 @@
       <button type="button" class="history-chip" data-history-filter="transfers">💸 Transfers</button>
       <button type="button" class="history-chip" data-history-filter="bonus">🎁 Bonus</button>
       <button type="button" class="history-chip" data-history-filter="admin">👑 Admin</button>
-      <button type="button" class="history-chip" data-history-filter="merchant">🏪 Merchant</button>
+      <button type="button" class="history-chip" data-history-filter="merchant">🏪 Seller</button>
     </div>
     <div id="history-list" class="history-list"></div>
   </div>
 </div>
 
-<!-- Founder admin panel (founder role only; also guarded in app.js) -->
+<!-- Owner panel (founder/owner only; also guarded in app.js) -->
 <div id="admin-modal" class="modal admin-modal hidden">
   <div class="modal-card admin-card">
     <button class="modal-close" data-close="admin-modal">✕</button>
-    <h3>👑 Founder Admin</h3>
-    <p class="auth-sub">Manage HeyChum members, coins and announcements.</p>
+    <h3>👑 Owner Panel</h3>
+    <p class="auth-sub">All powers: members, coins, roles, rooms, seller stock, reports and announcements.</p>
     <p id="admin-error" class="form-error hidden"></p>
 
     <div class="admin-stats">
@@ -489,8 +491,11 @@
     <h4 class="admin-heading">🏠 Rooms</h4>
     <div id="admin-rooms-list" class="admin-list"></div>
 
-    <h4 class="admin-heading">🏪 Merchant stock requests</h4>
+    <h4 class="admin-heading">🏪 Seller stock requests</h4>
     <div id="admin-stock-requests-list" class="admin-list"></div>
+
+    <h4 class="admin-heading">📋 User Problems</h4>
+    <div id="owner-reports-list" class="admin-list"></div>
 
     <h4 class="admin-heading">Broadcast announcement</h4>
     <textarea id="admin-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
@@ -504,7 +509,41 @@
   </div>
 </div>
 
-<!-- Staff panel (admin / head mentor / mentor) -->
+<!-- Admin panel (admin role only; room-focused) -->
+<div id="admin-panel-modal" class="modal admin-modal hidden">
+  <div class="modal-card admin-card">
+    <button class="modal-close" data-close="admin-panel-modal">✕</button>
+    <h3>⭐ Admin Panel</h3>
+    <p class="auth-sub">Look after Official Rooms and manage chatrooms. Coins, roles and seller stock are Owner-only.</p>
+    <p id="admin-panel-error" class="form-error hidden"></p>
+    <div class="admin-stats">
+      <div class="admin-stat"><b id="admin-panel-stat-rooms">—</b><span>Total rooms</span></div>
+      <div class="admin-stat"><b id="admin-panel-stat-online">—</b><span>In rooms now</span></div>
+      <div class="admin-stat"><b id="admin-panel-stat-users">—</b><span>Total users</span></div>
+    </div>
+    <button id="admin-panel-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
+
+    <h4 class="admin-heading">🏠 Official Rooms</h4>
+    <div id="admin-panel-official-rooms" class="admin-list"></div>
+
+    <h4 class="admin-heading">💬 User Rooms</h4>
+    <div id="admin-panel-user-rooms" class="admin-list"></div>
+
+    <h4 class="admin-heading">📢 Broadcast announcement</h4>
+    <textarea id="admin-panel-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
+    <button id="admin-panel-broadcast-btn" class="btn-primary">📢 Send to all rooms</button>
+
+    <h4 class="admin-heading">👥 Users</h4>
+    <p class="auth-sub">Admins may ban/unban normal users only — never staff or the Owner.</p>
+    <input id="admin-panel-search" class="field" type="text" placeholder="🔍 Search username…">
+    <div id="admin-panel-users-list" class="admin-list"></div>
+
+    <h4 class="admin-heading">Recent room actions</h4>
+    <div id="admin-panel-logs-list" class="admin-list compact"></div>
+  </div>
+</div>
+
+<!-- Staff panel (head mentor / mentor) -->
 <div id="staff-modal" class="modal admin-modal hidden">
   <div class="modal-card admin-card">
     <button class="modal-close" data-close="staff-modal">✕</button>
@@ -517,30 +556,32 @@
       <div class="admin-stat"><b id="staff-stat-total-rooms">—</b><span>Total rooms</span></div>
     </div>
     <button id="staff-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
+    <h4 class="admin-heading">📋 User Problems</h4>
+    <div id="staff-reports-list" class="admin-list"></div>
     <h4 class="admin-heading">🎖️ Staff team</h4>
     <div id="staff-list" class="admin-list"></div>
-    <h4 class="admin-heading">Users</h4>
+    <h4 class="admin-heading">👥 Users — help by PM</h4>
     <input id="staff-search" class="field" type="text" placeholder="🔍 Search username…">
     <div id="staff-users-list" class="admin-list"></div>
-    <h4 class="admin-heading">Recent staff actions</h4>
+    <h4 class="admin-heading">👀 Supervision — recent admin/staff actions</h4>
     <div id="staff-logs-list" class="admin-list compact"></div>
   </div>
 </div>
 
-<!-- Merchant panel (merchant + founder view) -->
+<!-- Seller panel (head mentor / mentor / merchant + founder view) -->
 <div id="merchant-modal" class="modal admin-modal hidden">
   <div class="modal-card admin-card">
     <button class="modal-close" data-close="merchant-modal">✕</button>
-    <h3>🏪 Merchant Panel</h3>
+    <h3>🏪 Seller Panel</h3>
     <p class="auth-sub">Buy coin stock from the Owner in bulk, sell to users at your price, keep the profit.</p>
     <p id="merchant-error" class="form-error hidden"></p>
     <button id="merchant-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
 
     <div id="merchant-founder" class="hidden">
       <p id="merchant-founder-note" class="auth-sub"></p>
-      <h4 class="admin-heading">🏪 Merchants</h4>
+      <h4 class="admin-heading">🏪 Sellers</h4>
       <div id="merchant-list" class="admin-list"></div>
-      <button id="merchant-admin-btn" class="btn-primary">👑 Open Admin Panel</button>
+      <button id="merchant-admin-btn" class="btn-primary">👑 Open Owner Panel</button>
     </div>
 
     <div id="merchant-own" class="hidden">
@@ -570,6 +611,26 @@
       <h4 class="admin-heading">🧾 Sales history</h4>
       <div id="merchant-sales-list" class="admin-list compact"></div>
     </div>
+  </div>
+</div>
+
+<!-- Help / report a problem (all users) -->
+<div id="help-modal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="help-modal">✕</button>
+    <h3>🆘 Help / Report Problem</h3>
+    <p class="auth-sub">Tell the staff team what happened. A Head Mentor, Mentor or the Owner will solve it and reply by private chat.</p>
+    <label class="field-label" for="help-category">Category</label>
+    <select id="help-category" class="field">
+      <option value="Coins">🪙 Coins</option>
+      <option value="Room">💬 Room</option>
+      <option value="User">👤 User</option>
+      <option value="Other">❓ Other</option>
+    </select>
+    <label class="field-label" for="help-message">Your problem</label>
+    <textarea id="help-message" class="field" rows="5" maxlength="500" placeholder="Explain the problem clearly…"></textarea>
+    <p id="help-error" class="form-error hidden"></p>
+    <button id="help-submit-btn" class="btn-primary">🆘 Send to Staff</button>
   </div>
 </div>
 
@@ -612,9 +673,11 @@
     <button class="menu-item" data-menu="spin"><span class="menu-icon">🎡</span><span id="menu-spin-label">Daily Spin</span></button>
     <button class="menu-item" data-menu="daily-bonus"><span class="menu-icon">🎁</span><span id="menu-bonus-label">Daily Bonus +200</span></button>
     <button class="menu-item" data-menu="send-credits"><span class="menu-icon">💸</span>Send Credits</button>
-    <button id="menu-admin-item" class="menu-item founder hidden" data-menu="admin"><span class="menu-icon">👑</span>Admin Panel</button>
+    <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel"><span class="menu-icon">👑</span>Owner Panel</button>
+    <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel"><span class="menu-icon">⭐</span>Admin Panel</button>
     <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel"><span class="menu-icon">🛡️</span>Staff Panel</button>
-    <button id="menu-merchant-item" class="menu-item merchant hidden" data-menu="merchant-panel"><span class="menu-icon">🏪</span>Merchant Panel</button>
+    <button id="menu-seller-item" class="menu-item merchant hidden" data-menu="seller-panel"><span class="menu-icon">🏪</span>Seller Panel</button>
+    <button class="menu-item help" data-menu="help"><span class="menu-icon">🆘</span>Help / Report Problem</button>
     <div class="menu-divider"></div>
     <button class="menu-item" data-menu="about"><span class="menu-icon">ℹ️</span>About HeyChum</button>
     <button class="menu-item danger" data-menu="logout"><span class="menu-icon">🚪</span>Log Out</button>
@@ -628,7 +691,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.18o</b></p>
+    <p class="about-line">Version <b>2026.12.18p</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -641,6 +704,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261218o"></script>
+<script src="app.js?v=20261218p"></script>
 </body>
 </html>
