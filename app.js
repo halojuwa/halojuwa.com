@@ -182,8 +182,8 @@ function avatarHTML(user, cls) {
    they are seller users only (coin retail + promotion ladder),
    treated like normal users for moderation. Staff = founder/admin. */
 const ROLE_INFO = {
-  founder:     { icon: "👑", label: "Owner",       short: "Owner", rank: 5 },
-  admin:       { icon: "⭐", label: "Admin",       short: "Admin", rank: 4 },
+  founder:     { icon: "👑", label: "Owner",       short: "O",     rank: 5 },
+  admin:       { icon: "⭐", label: "Admin",       short: "A",     rank: 4 },
   head_mentor: { icon: "🎓", label: "Head Mentor", short: "HMT",   rank: 3 },
   mentor:      { icon: "🧭", label: "Mentor",      short: "MT",    rank: 2 },
   merchant:    { icon: "🏪", label: "Merchant",    short: "M",     rank: 0 }
@@ -296,21 +296,37 @@ function roleBadge(role, large) {
     `${info.icon} ${info.short}</span>`;
 }
 const verifiedBadge = (user, large) => user && user.emailVerified
-  ? `<span class="verified-badge${large ? " large" : ""}" title="Email verified">✅ Verified</span>` : "";
-/* MigX ID colours (chatroom only): Owner gold, Admin orange,
-   Head Mentor black, Mentor red, Merchant purple, room moderator
-   (normal-role room owner in their OWN room) yellow, normal user
-   blue. Staff/merchant role colours always win over room-mod
-   yellow. Old messages without a role render blue. */
-function roomIdClass(role, uid) {
+  ? `<span class="verified-badge${large ? " large" : ""}" title="Verified">V</span>` : "";
+/* Letter badges: 👑 O Owner · ⭐ A Admin · 🛡️ S Staff (room
+   moderator = normal/seller room owner in their OWN room) ·
+   🎓 HMT · 🧭 MT · 🏪 M · U user · V verified.
+   Chatroom ID colours: O gold, A orange, S teal, HMT black,
+   MT red, M purple, V green (verified normal user; role colours
+   override for O/A/HMT/MT/M), U blue. S teal wins over seller
+   colours in the moderator's own room; O/A keep their colours. */
+const isRoomStaff = (role, uid) => !!(currentRoom && currentRoom.custom &&
+  uid && currentRoom.ownerUid === uid &&
+  role !== "founder" && role !== "admin");
+const staffBadge = (role, uid) => isRoomStaff(role, uid)
+  ? `<span class="role-badge staff" title="Staff (room moderator)">🛡️ S</span>` : "";
+// Chatroom badge set: S replaces U for a normal room moderator;
+// sellers keep their role badge next to S. V added when verified.
+function roomBadgesHTML(user, uid) {
+  const role = user && user.role;
+  const staff = staffBadge(role, uid);
+  const rolePart = staff && !ROLE_INFO[role] ? "" : roleBadge(role);
+  return staff + rolePart + verifiedBadge(user);
+}
+function roomIdClass(role, uid, verified) {
+  if (role === "founder" || role === "admin")
+    return "room-id-name id-" + role;
+  if (isRoomStaff(role, uid)) return "room-id-name id-staff";
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
-  if (currentRoom && currentRoom.custom &&
-      uid && currentRoom.ownerUid === uid)
-    return "room-id-name id-room-mod";
+  if (verified) return "room-id-name id-verified";
   return "room-id-name id-user";
 }
-function roomIdNameHTML(username, role, uid) {
-  return `<span class="${roomIdClass(role, uid)}">${esc(username)}</span>`;
+function roomIdNameHTML(username, role, uid, verified) {
+  return `<span class="${roomIdClass(role, uid, verified)}">${esc(username)}</span>`;
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
@@ -1018,7 +1034,7 @@ function renderMe() {
   const lvl = levelFromXP(me.xp);
   $("me-avatar").textContent = me.avatar || "😀";
   $("me-avatar").style.background = (me.color || "#2a3460") + "55";
-  $("me-username").innerHTML = esc(me.username) + roleBadge(me.role);
+  $("me-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("me-level").textContent = "Lv " + lvl;
   $("me-credits").textContent = myCreditsLabel();
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
@@ -1051,7 +1067,7 @@ function renderMenuUser() {
   $("header-credits").textContent = myCreditsLabel();
   $("menu-avatar").textContent = me.avatar || "😀";
   $("menu-avatar").style.background = (me.color || "#2a3460") + "55";
-  $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role);
+  $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-user-coins").textContent = myCreditsLabel();
   $("menu-owner-item").classList.toggle("hidden", !isFounder());
@@ -1567,7 +1583,8 @@ function joinRoomPresence(room) {
   ref.onDisconnect().remove();
   ref.set({
     username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), role: me.role || "", ts: now()
+    level: levelFromXP(me.xp), role: me.role || "",
+    emailVerified: !!me.emailVerified, ts: now()
   });
 }
 function leaveRoom() {
@@ -1687,7 +1704,7 @@ function renderRoomUsers() {
   html += Object.keys(users).map(uid => {
     const u = users[uid];
     const chip = `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid)}${roleBadge(u.role)} <span class="level-badge">Lv ${u.level || 1}</span>
+        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
     if (!moderate || uid === myUid || !canModTarget(u.role)) return chip;
     return `<span class="user-chip-wrap">${chip}
@@ -1696,13 +1713,14 @@ function renderRoomUsers() {
     </span>`;
   }).join("") || `<span class="card-sub">Nobody here yet</span>`;
   html += `<div class="room-id-legend">
-      <span class="room-id-name id-founder">👑 Owner</span>
-      <span class="room-id-name id-admin">⭐ Admin</span>
-      <span class="room-id-name id-head_mentor">🎓 HMT</span>
+      <span class="room-id-name id-founder" title="Owner">👑 O</span>
+      <span class="room-id-name id-admin" title="Admin">⭐ A</span>
+      <span class="room-id-name id-staff" title="Staff (room moderator)">🛡️ S</span>
+      <span class="room-id-name id-head_mentor" title="Head Mentor">🎓 HMT</span>
       <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
       <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
-      <span class="room-id-name id-room-mod">🛡️ Room Mod</span>
-      <span class="room-id-name id-user" title="User">👤 U</span>
+      <span class="room-id-name id-verified" title="Verified">V</span>
+      <span class="room-id-name id-user" title="User">U</span>
     </div>`;
   panel.innerHTML = html;
   bindUserRows(panel);
@@ -1735,7 +1753,7 @@ function renderRoomMessage(m) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid)}${roleBadge(m.role)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
       <div class="msg-text">${esc(m.text)}</div>
       <div class="msg-time">${fmtTime(m.ts)}</div>
     </div>`;
@@ -1759,7 +1777,8 @@ async function sendRoomMessage() {
   if (await handleBotCommand(text)) return;
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), role: me.role || "", text, ts: now()
+    level: levelFromXP(me.xp), role: me.role || "",
+    emailVerified: !!me.emailVerified, text, ts: now()
   });
   addXP(5, currentRoom.id);
 }
@@ -1859,7 +1878,7 @@ function peoplesRowHTML(u) {
       <button type="button" class="peoples-row-main" data-user="${u.uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : "id-user"}">${esc(u.username)}</span>${roleBadge(u.role)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-name"><span class="room-id-name ${ROLE_INFO[u.role] ? "id-" + u.role : (u.emailVerified ? "id-verified" : "id-user")}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
           <span class="card-sub">Lv. ${levelFromXP(u.xp)}${u.country ? " · " + esc(u.country) : ""}</span>
           ${status ? `<span class="card-sub peoples-bio">${esc(status)}</span>` : ""}
         </span>
@@ -1993,7 +2012,8 @@ async function sendFriendRequestTo(target) {
   if (!ensureNotBanned() || !target || target.uid === myUid) return false;
   if (me.friends && me.friends[target.uid]) return false;
   await db.ref("friendRequests/" + target.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", ts: now()
+    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "",
+    emailVerified: !!me.emailVerified, ts: now()
   });
   sentFriendRequests[target.uid] = true;
   notifyUser(target.uid, "🤝", "Friend request",
@@ -2055,7 +2075,7 @@ async function drawFriendSearch() {
       <button class="friend-search-info" data-user="${u.uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "offline"}</span>
         </span>
       </button>
@@ -2096,7 +2116,7 @@ function renderFriends() {
       <div class="card-row">
         ${avatarHTML(reqs[uid])}
         <span class="card-info">
-          <span class="card-name">${esc(reqs[uid].username)}${roleBadge(reqs[uid].role)}</span>
+          <span class="card-name">${esc(reqs[uid].username)}${roleBadge(reqs[uid].role)}${verifiedBadge(reqs[uid])}</span>
           <span class="card-sub">wants to be your friend</span>
         </span>
         <span class="card-actions">
@@ -2121,7 +2141,7 @@ function renderFriends() {
       return `<button class="card-row" data-pm="${uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "online" : "offline"}</span>
         </span>
         <span>💬</span>
@@ -2139,7 +2159,7 @@ function renderFriends() {
       <button class="card-row" data-pm="${uid}">
         ${avatarHTML(threads[uid])}
         <span class="card-info">
-          <span class="card-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}</span>
+          <span class="card-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
           <span class="card-sub">${esc(threads[uid].last || "")}</span>
         </span>
         <span class="card-sub">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
@@ -2177,7 +2197,7 @@ async function openPM(uid) {
   $("app-header").classList.add("hidden");
   if (currentRoom) leaveRoom();
   detachAll();
-  $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role);
+  $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role) + verifiedBadge(u);
   $("pm-sub").textContent = u.online ? "🟢 online" : "offline";
   $("pm-messages").innerHTML = "";
   closeChatPanels();
@@ -2191,7 +2211,7 @@ async function openPM(uid) {
     div.innerHTML = `
       ${avatarHTML(m)}
       <div class="msg-body">
-        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username || "")}${roleBadge(m.role)}</div>
+        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username || "")}${roleBadge(m.role)}${verifiedBadge(m)}</div>
         <div class="msg-text">${esc(m.text)}</div>
         <div class="msg-time">${fmtTime(m.ts)}</div>
       </div>`;
@@ -2209,14 +2229,14 @@ async function sendPM() {
   if (!text || !currentPM) return;
   input.value = "";
   $("pm-emoji-bar").classList.add("hidden");
-  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", text, ts: now() };
+  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now() };
   await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
   await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
     username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "",
     last: "You: " + text, ts: now()
   });
   await db.ref("pmThreads/" + currentPM.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", last: text, ts: now()
+    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
   });
   // Notify at most once per recipient per 5 minutes (sender-side
   // best effort; we cannot see if they have this PM open).
@@ -2244,7 +2264,7 @@ function renderFeed() {
         <div class="post-head">
           <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
           <span class="card-info">
-            <span class="card-name">${esc(p.username)}${roleBadge(p.role)} <span class="level-badge">Lv ${p.level || 1}</span></span>
+            <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)} <span class="level-badge">Lv ${p.level || 1}</span></span>
             <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
           </span>
         </div>
@@ -2271,7 +2291,7 @@ async function createPost() {
   input.value = "";
   await db.ref("posts").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), role: me.role || "", text, ts: now(), likes: {}, comments: {}
+    level: levelFromXP(me.xp), role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now(), likes: {}, comments: {}
   });
   addXP(10);
   toast("Posted! 📰");
@@ -2295,7 +2315,7 @@ function openComments(postId) {
     div.className = "comment";
     div.innerHTML = `${avatarHTML(c)}
       <div class="comment-body">
-        <div class="msg-name">${esc(c.username)}${roleBadge(c.role)}</div>
+        <div class="msg-name">${esc(c.username)}${roleBadge(c.role)}${verifiedBadge(c)}</div>
         <div class="msg-text">${esc(c.text)}</div>
         <div class="msg-time">${fmtTime(c.ts)}</div>
       </div>`;
@@ -2314,7 +2334,7 @@ async function sendComment() {
   if (!text || !commentsPostId) return;
   input.value = "";
   await db.ref("posts/" + commentsPostId + "/comments").push({
-    uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", text, ts: now()
+    uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
   });
   addXP(3);
 }
@@ -4980,7 +5000,7 @@ async function sendDirectPM(uid, text) {
   const target = snap.exists() ? snap.val() : {};
   await db.ref("pm/" + pmKey(myUid, uid) + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar,
-    color: me.color, role: me.role || "", text, ts: now()
+    color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
   });
   await db.ref("pmThreads/" + myUid + "/" + uid).set({
     username: target.username || "user", avatar: target.avatar || "😀",
@@ -4989,7 +5009,7 @@ async function sendDirectPM(uid, text) {
   });
   await db.ref("pmThreads/" + uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color,
-    role: me.role || "", last: text, ts: now()
+    role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
   });
 }
 async function resolveReport(report, note, context, btn) {
@@ -5791,7 +5811,7 @@ async function merchantSell() {
         " coins. Thank you for buying from merchant " + me.username + "!";
       await db.ref("pm/" + pmKey(myUid, buyerUid) + "/messages").push({
         uid: myUid, username: me.username, avatar: me.avatar,
-        color: me.color, role: me.role || "", text, ts: now()
+        color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
       });
       await db.ref("pmThreads/" + myUid + "/" + buyerUid).set({
         username: buyer.username, avatar: buyer.avatar || "😀",
@@ -5800,7 +5820,7 @@ async function merchantSell() {
       });
       await db.ref("pmThreads/" + buyerUid + "/" + myUid).set({
         username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", last: text, ts: now()
+        role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
       });
     } catch (e) { /* sale itself already succeeded */ }
     $("merchant-buyer-input").value = "";
@@ -5935,7 +5955,7 @@ async function confirmTransfer() {
       const text = "💸 I sent you " + amount + " credits!";
       await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages").push({
         uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", text, ts: now()
+        role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
       });
       await db.ref("pmThreads/" + myUid + "/" + target.uid).set({
         username: target.username, avatar: target.avatar || "😀",
@@ -5944,7 +5964,7 @@ async function confirmTransfer() {
       });
       await db.ref("pmThreads/" + target.uid + "/" + myUid).set({
         username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", last: text, ts: now()
+        role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
       });
     } catch (e) { /* transfer itself already succeeded */ }
     updateBalanceDisplays();
