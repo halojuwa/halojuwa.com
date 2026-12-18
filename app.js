@@ -37,7 +37,7 @@ const GIFTS = [
 ];
 const AVATARS = ["😀","😎","🥰","😇","🤩","😺","🦁","🐼","🦊","🐸","🌸","⭐","🔥","💎","🎧","⚽","🚀","🍀","🦋","🐯"];
 const COLORS = ["#ff2e7e","#2563eb","#7c3aed","#059669","#d97706","#dc2626","#0891b2","#db2777"];
-const EMOJIS = ["😀","😂","🥰","😍","😎","🤔","😢","😡","👍","👏","🙏","🔥","❤️","💔","🎉","🌹","☕","🍰","👑","💎","⭐","🌙","☀️","🇳🇵","🇯🇵","👋","🤝","💪","🎵","⚽","🚀","😴"];
+const EMOJIS = ["😀","😂","🥰","😍","😎","🤔","😢","😡","👍","👏","🙏","🔥","❤️","💔","🎉","🌹","☕","🍰","👑","💎","⭐","🌙","☀️","🇳🇵","🇯🇵","👋","🤝","💪","🎵","⚽","🚀","😴","😘","🥳","😇","🤩","😜","🤗","🫶","💯"];
 const COUNTRIES = [
   ["Nepal","🇳🇵"],["Japan","🇯🇵"],["India","🇮🇳"],["Bangladesh","🇧🇩"],["Pakistan","🇵🇰"],
   ["Sri Lanka","🇱🇰"],["Bhutan","🇧🇹"],["Myanmar","🇲🇲"],["Thailand","🇹🇭"],["Vietnam","🇻🇳"],
@@ -83,6 +83,7 @@ let pickedRoomEmoji = "💬";
 let createRoomBusy = false;
 let coinHistoryEntries = [];
 let coinHistoryFilter = "all";
+let pmFriendRequestSentUid = null;
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -440,6 +441,7 @@ function leaveApp() {
   $("menu-drawer").classList.remove("open");
   $("menu-overlay").classList.remove("show");
   $("menu-overlay").classList.add("hidden");
+  closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
   $("app-screen").classList.add("hidden");
@@ -454,6 +456,7 @@ function showView(name) {
   document.querySelectorAll("#tab-bar .tab").forEach(t =>
     t.classList.toggle("active", t.dataset.tab === name));
   $("tab-bar").classList.toggle("hidden", name === "room" || name === "pm");
+  closeChatPanels();
   $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
   if (name !== "room" && currentRoom) leaveRoom();
   if (name !== "pm") currentPM = null;
@@ -1014,6 +1017,7 @@ async function openRoom(room) {
   lastRoomUsers = {};
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
   $("tab-bar").classList.add("hidden");
+  $("app-header").classList.add("hidden");
   detachAll();
   $("room-title").innerHTML = esc(room.icon + " " + room.name) +
     (room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
@@ -1024,6 +1028,8 @@ async function openRoom(room) {
   $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
   $("room-messages").innerHTML = "";
   $("room-users-panel").classList.add("hidden");
+  closeChatPanels();
+  popChatBar("room-chat-bar");
   joinRoomPresence(room);
 
   const msgsRef = db.ref("rooms/" + room.id + "/messages").limitToLast(80);
@@ -1147,6 +1153,7 @@ async function sendRoomMessage() {
     return;
   }
   input.value = "";
+  $("room-emoji-bar").classList.add("hidden");
   if (await handleBotCommand(text)) return;
   await db.ref("rooms/" + currentRoom.id + "/messages").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
@@ -1366,14 +1373,18 @@ async function openPM(uid) {
     u = snap.val();
   }
   currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
+  if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
   $("user-modal").classList.add("hidden");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
   $("tab-bar").classList.add("hidden");
+  $("app-header").classList.add("hidden");
   if (currentRoom) leaveRoom();
   detachAll();
   $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role);
   $("pm-sub").textContent = u.online ? "🟢 online" : "offline";
   $("pm-messages").innerHTML = "";
+  closeChatPanels();
+  popChatBar("pm-chat-bar");
   const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
   listen(ref, "child_added", (snap) => {
     const m = snap.val();
@@ -1399,6 +1410,7 @@ async function sendPM() {
   const text = input.value.trim();
   if (!text || !currentPM) return;
   input.value = "";
+  $("pm-emoji-bar").classList.add("hidden");
   const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", text, ts: now() };
   await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
   await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
@@ -3161,9 +3173,139 @@ function buildEmojiBar(barId, inputId) {
   bar.querySelectorAll("button").forEach(btn =>
     btn.addEventListener("click", () => {
       const input = $(inputId);
-      input.value += btn.textContent;
+      const emoji = btn.textContent;
+      const start = input.selectionStart == null
+        ? input.value.length : input.selectionStart;
+      const end = input.selectionEnd == null ? start : input.selectionEnd;
+      input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
+      const caret = start + emoji.length;
       input.focus();
+      try { input.setSelectionRange(caret, caret); } catch (e) { /* noop */ }
     }));
+}
+
+/* ---------------- MigX-style in-chat bottom bar ---------------- */
+function closeChatPanels() {
+  ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet"]
+    .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
+}
+function popChatBar(barId) {
+  const bar = $(barId);
+  if (!bar) return;
+  bar.classList.remove("pop-in");
+  void bar.offsetWidth; // restart the slide-up animation
+  bar.classList.add("pop-in");
+}
+function flashChatTab(btn) {
+  if (!btn) return;
+  btn.classList.add("active");
+  clearTimeout(btn._flashTimer);
+  btn._flashTimer = setTimeout(() => btn.classList.remove("active"), 500);
+}
+function toggleEmojiPanel(barId, messagesId) {
+  const bar = $(barId);
+  const willShow = bar.classList.contains("hidden");
+  closeChatPanels();
+  if (willShow) {
+    bar.classList.remove("hidden");
+    scrollBottom($(messagesId));
+  }
+}
+function refreshRoomMoreSheet() {
+  const btn = $("room-more-topic-btn");
+  if (currentRoom && canModerateRoom(currentRoom)) {
+    btn.textContent = currentRoomTopic
+      ? "📌 Topic: " + currentRoomTopic + " (tap to change)"
+      : "📌 Set topic";
+  } else {
+    btn.textContent = currentRoomTopic
+      ? "📌 Topic: " + currentRoomTopic
+      : "📌 No topic set";
+  }
+}
+function refreshPmMoreSheet() {
+  const btn = $("pm-more-friend-btn");
+  if (!currentPM) return;
+  const isFriend = !!(me && me.friends && me.friends[currentPM.uid]);
+  if (isFriend) {
+    btn.textContent = "✓ Friends with " + currentPM.username;
+    btn.disabled = true;
+  } else if (pmFriendRequestSentUid === currentPM.uid) {
+    btn.textContent = "🤝 Request sent ✓";
+    btn.disabled = true;
+  } else {
+    btn.textContent = "🤝 Add " + currentPM.username + " as Friend";
+    btn.disabled = false;
+  }
+}
+async function sendFriendRequestFromPM() {
+  if (!ensureNotBanned() || !currentPM) return;
+  if (me.friends && me.friends[currentPM.uid]) return;
+  await db.ref("friendRequests/" + currentPM.uid + "/" + myUid).set({
+    username: me.username, avatar: me.avatar, color: me.color,
+    role: me.role || "", ts: now()
+  });
+  pmFriendRequestSentUid = currentPM.uid;
+  refreshPmMoreSheet();
+  toast("Friend request sent to " + currentPM.username + " 🤝");
+}
+function roomChatAction(action, btn) {
+  flashChatTab(btn);
+  if (action === "chat") {
+    closeChatPanels();
+    scrollBottom($("room-messages"));
+    $("room-input").focus();
+  } else if (action === "emoji") {
+    toggleEmojiPanel("room-emoji-bar", "room-messages");
+  } else if (action === "gift") {
+    closeChatPanels();
+    openGiftPicker(null);
+  } else if (action === "games") {
+    closeChatPanels();
+    openGames();
+  } else if (action === "users") {
+    closeChatPanels();
+    renderRoomUsers();
+    $("room-users-panel").classList.toggle("hidden");
+  } else if (action === "more") {
+    const sheet = $("room-more-sheet");
+    const willShow = sheet.classList.contains("hidden");
+    closeChatPanels();
+    if (willShow) {
+      refreshRoomMoreSheet();
+      sheet.classList.remove("hidden");
+    }
+  }
+}
+function pmChatAction(action, btn) {
+  flashChatTab(btn);
+  if (!currentPM) return;
+  if (action === "chat") {
+    closeChatPanels();
+    scrollBottom($("pm-messages"));
+    $("pm-input").focus();
+  } else if (action === "emoji") {
+    toggleEmojiPanel("pm-emoji-bar", "pm-messages");
+  } else if (action === "gift") {
+    closeChatPanels();
+    openGiftPicker({ uid: currentPM.uid, username: currentPM.username });
+  } else if (action === "coins") {
+    closeChatPanels();
+    modalUser = { uid: currentPM.uid, username: currentPM.username,
+      avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "" };
+    openTransfer();
+  } else if (action === "profile") {
+    closeChatPanels();
+    openUserModal(currentPM.uid);
+  } else if (action === "more") {
+    const sheet = $("pm-more-sheet");
+    const willShow = sheet.classList.contains("hidden");
+    closeChatPanels();
+    if (willShow) {
+      refreshPmMoreSheet();
+      sheet.classList.remove("hidden");
+    }
+  }
 }
 
 /* ---------------- Init & bindings ---------------- */
@@ -3234,7 +3376,7 @@ function init() {
 
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
-  $("room-emoji-btn").addEventListener("click", () => $("room-emoji-bar").classList.toggle("hidden"));
+  $("room-emoji-btn").addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
   $("room-gift-btn").addEventListener("click", () => openGiftPicker(null));
   $("room-games-btn").addEventListener("click", openGames);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
@@ -3269,8 +3411,26 @@ function init() {
 
   $("pm-send-btn").addEventListener("click", sendPM);
   $("pm-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendPM(); });
-  $("pm-emoji-btn").addEventListener("click", () => $("pm-emoji-bar").classList.toggle("hidden"));
+  $("pm-emoji-btn").addEventListener("click", () => toggleEmojiPanel("pm-emoji-bar", "pm-messages"));
   $("pm-profile-btn").addEventListener("click", () => { if (currentPM) openUserModal(currentPM.uid); });
+
+  document.querySelectorAll("[data-room-action]").forEach(btn =>
+    btn.addEventListener("click", () => roomChatAction(btn.dataset.roomAction, btn)));
+  document.querySelectorAll("[data-pm-action]").forEach(btn =>
+    btn.addEventListener("click", () => pmChatAction(btn.dataset.pmAction, btn)));
+  $("room-more-topic-btn").addEventListener("click", () => {
+    closeChatPanels();
+    if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
+    else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
+  });
+  $("room-more-leave-btn").addEventListener("click", () => showView("home"));
+  $("pm-more-friend-btn").addEventListener("click", sendFriendRequestFromPM);
+  $("pm-more-close-btn").addEventListener("click", () => showView("friends"));
+  // Tap outside closes the emoji panel / More sheet.
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, #room-emoji-btn, #pm-emoji-btn"))
+      closeChatPanels();
+  });
 
   $("peoples-search").addEventListener("input", drawPeoples);
   $("peoples-online-only").addEventListener("change", drawPeoples);
