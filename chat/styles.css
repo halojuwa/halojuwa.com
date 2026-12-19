@@ -1893,3 +1893,21 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 #view-store .store-tabs{overflow:visible}
 #view-store .store-tab{flex:1 1 0;padding:0 4px;font-size:12.5px;white-space:nowrap}
 .store-wearing-card .online-dot{display:none}
+
+/* v19z9 King/Royal flaming + Official frame: bigger decorations, no clipping.
+   Store stage/wearing card previously overflow:hidden, which cut
+   wings/crown/flames off and made frames look unchanged. */
+.frame-deco{inset:-21%;width:142%;height:142%}
+.avatar.has-frame.frame-art-wings .frame-deco{inset:-34% -52%;width:204%;height:168%}
+.avatar.has-frame.frame-art-crown .frame-deco{inset:-30% -34%;width:168%;height:160%}
+.avatar.has-frame.frame-art-wings{box-shadow:0 0 0 3px var(--bg),0 0 26px rgba(168,85,247,.9),0 0 44px rgba(220,38,38,.55)}
+.avatar.has-frame.frame-art-crown{box-shadow:0 0 0 3px var(--bg),0 0 24px rgba(245,158,11,.9),0 0 40px rgba(220,38,38,.5)}
+.store-frame-stage{overflow:visible;min-height:168px;margin:10px 4px 16px}
+.store-frame-grid{gap:16px 12px}
+.store-wearing-card{overflow:visible;padding:22px 18px}
+.store-wearing-card .avatar{margin:0 14px}
+.menu-user-card .avatar,.profile-hero .avatar{overflow:visible}
+.msg .avatar,.comment .avatar{overflow:visible}
+.avatar.has-frame.frame-art-official .frame-deco{inset:-30% -34%;width:168%;height:160%}
+.avatar.has-frame.frame-art-official{box-shadow:0 0 0 3px var(--bg),0 0 24px rgba(250,204,21,.9),0 0 42px rgba(255,46,126,.6)}
+.avatar.has-frame.frame-art-official::after{inset:-7.5%;padding:max(3px,6.4%)}
