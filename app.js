@@ -821,12 +821,13 @@ function roleBadge(role, large) {
   return `<span class="role-badge ${role}${large ? " large" : ""}" title="${info.label}">` +
     `${info.icon} ${info.short}</span>`;
 }
-/* Verified V badge: OWNER ONLY for now (owner direction
-   2026-12-18). Email verification still gates signup, but no V
-   badge / green name is shown for anyone else until the verified
-   system is redesigned later. emailVerified data is untouched. */
+/* Verified V badge: Owner keeps V; from v19z the Owner can
+   also grant/remove V per user (users/{uid}/verified, Owner
+   Panel Edit user only — Admin cannot). Email verification
+   alone never shows V for non-owners. */
 const verifiedBadge = (user, large) =>
-  user && user.role === "founder" && user.emailVerified
+  user && (user.verified === true ||
+    (user.role === "founder" && user.emailVerified))
   ? `<span class="verified-badge${large ? " large" : ""}" title="Verified">V</span>` : "";
 /* Letter badges: 👑 O Owner · ⭐ A Admin · 🛡️ S Staff (room
    moderator = NORMAL (U) room owner in their OWN room only —
@@ -3167,12 +3168,11 @@ function renderRoomList() {
       </button>` + (collapsed ? "" : body);
   };
   if (q) {
-    // Search finds ANY room by name/owner (incl. other users'
-    // personal rooms) so it can be entered or favorited.
+    // Search finds ANY room by ROOM NAME only (v19z owner
+    // correction — not owner name, not description), incl.
+    // other users' personal rooms, to enter or favorite.
     const shown = rooms.filter(room =>
-      (room.name || "").toLowerCase().includes(q) ||
-      (room.desc || "").toLowerCase().includes(q) ||
-      (room.ownerName || "").toLowerCase().includes(q));
+      (room.name || "").toLowerCase().includes(q));
     list.innerHTML = shown.length
       ? sectionHTML("🔍 Search results (" + shown.length + ")", shown, "", true)
       : `<p class="empty-note">No rooms match "${esc(q)}".</p>`;
@@ -5062,7 +5062,7 @@ async function loadLeaderboard(force) {
     allUsers = { ...allUsers, ...map };
     lbUsers = Object.entries(map)
       .map(([uid, u]) => ({ uid, ...(u || {}) }))
-      .filter(u => u.username && !u.banned);
+      .filter(u => u.username && !u.banned && u.role !== "founder");
     lbError = false;
   } catch (e) {
     if (token !== lbToken) return;
@@ -5077,6 +5077,7 @@ async function loadLeaderboard(force) {
 function lbRankedUsers() {
   const cat = LB_CATEGORIES[lbTab] || LB_CATEGORIES.level;
   return (lbUsers || [])
+    .filter(u => u.role !== "founder") // Owner never ranked (v19z)
     .map(u => ({ ...u, lbScore: cat.score(u) }))
     .filter(u => u.lbScore > 0)
     .sort((a, b) => (b.lbScore - a.lbScore) ||
@@ -5133,7 +5134,9 @@ function renderLeaderboardBody() {
     body.innerHTML = podium + rows;
   }
   myRank.classList.remove("hidden");
-  myRank.innerHTML = myIndex >= 0
+  myRank.innerHTML = isFounder()
+    ? `<span>👑 Owner — not ranked in HeyChum Stars</span>`
+    : myIndex >= 0
     ? `<span>⭐ Your rank <b>#${myIndex + 1}</b> · ${cat.scoreText(ranked[myIndex])}</span><span>Keep going 🔥</span>`
     : `<span>${cat.hint}</span>`;
 }
@@ -7230,7 +7233,7 @@ function renderAdminUsers() {
     <button type="button" class="admin-user-row${u.uid === adminSelectedUid ? " selected" : ""}" data-admin-user="${esc(u.uid)}">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
+        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)} · ${esc(u.country || "")}</span>
         ${isSellerRole(u.role) ? `<span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>` : ""}
       </span>
@@ -7267,7 +7270,7 @@ function renderAdminSelected() {
   panel.classList.remove("hidden");
   $("admin-selected-avatar").innerHTML = avatarHTML(target);
   $("admin-selected-name").innerHTML =
-    esc(target.username) + roleBadge(target.role) +
+    esc(target.username) + roleBadge(target.role) + verifiedBadge(target) +
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
   $("admin-selected-meta").textContent =
     `Level ${levelFromXP(target.xp)} · ${creditsLabel(target.credits)} credits · ` +
@@ -7285,6 +7288,24 @@ function renderAdminSelected() {
   banBtn.disabled = adminBusy || protectedTarget;
   $("admin-add-coins-btn").disabled = adminBusy;
   $("admin-remove-coins-btn").disabled = adminBusy;
+  // Edit-user fields (v19z): refill only when the selected user
+  // changes, so re-renders never wipe what the Owner is typing.
+  const renameInput = $("admin-rename-input");
+  if (renameInput.dataset.uid !== target.uid) {
+    renameInput.dataset.uid = target.uid;
+    renameInput.value = target.username || "";
+    $("admin-level-input").value = levelFromXP(target.xp);
+    $("admin-xp-input").value = Number(target.xp) || 0;
+  }
+  ["admin-rename-btn", "admin-set-level-btn", "admin-set-xp-btn"]
+    .forEach(id => { $(id).disabled = adminBusy; });
+  const verifiedBtn = $("admin-verified-btn");
+  const hasV = target.verified === true ||
+    (target.role === "founder" && target.emailVerified);
+  verifiedBtn.textContent = "✅ Verified V: " + (hasV ? "On" : "Off") +
+    (target.role === "founder" ? " (Owner)" : "");
+  verifiedBtn.disabled = adminBusy || target.role === "founder";
+  verifiedBtn.classList.toggle("selected", hasV);
 }
 async function writeAdminLog(action, target, amount, detail) {
   const entry = {
@@ -7436,6 +7457,144 @@ async function setUserBanned(target, ban) {
         .remove().catch(() => {})));
   }
   await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
+}
+
+/* Edit user (v19z, Owner only — every action re-checks
+   requireFounder; the Admin Panel has no rename/level/V
+   controls at all): rename login ID, set Level/XP, Verified V. */
+async function adminRenameUser(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const next = $("admin-rename-input").value.trim().toLowerCase();
+  const prev = String(target.username || "").toLowerCase();
+  if (!/^[a-z0-9_]{3,20}$/.test(next))
+    return adminError("Username must be 3–20 characters: letters, numbers or _ only.");
+  if (next === prev) return adminError("That is already their username.");
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again: rename " + prev + " → " + next +
+      " (login ID changes)")) return;
+  toast("Processing…");
+  setAdminBusy(true);
+  adminError("");
+  let claimed = false;
+  try {
+    const email = target.email || "";
+    // Claim the new ID first (transaction: only if free or
+    // already this user's), so two renames can't collide.
+    const claim = await db.ref("usernames/" + next).transaction(cur =>
+      !cur ? { uid: target.uid, email }
+        : cur.uid === target.uid ? cur : undefined);
+    if (!claim.committed || !claim.snapshot.val() ||
+        claim.snapshot.val().uid !== target.uid)
+      return adminError("That username is already taken. Try another one.");
+    claimed = true;
+    // Atomic move: profile name + new mapping, old mapping gone.
+    const updates = {};
+    updates["users/" + target.uid + "/username"] = next;
+    updates["usernames/" + next] = { uid: target.uid, email };
+    if (prev && prev !== next) updates["usernames/" + prev] = null;
+    await db.ref().update(updates);
+    claimed = false; // committed; no rollback from here
+    // Refresh display-name snapshots where feasible (best
+    // effort): rooms they own, downline uplineName, tags.
+    const snapUpdates = {};
+    Object.keys(customRooms || {}).forEach(id => {
+      if (customRooms[id] && customRooms[id].ownerUid === target.uid)
+        snapUpdates["customRooms/" + id + "/ownerName"] = next;
+    });
+    Object.keys(adminUsers || {}).forEach(uid => {
+      if (adminUsers[uid] && adminUsers[uid].uplineUid === target.uid)
+        snapUpdates["users/" + uid + "/uplineName"] = next;
+    });
+    if (Object.keys(snapUpdates).length)
+      await db.ref().update(snapUpdates).catch(() => {});
+    try {
+      const tagsSnap = await db.ref("tags").once("value");
+      const tagUpdates = {};
+      tagsSnap.forEach(child => {
+        const t = child.val() || {};
+        if (t.sellerUid === target.uid)
+          tagUpdates["tags/" + child.key + "/sellerName"] = next;
+        if (child.key === target.uid)
+          tagUpdates["tags/" + child.key + "/buyerName"] = next;
+      });
+      if (Object.keys(tagUpdates).length)
+        await db.ref().update(tagUpdates);
+    } catch (e) { /* snapshots only */ }
+    if (target.uid === myUid && me) { me.username = next; renderMe(); }
+    await writeAdminLog("rename_user", target, 0,
+      prev + " → " + next).catch(() => {});
+    toast("🆔 Renamed " + prev + " → " + next);
+    $("admin-rename-input").dataset.uid = ""; // refill on reload
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    if (claimed)
+      await db.ref("usernames/" + next).remove().catch(() => {});
+    adminError("Rename failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminSetLevelXP(kind) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  let xp;
+  if (kind === "level") {
+    const lvl = Math.floor(Number($("admin-level-input").value));
+    if (!Number.isFinite(lvl) || lvl < 1 || lvl > 999)
+      return adminError("Enter a level between 1 and 999.");
+    xp = xpForLevel(lvl);
+  } else {
+    xp = Math.floor(Number($("admin-xp-input").value));
+    if (!Number.isFinite(xp) || xp < 0 || xp > 100000000)
+      return adminError("Enter XP between 0 and 100,000,000.");
+  }
+  setAdminBusy(true);
+  adminError("");
+  try {
+    await db.ref("users/" + target.uid)
+      .update({ xp, level: levelFromXP(xp) });
+    if (target.uid === myUid && me) { me.xp = xp; renderMe(); }
+    await writeAdminLog("set_level", target, xp,
+      "Level " + levelFromXP(xp) + " · " + xp + " XP").catch(() => {});
+    toast("⭐ " + target.username + " is now Level " +
+      levelFromXP(xp) + " (" + fmtCredits(xp) + " XP)");
+    $("admin-rename-input").dataset.uid = ""; // refill fields
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Level/XP change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminToggleVerified(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  if (target.role === "founder")
+    return adminError("The Owner always keeps the V badge.");
+  const next = target.verified !== true;
+  if (!twoTapConfirm(btn, next
+      ? "⚠️ Tap again: give Verified V to " + target.username
+      : "⚠️ Tap again: remove Verified V from " + target.username))
+    return;
+  toast("Processing…");
+  setAdminBusy(true);
+  adminError("");
+  try {
+    await db.ref("users/" + target.uid + "/verified").set(next);
+    await writeAdminLog(next ? "verify_user" : "unverify_user",
+      target, 0).catch(() => {});
+    toast(next ? "✅ Verified V given to " + target.username
+      : "Verified V removed from " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Verified change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
 }
 async function adminToggleBan(btn) {
   if (!requireFounder() || adminBusy) return;
@@ -10768,6 +10927,10 @@ function init() {
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);
   $("admin-ban-btn").addEventListener("click", (e) => adminToggleBan(e.currentTarget));
+  $("admin-rename-btn").addEventListener("click", (e) => adminRenameUser(e.currentTarget));
+  $("admin-set-level-btn").addEventListener("click", () => adminSetLevelXP("level"));
+  $("admin-set-xp-btn").addEventListener("click", () => adminSetLevelXP("xp"));
+  $("admin-verified-btn").addEventListener("click", (e) => adminToggleVerified(e.currentTarget));
   $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
   $("banned-ok-btn").addEventListener("click", () => {
     $("banned-screen").classList.add("hidden");
