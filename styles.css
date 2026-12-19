@@ -2392,3 +2392,23 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .contest-create{padding-top:40px}
 .contest-create h3{margin-top:0}
 .lucky-qty input{width:76px;background:var(--field);color:var(--text);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:10px;font-weight:900;text-align:center}
+
+
+/* v20q: pinned active Red Envelope icon (room online bar +
+   PM header) so late joiners see grabbable envelopes. */
+.red-pin-btn{display:inline-flex;align-items:center;gap:4px;flex:none;background:linear-gradient(145deg,#dc2626,#991b1b);border:1.5px solid #facc15;color:#fff7cc;border-radius:999px;padding:5px 9px;font-size:14px;font-weight:1000;box-shadow:0 4px 14px rgba(220,38,38,.45);animation:red-pin-pulse 1.5s ease-in-out infinite;white-space:nowrap}
+.red-pin-btn.hidden{display:none!important}
+.red-pin-btn b{background:#facc15;color:#7f1d1d;border-radius:999px;min-width:19px;height:19px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 4px}
+.red-pin-btn span:last-child{font-size:12px;color:#fde68a}
+.red-pin-btn:active{transform:scale(.95)}
+@keyframes red-pin-pulse{0%,100%{transform:scale(1);box-shadow:0 4px 14px rgba(220,38,38,.45)}50%{transform:scale(1.07);box-shadow:0 4px 20px rgba(250,204,21,.75)}}
+@media (max-width:380px){.red-pin-btn{padding:4px 7px;font-size:13px}.red-pin-btn span:last-child{font-size:11px}.room-online-btn{font-size:13.5px}}
+.red-active-row{display:flex;align-items:center;gap:11px;background:linear-gradient(145deg,rgba(220,38,38,.22),rgba(127,29,29,.35));border:1px solid rgba(250,204,21,.45);border-radius:17px;padding:12px;margin-top:10px;text-align:left}
+.red-active-icon{font-size:34px;flex:none;animation:vip-star-pulse 1.6s ease-in-out infinite}
+.red-active-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.red-active-info small{color:#fee2e2;overflow-wrap:anywhere}
+.red-active-grab{flex:none;background:#facc15;color:#7f1d1d;font-weight:1000;border-radius:999px;padding:10px 14px}
+.red-active-grab:disabled{opacity:.55}
+.red-active-state{flex:none;color:#fde68a;font-weight:900;font-size:13px;text-align:right}
+.room-online-bar:has(.red-pin-btn:not(.hidden)) .room-bar-btn{width:34px;height:38px;font-size:18px}
+.room-online-bar:has(.red-pin-btn:not(.hidden)) .room-online-btn{white-space:nowrap;font-size:14px;gap:5px}
