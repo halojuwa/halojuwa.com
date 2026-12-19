@@ -428,6 +428,8 @@ let pickedRoomEmoji = "💬";
 let createRoomBusy = false;
 let coinHistoryEntries = [];
 let coinHistoryFilter = "all";
+let coinHistoryReturnView = "feed";
+let coinHistoryLoadError = "";
 let pmFriendRequestSentUid = null;
 let staffUsers = {};       // uid -> profile, loaded in staff panel
 let staffBusy = false;
@@ -1977,6 +1979,10 @@ function leaveApp() {
   $("referral-modal").classList.add("hidden");
   $("view-menu").classList.add("hidden");
   menuReturnView = "feed";
+  $("view-coin-history").classList.add("hidden");
+  coinHistoryReturnView = "feed";
+  coinHistoryEntries = [];
+  coinHistoryLoadError = "";
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
@@ -1998,7 +2004,7 @@ function leaveApp() {
    saved. Cleared on logout and on ban. */
 const VIEW_STATE_KEY = "heychum_view_state_v1";
 const RESTORABLE_PANELS = [
-  ["spin-modal", "spin"], ["coin-history-modal", "coin-history"],
+  ["spin-modal", "spin"],
   ["help-modal", "help"], ["become-merchant-modal", "become"],
   ["merchant-modal", "merchant"], ["staff-modal", "staff"],
   ["admin-panel-modal", "admin"], ["admin-modal", "owner"],
@@ -2045,7 +2051,7 @@ function hideSplash() {
 }
 async function restoreViewState() {
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu", "coin-history"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2061,6 +2067,8 @@ async function restoreViewState() {
   } else if (s.view === "pm" && s.pmUid && s.pmUid !== myUid) {
     await openPM(s.pmUid);
     if (!currentPM) showView("feed"); // PM user gone: fall back
+  } else if (s.view === "coin-history") {
+    await openCoinHistory();
   } else {
     showView(tabs.includes(s.view) ? s.view : "feed");
   }
@@ -2072,7 +2080,7 @@ async function restoreViewState() {
     case "merchant": if (canUseSellerPanel()) openMerchantPanel(); break;
     case "become": if (isNormalUser()) openBecomeMerchant(); break;
     case "help": openHelp(); break;
-    case "coin-history": openCoinHistory(); break;
+    case "coin-history": if (currentViewName !== "coin-history") openCoinHistory(); break;
     case "spin": openSpin(); break;
     case "invite": openReferral(); break;
     case "about": $("about-modal").classList.remove("hidden"); break;
@@ -2084,7 +2092,7 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu", "coin-history"];
 function showView(name) {
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
@@ -3850,26 +3858,69 @@ async function saveProfile() {
   renderProfile();
 }
 
-/* ---------------- Coin history panel ---------------- */
+/* ---------------- Coin history page ----------------
+   Full in-app page view (view-coin-history), like the menu page —
+   no modal/overlay. Entry points: header coin pill, menu Coin
+   History, profile button, merchant Coins tab, notification tap.
+   Back/✕ returns to the view the user came from. */
 async function openCoinHistory() {
+  if (currentViewName !== "coin-history") {
+    coinHistoryReturnView =
+      currentViewName === "room" ? "chatrooms"
+      : currentViewName === "pm" ? "friends"
+      : VIEWS.includes(currentViewName) ? currentViewName : "feed";
+  }
   coinHistoryFilter = "all";
+  coinHistoryLoadError = "";
   document.querySelectorAll("[data-history-filter]").forEach(chip =>
     chip.classList.toggle("active", chip.dataset.historyFilter === "all"));
+  const balEl = $("coin-history-balance");
+  if (balEl) balEl.textContent = myCreditsLabel();
+  const errEl = $("coin-history-error");
+  if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
   $("history-list").innerHTML = `<p class="empty-note">Loading…</p>`;
-  $("coin-history-modal").classList.remove("hidden");
-  saveViewState();
+  showView("coin-history");
+  window.scrollTo(0, 0);
   try {
     const snap = await db.ref("users/" + myUid + "/coinHistory")
       .orderByChild("ts").limitToLast(100).once("value");
     coinHistoryEntries = [];
-    snap.forEach(child => coinHistoryEntries.push(child.val()));
+    snap.forEach(child => {
+      const v = child.val();
+      if (v && typeof v === "object") coinHistoryEntries.push(v);
+    });
     coinHistoryEntries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   } catch (e) {
     coinHistoryEntries = [];
+    coinHistoryLoadError =
+      "⚠️ Could not load coin history. Check your connection and try again." +
+      (e && e.message ? " (" + e.message + ")" : "");
   }
   renderCoinHistory();
 }
+function closeCoinHistory() {
+  if (currentViewName !== "coin-history") return;
+  const back = VIEWS.includes(coinHistoryReturnView) &&
+      coinHistoryReturnView !== "coin-history"
+    ? coinHistoryReturnView : "feed";
+  showView(back);
+}
 function renderCoinHistory() {
+  const balEl = $("coin-history-balance");
+  if (balEl) balEl.textContent = myCreditsLabel();
+  const errEl = $("coin-history-error");
+  if (errEl) {
+    errEl.textContent = coinHistoryLoadError || "";
+    errEl.classList.toggle("hidden", !coinHistoryLoadError);
+  }
+  if (coinHistoryLoadError) {
+    $("history-list").innerHTML =
+      `<p class="empty-note">${esc(coinHistoryLoadError)}</p>` +
+      `<button type="button" id="coin-history-retry-btn" class="history-retry-btn">🔁 Try again</button>`;
+    const retry = $("coin-history-retry-btn");
+    if (retry) retry.addEventListener("click", openCoinHistory);
+    return;
+  }
   const entries = coinHistoryEntries
     .filter(e => coinHistoryMatches(e, coinHistoryFilter));
   $("history-list").innerHTML = entries.length ? entries.map(e => {
@@ -3882,9 +3933,9 @@ function renderCoinHistory() {
         <span class="history-label">${esc(e.label || "Coin change")}${e.unlimited ? " (unlimited ∞)" : ""}</span>
         <span class="history-date">${e.ts ? fmtDate(e.ts) + " · " + fmtTime(e.ts) : ""}</span>
       </span>
-      <span class="history-amount ${cls}">${sign}${amount}${e.unlimited ? " ∞" : ""}
+      <span class="history-amount ${cls}">${sign}${fmtCredits(amount)}${e.unlimited ? " ∞" : ""}
         ${e.balanceAfter != null
-          ? `<span class="history-balance">balance 🪙 ${esc(e.balanceAfter)}</span>` : ""}
+          ? `<span class="history-balance">balance 🪙 ${fmtCredits(e.balanceAfter)}</span>` : ""}
       </span>
     </div>`;
   }).join("")
@@ -3935,7 +3986,7 @@ function readCustomBet(game) {
 
 function updateBalanceDisplays() {
   const bal = myCreditsLabel();
-  ["gift-balance", "games-balance", "transfer-balance"].forEach(id => {
+  ["gift-balance", "games-balance", "transfer-balance", "coin-history-balance"].forEach(id => {
     const el = $(id);
     if (el) el.textContent = bal;
   });
@@ -8469,6 +8520,8 @@ function init() {
     $("room-users-panel").classList.toggle("hidden");
   });
   $("coin-history-open-btn").addEventListener("click", openCoinHistory);
+  $("coin-history-back-btn").addEventListener("click", closeCoinHistory);
+  $("coin-history-close-btn").addEventListener("click", closeCoinHistory);
   document.querySelectorAll("[data-history-filter]").forEach(chip =>
     chip.addEventListener("click", () => {
       coinHistoryFilter = chip.dataset.historyFilter;

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>HeyChum — Chat, play and make friends</title>
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219f">
+<link rel="stylesheet" href="styles.css?v=20261219g">
 </head>
 <body>
 
@@ -316,6 +316,32 @@
   </nav>
   </section>
 
+  <!-- COIN HISTORY (full page, like menu page) -->
+  <section id="view-coin-history" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="coin-history-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🪙 Coin History</span>
+      <button type="button" id="coin-history-close-btn" class="menu-close" aria-label="Close coin history">✕</button>
+    </div>
+    <div class="coin-history-balance-card">
+      <span class="coin-history-balance-label">Your balance</span>
+      <span id="coin-history-balance" class="coin-history-balance">🪙 0</span>
+    </div>
+    <p class="auth-sub">Your latest coin changes, newest first.</p>
+    <div id="history-filters" class="history-filters">
+      <button type="button" class="history-chip active" data-history-filter="all">All</button>
+      <button type="button" class="history-chip" data-history-filter="games">🎮 Games</button>
+      <button type="button" class="history-chip" data-history-filter="fees">🏦 Fees</button>
+      <button type="button" class="history-chip" data-history-filter="gifts">🎁 Gifts</button>
+      <button type="button" class="history-chip" data-history-filter="transfers">💸 Transfers</button>
+      <button type="button" class="history-chip" data-history-filter="bonus">🎁 Bonus</button>
+      <button type="button" class="history-chip" data-history-filter="admin">👑 Admin</button>
+      <button type="button" class="history-chip" data-history-filter="merchant">🏪 Merchant</button>
+    </div>
+    <p id="coin-history-error" class="form-error hidden"></p>
+    <div id="history-list" class="history-list"></div>
+  </section>
+
   <!-- Bottom tab bar -->
   <nav id="tab-bar">
     <button class="tab active" data-tab="feed"><span>📰</span>Feed</button>
@@ -562,26 +588,6 @@
     </div>
     <p id="room-games-error" class="form-error hidden"></p>
     <button id="room-games-save-btn" class="btn-primary">Save Room Games</button>
-  </div>
-</div>
-
-<!-- Coin history modal -->
-<div id="coin-history-modal" class="modal hidden">
-  <div class="modal-card tall">
-    <button class="modal-close" data-close="coin-history-modal">✕</button>
-    <h3>🪙 Coin History</h3>
-    <p class="auth-sub">Your latest coin changes, newest first.</p>
-    <div id="history-filters" class="history-filters">
-      <button type="button" class="history-chip active" data-history-filter="all">All</button>
-      <button type="button" class="history-chip" data-history-filter="games">🎮 Games</button>
-      <button type="button" class="history-chip" data-history-filter="fees">🏦 Fees</button>
-      <button type="button" class="history-chip" data-history-filter="gifts">🎁 Gifts</button>
-      <button type="button" class="history-chip" data-history-filter="transfers">💸 Transfers</button>
-      <button type="button" class="history-chip" data-history-filter="bonus">🎁 Bonus</button>
-      <button type="button" class="history-chip" data-history-filter="admin">👑 Admin</button>
-      <button type="button" class="history-chip" data-history-filter="merchant">🏪 Merchant</button>
-    </div>
-    <div id="history-list" class="history-list"></div>
   </div>
 </div>
 
@@ -940,7 +946,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19f</b></p>
+    <p class="about-line">Version <b>2026.12.19g</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1003,7 +1009,7 @@
    all fire for one tap without toggling the page shut. */
 (function () {
   var VIEWS = ["feed","chatrooms","room","peoples","friends",
-               "notifications","pm","profile","menu"];
+               "notifications","pm","profile","menu","coin-history"];
   var prevView = "feed";
   function viewEl(name) { return document.getElementById("view-" + name); }
   function menuVisible() {
@@ -1052,6 +1058,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219f"></script>
+<script src="app.js?v=20261219g"></script>
 </body>
 </html>
