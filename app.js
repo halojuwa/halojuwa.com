@@ -5218,7 +5218,8 @@ async function loadLeaderboard(force) {
     allUsers = { ...allUsers, ...map };
     lbUsers = Object.entries(map)
       .map(([uid, u]) => ({ uid, ...(u || {}) }))
-      .filter(u => u.username && !u.banned && u.role !== "founder");
+      .filter(u => u.username && !u.banned &&
+        !["founder", "staff"].includes(u.role));
     lbError = false;
   } catch (e) {
     if (token !== lbToken) return;
@@ -5233,7 +5234,7 @@ async function loadLeaderboard(force) {
 function lbRankedUsers() {
   const cat = LB_CATEGORIES[lbTab] || LB_CATEGORIES.level;
   return (lbUsers || [])
-    .filter(u => u.role !== "founder") // Owner never ranked (v19z)
+    .filter(u => !["founder", "staff"].includes(u.role)) // Owner/Staff never ranked
     .map(u => ({ ...u, lbScore: cat.score(u) }))
     .filter(u => u.lbScore > 0)
     .sort((a, b) => (b.lbScore - a.lbScore) ||
@@ -5292,6 +5293,8 @@ function renderLeaderboardBody() {
   myRank.classList.remove("hidden");
   myRank.innerHTML = isFounder()
     ? `<span>👑 Owner — not ranked in HeyChum Stars</span>`
+    : me && me.role === "staff"
+    ? `<span>🛡️ Staff — not ranked in HeyChum Stars</span>`
     : myIndex >= 0
     ? `<span>⭐ Your rank <b>#${myIndex + 1}</b> · ${cat.scoreText(ranked[myIndex])}</span><span>Keep going 🔥</span>`
     : `<span>${cat.hint}</span>`;
