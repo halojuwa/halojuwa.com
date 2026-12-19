@@ -2305,9 +2305,6 @@ function menuAction(action) {
     openReferral();
   } else if (action === "mpin") {
     openMpinSecurity();
-  } else if (action === "send-credits") {
-    showView("menu");
-    openTransferCoins();
   } else if (action === "owner-panel") {
     if (isFounder()) openAdminPanel();
   } else if (action === "admin-panel") {
@@ -4088,10 +4085,14 @@ function renderCoinHistory() {
 }
 
 /* ---------------- Buy Coins + Store pages ----------------
-   Buy: seller list (Merchant/Mentor/HMT) with PM button; cash
-   is paid outside the app, no NPR prices shown. Store: gift
-   list with prices; premium gifts coming. Back returns to
-   walletReturnView (menu or Coins page). */
+   Buy: coin packages for Apple App Store / Google Play in the
+   HeyChum app (store in-app purchase is not available on the
+   web yet, so the store buttons are "coming soon"). Coin
+   amounts only — prices are set in the store, never invented
+   here. Merchants still sell coins in chat (see Peoples).
+   Store: gift list with prices; premium gifts coming. Back
+   returns to walletReturnView (menu or Coins page). */
+const COIN_PACKAGES = [10000, 50000, 100000, 500000, 1000000];
 function openBuyCoins(keepReturn) {
   if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
     walletReturnView = ["room", "pm"].includes(currentViewName)
@@ -4100,37 +4101,30 @@ function openBuyCoins(keepReturn) {
   window.scrollTo(0, 0);
   renderBuyCoins();
 }
-async function renderBuyCoins() {
-  const list = $("buy-coins-list");
+function renderBuyCoins() {
+  const bal = $("buy-coins-balance");
+  if (bal) bal.textContent = myCreditsLabel();
+  const list = $("buy-coins-packages");
   if (!list) return;
-  list.innerHTML = `<p class="empty-note">Loading sellers…</p>`;
-  try {
-    const snap = await db.ref("users").limitToFirst(500).once("value");
-    const sellers = [];
-    snap.forEach(child => {
-      const u = child.val();
-      if (u && child.key !== myUid && isSellerRole(u.role) && !u.banned)
-        sellers.push({ uid: child.key, ...u });
-    });
-    sellers.sort((x, y) =>
-      (roleRank(y.role) - roleRank(x.role)) ||
-      ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
-      String(x.username || "").localeCompare(String(y.username || "")));
-    list.innerHTML = sellers.length ? sellers.map(u => `
-      <div class="card-row">
-        <span class="avatar">${esc(u.avatar || "😀")}</span>
+  list.innerHTML = COIN_PACKAGES.map(amount => `
+    <div class="coin-package-card">
+      <div class="coin-package-head">
+        <span class="coin-package-icon">🪙</span>
         <span class="card-info">
-          <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}</span>
-          <span class="card-sub">${esc(roleName(u.role))} · ${u.online ? "🟢 Online" : "⚪ Offline"}</span>
+          <span class="card-name">${fmtCredits(amount)} coins</span>
+          <span class="card-sub">Price set in store</span>
         </span>
-        <button type="button" class="btn-soft buy-pm-btn" data-buy-pm="${esc(u.uid)}">💬 PM to buy</button>
-      </div>`).join("")
-      : `<p class="empty-note">No sellers yet. Merchants, Mentors and Head Mentors will appear here 🏪</p>`;
-    list.querySelectorAll("[data-buy-pm]").forEach(btn =>
-      btn.addEventListener("click", () => openPM(btn.dataset.buyPm)));
-  } catch (e) {
-    list.innerHTML = `<p class="empty-note">⚠️ Could not load sellers. Check your connection and try again.</p>`;
-  }
+      </div>
+      <div class="coin-package-stores">
+        <button type="button" class="coin-store-btn" disabled
+          aria-disabled="true"
+          title="Coming soon in HeyChum app">🍎 App Store</button>
+        <button type="button" class="coin-store-btn" disabled
+          aria-disabled="true"
+          title="Coming soon in HeyChum app">▶ Google Play</button>
+      </div>
+      <p class="coin-package-soon">Coming soon in HeyChum app</p>
+    </div>`).join("");
 }
 function openStore(keepReturn) {
   if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
@@ -4204,7 +4198,8 @@ function readCustomBet(game) {
 
 function updateBalanceDisplays() {
   const bal = myCreditsLabel();
-  ["gift-balance", "games-balance", "tc-balance", "store-balance"].forEach(id => {
+  ["gift-balance", "games-balance", "tc-balance", "store-balance",
+    "buy-coins-balance"].forEach(id => {
     const el = $(id);
     if (el) el.textContent = bal;
   });
@@ -8271,8 +8266,8 @@ async function mpinSubmit() {
 }
 
 /* ---------------- Transfer Coins sheet ----------------
-   HeyChum's own pink/navy bottom sheet (Coins page Transfer,
-   menu Send Credits, user profile / PM Coins prefill it).
+   HeyChum's own pink/navy bottom sheet (Coins page Transfer;
+   user profile / PM Coins prefill it).
    Fields: Amount, Username, Confirm Username, Remarks
    (Optional), MPIN, Cancel / Transfer. Coins flow down only:
    upline / higher-rank seller / Owner-Admin targets are blocked
@@ -8913,6 +8908,8 @@ function init() {
     () => closeWalletPage("buy-coins"));
   $("buy-coins-close-btn").addEventListener("click",
     () => closeWalletPage("buy-coins"));
+  $("buy-coins-peoples-btn").addEventListener("click",
+    () => showView("peoples"));
   $("store-back-btn").addEventListener("click",
     () => closeWalletPage("store"));
   $("store-close-btn").addEventListener("click",
