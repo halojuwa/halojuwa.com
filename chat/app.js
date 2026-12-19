@@ -430,6 +430,8 @@ let coinHistoryEntries = [];
 let coinHistoryFilter = "all";
 let coinHistoryReturnView = "feed";
 let coinHistoryLoadError = "";
+let coinHistoryCategory = "all";
+let walletReturnView = "menu"; // buy-coins / store Back target
 let pmFriendRequestSentUid = null;
 let staffUsers = {};       // uid -> profile, loaded in staff panel
 let staffBusy = false;
@@ -1454,16 +1456,24 @@ async function markAllNotificationsRead() {
     toast("🔔 All notifications marked read");
   } catch (e) { /* live listener will re-sync the true state */ }
 }
-const COIN_HISTORY_FILTERS = {
+/* Coins wallet categories (owner sample idea, HeyChum design):
+   category selector maps to our coinHistory types. Contest /
+   level-bonus have no entries yet — they show an honest empty
+   list until those features exist. */
+const COIN_HISTORY_CATEGORIES = {
   all: null,
-  games: ["game_solo", "game_bot", "refund"],
-  fees: ["house_fee"],
-  gifts: ["gift_sent", "gift_received"],
-  transfers: ["transfer_in", "transfer_out"],
-  bonus: ["signup", "daily", "spin", "referral"],
-  admin: ["admin_add", "admin_remove"],
-  merchant: ["merchant_sale", "merchant_buy", "merchant_stock", "role_fee",
-    "stock_move", "stock_merge", "trail"]
+  transfer: ["transfer_in", "transfer_out"],
+  gift: ["gift_sent", "gift_received"],
+  game: ["game_solo", "game_bot", "refund"],
+  reward: ["signup", "daily", "spin", "referral", "admin_add"],
+  contest_funding: [],
+  contest_refund: [],
+  daily_reward: ["spin", "daily"],
+  level_bonus: [],
+  purchase: ["merchant_buy", "merchant_sale", "merchant_stock",
+    "role_fee", "stock_move", "stock_merge", "admin_remove"],
+  trail: ["trail"],
+  room: ["room_create", "house_fee"]
 };
 const COIN_HISTORY_ICONS = {
   signup: "🎉", daily: "🎁", spin: "🎡", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
@@ -1483,10 +1493,26 @@ function slugifyRoomName(name) {
 function minutesLeft(untilTs, atTs) {
   return Math.max(0, Math.ceil(((untilTs || 0) - (atTs || 0)) / 60000));
 }
-function coinHistoryMatches(entry, filter) {
-  const types = COIN_HISTORY_FILTERS[filter];
-  if (!types) return true;
-  return !!entry && types.includes(entry.type);
+function coinHistoryMatches(entry, filter, category, atTs) {
+  if (!entry) return false;
+  const types = COIN_HISTORY_CATEGORIES[category || "all"];
+  if (types && !types.includes(entry.type)) return false;
+  const amount = Number(entry.amount) || 0;
+  const ts = Number(entry.ts) || 0;
+  const at = atTs || Date.now();
+  if (filter === "in") return amount > 0;
+  if (filter === "out") return amount < 0;
+  if (filter === "week") return ts >= at - 7 * 86400000;
+  if (filter === "30d") return ts >= at - 30 * 86400000;
+  return true;
+}
+function fmtShortCoins(n) {
+  const v = Math.abs(Number(n) || 0);
+  const trim = (x) => (Math.round(x * 10) / 10).toString().replace(/\.0$/, "");
+  if (v >= 1e9) return trim(v / 1e9) + "B";
+  if (v >= 1e6) return trim(v / 1e6) + "M";
+  if (v >= 1e4) return trim(v / 1e3) + "K";
+  return fmtCredits(v);
 }
 // ROOM_PURE_END
 function requireFounder() {
@@ -2003,6 +2029,8 @@ function leaveApp() {
   $("view-menu").classList.add("hidden");
   menuReturnView = "feed";
   $("view-coin-history").classList.add("hidden");
+  $("view-buy-coins").classList.add("hidden");
+  $("view-store").classList.add("hidden");
   coinHistoryReturnView = "feed";
   coinHistoryEntries = [];
   coinHistoryLoadError = "";
@@ -2052,7 +2080,9 @@ function saveViewState(panelOverride) {
     pmUid: view === "pm" && currentPM ? currentPM.uid : null,
     panel: panelOverride !== undefined ? panelOverride : openRestorablePanel(),
     returnView: view === "menu" ? menuReturnView
-      : view === "coin-history" ? coinHistoryReturnView : null,
+      : view === "coin-history" ? coinHistoryReturnView
+      : (view === "buy-coins" || view === "store") ? walletReturnView
+      : null,
     ts: now()
   };
   try { localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(state)); }
@@ -2077,7 +2107,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu", "coin-history"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu", "coin-history", "buy-coins", "store"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2097,6 +2127,11 @@ async function restoreViewState() {
     if (!currentPM) showView("friends"); // PM user gone: friends list, not home
   } else if (s.view === "coin-history") {
     await openCoinHistory(s.returnView);
+  } else if (s.view === "buy-coins" || s.view === "store") {
+    if (tabs.includes(s.returnView) && s.returnView !== s.view)
+      walletReturnView = s.returnView;
+    if (s.view === "buy-coins") openBuyCoins(true);
+    else openStore(true);
   } else {
     if (s.view === "menu" && tabs.includes(s.returnView) &&
         s.returnView !== "menu")
@@ -2124,11 +2159,11 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu", "coin-history"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu", "coin-history", "buy-coins", "store"];
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
-   closes any open panel first — tapping home/menu/a tab/bell
+   closes any open panel first — tapping home/menu/a tab
    while Owner or Merchant panel is open now actually leaves it
    instead of navigating underneath the panel. */
 function closeAllModals() {
@@ -2162,6 +2197,7 @@ function showView(name) {
     if (name === "notifications") renderNotifications();
     if (name === "profile") renderProfile();
     if (name === "menu") renderMenuUser();
+    if (name === "store") renderStore();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
 
@@ -2196,12 +2232,11 @@ function renderMe() {
 function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
-  $("header-credits").textContent = myCreditsLabel();
   $("menu-avatar").textContent = me.avatar || "😀";
   $("menu-avatar").style.background = (me.color || "#2a3460") + "55";
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
-  $("menu-user-coins").textContent = myCreditsLabel();
+  $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
   $("menu-owner-item").classList.toggle("hidden", !isFounder());
   $("menu-admin-panel-item").classList.toggle("hidden", !isAdmin());
   $("menu-staff-item").classList.toggle("hidden", !canUseStaffPanel());
@@ -2255,6 +2290,10 @@ function menuAction(action) {
     else { showView("chatrooms"); toast("➕ Create your room from the Chatrooms tab"); }
   } else if (action === "coin-history") {
     openCoinHistory();
+  } else if (action === "buy-coins") {
+    walletReturnView = "menu"; openBuyCoins(true);
+  } else if (action === "store") {
+    walletReturnView = "menu"; openStore(true);
   } else if (action === "leaderboard") {
     showView("feed");
     saveViewState("leaderboard");
@@ -3924,11 +3963,12 @@ async function saveProfile() {
   renderProfile();
 }
 
-/* ---------------- Coin history page ----------------
-   Full in-app page view (view-coin-history), like the menu page —
-   no modal/overlay. Entry points: header coin pill, menu Coin
-   History, profile button, merchant Coins tab, notification tap.
-   Back/✕ returns to the view the user came from. */
+/* ---------------- Coins wallet page ----------------
+   Full in-app page (view-coin-history): total balance, Buy /
+   Transfer, Daily Spin row, spending totals, history with
+   All/In/Out/week/30d chips + category selector. Entry points:
+   menu coin card, profile Coins button, merchant Coins tab,
+   notification tap. Back/✕ returns to the view came from. */
 async function openCoinHistory(returnViewOverride) {
   if (returnViewOverride && VIEWS.includes(returnViewOverride) &&
       returnViewOverride !== "coin-history" &&
@@ -3941,11 +3981,13 @@ async function openCoinHistory(returnViewOverride) {
       : VIEWS.includes(currentViewName) ? currentViewName : "feed";
   }
   coinHistoryFilter = "all";
+  coinHistoryCategory = "all";
+  const catEl = $("history-category");
+  if (catEl) catEl.value = "all";
   coinHistoryLoadError = "";
   document.querySelectorAll("[data-history-filter]").forEach(chip =>
     chip.classList.toggle("active", chip.dataset.historyFilter === "all"));
-  const balEl = $("coin-history-balance");
-  if (balEl) balEl.textContent = myCreditsLabel();
+  renderCoinsSummary();
   const errEl = $("coin-history-error");
   if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
   $("history-list").innerHTML = `<p class="empty-note">Loading…</p>`;
@@ -3953,7 +3995,7 @@ async function openCoinHistory(returnViewOverride) {
   window.scrollTo(0, 0);
   try {
     const snap = await db.ref("users/" + myUid + "/coinHistory")
-      .orderByChild("ts").limitToLast(100).once("value");
+      .orderByChild("ts").limitToLast(500).once("value");
     coinHistoryEntries = [];
     snap.forEach(child => {
       const v = child.val();
@@ -3975,9 +4017,39 @@ function closeCoinHistory() {
     ? coinHistoryReturnView : "feed";
   showView(back);
 }
-function renderCoinHistory() {
+function renderCoinsSummary() {
   const balEl = $("coin-history-balance");
-  if (balEl) balEl.textContent = myCreditsLabel();
+  if (balEl) balEl.textContent = fmtCredits(me && me.credits);
+  const spinSub = $("coins-spin-sub");
+  if (spinSub && me)
+    spinSub.textContent = me.lastSpin === todayStr()
+      ? (me.lastSpinPrize
+          ? "Won +🪙 " + fmtCredits(me.lastSpinPrize) + " today"
+          : "Used today ✓ — back tomorrow")
+      : "Spin free — win 10,000–100,000";
+  // Spending = gifts sent + game bets (negative entries only).
+  const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+  const dayStart = startOfDay.getTime();
+  const weekStart = dayStart - ((startOfDay.getDay() + 6) % 7) * 86400000;
+  const monthStart = new Date(startOfDay.getFullYear(),
+    startOfDay.getMonth(), 1).getTime();
+  let today = 0, week = 0, month = 0;
+  coinHistoryEntries.forEach(e => {
+    const amt = Number(e.amount) || 0;
+    if (amt >= 0) return;
+    if (!["gift_sent", "game_solo", "game_bot"].includes(e.type)) return;
+    const ts = Number(e.ts) || 0;
+    if (ts >= dayStart) today += -amt;
+    if (ts >= weekStart) week += -amt;
+    if (ts >= monthStart) month += -amt;
+  });
+  const setSpend = (id, v) => { const el = $(id); if (el) el.textContent = fmtCredits(v); };
+  setSpend("coins-spend-today", today);
+  setSpend("coins-spend-week", week);
+  setSpend("coins-spend-month", month);
+}
+function renderCoinHistory() {
+  renderCoinsSummary();
   const errEl = $("coin-history-error");
   if (errEl) {
     errEl.textContent = coinHistoryLoadError || "";
@@ -3992,7 +4064,9 @@ function renderCoinHistory() {
     return;
   }
   const entries = coinHistoryEntries
-    .filter(e => coinHistoryMatches(e, coinHistoryFilter));
+    .filter(e => coinHistoryMatches(e, coinHistoryFilter,
+      coinHistoryCategory))
+    .slice(0, 100);
   $("history-list").innerHTML = entries.length ? entries.map(e => {
     const amount = Number(e.amount) || 0;
     const cls = amount > 0 ? "pos" : amount < 0 ? "neg" : "zero";
@@ -4009,7 +4083,80 @@ function renderCoinHistory() {
       </span>
     </div>`;
   }).join("")
-    : `<p class="empty-note">No coin history here yet. Play a game, invite friends or spin to get started! 🪙</p>`;
+    : `<p class="empty-note">No coin history here yet for this filter. Play a game, invite friends or spin to get started! 🪙</p>`;
+}
+
+/* ---------------- Buy Coins + Store pages ----------------
+   Buy: seller list (Merchant/Mentor/HMT) with PM button; cash
+   is paid outside the app, no NPR prices shown. Store: gift
+   list with prices; premium gifts coming. Back returns to
+   walletReturnView (menu or Coins page). */
+function openBuyCoins(keepReturn) {
+  if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
+    walletReturnView = ["room", "pm"].includes(currentViewName)
+      ? "menu" : currentViewName;
+  showView("buy-coins");
+  window.scrollTo(0, 0);
+  renderBuyCoins();
+}
+async function renderBuyCoins() {
+  const list = $("buy-coins-list");
+  if (!list) return;
+  list.innerHTML = `<p class="empty-note">Loading sellers…</p>`;
+  try {
+    const snap = await db.ref("users").limitToFirst(500).once("value");
+    const sellers = [];
+    snap.forEach(child => {
+      const u = child.val();
+      if (u && child.key !== myUid && isSellerRole(u.role) && !u.banned)
+        sellers.push({ uid: child.key, ...u });
+    });
+    sellers.sort((x, y) =>
+      (roleRank(y.role) - roleRank(x.role)) ||
+      ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
+      String(x.username || "").localeCompare(String(y.username || "")));
+    list.innerHTML = sellers.length ? sellers.map(u => `
+      <div class="card-row">
+        <span class="avatar">${esc(u.avatar || "😀")}</span>
+        <span class="card-info">
+          <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}</span>
+          <span class="card-sub">${esc(roleName(u.role))} · ${u.online ? "🟢 Online" : "⚪ Offline"}</span>
+        </span>
+        <button type="button" class="btn-soft buy-pm-btn" data-buy-pm="${esc(u.uid)}">💬 PM to buy</button>
+      </div>`).join("")
+      : `<p class="empty-note">No sellers yet. Merchants, Mentors and Head Mentors will appear here 🏪</p>`;
+    list.querySelectorAll("[data-buy-pm]").forEach(btn =>
+      btn.addEventListener("click", () => openPM(btn.dataset.buyPm)));
+  } catch (e) {
+    list.innerHTML = `<p class="empty-note">⚠️ Could not load sellers. Check your connection and try again.</p>`;
+  }
+}
+function openStore(keepReturn) {
+  if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
+    walletReturnView = ["room", "pm"].includes(currentViewName)
+      ? "menu" : currentViewName;
+  showView("store");
+  window.scrollTo(0, 0);
+}
+function renderStore() {
+  const bal = $("store-balance");
+  if (bal) bal.textContent = myCreditsLabel();
+  const list = $("store-gift-list");
+  if (!list) return;
+  list.innerHTML = GIFTS.map(g => `
+    <div class="store-gift-row">
+      <span class="store-gift-emoji">${g.emoji}</span>
+      <span class="card-info"><span class="card-name">${esc(g.name)}</span>
+      <span class="card-sub">Send it to make someone smile</span></span>
+      <span class="store-gift-price">🪙 ${fmtCredits(g.price)}</span>
+    </div>`).join("");
+}
+function closeWalletPage(name) {
+  if (currentViewName !== name) return;
+  const back = VIEWS.includes(walletReturnView) &&
+      walletReturnView !== name ? walletReturnView : "menu";
+  if (back === "coin-history") openCoinHistory("menu");
+  else showView(back);
 }
 
 /* ---------------- Room mini-games ---------------- */
@@ -4056,10 +4203,14 @@ function readCustomBet(game) {
 
 function updateBalanceDisplays() {
   const bal = myCreditsLabel();
-  ["gift-balance", "games-balance", "transfer-balance", "coin-history-balance"].forEach(id => {
+  ["gift-balance", "games-balance", "transfer-balance", "store-balance"].forEach(id => {
     const el = $(id);
     if (el) el.textContent = bal;
   });
+  if (typeof renderCoinsSummary === "function" &&
+      currentViewName === "coin-history") renderCoinsSummary();
+  const menuBal = $("menu-coin-balance");
+  if (menuBal && me) menuBal.textContent = fmtShortCoins(me.credits);
 }
 function gameError(msg) {
   const el = $("games-error");
@@ -8506,17 +8657,12 @@ function init() {
   window.__hcAppReady = true;
   fillDobSelects();
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
-  $("header-credits").addEventListener("click", openCoinHistory);
-  $("menu-user-coins").addEventListener("click", (e) => {
-    e.stopPropagation();
-    menuAction("coin-history");
-  });
-  $("menu-user-coins").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault(); e.stopPropagation();
-      menuAction("coin-history");
-    }
-  });
+  $("menu-coin-open-btn").addEventListener("click",
+    () => menuAction("coin-history"));
+  $("menu-buy-coins-btn").addEventListener("click",
+    () => menuAction("buy-coins"));
+  $("menu-store-btn").addEventListener("click",
+    () => menuAction("store"));
   document.querySelectorAll("[data-menu]").forEach(item =>
     item.addEventListener("click", () => menuAction(item.dataset.menu)));
 
@@ -8604,6 +8750,26 @@ function init() {
         c.classList.toggle("active", c === chip));
       renderCoinHistory();
     }));
+  $("history-category").addEventListener("change", (e) => {
+    coinHistoryCategory = e.target.value;
+    renderCoinHistory();
+  });
+  $("coins-buy-btn").addEventListener("click", () => {
+    walletReturnView = "coin-history"; openBuyCoins(true);
+  });
+  $("coins-transfer-btn").addEventListener("click", () => {
+    showView("peoples");
+    toast("💸 Tap a person, then choose Send Credits");
+  });
+  $("coins-spin-row").addEventListener("click", openSpin);
+  $("buy-coins-back-btn").addEventListener("click",
+    () => closeWalletPage("buy-coins"));
+  $("buy-coins-close-btn").addEventListener("click",
+    () => closeWalletPage("buy-coins"));
+  $("store-back-btn").addEventListener("click",
+    () => closeWalletPage("store"));
+  $("store-close-btn").addEventListener("click",
+    () => closeWalletPage("store"));
   $("spin-open-btn").addEventListener("click", openSpin);
   $("spin-btn").addEventListener("click", doSpin);
 

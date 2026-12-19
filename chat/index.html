@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219k">
+<link rel="stylesheet" href="styles.css?v=20261219l">
 </head>
 <body>
 
@@ -97,9 +97,8 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19k</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19l</span></button>
     <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
-    <button type="button" id="header-credits" class="header-credits" title="Coin History" aria-label="Open coin history">🪙 0</button>
   </header>
 
   <!-- CHATROOMS -->
@@ -266,7 +265,7 @@
     <label class="field-label" for="profile-bio">Bio</label>
     <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
     <button id="profile-save-btn" class="btn-primary">Save profile</button>
-    <button id="coin-history-open-btn" class="btn-history">🪙 Coin History</button>
+    <button id="coin-history-open-btn" class="btn-history">🪙 Coins</button>
     <button id="mpin-open-btn" class="btn-history">🔐 MPIN Security</button>
     <button id="admin-open-btn" class="btn-admin hidden">👑 Owner Panel</button>
     <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
@@ -289,10 +288,21 @@
     <span id="menu-avatar" class="avatar big">😀</span>
     <span class="menu-user-info">
       <span id="menu-username" class="menu-username">—</span>
-      <span class="menu-user-meta"><span id="menu-user-level">Lv 1</span> · <span id="menu-user-coins" class="menu-user-coins" role="button" tabindex="0" title="Coin History" aria-label="Open coin history">🪙 0</span></span>
+      <span class="menu-user-meta"><span id="menu-user-level">Lv 1</span></span>
     </span>
     <span class="menu-chevron">›</span>
   </button>
+  <div class="menu-coin-card">
+    <button type="button" id="menu-coin-open-btn" class="menu-coin-main" aria-label="Open Coins">
+      <span class="menu-coin-icon">🪙</span>
+      <span class="menu-coin-info"><span class="menu-coin-label">Coin balance</span><span id="menu-coin-balance" class="menu-coin-balance">0</span></span>
+      <span class="menu-chevron">›</span>
+    </button>
+    <div class="menu-coin-actions">
+      <button type="button" id="menu-buy-coins-btn" class="menu-coin-buy">＋ Buy coins</button>
+      <button type="button" id="menu-store-btn" class="menu-coin-store">🏪 Store</button>
+    </div>
+  </div>
   <nav class="menu-items">
     <button class="menu-item" data-menu="peoples"><span class="menu-icon">👥</span>Peoples</button>
     <button class="menu-item" data-menu="profile"><span class="menu-icon">👤</span>Profile</button>
@@ -315,30 +325,85 @@
   </nav>
   </section>
 
-  <!-- COIN HISTORY (full page, like menu page) -->
+  <!-- COINS wallet page (balance, spending, history) -->
   <section id="view-coin-history" class="view hidden">
     <div class="menu-page-head">
       <button type="button" id="coin-history-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
-      <span class="menu-page-title">🪙 Coin History</span>
-      <button type="button" id="coin-history-close-btn" class="menu-close" aria-label="Close coin history">✕</button>
+      <span class="menu-page-title">🪙 Coins</span>
+      <button type="button" id="coin-history-close-btn" class="menu-close" aria-label="Close coins">✕</button>
     </div>
-    <div class="coin-history-balance-card">
-      <span class="coin-history-balance-label">Your balance</span>
-      <span id="coin-history-balance" class="coin-history-balance">🪙 0</span>
+    <div class="coins-balance-card">
+      <span class="coins-balance-label">Total balance</span>
+      <span class="coins-balance-row"><span class="coins-balance-icon">🪙</span><span id="coin-history-balance" class="coins-balance">0</span><span class="coins-balance-unit">coins</span></span>
+      <div class="coins-balance-actions">
+        <button type="button" id="coins-buy-btn" class="coins-buy-btn">🛒 Buy coins</button>
+        <button type="button" id="coins-transfer-btn" class="coins-transfer-btn">➤ Transfer</button>
+      </div>
     </div>
-    <p class="auth-sub">Your latest coin changes, newest first.</p>
+    <button type="button" id="coins-spin-row" class="coins-spin-row">
+      <span class="coins-spin-icon">🎡</span>
+      <span class="coins-spin-info"><span class="coins-spin-title">Daily Spin</span><span id="coins-spin-sub" class="coins-spin-sub">Spin free every day</span></span>
+      <span class="menu-chevron">›</span>
+    </button>
+    <h3 class="coins-heading">Spending</h3>
+    <div class="coins-spending">
+      <div class="coins-spend-cell"><span>Spent today</span><b id="coins-spend-today">0</b></div>
+      <div class="coins-spend-cell"><span>This week</span><b id="coins-spend-week">0</b></div>
+      <div class="coins-spend-cell"><span>This month</span><b id="coins-spend-month">0</b></div>
+    </div>
+    <p class="coins-spend-note">Gifts sent + game bets only.</p>
+    <div class="coins-history-head">
+      <h3 class="coins-heading">History</h3>
+      <label class="coins-category-wrap"><span aria-hidden="true">☰</span>
+        <select id="history-category" class="coins-category" aria-label="History category">
+          <option value="all">All</option>
+          <option value="transfer">Transfer</option>
+          <option value="gift">Gift</option>
+          <option value="game">Game</option>
+          <option value="reward">Reward</option>
+          <option value="contest_funding">Contest funding</option>
+          <option value="contest_refund">Contest refund</option>
+          <option value="daily_reward">Daily game reward</option>
+          <option value="level_bonus">Level Bonus</option>
+          <option value="purchase">Purchase</option>
+          <option value="trail">Trail</option>
+          <option value="room">Room</option>
+        </select>
+      </label>
+    </div>
     <div id="history-filters" class="history-filters">
-      <button type="button" class="history-chip active" data-history-filter="all">All</button>
-      <button type="button" class="history-chip" data-history-filter="games">🎮 Games</button>
-      <button type="button" class="history-chip" data-history-filter="fees">🏦 Fees</button>
-      <button type="button" class="history-chip" data-history-filter="gifts">🎁 Gifts</button>
-      <button type="button" class="history-chip" data-history-filter="transfers">💸 Transfers</button>
-      <button type="button" class="history-chip" data-history-filter="bonus">🎁 Bonus</button>
-      <button type="button" class="history-chip" data-history-filter="admin">👑 Admin</button>
-      <button type="button" class="history-chip" data-history-filter="merchant">🏪 Merchant</button>
+      <button type="button" class="history-chip active" data-history-filter="all">🧾 All</button>
+      <button type="button" class="history-chip" data-history-filter="in">↙ In</button>
+      <button type="button" class="history-chip" data-history-filter="out">↗ Out</button>
+      <button type="button" class="history-chip" data-history-filter="week">📅 This week</button>
+      <button type="button" class="history-chip" data-history-filter="30d">📅 30 days</button>
     </div>
     <p id="coin-history-error" class="form-error hidden"></p>
     <div id="history-list" class="history-list"></div>
+  </section>
+
+  <!-- BUY COINS (sellers; cash paid outside app) -->
+  <section id="view-buy-coins" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="buy-coins-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🪙 Buy Coins</span>
+      <button type="button" id="buy-coins-close-btn" class="menu-close" aria-label="Close buy coins">✕</button>
+    </div>
+    <p class="auth-sub">Choose a seller and message them to buy coins. Payment is made <b>outside the app</b> — agree the price with the seller in chat first, then they send your coins.</p>
+    <div id="buy-coins-list" class="card-list"></div>
+  </section>
+
+  <!-- STORE (gift store) -->
+  <section id="view-store" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="store-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🏪 Store</span>
+      <button type="button" id="store-close-btn" class="menu-close" aria-label="Close store">✕</button>
+    </div>
+    <p class="auth-sub">Your balance: <span id="store-balance">🪙 0</span></p>
+    <div id="store-gift-list" class="store-gift-list"></div>
+    <p class="empty-note">✨ Premium gifts coming soon!</p>
+    <p class="auth-sub">Send a gift from a chatroom, private chat, or a person's profile.</p>
   </section>
 
   <!-- Bottom tab bar -->
@@ -944,7 +1009,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19k</b></p>
+    <p class="about-line">Version <b>2026.12.19l</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1007,7 +1072,7 @@
    all fire for one tap without toggling the page shut. */
 (function () {
   var VIEWS = ["feed","chatrooms","room","peoples","friends",
-               "notifications","pm","profile","menu","coin-history"];
+               "notifications","pm","profile","menu","coin-history","buy-coins","store"];
   var prevView = "feed";
   function viewEl(name) { return document.getElementById("view-" + name); }
   function menuVisible() {
@@ -1074,6 +1139,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219k"></script>
+<script src="app.js?v=20261219l"></script>
 </body>
 </html>

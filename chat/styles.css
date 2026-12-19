@@ -684,6 +684,50 @@ textarea.field { font-family: inherit; resize: none; }
 .history-amount.neg { color: #ff8a80; }
 .history-amount.zero { color: var(--muted); }
 .history-balance { display: block; color: var(--muted); font-size: 11.5px; font-weight: 600; margin-top: 2px; }
+/* Coins wallet (HeyChum pink/navy, own design) */
+.menu-coin-card { background: var(--card); border: 1px solid rgba(255,213,77,.35); border-radius: 18px; padding: 14px; margin-bottom: 14px; }
+.menu-coin-main { width: 100%; display: flex; align-items: center; gap: 13px; text-align: left; color: var(--text); cursor: pointer; touch-action: manipulation; min-height: 52px; }
+.menu-coin-icon { font-size: 40px; line-height: 1; flex: none; }
+.menu-coin-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.menu-coin-label { color: var(--muted); font-size: 14px; font-weight: 700; }
+.menu-coin-balance { font-size: 28px; font-weight: 900; line-height: 1.1; }
+.menu-coin-actions { display: flex; gap: 10px; margin-top: 13px; }
+.menu-coin-buy, .menu-coin-store { flex: 1; min-height: 52px; border-radius: 14px; font-size: 16.5px; font-weight: 900; cursor: pointer; touch-action: manipulation; }
+.menu-coin-buy { background: var(--grad); color: #fff; box-shadow: 0 8px 20px rgba(255,46,126,.35); }
+.menu-coin-store { background: rgba(255,46,126,.14); color: #ff7eb0; border: 1px solid rgba(255,46,126,.4); }
+.menu-coin-buy:active, .menu-coin-store:active { transform: scale(.97); }
+.coins-balance-card { background: var(--grad); color: #fff; border-radius: 22px; padding: 20px 18px; margin-bottom: 14px; box-shadow: 0 12px 28px rgba(255,46,126,.35); }
+.coins-balance-label { display: block; font-size: 14.5px; font-weight: 800; opacity: .92; }
+.coins-balance-row { display: flex; align-items: baseline; gap: 9px; margin: 8px 0 16px; flex-wrap: wrap; }
+.coins-balance-icon { font-size: 34px; }
+.coins-balance { font-size: 38px; font-weight: 900; line-height: 1; overflow-wrap: anywhere; }
+.coins-balance-unit { font-size: 16px; font-weight: 700; opacity: .9; }
+.coins-balance-actions { display: flex; gap: 10px; }
+.coins-buy-btn, .coins-transfer-btn { flex: 1; min-height: 52px; border-radius: 999px; font-size: 16.5px; font-weight: 900; cursor: pointer; touch-action: manipulation; }
+.coins-buy-btn { background: #fff; color: var(--pink); }
+.coins-transfer-btn { background: rgba(255,255,255,.28); color: #fff; border: 1px solid rgba(255,255,255,.45); }
+.coins-buy-btn:active, .coins-transfer-btn:active { transform: scale(.97); }
+.coins-spin-row { width: 100%; display: flex; align-items: center; gap: 13px; text-align: left; background: var(--card); border: 1px solid rgba(255,255,255,.07); border-radius: 18px; padding: 14px; margin-bottom: 18px; color: var(--text); cursor: pointer; touch-action: manipulation; }
+.coins-spin-icon { font-size: 30px; background: rgba(255,46,126,.16); border-radius: 14px; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; flex: none; }
+.coins-spin-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.coins-spin-title { font-size: 17px; font-weight: 900; }
+.coins-spin-sub { color: var(--muted); font-size: 13.5px; font-weight: 700; }
+.coins-heading { font-size: 19px; font-weight: 900; margin: 4px 0 10px; }
+.coins-spending { display: grid; grid-template-columns: 1fr 1fr 1fr; background: var(--card); border: 1px solid rgba(255,255,255,.07); border-radius: 18px; overflow: hidden; }
+.coins-spend-cell { padding: 14px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.coins-spend-cell + .coins-spend-cell { border-left: 1px solid rgba(255,255,255,.08); }
+.coins-spend-cell span { color: var(--muted); font-size: 13px; font-weight: 700; }
+.coins-spend-cell b { font-size: 17px; font-weight: 900; overflow-wrap: anywhere; }
+.coins-spend-note { color: var(--muted); font-size: 13px; margin: 9px 2px 18px; }
+.coins-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.coins-category-wrap { display: flex; align-items: center; gap: 7px; background: var(--field); border-radius: 999px; padding: 8px 13px; color: var(--muted); font-weight: 800; }
+.coins-category { background: transparent; color: var(--text); border: none; font-family: inherit; font-size: 14.5px; font-weight: 800; max-width: 150px; }
+.coins-category option { color: #111; }
+.store-gift-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.store-gift-row { display: flex; align-items: center; gap: 13px; background: var(--card); border: 1px solid rgba(255,255,255,.06); border-radius: 16px; padding: 14px 16px; }
+.store-gift-emoji { font-size: 30px; flex: none; width: 40px; text-align: center; }
+.store-gift-price { font-weight: 900; color: #ffd54d; white-space: nowrap; }
+.buy-pm-btn { flex: none; }
 
 /* ---------- App header + main menu page ---------- */
 #app-header {
@@ -693,7 +737,8 @@ textarea.field { font-family: inherit; resize: none; }
      pointer-events:none on a sticky header can swallow taps
      meant for its buttons). */
   position: sticky; top: 0; z-index: 160;
-  display: flex; align-items: center; gap: 7px;
+  display: grid; grid-template-columns: 52px 1fr 52px;
+  align-items: center; gap: 7px;
   padding: 10px;
   background: rgba(11,16,38,.92);
   backdrop-filter: blur(8px);
@@ -716,24 +761,16 @@ textarea.field { font-family: inherit; resize: none; }
 .app-header-title {
   font-size: 17px; font-weight: 900; letter-spacing: .2px; flex: 1;
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  background: none; color: #fff; font-family: inherit; text-align: left;
+  background: none; color: #fff; font-family: inherit; text-align: center;
+  justify-self: center; width: 100%;
   min-height: 52px; padding: 6px 2px; cursor: pointer; white-space: nowrap;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
 .header-version { font-size: 10px; font-weight: 700; color: #ffd54d; vertical-align: super; }
-.header-credits {
-  font-weight: 800; font-size: 13px; color: #ffd54d;
-  background: rgba(255,213,77,.12); border: 1px solid rgba(255,213,77,.35);
-  padding: 8px 10px; border-radius: 999px; white-space: nowrap; flex: none;
-  font-family: inherit; cursor: pointer;
-  transition: transform .12s ease, background .12s ease;
-}
-.header-credits:active { transform: scale(.94); background: rgba(255,213,77,.28); }
-/* 🔔 Notifications, top-right next to coin pill (moved out of
-   bottom tab bar + menu). Badge = unread count. */
+/* 🔔 Notifications stays top-right; coin lives in ☰ menu. */
 .header-bell {
-  position: relative; flex: none;
-  width: 48px; height: 48px; min-width: 48px; min-height: 48px;
+  position: relative; flex: none; justify-self: end;
+  width: 52px; height: 52px; min-width: 52px; min-height: 52px;
   border-radius: 999px; font-size: 23px; line-height: 1;
   background: var(--field); border: 1px solid rgba(255,255,255,.14);
   display: flex; align-items: center; justify-content: center;
@@ -779,12 +816,6 @@ textarea.field { font-family: inherit; resize: none; }
 .menu-user-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .menu-username { font-size: 17px; font-weight: 900; overflow-wrap: anywhere; }
 .menu-user-meta { font-size: 13px; font-weight: 700; opacity: .92; }
-.menu-user-coins {
-  cursor: pointer; background: rgba(255,255,255,.22);
-  padding: 1px 9px; border-radius: 999px; white-space: nowrap;
-  transition: transform .12s ease, background .12s ease;
-}
-.menu-user-coins:active { transform: scale(.94); background: rgba(255,255,255,.38); }
 .menu-chevron { font-size: 24px; font-weight: 900; opacity: .85; }
 .menu-items { display: flex; flex-direction: column; gap: 8px; }
 .menu-item {
