@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219v20h">
+<link rel="stylesheet" href="styles.css?v=20261219v20j">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20h</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20j</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -134,6 +134,7 @@
       <button id="room-emoji-btn" class="icon-btn">😀</button>
       <button id="room-gift-btn" class="icon-btn" title="Send gift">🎁</button>
       <button id="room-games-btn" class="icon-btn" title="Room games">🎮</button>
+      <button id="room-envelope-btn" class="icon-btn" title="Send Red Envelope">🧧</button>
       <input id="room-input" type="text" placeholder="Type a message…" maxlength="500">
       <button id="room-send-btn" class="send-btn">➤</button>
     </div>
@@ -223,6 +224,7 @@
     <div id="pm-emoji-bar" class="emoji-bar hidden"></div>
     <div class="composer">
       <button id="pm-emoji-btn" class="icon-btn">😀</button>
+      <button id="pm-envelope-btn" class="icon-btn" title="Send Red Envelope">🧧</button>
       <input id="pm-input" type="text" placeholder="Type a message…" maxlength="500">
       <button id="pm-send-btn" class="send-btn">➤</button>
     </div>
@@ -388,6 +390,9 @@
       <button class="menu-card" data-menu="spin" data-search="daily spin wheel free coins lucky"><span class="menu-card-icon">🎡</span><b id="menu-spin-label">Daily Spin</b><small>Free coins daily</small></button>
       <button class="menu-card" data-menu="invite-friends" data-search="invite friends referral earn bonus"><span class="menu-card-icon">🎁</span><b>Invite Friends</b><small>+20,000 each</small></button>
       <button id="menu-seller-card" class="menu-card" data-menu="become-merchant" data-search="become seller merchant mentor panel sell coins"><span class="menu-card-icon" id="menu-seller-icon">🏪</span><b id="menu-seller-label">Become Seller</b><small id="menu-seller-sub">Merchant / Mentor</small></button>
+      <button class="menu-card menu-card-vip" data-menu="vip" data-search="vip star silver gold diamond membership premium"><span class="menu-card-icon">⭐</span><b id="menu-vip-label">Star VIP</b><small id="menu-vip-sub">Silver · Gold · Diamond</small></button>
+      <button class="menu-card menu-card-lucky" data-menu="lucky-draw" data-search="lucky draw tickets prize pot win raffle"><span class="menu-card-icon">🎟️</span><b>Lucky Draw</b><small>Buy tickets · win pot</small></button>
+      <button class="menu-card menu-card-sellers" data-menu="sellers" data-search="buy coins seller merchant mentor hmt order esewa khalti"><span class="menu-card-icon">🏪</span><b>Buy from Seller</b><small>Coin orders · escrow safe</small></button>
       <button class="menu-card" data-menu="streak" data-search="streak daily login fire bonus"><span class="menu-card-icon">🔥</span><b>Streak</b><small id="menu-streak-label">Daily login bonus</small></button>
     </div>
   </div>
@@ -468,8 +473,8 @@
     <p class="auth-sub">Coin packages will be sold through the <b>Apple App Store</b> and <b>Google Play</b> in the HeyChum app. Store buying is not available on the web yet.</p>
     <p class="auth-sub">Your balance: <span id="buy-coins-balance">🪙 0</span></p>
     <div id="buy-coins-packages" class="coin-package-list"></div>
-    <p class="empty-note">🏪 Merchants still sell coins in chat — find a Merchant, Mentor or Head Mentor in Peoples and message them.</p>
-    <button type="button" id="buy-coins-peoples-btn" class="btn-soft buy-coins-peoples-btn">👥 Find a seller in Peoples</button>
+    <p class="empty-note">🏪 Or buy from a HeyChum seller with a safe escrow order — pay outside the app, coins release on confirm.</p>
+    <button type="button" id="buy-coins-peoples-btn" class="btn-soft buy-coins-peoples-btn">🏪 Buy from a seller</button>
   </section>
 
   <!-- STORE (gifts / frames / bubbles / emoji packs; Owner+Staff manage) -->
@@ -489,6 +494,8 @@
       <button type="button" class="store-tab" data-store-tab="frames" role="tab">🖼️ Frames</button>
       <button type="button" class="store-tab" data-store-tab="bubbles" role="tab">💬 Bubbles</button>
       <button type="button" class="store-tab" data-store-tab="emoji" role="tab">😀 Emoji packs</button>
+      <button type="button" class="store-tab store-tab-vip" data-store-tab="vip" role="tab">⭐ Star VIP</button>
+      <button type="button" class="store-tab" data-store-tab="lucky" role="tab">🎟️ Lucky Draw</button>
     </div>
     <div id="store-panel-gifts" class="store-panel">
       <input id="store-gift-search" class="field store-search" type="search" placeholder="🔍 Search gifts">
@@ -582,6 +589,38 @@
       </div>
       <p class="store-note">Remove buttons are on each gift / frame / bubble / pack card above.</p>
     </div>
+  </section>
+
+
+  <!-- STAR VIP (v20i: HeyChum own prayer-flag/gold membership) -->
+  <section id="view-vip" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="vip-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">⭐ Star VIP</span>
+      <button type="button" id="vip-close-btn" class="menu-close" aria-label="Close VIP">✕</button>
+    </div>
+    <div id="vip-body"><p class="empty-note">Loading Star VIP…</p></div>
+  </section>
+
+
+  <!-- LUCKY DRAW (v20i tickets) -->
+  <section id="view-lucky-draw" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="lucky-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🎟️ Lucky Draw</span>
+      <button type="button" id="lucky-close-btn" class="menu-close" aria-label="Close Lucky Draw">✕</button>
+    </div>
+    <div id="lucky-body"><p class="empty-note">Loading Lucky Draw…</p></div>
+  </section>
+
+  <!-- SELLER DIRECTORY + COIN ORDERS (v20j merchant network) -->
+  <section id="view-sellers" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="sellers-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🏪 Coin Sellers</span>
+      <button type="button" id="sellers-close-btn" class="menu-close" aria-label="Close sellers">✕</button>
+    </div>
+    <div id="sellers-body"><p class="empty-note">Loading sellers…</p></div>
   </section>
 
   <!-- LEADERBOARD (HeyChum Stars, own pink/navy design) -->
@@ -698,7 +737,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20h</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20j</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -729,6 +768,44 @@
     <div id="premium-gift-emoji" class="premium-gift-emoji">🚁</div>
     <div id="premium-gift-caption" class="premium-gift-caption"></div>
   </div>
+</div>
+
+
+<!-- Red Envelope modal (v20i) -->
+<div id="red-envelope-modal" class="modal hidden">
+  <div class="modal-card red-envelope-sheet">
+    <button class="modal-close" data-close="red-envelope-modal">✕</button>
+    <div class="red-envelope-hero">🧧</div>
+    <h3>Send Red Envelope</h3>
+    <p class="auth-sub" id="red-envelope-context">Room event · tap to grab</p>
+    <label class="field-label" for="red-total">Total coins</label>
+    <input id="red-total" class="field" type="number" min="10" step="1" value="10000" inputmode="numeric">
+    <label class="field-label" for="red-count">Number of grabbers</label>
+    <input id="red-count" class="field" type="number" min="1" max="100" step="1" value="5" inputmode="numeric">
+    <label class="field-label" for="red-mode">Split</label>
+    <select id="red-mode" class="field">
+      <option value="random" selected>🎲 Random luck</option>
+      <option value="equal">⚖️ Equal split</option>
+    </select>
+    <label class="field-label" for="red-expiry">Expiry</label>
+    <select id="red-expiry" class="field">
+      <option value="1">1 hour</option>
+      <option value="6">6 hours</option>
+      <option value="24" selected>24 hours</option>
+      <option value="72">3 days</option>
+    </select>
+    <label class="field-label" for="red-note">Blessing message</label>
+    <input id="red-note" class="field" maxlength="80" placeholder="Good luck everyone! 🍀">
+    <p class="auth-sub" id="red-envelope-fee-note"></p>
+    <p id="red-envelope-error" class="form-error hidden"></p>
+    <button type="button" id="red-envelope-send-btn" class="btn-primary">🧧 Send envelope</button>
+    <h4 class="section-title">My envelope history</h4>
+    <div id="red-envelope-history"><p class="empty-note">No envelopes yet 🧧</p></div>
+  </div>
+</div>
+<div id="red-envelope-overlay" class="red-envelope-overlay hidden" role="status" aria-live="polite">
+  <div class="red-envelope-stage"><div class="red-envelope-big">🧧</div>
+  <div id="red-envelope-caption"></div><div id="red-envelope-coins"></div></div>
 </div>
 
 <!-- Spin modal -->
@@ -1147,6 +1224,18 @@
         <label>🚨 Big-transfer alert threshold<input id="cc-bigTransferThreshold" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🚨 Bonus-farming alert threshold / user<input id="cc-bonusFarmingThreshold" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
       </div>
+      <h5 class="coin-biz-heading">⭐ Star VIP prices &amp; daily coins</h5>
+      <p class="auth-sub">Owner can edit anytime. Silver is 7 days; Gold and Diamond are 30 days. Changes apply to new buys/claims live.</p>
+      <div class="coin-control-grid">
+        <label>🥈 VIP Silver price · 7 days<input id="cc-vipSilverPrice" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🥇 VIP Gold price · 30 days<input id="cc-vipGoldPrice" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>💎 VIP Diamond price · 30 days<input id="cc-vipDiamondPrice" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🥈 Silver daily coins<input id="cc-vipSilverDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🥇 Gold daily coins<input id="cc-vipGoldDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>💎 Diamond daily coins<input id="cc-vipDiamondDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🧧 Red Envelope house fee % <small>(from total)</small><input id="cc-redEnvelopeHouseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>🎟️ Lucky Draw house fee % <small>(from ticket pot)</small><input id="cc-luckyDrawHouseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+      </div>
       <h5 class="coin-biz-heading">🏪 Merchant credit transfer limits</h5>
       <p class="auth-sub">Applies to seller coin sales + seller transfers. Per-user override in Owner Edit user wins when set above 0.</p>
       <div class="coin-control-grid">
@@ -1276,6 +1365,19 @@
       <div class="admin-actions">
         <button type="button" id="admin-verified-btn" class="btn-soft">✅ Verified V: Off</button>
       </div>
+      <h5 class="coin-biz-heading">⭐ Star VIP (Owner only)</h5>
+      <p class="auth-sub" id="admin-vip-status">VIP: —</p>
+      <div class="admin-edit-row">
+        <select id="admin-vip-tier" class="field" aria-label="VIP tier to grant">
+          <option value="silver">🥈 Silver · grant 7 days</option>
+          <option value="gold" selected>🥇 Gold · grant 30 days</option>
+          <option value="diamond">💎 Diamond · grant 30 days</option>
+        </select>
+        <button type="button" id="admin-vip-grant-btn" class="btn-soft">⭐ Grant VIP</button>
+      </div>
+      <div class="admin-actions">
+        <button type="button" id="admin-vip-revoke-btn" class="btn-soft danger-soft">Revoke VIP</button>
+      </div>
       <label class="field-label" for="admin-coin-amount">Coin amount</label>
       <input id="admin-coin-amount" class="field" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="500">
       <div class="bet-row admin-quick">
@@ -1390,6 +1492,8 @@
     <button id="staff-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
     <h4 class="admin-heading">📋 User Problems</h4>
     <div id="staff-reports-list" class="admin-list"></div>
+    <h4 class="admin-heading">🧾 Coin order disputes</h4>
+    <div id="staff-disputes-list" class="admin-list"></div>
     <h4 class="admin-heading">🎖️ Staff team</h4>
     <div id="staff-list" class="admin-list"></div>
     <h4 class="admin-heading">👥 Users — edit profile or help by PM</h4>
@@ -1429,6 +1533,7 @@
       <div class="merchant-tabs" role="tablist">
         <button type="button" class="merchant-tab active" data-merchant-tab="coins">🪙 Coins</button>
         <button type="button" class="merchant-tab" data-merchant-tab="renewal">🎯 Renewal &amp; Tags</button>
+        <button type="button" class="merchant-tab" data-merchant-tab="orders">🧾 Orders</button>
       </div>
 
       <div id="merchant-panel-coins" class="merchant-tab-panel">
@@ -1467,6 +1572,10 @@
 
         <button id="merchant-coin-history-btn" class="btn-soft admin-refresh">🪙 Open Coin History</button>
         <button id="merchant-mpin-btn" class="btn-soft admin-refresh">🔐 MPIN Security</button>
+      </div>
+
+      <div id="merchant-panel-orders" class="merchant-tab-panel hidden">
+        <div id="merchant-orders-body"><p class="empty-note">Loading orders…</p></div>
       </div>
 
       <div id="merchant-panel-renewal" class="merchant-tab-panel hidden">
@@ -1645,7 +1754,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19v20h</b></p>
+    <p class="about-line">Version <b>2026.12.19v20j</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1781,6 +1890,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219v20h"></script>
+<script src="app.js?v=20261219v20j"></script>
 </body>
 </html>
