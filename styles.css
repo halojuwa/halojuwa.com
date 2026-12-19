@@ -1394,3 +1394,40 @@ button.profile-xp-wrap:active{transform:scale(.98)}
 .xp-source-row b{color:#ffd54d;white-space:nowrap}
 .level-row span:last-child{color:var(--muted)}
 .level-row.current{outline:2px solid #ffd54d}
+
+/* Posts + stat details v19s (own HeyChum pink style) */
+.post-photo{width:100%;border-radius:16px;margin-top:10px;display:block}
+.fb-posts-head{display:flex;justify-content:space-between;align-items:center;margin:4px 2px 12px}
+.fb-posts-title{font-size:20px;font-weight:900}
+.fb-filters-btn{background:none;border:none;color:#ff7ab8;font-weight:800;font-size:15px;cursor:pointer;min-height:44px;font-family:inherit}
+.fb-filter-row{display:flex;gap:8px;margin-bottom:12px}
+.fb-filter-chip{flex:1;min-height:42px;border-radius:999px;background:var(--card);color:var(--muted);font-weight:800;border:1px solid rgba(255,255,255,.08);cursor:pointer;font-family:inherit}
+.fb-filter-chip.active{background:var(--grad);color:#fff}
+.fb-composer{background:var(--card);border-radius:20px;padding:14px;margin-bottom:12px}
+.fb-composer-row{display:flex;align-items:center;gap:10px}
+.fb-composer-row .avatar{border-radius:50%;flex:none}
+.fb-composer-input{flex:1;min-width:0;background:var(--field);border:none;border-radius:999px;padding:13px 16px;color:var(--text);font-size:15px;font-family:inherit}
+.fb-photo-btn{width:46px;height:46px;flex:none;border-radius:14px;background:rgba(255,46,126,.14);border:1px solid rgba(255,46,126,.35);font-size:21px;cursor:pointer}
+.fb-photo-preview{position:relative;margin-top:12px}
+.fb-photo-preview img{width:100%;border-radius:16px;display:block}
+.fb-photo-preview button{position:absolute;top:8px;right:8px;width:36px;height:36px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-weight:900;cursor:pointer}
+.fb-composer-actions{display:flex;gap:9px;margin-top:12px}
+.fb-action-btn{flex:1;min-height:48px;border-radius:999px;background:var(--field);color:var(--text);font-weight:800;border:1px solid rgba(255,255,255,.1);cursor:pointer;font-family:inherit}
+.fb-post-btn{flex:1;min-height:48px;border-radius:999px;background:var(--grad);color:#fff;font-weight:900;border:none;cursor:pointer;font-family:inherit}
+.fb-manage-btn{width:100%;min-height:52px;border-radius:16px;background:var(--card);color:var(--text);font-weight:800;border:1px solid rgba(255,255,255,.08);cursor:pointer;margin-bottom:14px;font-family:inherit}
+.post-delete-btn{margin-left:auto;background:rgba(255,82,82,.14);color:#ff8a80;border:1px solid rgba(255,82,82,.35);border-radius:999px;padding:8px 12px;font-weight:800;cursor:pointer;font-family:inherit}
+.stat-detail-card{text-align:left;max-height:88dvh;overflow-y:auto}
+.stat-detail-card h3{text-align:center;margin:6px 0 4px}
+.stat-detail-total{text-align:center;color:var(--muted);font-weight:800;margin:0 0 14px}
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat-grid-card{position:relative;background:linear-gradient(160deg,rgba(255,46,126,.18),rgba(123,47,247,.14));border:1px solid rgba(255,46,126,.35);border-radius:18px;padding:16px 6px 12px;text-align:center}
+.stat-grid-count{position:absolute;top:8px;right:8px;background:var(--grad);color:#fff;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:900}
+.stat-grid-icon{display:block;font-size:44px;line-height:1.15}
+.stat-grid-name{display:block;font-weight:900;margin-top:6px;font-size:13.5px;word-break:break-word}
+.stat-grid-value{display:block;color:#ffd54d;font-weight:800;font-size:12.5px;margin-top:2px}
+.stat-recent-title{margin:18px 0 8px}
+.stat-recent-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 12px;background:var(--field);border-radius:14px;margin-bottom:7px}
+.stat-recent-info b{display:block;font-size:14px}
+.stat-recent-info span{color:var(--muted);font-size:12.5px}
+.stat-recent-coins{color:#ffd54d;font-weight:900;white-space:nowrap}
+.stat-detail-close{width:100%;margin-top:16px;min-height:52px}
