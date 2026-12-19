@@ -447,6 +447,7 @@ let notificationsRef = null; // live badge/list listener (survives view changes)
 let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle)
 let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
+let loggingOut = false;       // true from logout tap: never re-save view state
 let userNavSeq = 0;           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
@@ -1805,12 +1806,21 @@ async function doLogin() {
 }
 
 async function doLogout() {
+  // Logout always lands on the login page, and a refresh after
+  // logout stays on login: clear the saved view first and block
+  // every later save (panel observer, beforeunload, visibility)
+  // from resurrecting it while sign-out is in flight.
+  loggingOut = true;
   clearSavedViewState();
   try {
-    if (myUid) await db.ref("users/" + myUid).update({ online: false, lastSeen: now() });
+    if (myUid) await Promise.race([
+      db.ref("users/" + myUid).update({ online: false, lastSeen: now() }),
+      new Promise(r => setTimeout(r, 1500))
+    ]);
   } catch (e) { /* ignore */ }
   detachAll();
-  await auth.signOut();
+  leaveApp(); // show login now, even if signOut is slow/offline
+  try { await auth.signOut(); } catch (e) { /* login screen stays */ }
 }
 
 /* ---------------- Presence & session ---------------- */
@@ -1826,6 +1836,7 @@ function setupPresence() {
 }
 
 async function enterApp(user) {
+  loggingOut = false;
   myUid = user.uid;
   const snap = await db.ref("users/" + myUid).once("value");
   if (!snap.exists()) {
@@ -1875,7 +1886,8 @@ async function enterApp(user) {
   $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
-  hideSplash();
+  // Splash stays up until the saved view is restored below, so a
+  // refresh never flashes the Feed/home page first.
   setupPresence();
   // Keep my profile fresh (credits/xp/friends change from many places)
   myProfileRef = db.ref("users/" + myUid);
@@ -1941,9 +1953,18 @@ async function enterApp(user) {
   // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
   // restoringView stops the intermediate navigation overwriting it.
   restoringView = true;
-  try { await restoreViewState(); }
-  catch (e) { try { if (currentViewName !== "menu") showView("feed"); } catch (e2) { /* ignore */ } }
-  finally { restoringView = false; saveViewState(); }
+  let restoreOk = false;
+  try { await restoreViewState(); restoreOk = true; }
+  catch (e) {
+    // A restore error must NOT dump the user on Feed/home or
+    // overwrite the saved page: keep whatever view restore had
+    // already shown and leave the saved state for next refresh.
+  }
+  finally {
+    restoringView = false;
+    hideSplash();
+    if (restoreOk) saveViewState();
+  }
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
   expireOldApplications();
@@ -1955,6 +1976,7 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  clearSavedViewState(); // logged out: refresh stays on login
   if (expirySweepTimer) { clearInterval(expirySweepTimer); expirySweepTimer = null; }
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
@@ -2020,7 +2042,7 @@ function openRestorablePanel() {
   return null;
 }
 function saveViewState(panelOverride) {
-  if (!me || !myUid || restoringView) return;
+  if (!me || !myUid || restoringView || loggingOut) return;
   let view = currentViewName || "feed";
   if (view === "room" && !currentRoom) view = "chatrooms";
   if (view === "pm" && !currentPM) view = "friends";
@@ -2029,6 +2051,8 @@ function saveViewState(panelOverride) {
     roomId: view === "room" && currentRoom ? currentRoom.id : null,
     pmUid: view === "pm" && currentPM ? currentPM.uid : null,
     panel: panelOverride !== undefined ? panelOverride : openRestorablePanel(),
+    returnView: view === "menu" ? menuReturnView
+      : view === "coin-history" ? coinHistoryReturnView : null,
     ts: now()
   };
   try { localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(state)); }
@@ -2066,14 +2090,17 @@ async function restoreViewState() {
     }
     if (room) await openRoom(room);
     if (userNavSeq !== navAtStart) return; // user tapped menu/home meanwhile
-    if (!currentRoom) showView("feed"); // deleted room / kicked: fall back
+    if (!currentRoom) showView("chatrooms"); // deleted room / kicked: room list, not home
   } else if (s.view === "pm" && s.pmUid && s.pmUid !== myUid) {
     await openPM(s.pmUid);
     if (userNavSeq !== navAtStart) return;
-    if (!currentPM) showView("feed"); // PM user gone: fall back
+    if (!currentPM) showView("friends"); // PM user gone: friends list, not home
   } else if (s.view === "coin-history") {
-    await openCoinHistory();
+    await openCoinHistory(s.returnView);
   } else {
+    if (s.view === "menu" && tabs.includes(s.returnView) &&
+        s.returnView !== "menu")
+      menuReturnView = s.returnView; // Back returns where they came from
     showView(tabs.includes(s.view) ? s.view : "feed");
   }
   if (userNavSeq !== navAtStart) return; // manual nav wins over restore
@@ -2109,14 +2136,18 @@ function showView(name) {
   if (name !== "room" && currentRoom) leaveRoom();
   if (name !== "pm") currentPM = null;
   detachAll();
-  if (name === "chatrooms") renderChatrooms();
-  if (name === "peoples") renderPeoples();
-  if (name === "feed") renderFeed();
-  if (name === "friends") renderFriends();
-  if (name === "notifications") renderNotifications();
-  if (name === "profile") renderProfile();
-  if (name === "menu") { try { renderMenuUser(); } catch (e) { /* page stays open */ } }
+  // Save BEFORE rendering: a render error must never leave the
+  // previous page saved, or refresh would return there (home).
   saveViewState();
+  try {
+    if (name === "chatrooms") renderChatrooms();
+    if (name === "peoples") renderPeoples();
+    if (name === "feed") renderFeed();
+    if (name === "friends") renderFriends();
+    if (name === "notifications") renderNotifications();
+    if (name === "profile") renderProfile();
+    if (name === "menu") renderMenuUser();
+  } catch (e) { /* page stays open; navigation already saved */ }
 }
 
 function renderMe() {
@@ -2233,7 +2264,9 @@ function menuAction(action) {
     $("about-modal").classList.remove("hidden");
   } else if (action === "logout") {
     if (window.confirm("Log out of HeyChum?")) doLogout();
+    return;
   }
+  saveViewState(); // panel/page just opened: refresh returns here
 }
 
 /* ---------------- XP & credits ---------------- */
@@ -3062,6 +3095,7 @@ async function openRoom(room) {
   botGameRoomId = room.id;
   currentRoom = room;
   currentViewName = "room";
+  saveViewState(); // refresh inside this room returns to this room
   roomEnteredAt = now();
   currentRoomTopic = "";
   currentMutedUntil = 0;
@@ -3646,6 +3680,7 @@ async function openPM(uid) {
   }
   currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
   currentViewName = "pm";
+  saveViewState(); // refresh inside this PM returns to this PM
   if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
   $("user-modal").classList.add("hidden");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
@@ -3874,8 +3909,12 @@ async function saveProfile() {
    no modal/overlay. Entry points: header coin pill, menu Coin
    History, profile button, merchant Coins tab, notification tap.
    Back/✕ returns to the view the user came from. */
-async function openCoinHistory() {
-  if (currentViewName !== "coin-history") {
+async function openCoinHistory(returnViewOverride) {
+  if (returnViewOverride && VIEWS.includes(returnViewOverride) &&
+      returnViewOverride !== "coin-history" &&
+      returnViewOverride !== "room" && returnViewOverride !== "pm") {
+    coinHistoryReturnView = returnViewOverride; // refresh restore
+  } else if (currentViewName !== "coin-history") {
     coinHistoryReturnView =
       currentViewName === "room" ? "chatrooms"
       : currentViewName === "pm" ? "friends"
