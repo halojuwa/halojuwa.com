@@ -5961,7 +5961,7 @@ function vipBenefitsHTML() {
     ["🖼️", "Exclusive VIP frame + entry bubble", "Only while your VIP is active"],
     ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
     ["🪙", "Daily VIP coins", "Claim once every Nepal day"],
-    ["🚀", "Feed Star Boost", "VIP posts get a boost badge and reach first"],
+    ["🚀", "Feed Star Boost", "VIP posts are shown to every user, with a boost badge"],
     ["💸", "2× seller transfer limits", "Daily/monthly/per-transfer seller limits double"],
     ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"],
     ["🚪", "Full-room priority", "Rooms have no capacity limit yet — priority is ready when capacity is added"]
@@ -9313,28 +9313,157 @@ async function sendPM() {
   addXP(2);
 }
 
-/* ---------------- Feed ---------------- */
+/* ---------------- Feed ----------------
+   Post visibility (v20t): a normal user's post (sellers are
+   users too) is shown only to the author, the author's friends
+   (accepted) and the author's followers. Posts by an active
+   Star VIP, Admin, Staff or Owner are shown to every user.
+   Owner + Staff can pin any post to the top of everyone's feed
+   (pinned = visible to all) and remove the pin anytime; Admin
+   cannot pin. Owner/Staff also see every post so they can pin
+   and moderate. Existing posts follow the author's CURRENT
+   role/VIP, fetched live (60s cache), not the post snapshot. */
+const POST_PUBLIC_ROLES = ["founder", "staff", "admin"];
+function postAuthorPublic(author, post, atTs) {
+  const role = author ? author.role : post && post.role;
+  if (POST_PUBLIC_ROLES.includes(role)) return true;
+  return !!vipOf(author || post, atTs);
+}
+function postVisibleTo(post, author, viewer, atTs) {
+  if (!post || !post.uid || !viewer || !viewer.uid) return false;
+  if (post.pinned) return true; // pinned: top of every feed
+  if (viewer.uid === post.uid) return true;
+  if (viewer.role === "founder" || viewer.role === "staff")
+    return true; // Owner/Staff see all (pin + moderation)
+  if (postAuthorPublic(author, post, atTs)) return true;
+  const vFriends = viewer.friends || {};
+  const vFollowing = viewer.following || {};
+  const aFriends = (author && author.friends) || {};
+  const aFollowers = (author && author.followers) || {};
+  return !!(vFriends[post.uid] || aFriends[viewer.uid] ||
+    vFollowing[post.uid] || aFollowers[viewer.uid]);
+}
+function postAudienceLabel(post, author, atTs) {
+  if (post && post.pinned) return "📌 Pinned for everyone";
+  return postAuthorPublic(author, post, atTs)
+    ? "🌍 Everyone" : "👥 Friends & followers";
+}
+const postPinAllowed = (role) => role === "founder" || role === "staff";
+const canPinPosts = () => postPinAllowed(me && me.role);
+// Pinned first (newest pin first), then VIP Star Boost (24h),
+// then newest first inside each group.
+function sortFeedPosts(posts, atTs) {
+  const at = Number(atTs) || now();
+  const pinTs = p => p.pinned ? Number(p.pinnedAt) || 0 : 0;
+  const boostOf = p => vipOf(p, at) && p.ts > at - 86400000 ? 1 : 0;
+  return [...posts].sort((a, b) =>
+    (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) ||
+    pinTs(b) - pinTs(a) ||
+    boostOf(b) - boostOf(a) ||
+    (b.ts || 0) - (a.ts || 0));
+}
+const viewerForPosts = () => ({ ...(me || {}), uid: myUid });
+const postAuthorCache = {}; // uid -> {profile, at}
+async function fetchPostAuthors(posts) {
+  const authors = {};
+  const missing = [];
+  [...new Set(posts.map(p => p && p.uid).filter(Boolean))]
+    .forEach(uid => {
+      if (uid === myUid) { authors[uid] = { ...(me || {}), uid }; return; }
+      const c = postAuthorCache[uid];
+      if (c && now() - c.at < 60000) { authors[uid] = c.profile; return; }
+      missing.push(uid);
+    });
+  await Promise.all(missing.map(async uid => {
+    try {
+      const s = await db.ref("users/" + uid).once("value");
+      const profile = s.exists() ? { uid, ...s.val() } : null;
+      authors[uid] = profile;
+      postAuthorCache[uid] = { profile, at: now() };
+      if (profile) allUsers[uid] = { ...(allUsers[uid] || {}), ...profile };
+    } catch (e) {
+      authors[uid] = allUsers[uid] ? { uid, ...allUsers[uid] } : null;
+    }
+  }));
+  return authors;
+}
+async function ensurePostVisible(postId) {
+  try {
+    const s = await db.ref("posts/" + postId).once("value");
+    if (!s.exists()) { toast("Post not found."); return false; }
+    const post = { id: postId, ...s.val() };
+    const authors = await fetchPostAuthors([post]);
+    if (postVisibleTo(post, authors[post.uid], viewerForPosts()))
+      return true;
+    toast("👥 This post is for friends & followers only.");
+    return false;
+  } catch (e) {
+    toast("Could not load post. Try again.");
+    return false;
+  }
+}
+async function togglePinPost(postId, currentlyPinned) {
+  if (!canPinPosts())
+    return toast("📌 Only Owner and Staff can pin posts.");
+  try {
+    if (currentlyPinned)
+      await db.ref("posts/" + postId).update({
+        pinned: null, pinnedAt: null,
+        pinnedBy: null, pinnedByName: null });
+    else
+      await db.ref("posts/" + postId).update({
+        pinned: true, pinnedAt: now(),
+        pinnedBy: myUid, pinnedByName: (me && me.username) || "" });
+    toast(currentlyPinned
+      ? "📌 Pin removed" : "📌 Pinned to top for everyone");
+  } catch (e) { toast("Could not update pin. Try again."); }
+}
+const pinButtonHTML = (p) => canPinPosts()
+  ? `<button type="button" class="post-pin-btn" data-pin-post="${esc(p.id)}" data-pinned="${p.pinned ? "1" : ""}">${p.pinned ? "📌 Unpin" : "📌 Pin"}</button>`
+  : "";
+const pinnedBadgeHTML = (p) => p.pinned
+  ? `<span class="pinned-badge">📌 Pinned${p.pinnedByName ? " by " + esc(p.pinnedByName) : ""}</span>`
+  : "";
+let feedRenderToken = 0;
 function renderFeed() {
   renderFeedHeader();
-  const ref = db.ref("posts").orderByChild("ts").limitToLast(50);
-  listen(ref, "value", (snap) => {
-    const posts = [];
-    snap.forEach(child => posts.push({ id: child.key, ...child.val() }));
-    // Star VIP feed boost: active VIP posts reach first (24h),
-    // then newest first inside each group.
-    const boostOf = p => vipOf(p) && p.ts > now() - 86400000 ? 1 : 0;
-    posts.sort((a, b) => boostOf(b) - boostOf(a) ||
-      (b.ts || 0) - (a.ts || 0));
+  const input = $("feed-input");
+  if (input && me)
+    input.placeholder = postAuthorPublic(me, { uid: myUid })
+      ? "Share something with everyone…"
+      : "Share with your friends & followers…";
+  const myToken = ++feedRenderToken;
+  let seq = 0;
+  // Wider window: friends/followers filtering happens after the
+  // fetch, so 50 raw posts could leave the feed almost empty.
+  const ref = db.ref("posts").orderByChild("ts").limitToLast(200);
+  listen(ref, "value", async (snap) => {
+    const mySeq = ++seq;
+    const byId = {};
+    snap.forEach(child => { byId[child.key] = { id: child.key, ...child.val() }; });
+    // A pinned post older than the window must still top the feed.
+    try {
+      const pinSnap = await db.ref("posts")
+        .orderByChild("pinned").equalTo(true).once("value");
+      pinSnap.forEach(c => { byId[c.key] = { id: c.key, ...c.val() }; });
+    } catch (e) { /* pinned inside the window still show */ }
+    const all = Object.values(byId);
+    const authors = await fetchPostAuthors(all);
+    if (myToken !== feedRenderToken || mySeq !== seq ||
+        currentViewName !== "feed") return;
+    const viewer = viewerForPosts();
+    const posts = sortFeedPosts(all.filter(p =>
+      postVisibleTo(p, authors[p.uid], viewer))).slice(0, 50);
     $("feed-list").innerHTML = posts.length ? posts.map(p => {
       const likes = p.likes || {};
       const liked = !!likes[myUid];
       const commentCount = p.comments ? Object.keys(p.comments).length : 0;
-      return `<article class="post-card">
+      return `<article class="post-card${p.pinned ? " pinned" : ""}">
         <div class="post-head">
           <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
           <span class="card-info">
-            <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""} <span class="level-badge">Lv ${p.level || 1}</span></span>
-            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
+            <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${pinnedBadgeHTML(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""} <span class="level-badge">Lv ${p.level || 1}</span></span>
+            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)} · <span class="post-audience">${postAudienceLabel(p, authors[p.uid])}</span></span>
           </span>
         </div>
         ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
@@ -9342,6 +9471,7 @@ function renderFeed() {
         <div class="post-actions">
           <button data-like="${p.id}" class="${liked ? "liked" : ""}">${liked ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
           <button data-comments="${p.id}">💬 ${commentCount} comments</button>
+          ${pinButtonHTML(p)}
         </div>
       </article>`;
     }).join("") : `<p class="empty-note">No posts yet. Write the first one! ✍️</p>`;
@@ -9350,6 +9480,9 @@ function renderFeed() {
       el.addEventListener("click", () => toggleLike(el.dataset.like)));
     document.querySelectorAll("[data-comments]").forEach(el =>
       el.addEventListener("click", () => openComments(el.dataset.comments)));
+    document.querySelectorAll("[data-pin-post]").forEach(el =>
+      el.addEventListener("click", () =>
+        togglePinPost(el.dataset.pinPost, !!el.dataset.pinned)));
   });
 }
 
@@ -9366,17 +9499,21 @@ async function createPost() {
     vipBoost: !!vipOf(me), text, ts: now(), likes: {}, comments: {}
   });
   addXP(10);
-  toast("Posted! 📰");
+  toast(postAuthorPublic(me, { uid: myUid })
+    ? "Posted! 📰 Everyone can see it"
+    : "Posted! 📰 Friends & followers can see it");
 }
 
 async function toggleLike(postId) {
+  if (!(await ensurePostVisible(postId))) return;
   const ref = db.ref("posts/" + postId + "/likes/" + myUid);
   const snap = await ref.once("value");
   if (snap.exists()) await ref.remove();
   else { await ref.set(true); addXP(1); }
 }
 
-function openComments(postId) {
+async function openComments(postId) {
+  if (!(await ensurePostVisible(postId))) return;
   commentsPostId = postId;
   $("comments-list").innerHTML = "";
   const ref = db.ref("posts/" + postId + "/comments").limitToLast(100);
@@ -9404,6 +9541,7 @@ async function sendComment() {
   const input = $("comment-input");
   const text = input.value.trim();
   if (!text || !commentsPostId) return;
+  if (!(await ensurePostVisible(commentsPostId))) return;
   input.value = "";
   await db.ref("posts/" + commentsPostId + "/comments").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
@@ -10228,14 +10366,14 @@ document.addEventListener("click", (e) => {
    feelings..." composer + photo icon, [Reel] [Live video],
    [Manage posts]. Own profile only for composer/manage. */
 const profilePostsState = {};
-function profilePostCardHTML(p, manage) {
+function profilePostCardHTML(p, manage, author) {
   const likes = p.likes || {};
   const commentCount = p.comments ? Object.keys(p.comments).length : 0;
-  return `<article class="post-card">
+  return `<article class="post-card${p.pinned ? " pinned" : ""}">
     <div class="post-head">${avatarHTML(p)}
       <span class="card-info">
-        <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""}</span>
-        <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
+        <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${pinnedBadgeHTML(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""}</span>
+        <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)} · <span class="post-audience">${postAudienceLabel(p, author)}</span></span>
       </span>
       ${manage ? `<button type="button" class="post-delete-btn" data-delete-post="${esc(p.id)}" title="Delete post">🗑️ Delete</button>` : ""}
     </div>
@@ -10244,6 +10382,7 @@ function profilePostCardHTML(p, manage) {
     <div class="post-actions">
       <button data-like="${esc(p.id)}" class="${likes[myUid] ? "liked" : ""}">${likes[myUid] ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
       <button data-comments="${esc(p.id)}">💬 ${commentCount} comments</button>
+      ${pinButtonHTML(p)}
     </div>
   </article>`;
 }
@@ -10252,7 +10391,11 @@ function renderProfilePosts(prefix) {
   const el = $(prefix + "-tab-posts");
   if (!st || !el) return;
   const isOwn = st.uid === myUid;
-  const shown = st.posts.filter(p =>
+  // Same visibility as Feed (v20t): normal posts only for the
+  // author, friends and followers; pinned posts show to all.
+  const visiblePosts = st.posts.filter(p =>
+    postVisibleTo(p, st.author, viewerForPosts()));
+  const shown = visiblePosts.filter(p =>
     st.filter === "photos" ? !!validPhoto(p.photo)
     : st.filter === "text" ? !validPhoto(p.photo) : true);
   el.innerHTML = `
@@ -10284,8 +10427,10 @@ function renderProfilePosts(prefix) {
     </div>
     <button type="button" class="fb-manage-btn" data-fb-manage>💬 Manage posts${st.manage ? " ✓" : ""}</button>` : ""}
     <div class="fb-posts-list">${shown.length
-      ? shown.map(p => profilePostCardHTML(p, isOwn && st.manage)).join("")
-      : `<p class="empty-note">${st.filter === "all"
+      ? shown.map(p => profilePostCardHTML(p, isOwn && st.manage, st.author)).join("")
+      : `<p class="empty-note">${st.posts.length && !visiblePosts.length
+          ? "👥 Posts here are for friends & followers only"
+          : st.filter === "all"
           ? "No posts yet 📰" : "No " + st.filter + " posts yet 📰"}</p>`}</div>`;
   const input = el.querySelector(".fb-composer-input");
   if (input && st.draft) input.value = st.draft;
@@ -10302,6 +10447,11 @@ function renderProfilePosts(prefix) {
       .then(() => loadProfileSections(prefix, st.uid)).catch(() => {})));
   el.querySelectorAll("[data-comments]").forEach(btn =>
     btn.addEventListener("click", () => openComments(btn.dataset.comments)));
+  el.querySelectorAll("[data-pin-post]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      await togglePinPost(btn.dataset.pinPost, !!btn.dataset.pinned);
+      loadProfileSections(prefix, st.uid);
+    }));
   el.querySelectorAll("[data-delete-post]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (!confirm("Delete this post?")) return;
@@ -10356,7 +10506,9 @@ function renderProfilePosts(prefix) {
       });
       st.draft = ""; st.photoData = "";
       addXP(10);
-      toast("Posted! 📰");
+      toast(postAuthorPublic(me, { uid: myUid })
+        ? "Posted! 📰 Everyone can see it"
+        : "Posted! 📰 Friends & followers can see it");
       loadProfileSections(prefix, st.uid);
     } catch (e) { toast("Could not post. Try again."); }
   });
@@ -10381,10 +10533,14 @@ async function loadProfileSections(prefix, uid) {
     if (token !== profileLoadToken || !postsEl) return;
     const posts = [];
     snap.forEach(c => posts.push({ id: c.key, ...c.val() }));
-    posts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    // Author's current role/VIP decides visibility (v20t).
+    const authors = await fetchPostAuthors(
+      posts.length ? posts : [{ uid }]);
+    if (token !== profileLoadToken || !postsEl) return;
     const prev = profilePostsState[prefix] || {};
     profilePostsState[prefix] = {
-      uid, posts, filter: prev.uid === uid ? prev.filter || "all" : "all",
+      uid, posts: sortFeedPosts(posts), author: authors[uid] || null,
+      filter: prev.uid === uid ? prev.filter || "all" : "all",
       filtersOpen: !!prev.filtersOpen, manage: !!prev.manage,
       draft: prev.uid === uid ? prev.draft || "" : "",
       photoData: prev.uid === uid ? prev.photoData || "" : ""
