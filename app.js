@@ -2584,6 +2584,36 @@ function filterMenuSearch() {
   if (empty) empty.classList.toggle("hidden", anyVisible || !q);
 }
 let contestBannerAt = 0;
+/* v19y: optional contest banner photo, compressed like profile
+   photos and stored as a data URL on the contest record. */
+let contestBannerPhoto = "";
+function setContestBannerPhoto(data) {
+  contestBannerPhoto = validPhoto(data);
+  const img = $("contest-banner-preview");
+  const remove = $("contest-banner-remove-btn");
+  const add = $("contest-banner-btn");
+  if (img) {
+    img.src = contestBannerPhoto;
+    img.classList.toggle("hidden", !contestBannerPhoto);
+  }
+  if (remove) remove.classList.toggle("hidden", !contestBannerPhoto);
+  if (add) add.textContent = contestBannerPhoto
+    ? "📷 Change banner photo" : "📷 Add banner photo";
+}
+async function handleContestBannerPhoto(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type || "")) {
+    toast("Please choose an image 📷");
+    return;
+  }
+  toast("Adding banner photo… 📷");
+  try {
+    setContestBannerPhoto(await compressProfilePhoto(file, "cover"));
+    toast("Banner photo added ✓");
+  } catch (e) {
+    toast("Could not add photo. Try another image.");
+  }
+}
 async function loadContestBanner() {
   const title = $("menu-contest-title"), sub = $("menu-contest-sub");
   if (!title || !sub || now() - contestBannerAt < 60000) return;
@@ -2596,6 +2626,15 @@ async function loadContestBanner() {
     const active = list
       .filter(c => c.title && (!c.endsAt || c.endsAt > now()))
       .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity))[0];
+    const banner = $("menu-contest-banner");
+    const photo = active ? validPhoto(active.bannerPhoto) : "";
+    if (banner) {
+      banner.classList.toggle("has-photo", !!photo);
+      banner.style.backgroundImage = photo
+        ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
+          'url("' + photo + '")'
+        : "";
+    }
     if (active) {
       title.textContent = "🎉 " + active.title;
       sub.textContent = (active.prize
@@ -2609,7 +2648,9 @@ async function loadContestBanner() {
 }
 function contestCardHTML(c) {
   const ended = c.endsAt && c.endsAt <= now();
+  const banner = validPhoto(c.bannerPhoto);
   return `<div class="hc-post-card${ended ? " ended" : ""}">
+    ${banner ? `<img class="hc-contest-banner-img" src="${banner}" alt="">` : ""}
     <div class="hc-post-head"><b>🎉 ${esc(c.title || "Contest")}</b>
       <span class="hc-post-badge">${ended ? "Ended" : "Live"}</span></div>
     ${c.prize ? `<div class="hc-post-prize">🏆 Prize: 🪙 ${fmtCredits(c.prize)} coins</div>` : ""}
@@ -2659,11 +2700,13 @@ async function createContest() {
   try {
     await db.ref("contests").push({
       title, prize, desc, endsAt: endsAt || null,
+      bannerPhoto: contestBannerPhoto || null,
       createdAt: now(), createdBy: myUid,
       createdByName: me.username, status: "active"
     });
     $("contest-title").value = ""; $("contest-prize").value = "";
     $("contest-desc").value = ""; $("contest-end").value = "";
+    setContestBannerPhoto(""); $("contest-banner-input").value = "";
     contestBannerAt = 0;
     toast("🎉 Contest published!");
     renderContests();
@@ -10343,6 +10386,14 @@ function init() {
     $(name + "-close-btn").addEventListener("click", backToMenu);
   });
   $("contest-create-btn").addEventListener("click", createContest);
+  $("contest-banner-btn").addEventListener("click", () =>
+    $("contest-banner-input").click());
+  $("contest-banner-input").addEventListener("change", (e) => {
+    handleContestBannerPhoto(e.target.files && e.target.files[0]);
+    e.target.value = "";
+  });
+  $("contest-banner-remove-btn").addEventListener("click", () =>
+    setContestBannerPhoto(""));
   $("announcement-create-btn").addEventListener("click", createAnnouncement);
   document.addEventListener("click", async (e) => {
     const dc = e.target.closest("[data-delete-contest]");
