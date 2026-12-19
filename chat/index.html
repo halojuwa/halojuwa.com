@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219x">
+<link rel="stylesheet" href="styles.css?v=20261219y">
 </head>
 <body>
 
@@ -97,7 +97,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19x</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19y</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -348,6 +348,17 @@
       <button type="button" id="menu-store-btn" class="menu-coin-store">🏪 Store</button>
     </div>
   </div>
+  <!-- v19y: role panels directly below coin balance, before the
+       contest banner (removed from MY HEYCHUM). Wrapper is a
+       menu section so menu search filters it and it hides
+       completely for normal users with no panel. -->
+  <div class="menu-panels" data-menu-section>
+    <nav class="menu-items">
+      <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel" data-search="owner panel admin manage"><span class="menu-icon">👑</span>Owner Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel" data-search="admin panel rooms manage"><span class="menu-icon">⭐</span>Admin Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel" data-search="staff panel problems help users"><span class="menu-icon">🛡️</span>Staff Panel<span class="menu-chevron menu-item-chev">›</span></button>
+    </nav>
+  </div>
   <button type="button" id="menu-contest-banner" class="menu-contest-banner" data-menu="contests">
     <span class="menu-contest-icon">🎉</span>
     <span class="menu-contest-info"><b id="menu-contest-title">Contests coming soon</b><small id="menu-contest-sub">Tap to see HeyChum contests</small></span>
@@ -376,13 +387,8 @@
   <div class="menu-section" data-menu-section>
     <h3 class="menu-section-title">MY HEYCHUM</h3>
     <nav class="menu-items">
-      <button class="menu-item" data-menu="settings" data-search="settings preferences theme notifications sound privacy account"><span class="menu-icon">⚙️</span>Settings<span class="menu-chevron menu-item-chev">›</span></button>
-      <button class="menu-item" data-menu="mpin" data-search="mpin security pin password"><span class="menu-icon">🔐</span>MPIN &amp; Security<span class="menu-chevron menu-item-chev">›</span></button>
-      <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel" data-search="owner panel admin manage"><span class="menu-icon">👑</span>Owner Panel<span class="menu-chevron menu-item-chev">›</span></button>
-      <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel" data-search="admin panel rooms manage"><span class="menu-icon">⭐</span>Admin Panel<span class="menu-chevron menu-item-chev">›</span></button>
-      <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel" data-search="staff panel problems help users"><span class="menu-icon">🛡️</span>Staff Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button class="menu-item" data-menu="settings" data-search="settings preferences theme notifications sound privacy account mpin security pin about version"><span class="menu-icon">⚙️</span>Settings<span class="menu-chevron menu-item-chev">›</span></button>
       <button class="menu-item help" data-menu="help" data-search="help report problem support"><span class="menu-icon">🆘</span>Help &amp; Report<span class="menu-chevron menu-item-chev">›</span></button>
-      <button class="menu-item" data-menu="about" data-search="about heychum version"><span class="menu-icon">ℹ️</span>About HeyChum<span class="menu-chevron menu-item-chev">›</span></button>
       <button class="menu-item danger" data-menu="logout" data-search="log out logout sign out"><span class="menu-icon">🚪</span>Log Out<span class="menu-chevron menu-item-chev">›</span></button>
     </nav>
   </div>
@@ -508,6 +514,13 @@
       <input id="contest-prize" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 100000">
       <label class="field-label" for="contest-desc">Description</label>
       <textarea id="contest-desc" class="field" rows="3" maxlength="500" placeholder="How to join, how winner is chosen…"></textarea>
+      <label class="field-label">Banner photo <span class="optional">(optional)</span></label>
+      <img id="contest-banner-preview" class="contest-banner-preview hidden" alt="Contest banner preview">
+      <div class="contest-banner-actions">
+        <button type="button" id="contest-banner-btn" class="btn-soft">📷 Add banner photo</button>
+        <button type="button" id="contest-banner-remove-btn" class="btn-soft hidden">🗑️ Remove photo</button>
+      </div>
+      <input id="contest-banner-input" type="file" accept="image/*" class="hidden">
       <label class="field-label" for="contest-end">End date</label>
       <input id="contest-end" class="field" type="date">
       <p id="contest-error" class="form-error hidden"></p>
@@ -568,7 +581,7 @@
       <div class="settings-row"><span>📧 Email</span><b id="settings-email" class="settings-email">—</b></div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19x</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19y</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -1196,7 +1209,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19x</b></p>
+    <p class="about-line">Version <b>2026.12.19y</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1332,6 +1345,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219x"></script>
+<script src="app.js?v=20261219y"></script>
 </body>
 </html>
