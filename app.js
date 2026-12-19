@@ -5079,7 +5079,7 @@ async function renderLuckyDraw() {
       <details class="lucky-how" open>
         <summary>ⓘ How to play</summary>
         <ol>
-          <li>Choose a live draw and buy 1 or more tickets.</li>
+          <li>Choose a live draw and buy 1 or more tickets. Everyone can buy — normal users, Merchant, Mentor, HMT, Admin, Staff and Owner.</li>
           <li>More tickets = more chances. Max per user is shown on each draw.</li>
           <li>At end time the winner is drawn automatically (Owner/Staff can draw early).</li>
           <li>Winner gets guaranteed prize + ticket pot minus ${coinControl.luckyDrawHouseFeePercent}% house fee from the pot.</li>
@@ -5179,48 +5179,80 @@ async function createLuckyDraw() {
     luckyBusy = false; renderLuckyDraw();
   }
 }
+/* RTDB transaction helper (v20o): applyLocally=false so the
+   update fn receives the real server value. With the default
+   local apply, an uncached draw node first reads as null, the
+   update fn aborted on that null, and every ticket buy failed
+   with a refund — for Owner and every other role alike. */
+function luckyTransaction(ref, updateFn) {
+  return ref.transaction(updateFn, null, false);
+}
+function luckyBuyFailToast(check, abortReason) {
+  const reason = abortReason || (check && check.reason) || "";
+  if (reason === "max" && check)
+    return "🎟️ Max " + check.max + " tickets per user — you can buy " +
+      check.remaining + " more.";
+  if (reason === "ended") return "⏰ This draw has ended.";
+  if (reason === "qty") return "Enter 1–1,000 tickets.";
+  if (reason === "notfound") return "🎟️ Draw not found — it may have been removed.";
+  if (reason === "closed")
+    return "🎟️ This draw is closed — winner already drawn or cancelled.";
+  return "🎟️ Ticket buy could not finish — coins refunded. Try again.";
+}
 async function buyLuckyTickets(drawId, qtyRaw) {
+  // Everyone can buy: normal users and HMT/Mentor/Merchant
+  // sellers are users too, plus Admin/Staff/Owner. No role gate.
   if (!me || luckyBusy || !ensureNotBanned()) return;
   luckyBusy = true;
   let deducted = null;
+  let check = null;
+  let ticketIds = [];
+  let refunded = false;
+  const refundOnce = async () => {
+    if (refunded || !deducted || !deducted.committed || !check) return;
+    refunded = true;
+    const back = await adjustUserCredits(myUid, check.cost, false)
+      .catch(() => null);
+    if (back && back.committed) me.credits = back.after;
+  };
   try {
     const snap = await db.ref("luckyDraws/" + drawId).once("value");
-    if (!snap.exists()) return toast("🎟️ Draw not found.");
+    if (!snap.exists()) return toast(luckyBuyFailToast(null, "notfound"));
     const draw = { id: drawId, ...snap.val() };
-    const check = luckyBuyCheck(draw, myUid, qtyRaw, now());
-    if (!check.ok) {
-      return toast(check.reason === "max"
-        ? "🎟️ Max " + check.max + " tickets per user — you can buy " +
-          check.remaining + " more."
-        : check.reason === "ended" ? "⏰ This draw has ended."
-        : check.reason === "qty" ? "Enter 1–1,000 tickets."
-        : "🎟️ This draw is closed.");
-    }
+    check = luckyBuyCheck(draw, myUid, qtyRaw, now());
+    if (!check.ok) return toast(luckyBuyFailToast(check, check.reason));
     if ((me.credits || 0) < check.cost)
-      return toast("Not enough coins — need 🪙 " + fmtCredits(check.cost));
+      return toast("Not enough coins — need 🪙 " + fmtCredits(check.cost) +
+        ", you have 🪙 " + fmtCredits(me.credits || 0));
     deducted = await adjustUserCredits(myUid, -check.cost, true);
     if (!deducted.committed)
       return toast("Not enough coins — you have 🪙 " +
         fmtCredits(deducted.after));
     const ts = now();
-    const ticketIds = Array.from({ length: check.qty }, (_, i) =>
+    ticketIds = Array.from({ length: check.qty }, (_, i) =>
       "t" + ts.toString(36) + "_" + myUid.slice(0, 6) + "_" + i + "_" +
       Math.random().toString(36).slice(2, 9));
-    let reserved = false;
-    const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
-      if (!cur || typeof cur !== "object") return undefined;
+    let abortReason = "";
+    let abortCheck = null;
+    const tx = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
+      abortReason = ""; abortCheck = null;
+      if (!cur || typeof cur !== "object") {
+        abortReason = "notfound"; return undefined;
+      }
       const c = luckyBuyCheck(cur, myUid, check.qty, ts);
-      if (!c.ok) return undefined;
+      if (!c.ok) { abortReason = c.reason; abortCheck = c; return undefined; }
       const next = { ...cur, tickets: { ...(cur.tickets || {}) } };
       ticketIds.forEach(id => {
         next.tickets[id] = { uid: myUid, username: me.username, ts };
       });
-      reserved = true;
       return next;
     });
-    if (!tx.committed || !reserved) {
-      await adjustUserCredits(myUid, check.cost, false).catch(() => {});
-      return toast("🎟️ Ticket buy failed — coins refunded.");
+    const saved = tx.committed && tx.snapshot && tx.snapshot.exists()
+      ? (tx.snapshot.val().tickets || {}) : {};
+    if (!tx.committed || !ticketIds.every(id => saved[id])) {
+      await refundOnce();
+      return toast(luckyBuyFailToast(abortCheck || check, abortReason) +
+        (abortReason ? " Coins refunded." : ""));
     }
     me.credits = deducted.after;
     recordCoinHistory(myUid, -check.cost, "lucky_ticket",
@@ -5231,15 +5263,25 @@ async function buyLuckyTickets(drawId, qtyRaw) {
     renderMe();
   } catch (e) {
     if (deducted && deducted.committed) {
-      // Ticket transaction outcome unknown only if it threw after
-      // commit; re-check before refunding to avoid free tickets.
+      // Outcome unknown if it threw after commit; refund only
+      // when these exact ticket IDs are not on the draw, so a
+      // committed buy is never refunded into free tickets and
+      // a failed buy is refunded exactly once.
       const snap = await db.ref("luckyDraws/" + drawId).once("value")
         .catch(() => null);
-      const mine = snap && snap.exists()
-        ? luckyDrawTickets(snap.val()).filter(t => t.uid === myUid).length : 0;
-      if (!mine) await adjustUserCredits(myUid, check.cost, false).catch(() => {});
+      const saved = snap && snap.exists()
+        ? (snap.val().tickets || {}) : {};
+      if (!ticketIds.length || !ticketIds.every(id => saved[id])) {
+        await refundOnce();
+        toast("🎟️ Ticket buy failed: connection problem — coins refunded.");
+      } else {
+        me.credits = deducted.after;
+        toast("🎟️ Bought " + check.qty + " ticket(s) — good luck! 🍀", 4500);
+        renderMe();
+      }
+    } else {
+      toast("🎟️ Ticket buy failed: connection problem. No coins taken.");
     }
-    toast("🎟️ Ticket buy failed. Check connection.");
   } finally {
     luckyBusy = false; renderLuckyDraw();
   }
@@ -5256,7 +5298,7 @@ async function settleLuckyDraw(drawId, auto) {
   const tickets = luckyDrawTickets(before);
   const ts = now();
   if (!tickets.length) {
-    await db.ref("luckyDraws/" + drawId).transaction(cur => {
+    await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
       if (!cur || cur.status !== "open") return undefined;
       return { ...cur, status: "cancelled", cancelledAt: ts,
         cancelReason: "no_tickets" };
@@ -5268,20 +5310,19 @@ async function settleLuckyDraw(drawId, auto) {
   let seed = "";
   try { seed = localStorage.getItem("heychum_lucky_seed_" + drawId) || ""; }
   catch (e) { seed = ""; }
-  let transitioned = false;
-  const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
+  const tx = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
     if (!cur || cur.status !== "open") return undefined;
     const w = luckyDrawWinner(cur);
     const p = luckyDrawPayout(cur, coinControl);
     if (!w) return undefined;
-    transitioned = true;
     return { ...cur, status: "drawn", drawnAt: ts,
       winnerUid: w.uid, winnerName: w.username || "user",
       winningTicketId: w.id, winnerCoins: p.winnerCoins,
       pot: p.pot, houseFee: p.houseFee, feePercent: p.feePercent,
       seed: seed || null };
   });
-  if (!tx.committed || !transitioned) return false;
+  if (!tx.committed || !tx.snapshot.exists() ||
+      tx.snapshot.val().status !== "drawn") return false;
   const finalDraw = tx.snapshot.val();
   const winnerUid = finalDraw.winnerUid;
   const winnerCoins = Number(finalDraw.winnerCoins) || pay.winnerCoins;
@@ -5316,14 +5357,14 @@ async function cancelLuckyDraw(btn, drawId) {
     return;
   luckyBusy = true;
   try {
-    let draw = null;
-    const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
+    const tx = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
       if (!cur || cur.status !== "open") return undefined;
-      draw = { id: drawId, ...cur };
       return { ...cur, status: "cancelled", cancelledAt: now(),
         cancelReason: "staff_cancel" };
     });
-    if (!tx.committed || !draw) return toast("🎟️ Draw already closed.");
+    if (!tx.committed || !tx.snapshot.exists())
+      return toast("🎟️ Draw already closed — winner drawn or cancelled.");
+    const draw = { id: drawId, ...tx.snapshot.val() };
     const byUser = {};
     luckyDrawTickets(draw).forEach(t => {
       byUser[t.uid] = (byUser[t.uid] || 0) + 1;
