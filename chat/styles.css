@@ -319,7 +319,10 @@ textarea.field { font-family: inherit; resize: none; }
   display: flex; background: rgba(19,25,52,.97);
   border-top: 1px solid rgba(255,255,255,.08);
   padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
-  z-index: 50;
+  /* Above panels/modals (100/150): bottom tabs stay tappable
+     while Owner/Merchant/etc panel is open; tapping a tab
+     closes the panel (showView -> closeAllModals). */
+  z-index: 170;
 }
 .tab {
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -341,7 +344,10 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .modal-card {
   background: var(--card); width: 100%; max-width: 560px; max-height: 88dvh; overflow-y: auto;
-  border-radius: 28px 28px 0 0; padding: 28px 22px calc(24px + env(safe-area-inset-bottom));
+  border-radius: 28px 28px 0 0;
+  /* Bottom padding clears the fixed tab bar (z170, above modals)
+     so panel buttons are never hidden behind Feed/Chatrooms/Friends. */
+  padding: 28px 22px calc(104px + env(safe-area-inset-bottom));
   text-align: center; position: relative;
 }
 .modal-card h3 { font-size: 21px; margin-bottom: 6px; }
@@ -517,7 +523,15 @@ textarea.field { font-family: inherit; resize: none; }
 .admin-modal { align-items: stretch; z-index: 150; }
 .admin-card {
   max-height: 100dvh; height: 100dvh; border-radius: 0; text-align: left;
-  padding-top: 24px;
+  /* Clear sticky header (top) and fixed tab bar (bottom), which
+     stay visible/tappable above the panel. */
+  padding-top: 92px;
+  padding-bottom: calc(104px + env(safe-area-inset-bottom));
+}
+.admin-modal .modal-close {
+  top: 84px; right: 14px; width: 44px; height: 44px;
+  border-radius: 12px; background: var(--field); color: var(--text);
+  font-weight: 800; z-index: 5;
 }
 .admin-card h3 { text-align: center; font-size: 24px; }
 .admin-card .auth-sub { text-align: center; }
@@ -679,8 +693,8 @@ textarea.field { font-family: inherit; resize: none; }
      pointer-events:none on a sticky header can swallow taps
      meant for its buttons). */
   position: sticky; top: 0; z-index: 160;
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 14px;
+  display: flex; align-items: center; gap: 7px;
+  padding: 10px;
   background: rgba(11,16,38,.92);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid rgba(255,255,255,.07);
@@ -700,20 +714,41 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .menu-btn:active { transform: scale(.95); }
 .app-header-title {
-  font-size: 18px; font-weight: 900; letter-spacing: .3px; flex: 1;
+  font-size: 17px; font-weight: 900; letter-spacing: .2px; flex: 1;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
   background: none; color: #fff; font-family: inherit; text-align: left;
   min-height: 52px; padding: 6px 2px; cursor: pointer; white-space: nowrap;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
 .header-version { font-size: 10px; font-weight: 700; color: #ffd54d; vertical-align: super; }
 .header-credits {
-  font-weight: 800; font-size: 14px; color: #ffd54d;
+  font-weight: 800; font-size: 13px; color: #ffd54d;
   background: rgba(255,213,77,.12); border: 1px solid rgba(255,213,77,.35);
-  padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  padding: 8px 10px; border-radius: 999px; white-space: nowrap; flex: none;
   font-family: inherit; cursor: pointer;
   transition: transform .12s ease, background .12s ease;
 }
 .header-credits:active { transform: scale(.94); background: rgba(255,213,77,.28); }
+/* 🔔 Notifications, top-right next to coin pill (moved out of
+   bottom tab bar + menu). Badge = unread count. */
+.header-bell {
+  position: relative; flex: none;
+  width: 48px; height: 48px; min-width: 48px; min-height: 48px;
+  border-radius: 999px; font-size: 23px; line-height: 1;
+  background: var(--field); border: 1px solid rgba(255,255,255,.14);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.header-bell:active { transform: scale(.94); }
+.header-badge {
+  position: absolute; top: -3px; right: -3px;
+  background: var(--red); color: #fff; font-style: normal;
+  font-size: 10.5px; font-weight: 800;
+  min-width: 19px; height: 19px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0 5px; border: 2px solid var(--bg);
+}
 .menu-page-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px; margin: 2px 0 16px;

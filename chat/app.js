@@ -1358,7 +1358,7 @@ const checkMyRenewal = () =>
   (me && isSeller()) ? checkSellerRenewal(myUid, me) : Promise.resolve();
 function updateNotificationBadges() {
   const unread = myNotifications.filter(n => !n.read).length;
-  [["notifications-badge"], ["menu-notif-badge"]].forEach(([id]) => {
+  [["notifications-badge"]].forEach(([id]) => {
     const badge = $(id);
     if (!badge) return;
     badge.textContent = unread > 99 ? "99+" : unread;
@@ -2125,7 +2125,22 @@ async function restoreViewState() {
 
 /* ---------------- Navigation ---------------- */
 const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu", "coin-history"];
+/* Panels/modals sit BELOW the header (z160) and bottom tab bar
+   (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
+   visible and tappable while a panel is open. Every navigation
+   closes any open panel first — tapping home/menu/a tab/bell
+   while Owner or Merchant panel is open now actually leaves it
+   instead of navigating underneath the panel. */
+function closeAllModals() {
+  document.querySelectorAll(".modal").forEach(m =>
+    m.classList.add("hidden"));
+  // Cancel an in-flight MPIN prompt so its awaiting flow resolves
+  // instead of hanging after the modal is hidden by navigation.
+  if (typeof mpinFlow !== "undefined" && mpinFlow &&
+      typeof closeMpin === "function") closeMpin(false);
+}
 function showView(name) {
+  closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
   document.querySelectorAll("#tab-bar .tab[data-tab]").forEach(t =>
@@ -2224,6 +2239,11 @@ function closeMenu() {
   const back = VIEWS.includes(menuReturnView) && menuReturnView !== "menu"
     ? menuReturnView : "feed";
   showView(back);
+}
+function openNotifications() {
+  userNavSeq++;
+  showView("notifications");
+  window.scrollTo(0, 0);
 }
 function menuAction(action) {
   closeMenu();
@@ -8480,6 +8500,7 @@ function init() {
   // (no triple-fire / state desync that could close the menu).
   $("menu-btn").addEventListener("click", openMenu);
   $("home-logo-btn").addEventListener("click", goHome);
+  $("notifications-btn").addEventListener("click", openNotifications);
   $("menu-back-btn").addEventListener("click", closeMenu);
   $("menu-close-btn").addEventListener("click", closeMenu);
   window.__hcAppReady = true;
