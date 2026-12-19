@@ -882,7 +882,7 @@ textarea.field { font-family: inherit; resize: none; }
 .role-badge.head_mentor { background: linear-gradient(135deg, #5eead4, #0d9488); color: #04211d; box-shadow: 0 1px 6px rgba(13,148,136,.45); }
 .role-badge.mentor { background: linear-gradient(135deg, #86efac, #16a34a); color: #052e12; box-shadow: 0 1px 6px rgba(22,163,74,.45); }
 .role-badge.merchant { background: linear-gradient(135deg, #fdba74, #ea580c); color: #431407; box-shadow: 0 1px 6px rgba(234,88,12,.45); }
-.menu-item.staff-panel { color: #5eead4; }
+.menu-item.staff-panel { color: #ffab4a; background: rgba(255,138,0,.08); border: 1px solid rgba(255,138,0,.35); }
 .menu-item.merchant { color: #fdba74; }
 .btn-staff {
   width: 100%; margin-top: 14px; padding: 15px; border-radius: 999px; border: none;
@@ -922,7 +922,7 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .btn-admin-panel { background: linear-gradient(135deg, #a78bfa, #7c3aed); color: #fff; }
 .btn-help { background: rgba(255, 59, 48, .16); color: #ff8a80; }
-.menu-item.admin-panel { color: #c4b5fd; }
+.menu-item.admin-panel { color: #ffffff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.28); }
 .menu-item.help { color: #ff8a80; }
 .report-row {
   background: var(--card2); border: 1px solid var(--border);
@@ -1650,3 +1650,30 @@ html[data-theme="light"] .menu-status-pill.active {
 .pending-email-box .settings-note{margin:8px 0}
 .pending-email-box .btn-primary{width:100%;margin-top:10px}
 #admin-email-note{overflow-wrap:anywhere}
+
+/* v19z2 roles: Owner gold O · Staff orange S · Admin white A */
+.role-badge.staff{background:linear-gradient(135deg,#ffb74d,#f97316);color:#431407;box-shadow:0 1px 6px rgba(249,115,22,.5)}
+.role-badge.admin{background:linear-gradient(135deg,#ffffff,#dbe4f0);color:#1e293b;box-shadow:0 1px 6px rgba(255,255,255,.35)}
+.role-badge.room-mod{background:linear-gradient(135deg,#00d4c5,#0e7490);color:#fff;box-shadow:0 1px 6px rgba(0,212,197,.45)}
+.room-id-name.id-staff{color:#ff8a00;text-shadow:0 0 6px rgba(255,138,0,.35)}
+.room-id-name.id-admin{color:#ffffff;text-shadow:0 0 6px rgba(255,255,255,.35)}
+.room-id-name.id-room-mod{color:#00d4c5}
+.profile-cover.cover-staff{background:linear-gradient(135deg,#9a3412,#ff8a00 55%,#fbbf24)}
+.profile-cover.cover-admin{background:linear-gradient(135deg,#64748b,#e2e8f0 55%,#ffffff)}
+#admin-modal[data-mode="staff"] .owner-only{display:none!important}
+
+/* v19z2 Merchant Tags & Trail (HeyChum pink/navy) */
+.trail-stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 12px}
+.trail-stat{background:linear-gradient(145deg,rgba(255,46,126,.16),var(--field));border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:14px}
+.trail-stat b{display:block;font-size:19px;overflow-wrap:anywhere}
+.trail-stat span{color:var(--muted);font-size:12.5px;font-weight:700}
+.trail-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:var(--field);border-radius:999px;padding:5px;margin:8px 0 12px}
+.trail-tab{border:none;background:transparent;color:var(--muted);font:inherit;font-weight:850;font-size:13.5px;padding:10px 4px;border-radius:999px;cursor:pointer}
+.trail-tab.active{background:var(--grad);color:#fff;box-shadow:0 4px 14px rgba(255,46,126,.35)}
+.trail-list{display:grid;gap:9px}
+.trail-card{display:flex;align-items:center;gap:12px;background:var(--field);border:1px solid rgba(255,255,255,.06);border-radius:18px;padding:12px 14px}
+.trail-card.tag-expired{opacity:.55}
+.trail-avatar{width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:950;font-size:19px;color:#fff;background:linear-gradient(135deg,#ff2e7e,#7b2ff7)}
+.trail-card .card-info{flex:1;min-width:0}
+.trail-kind{font-size:11px;color:#fda4af;background:rgba(255,46,126,.16);border-radius:999px;padding:2px 8px;vertical-align:middle}
+.trail-amount{flex:none;font-weight:950;color:#4ade80;text-align:right;overflow-wrap:anywhere}

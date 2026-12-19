@@ -22,7 +22,7 @@ const db = firebase.database();
 /* Room structure (owner direction 2026-12-18): country rooms +
    official game rooms only as defaults. Each official game room
    allows ONLY its own game. Country rooms have NO games by
-   default; only Owner/Admin can enable games there, stored at
+   default; only Owner/Staff/Admin can enable games there, stored at
    roomSettings/{roomId}/games. Personal (custom) rooms carry
    the owner's game preference at customRooms/{id}/games. */
 const GAME_DEFS = {
@@ -62,11 +62,11 @@ const GAME_ROOMS = [
   { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" }
 ];
 const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
-// Owner/Admin game switches for country rooms, live from
+// Owner/Staff/Admin game switches for country rooms, live from
 // roomSettings/{roomId}/games (no entry = games off).
 let roomSettings = {};    // roomId -> { games: {key: bool} }
 // Which games may be played in a room. Official game room: only
-// its game. Country room: only games Owner/Admin enabled in
+// its game. Country room: only games Owner/Staff/Admin enabled in
 // roomSettings (default none). Personal room: owner's preference
 // (legacy rooms with no preference saved keep all games).
 function roomGames(room) {
@@ -411,8 +411,9 @@ let botBusy = false;
 let botProcessBusy = false;
 let botTransitionBusy = false;
 let botFinishedToastId = "";
-let adminUsers = {};      // uid -> profile, loaded only in founder panel
+let adminUsers = {};      // uid -> profile, Owner/Staff edit panels
 let adminSelectedUid = null;
+let adminEditMode = "owner"; // "owner" full panel | "staff" edit only
 let adminBusy = false;
 let bannedHandling = false;
 let myProfileRef = null;
@@ -602,13 +603,15 @@ function setAvatarEl(el, user) {
     : esc(user.avatar || "😀");
   el.style.background = (user.color || "#2a3460") + "55";
 }
-/* MigX/mig33-style roles. A user holds ONE role at a time
-   (users/{uid}/role): founder (Owner, all powers) and admin are
-   the ONLY staff. Head Mentor, Mentor and Merchant are NOT staff —
-   they are seller users only (coin retail + promotion ladder),
-   treated like normal users for moderation. Staff = founder/admin. */
+/* HeyChum roles (v19z2). A user holds ONE role at a time
+   (users/{uid}/role): founder (Owner, gold O, all powers),
+   staff (S, orange ID — Staff+Admin panels, user profile edits,
+   no coin minting), admin (A, white ID — Admin Panel rooms/
+   announcements only). Head Mentor, Mentor and Merchant are
+   seller users only, never staff/admin. */
 const ROLE_INFO = {
-  founder:     { icon: "👑", label: "Owner",       short: "O",     rank: 5 },
+  founder:     { icon: "👑", label: "Owner",       short: "O",     rank: 6 },
+  staff:       { icon: "🛡️", label: "Staff",       short: "S",     rank: 5 },
   admin:       { icon: "⭐", label: "Admin",       short: "A",     rank: 4 },
   head_mentor: { icon: "🎓", label: "Head Mentor", short: "HMT",   rank: 3 },
   mentor:      { icon: "🧭", label: "Mentor",      short: "MT",    rank: 2 },
@@ -742,7 +745,7 @@ function decisionRecordMarking(kind, rec) {
   const approve = rec.status === "approved";
   const byRole = rec.decidedByRole || "";
   const byName = rec.decidedByName ||
-    (byRole ? "" : "Owner/Admin");
+    (byRole ? "" : "Owner/Staff/Admin");
   if (kind === "role") {
     const type = applicationTypeRole(rec);
     const amount = Number(rec.stockGivenCredits) ||
@@ -829,17 +832,15 @@ const verifiedBadge = (user, large) =>
   user && (user.verified === true ||
     (user.role === "founder" && user.emailVerified))
   ? `<span class="verified-badge${large ? " large" : ""}" title="Verified">V</span>` : "";
-/* Letter badges: 👑 O Owner · ⭐ A Admin · 🛡️ S Staff (room
-   moderator = NORMAL (U) room owner in their OWN room only —
-   seller/staff roles never get S: HMT/MT/M/A/O always keep their
-   own badge and colour, even in their own room) ·
-   🎓 HMT · 🧭 MT · 🏪 M · U user · V verified (Owner only).
-   Chatroom ID colours: O gold, A orange, S teal (normal room
-   owner only), HMT black, MT red, M purple, U blue. */
+/* Letter badges: 👑 O Owner (gold) · 🛡️ S Staff (orange) ·
+   ⭐ A Admin (white) · 🎓 HMT black · 🧭 MT red · 🏪 M purple ·
+   U user blue · V verified. A normal room owner moderating
+   their own room keeps a teal room-mod S so it is not confused
+   with the official Staff role. */
 const isRoomStaff = (role, uid) => !!(currentRoom && currentRoom.custom &&
   uid && currentRoom.ownerUid === uid && !role);
 const staffBadge = (role, uid) => isRoomStaff(role, uid)
-  ? `<span class="role-badge staff" title="Staff (room moderator)">🛡️ S</span>` : "";
+  ? `<span class="role-badge room-mod" title="Room moderator">🛡️ S</span>` : "";
 // Chatroom badge set: S replaces U for a normal room moderator
 // (the only case isRoomStaff is true). V only for the Owner.
 function roomBadgesHTML(user, uid) {
@@ -853,11 +854,11 @@ function roomIdClass(role, uid, verified, cyclePoints) {
   // 1,000 🔴) wins over the plain role colour; badge unchanged.
   const tierCls = tierColourClass(role, cyclePoints);
   if (tierCls) return "room-id-name " + tierCls;
-  // Role colour otherwise (HMT black, MT red, M purple,
-  // A orange, O gold) — including in the user's own room.
+  // Role colour otherwise (O gold, S orange, A white,
+  // HMT black, MT red, M purple).
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
-  // S teal only for a normal (U) room owner in their own room.
-  if (isRoomStaff(role, uid)) return "room-id-name id-staff";
+  // Teal only for a normal (U) room owner in their own room.
+  if (isRoomStaff(role, uid)) return "room-id-name id-room-mod";
   return "room-id-name id-user";
 }
 function roomIdNameHTML(username, role, uid, verified, cyclePoints) {
@@ -865,6 +866,7 @@ function roomIdNameHTML(username, role, uid, verified, cyclePoints) {
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
+const isStaffRole = () => !!(me && me.role === "staff");
 const isAdmin = () => !!(me && me.role === "admin");
 const isHeadMentor = () => !!(me && me.role === "head_mentor");
 const isMentor = () => !!(me && me.role === "mentor");
@@ -875,22 +877,25 @@ const SELLER_ROLES = ["head_mentor", "mentor", "merchant"];
 const isSellerRole = (role) => SELLER_ROLES.includes(role);
 const isSeller = () => !!(me && isSellerRole(me.role));
 const canUseSellerPanel = () => isSeller() || isFounder();
-// Staff = Owner + Admin ONLY. Head Mentor/Mentor/Merchant are
-// seller users, never staff: no Staff Panel, no room moderation
-// beyond their own room, no kick/mute bypass, no Create Room menu
-// item, no reports queue. Admin gets the 🛡️ Staff Panel (problems
-// queue, supervision log, staff team) on top of the Admin Panel;
-// the Owner keeps everything inside the Owner Panel.
-const isStaff = () => isFounder() || isAdmin();
-const canUseStaffPanel = () => isAdmin();
-const canResolveReports = () => isStaff();
-// Moderation rank: founder > admin > everyone else (normal users
-// and all sellers rank 0, so they can be kicked/muted like users).
+// Official team hierarchy: Owner > Staff > Admin > room owner.
+// isStaff() = privileged team member (contests/announcements/
+// room moderation). Panels differ: Owner gets Owner+Staff+Admin
+// panels, Staff gets Staff+Admin, Admin gets Admin only.
+// Sellers are users, never team members.
+const isStaff = () => isFounder() || isStaffRole() || isAdmin();
+const canUseStaffPanel = () => isFounder() || isStaffRole();
+const canUseAdminPanel = () => isStaff();
+const canResolveReports = () => isFounder() || isStaffRole();
+const canEditUsers = () => isFounder() || isStaffRole();
+// Staff may edit Admin/seller/normal users, never Owner/Staff/self.
+// Owner may edit anyone (founder target protections stay in UI).
+const canEditTarget = (target) => !!target && canEditUsers() &&
+  (isFounder() || (target.uid !== myUid &&
+    target.role !== "founder" && target.role !== "staff"));
 const modRank = (role) =>
-  role === "founder" ? 2 : role === "admin" ? 1 : 0;
-// Rename/delete custom rooms stays founder/admin only (sellers and
-// room owners cannot).
-const canRenameDeleteRooms = () => isFounder() || isAdmin();
+  role === "founder" ? 3 : role === "staff" ? 2 :
+  role === "admin" ? 1 : 0;
+const canRenameDeleteRooms = () => canUseAdminPanel();
 // Normal users (no role) see "Become a Merchant" instead of the
 // Merchant Panel.
 const isNormalUser = () => !!(me && !me.role);
@@ -1294,7 +1299,7 @@ async function payTrailCommission(spendAmount, kindLabel) {
   try {
     const spend = Math.floor(Number(spendAmount) || 0);
     if (!myUid || spend <= 0 || !me) return;
-    if (me.role === "founder" || me.role === "admin") return;
+    if (["founder", "staff", "admin"].includes(me.role)) return;
     const snap = await db.ref("tags/" + myUid).once("value");
     if (!snap.exists()) return;
     const tag = snap.val();
@@ -1699,6 +1704,22 @@ function requireFounder() {
   if (modal) modal.classList.add("hidden");
   return false;
 }
+// Owner or Staff user-profile editing. Staff cannot edit
+// Owner/Staff/self and gets no coin/role/Verified controls.
+function requireUserEditor(target) {
+  if (!canEditUsers()) {
+    toast("Owner/Staff access only 🛡️");
+    const modal = $("admin-modal");
+    if (modal) modal.classList.add("hidden");
+    return false;
+  }
+  if (target && !canEditTarget(target)) {
+    adminError("Staff cannot edit the Owner or another Staff member.");
+    return false;
+  }
+  return true;
+}
+const editorActorLabel = () => isFounder() ? "Owner" : "Staff";
 async function handleBannedAccount() {
   if (bannedHandling) return;
   bannedHandling = true;
@@ -2146,7 +2167,7 @@ async function enterApp(user) {
   me.following = me.following || {}; me.followers = me.followers || {};
     if (me.banned) { handleBannedAccount(); return; }
     renderMe();
-    if (!isFounder()) $("admin-modal").classList.add("hidden");
+    if (!canEditUsers()) $("admin-modal").classList.add("hidden");
   });
   setupNotifications();
   // Friend request badge
@@ -2178,7 +2199,7 @@ async function enterApp(user) {
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderAdminRooms();
-    if (isAdmin() && !$("admin-panel-modal").classList.contains("hidden"))
+    if (canUseAdminPanel() && !$("admin-panel-modal").classList.contains("hidden"))
       renderAdminPanelRooms();
   });
   // My favorite rooms (quick entry from the Chatrooms tab).
@@ -2189,7 +2210,7 @@ async function enterApp(user) {
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     refreshRoomMoreSheet();
   });
-  // Country-room game switches (Owner/Admin controlled), live so
+  // Country-room game switches (Owner/Staff/Admin controlled), live so
   // enabling/disabling a game applies to everyone in the room.
   db.ref("roomSettings").on("value", (s) => {
     roomSettings = (s.exists() && typeof s.val() === "object") ? s.val() : {};
@@ -2384,7 +2405,7 @@ async function restoreViewState() {
   // Reopen panel/modal on top, permission-checked (no toast on loss).
   switch (s.panel) {
     case "owner": if (isFounder()) openAdminPanel(); break;
-    case "admin": if (isAdmin()) openAdminRoomPanel(); break;
+    case "admin": if (canUseAdminPanel()) openAdminRoomPanel(); break;
     case "staff": if (canUseStaffPanel()) openStaffPanel(); break;
     case "merchant": if (canUseSellerPanel()) openMerchantPanel(); break;
     case "become": if (isNormalUser()) openBecomeMerchant(); break;
@@ -2459,8 +2480,8 @@ function renderMe() {
   spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin Rewards";
   // Panels live in the ☰ menu only (no doubles on profile);
   // still force-close a panel if the role behind it was lost.
-  if (!isFounder()) $("admin-modal").classList.add("hidden");
-  if (!isAdmin()) $("admin-panel-modal").classList.add("hidden");
+  if (!canEditUsers()) $("admin-modal").classList.add("hidden");
+  if (!canUseAdminPanel()) $("admin-panel-modal").classList.add("hidden");
   if (!canUseStaffPanel()) $("staff-modal").classList.add("hidden");
   if (!canUseSellerPanel()) $("merchant-modal").classList.add("hidden");
   if (!isNormalUser()) $("become-merchant-modal").classList.add("hidden");
@@ -2481,13 +2502,13 @@ function renderMenuUser() {
     el.dataset.roleHidden = hide ? "1" : "";
   };
   roleHide("menu-owner-item", !isFounder());
-  roleHide("menu-admin-panel-item", !isAdmin());
   roleHide("menu-staff-item", !canUseStaffPanel());
+  roleHide("menu-admin-panel-item", !canUseAdminPanel());
   // Earn & Play seller card: seller/founder -> Merchant Panel,
-  // normal user -> Become Seller, admin -> hidden (no panel).
+  // normal user -> Become Seller, Staff/Admin -> hidden.
   const sellerCard = $("menu-seller-card");
   if (sellerCard) {
-    const hideSeller = isAdmin();
+    const hideSeller = isStaffRole() || isAdmin();
     sellerCard.classList.toggle("hidden", hideSeller);
     sellerCard.dataset.roleHidden = hideSeller ? "1" : "";
     if (canUseSellerPanel()) {
@@ -2582,7 +2603,7 @@ function menuAction(action) {
   } else if (action === "owner-panel") {
     if (isFounder()) openAdminPanel();
   } else if (action === "admin-panel") {
-    if (isAdmin()) openAdminRoomPanel();
+    if (canUseAdminPanel()) openAdminRoomPanel();
   } else if (action === "staff-panel") {
     if (canUseStaffPanel()) openStaffPanel();
   } else if (action === "seller-panel") {
@@ -3374,7 +3395,7 @@ function renderFeedHeader() {
    rooms/{roomId}/ exactly like the default rooms, so every room
    feature works in them. Founder-created rooms are OFFICIAL.
    Room owner (any user, sellers included) can set topic, kick and
-   mute in their own room; staff (founder/admin ONLY) can moderate
+   mute in their own room; staff (Owner/Staff/Admin only) can moderate
    ANY room. Sellers and room owners can NOT rename or delete
    rooms — only founder/admin can. Client-enforced. */
 const ROOM_EMOJIS = ["💬","🔥","🎵","⚽","🎮","❤️","🌸","🚀","🍀","⭐","👑","💎","🎧","📚","🏏","🎲"];
@@ -3478,7 +3499,7 @@ async function createRoom() {
 }
 /* Room game preference: personal/official custom room owner (or
    staff) chooses which game bots are allowed in the room.
-   Country rooms: Owner/Admin only, saved to
+   Country rooms: Owner/Staff/Admin only, saved to
    roomSettings/{roomId}/games. Official game rooms are fixed. */
 let roomGamesBusy = false;
 function canEditRoomGames(room) {
@@ -3489,7 +3510,7 @@ function canEditRoomGames(room) {
 function openRoomGames() {
   if (!currentRoom || !canEditRoomGames(currentRoom))
     return toast(currentRoom && currentRoom.kind === "country"
-      ? "Only Owner/Admin can change games in country rooms."
+      ? "Only Owner/Staff/Admin can change games in country rooms."
       : "Only the room owner or staff can change room games.");
   const enabled = roomGames(currentRoom);
   $("room-games-sub").textContent =
@@ -3628,7 +3649,7 @@ async function muteRoomUser(uid) {
     toast("🔇 Muted " + target.username + " for 10 minutes");
   } catch (e) { toast("Mute failed. Try again."); }
 }
-// Rename/delete are founder/admin ONLY. Room owners (incl. sellers
+// Rename/delete are Owner/Staff/Admin only. Room owners (incl. sellers
 // in their own room) keep topic/kick/mute there but cannot rename
 // or delete rooms.
 async function staffRenameRoom(roomId) {
@@ -4010,7 +4031,7 @@ function renderPeoples() {
    the session. Searching switches to flat results (any user);
    Online-only filters within sections and search alike. */
 const peoplesSectionOpen = {
-  owner: true, admins: false, head_mentors: false, mentors: false,
+  owner: true, staff: false, admins: false, head_mentors: false, mentors: false,
   merchants: false, new_members: false,
   top20: false
 };
@@ -4063,7 +4084,8 @@ function drawPeoples() {
     const weekAgo = nowTs - 7 * 24 * 60 * 60 * 1000;
     const sections = [
       { id: "owner", title: "👑 Owner", users: byRole("founder") },
-      { id: "admins", title: "⭐ Admin Team", users: byRole("admin") },
+      { id: "staff", title: "🛡️ Staff", users: byRole("staff") },
+      { id: "admins", title: "⭐ Admins", users: byRole("admin") },
       { id: "head_mentors", title: "🎓 Head Mentors (HMT)", users: byRole("head_mentor") },
       { id: "mentors", title: "🧭 Mentors (MT)", users: byRole("mentor") },
       { id: "merchants", title: "🏪 Merchants (M)", users: byRole("merchant") },
@@ -4075,7 +4097,7 @@ function drawPeoples() {
           .slice(0, 20) },
       { id: "top20", title: "🏆 Top 20 Levels",
         users: everyone
-          .filter(u => u.role !== "founder" && u.role !== "admin")
+          .filter(u => !["founder", "staff", "admin"].includes(u.role))
           .sort(byLevelXP).slice(0, 20) }
     ];
     list.innerHTML = sections.map(s => {
@@ -4510,7 +4532,7 @@ async function sendComment() {
    No coin balance on profiles — the coin wallet shows it.
    House fees show only to the Owner himself. */
 let pickedAvatar = null, pickedColor = null;
-const PROFILE_COVERS = ["founder", "admin", "head_mentor", "mentor", "merchant"];
+const PROFILE_COVERS = ["founder", "staff", "admin", "head_mentor", "mentor", "merchant"];
 const profileCoverClass = (role) =>
   "cover-" + (PROFILE_COVERS.includes(role) ? role : "user");
 function profilePresenceHTML(u, isOwn) {
@@ -5959,7 +5981,7 @@ function openGames() {
   const offNote = $("games-off-note");
   offNote.textContent = "🎮 Games are off in this room." +
     (isStaff() && currentRoom.kind === "country"
-      ? " Owner/Admin: More → 🎮 Room Games to enable games here."
+      ? " Owner/Staff/Admin: More → 🎮 Room Games to enable games here."
       : "");
   offNote.classList.toggle("hidden", enabled.length > 0);
   const note = $("games-room-note");
@@ -7248,10 +7270,12 @@ function renderBotGames() {
 
 
 
-/* ---------------- Owner Panel ----------------
-   Founder/Owner only, with ALL powers. The button and every action
-   below are guarded by me.role === "founder". This is a client-side
-   guard only until RTDB rules are hardened server-side. */
+/* ---------------- Owner Panel / Staff edit ----------------
+   Owner mode: founder only, ALL powers. Staff mode reuses only
+   the Edit user section (rename ID, Level/XP, country, pending
+   email) with owner-only blocks hidden and every coin/role/
+   Verified action still founder-guarded. Client-side guard only
+   until RTDB rules are hardened server-side. */
 function adminError(msg) {
   const el = $("admin-error");
   el.textContent = msg || "";
@@ -7269,14 +7293,61 @@ function setAdminBusy(busy) {
     .forEach(btn => { btn.disabled = busy; });
   if (!busy) renderAdminSelected();
 }
+function applyAdminModalMode() {
+  const staffMode = adminEditMode === "staff" && !isFounder();
+  const modal = $("admin-modal");
+  modal.dataset.mode = staffMode ? "staff" : "owner";
+  $("admin-modal-title").textContent = staffMode
+    ? "🛡️ Staff · Edit user" : "👑 Owner Panel";
+  $("admin-modal-sub").textContent = staffMode
+    ? "Rename ID, set Level/XP, country and pending email. Coin reload/minting, roles and Verified V go through the Owner."
+    : "All powers: members, coins, roles, rooms, reports and announcements.";
+  $("admin-edit-scope").textContent = staffMode
+    ? "(Owner/Staff)" : "(Owner only)";
+  const actor = $("admin-email-actor");
+  if (actor) actor.textContent = staffMode ? "Staff" : "Owner";
+  $("admin-refresh-btn").textContent = staffMode
+    ? "↻ Refresh users" : "↻ Refresh data";
+}
 async function openAdminPanel() {
   if (!requireFounder()) return;
+  adminEditMode = "owner";
+  applyAdminModalMode();
   adminBusy = false; // never let a stuck busy flag deaden the panel
   adminError("");
   $("admin-modal").classList.remove("hidden");
   saveViewState();
   await expireOldApplications();
   await loadAdminData();
+}
+async function loadStaffEditData() {
+  if (!requireUserEditor() || adminBusy) return;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const snap = await db.ref("users").once("value");
+    adminUsers = snap.exists() ? snap.val() : {};
+    if (adminSelectedUid && !adminUsers[adminSelectedUid])
+      adminSelectedUid = null;
+    renderAdminUsers();
+    renderAdminSelected();
+  } catch (e) {
+    adminError("Could not load users. Check your connection.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function openStaffEditUser(uid) {
+  if (!requireUserEditor()) return;
+  adminEditMode = isFounder() ? "owner" : "staff";
+  applyAdminModalMode();
+  adminBusy = false;
+  adminError("");
+  if (uid) adminSelectedUid = uid;
+  $("staff-modal").classList.add("hidden");
+  $("admin-modal").classList.remove("hidden");
+  if (isFounder()) await loadAdminData();
+  else await loadStaffEditData();
 }
 async function loadAdminData() {
   if (!requireFounder() || adminBusy) return;
@@ -7344,32 +7415,40 @@ async function loadAdminData() {
   }
 }
 function renderAdminUsers() {
-  if (!requireFounder()) return;
+  if (!requireUserEditor()) return;
   const q = $("admin-search").value.trim().toLowerCase();
   const staffRank = (u) => roleRank(u.role) ||
     (u.role === "merchant" ? 1 : 0);
   const all = Object.keys(adminUsers)
     .map(uid => ({ uid, ...adminUsers[uid] }))
     .filter(u => u.username);
-  // Default (no search): Owner self + Admin & Head Mentor only.
-  // Searching looks through ALL users by username.
-  const shown = q
+  const staffMode = adminEditMode === "staff" && !isFounder();
+  // Owner default: self + Staff/Admin/Head Mentor; search = all.
+  // Staff: search only, and only users Staff may edit.
+  const shown = staffMode
+    ? (q ? all.filter(u => canEditTarget(u) &&
+        u.username.toLowerCase().includes(q)) : [])
+    : q
     ? all.filter(u => u.username.toLowerCase().includes(q))
-    : all.filter(u => u.uid === myUid ||
+    : all.filter(u => u.uid === myUid || u.role === "staff" ||
         u.role === "admin" || u.role === "head_mentor");
   const users = shown.sort((a, b) =>
       (staffRank(b) - staffRank(a)) ||
       ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) ||
       a.username.localeCompare(b.username));
-  const adminHmtCount = all.filter(u =>
+  const adminHmtCount = all.filter(u => u.role === "staff" ||
     u.role === "admin" || u.role === "head_mentor").length;
-  $("admin-users-heading").textContent = q
+  $("admin-users-heading").textContent = staffMode
+    ? "✏️ Edit a user"
+    : q
     ? "🔍 Search results (" + users.length + ")"
-    : "⭐ Admin & 🎓 Head Mentor (" + adminHmtCount + ")";
-  $("admin-users-sub").textContent = q
-    ? "Searching all users. Clear the search to see Admin & Head Mentor only."
-    : "Showing Admin & Head Mentor only. Search to find any user.";
+    : "🛡️ Staff, ⭐ Admin & 🎓 Head Mentor (" + adminHmtCount + ")";
+  $("admin-users-sub").textContent = staffMode
+    ? "Search a username to edit ID, Level/XP, country or email. Owner and Staff cannot be edited by Staff."
+    : q
+    ? "Searching all users. Clear the search to see Staff, Admin & Head Mentor only."
+    : "Showing Staff, Admin & Head Mentor only. Search to find any user.";
   const rows = users.map(u => `
     <button type="button" class="admin-user-row${u.uid === adminSelectedUid ? " selected" : ""}" data-admin-user="${esc(u.uid)}">
       ${avatarHTML(u)}
@@ -7378,18 +7457,24 @@ function renderAdminUsers() {
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)} · ${esc(u.country || "")}</span>
         ${isSellerRole(u.role) ? `<span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>` : ""}
       </span>
-      <span class="admin-user-balance">${creditsLabel(u.credits)}<span>credits</span></span>
+      ${staffMode ? "" : `<span class="admin-user-balance">${creditsLabel(u.credits)}<span>credits</span></span>`}
     </button>`).join("");
-  const emptyNote = q
+  const emptyNote = staffMode
+    ? (q ? (users.length ? "" : `<p class="empty-note">No editable users found.</p>`)
+      : `<p class="empty-note">Search a username above to edit that user.</p>`)
+    : q
     ? (users.length ? "" : `<p class="empty-note">No users found.</p>`)
     : (adminHmtCount ? ""
-      : `<p class="empty-note">No Admin / Head Mentor yet. Search to find any user.</p>`);
+      : `<p class="empty-note">No Staff / Admin / Head Mentor yet. Search to find any user.</p>`);
   $("admin-users-list").innerHTML = rows + emptyNote;
   document.querySelectorAll("[data-admin-user]").forEach(el =>
     el.addEventListener("click", () => selectAdminUser(el.dataset.adminUser)));
 }
 function selectAdminUser(uid) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
+  const picked = adminUsers[uid] ? { uid, ...adminUsers[uid] } : null;
+  if (picked && !canEditTarget(picked))
+    return adminError("Staff cannot edit the Owner or another Staff member.");
   adminSelectedUid = uid;
   adminError("");
   renderAdminUsers();
@@ -7413,8 +7498,10 @@ function renderAdminSelected() {
   $("admin-selected-name").innerHTML =
     esc(target.username) + roleBadge(target.role) + verifiedBadge(target) +
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
+  const staffMode = adminEditMode === "staff" && !isFounder();
   $("admin-selected-meta").textContent =
-    `Level ${levelFromXP(target.xp)} · ${creditsLabel(target.credits)} credits · ` +
+    `Level ${levelFromXP(target.xp)} · ` +
+    (staffMode ? "" : creditsLabel(target.credits) + " credits · ") +
     `${presenceLabel(target)} · ${target.country || ""}` +
     (target.role ? " · " + roleName(target.role) : "");
   const protectedTarget = target.uid === myUid || target.role === "founder";
@@ -7427,8 +7514,8 @@ function renderAdminSelected() {
   const banBtn = $("admin-ban-btn");
   banBtn.textContent = target.banned ? "✅ Unban user" : "🚫 Ban user";
   banBtn.disabled = adminBusy || protectedTarget;
-  $("admin-add-coins-btn").disabled = adminBusy;
-  $("admin-remove-coins-btn").disabled = adminBusy;
+  $("admin-add-coins-btn").disabled = adminBusy || !isFounder();
+  $("admin-remove-coins-btn").disabled = adminBusy || !isFounder();
   // Edit-user fields (v19z): refill only when the selected user
   // changes, so re-renders never wipe what the Owner is typing.
   const renameInput = $("admin-rename-input");
@@ -7460,7 +7547,7 @@ function renderAdminSelected() {
     (target.role === "founder" && target.emailVerified);
   verifiedBtn.textContent = "✅ Verified V: " + (hasV ? "On" : "Off") +
     (target.role === "founder" ? " (Owner)" : "");
-  verifiedBtn.disabled = adminBusy || target.role === "founder";
+  verifiedBtn.disabled = adminBusy || !isFounder() || target.role === "founder";
   verifiedBtn.classList.toggle("selected", hasV);
 }
 async function writeAdminLog(action, target, amount, detail) {
@@ -7569,9 +7656,11 @@ async function adminChangeCoins(direction, reloadAmount) {
   }
 }
 async function loadAdminDataAfterAction() {
-  // loadAdminData refuses to run while adminBusy, so release it first.
+  // Loaders refuse to run while adminBusy, so release it first.
   adminBusy = false;
-  await loadAdminData();
+  if (adminEditMode === "staff" && !isFounder())
+    await loadStaffEditData();
+  else await loadAdminData();
   adminBusy = true; // caller's finally will release it
 }
 async function adminSetRole(role, btn) {
@@ -7615,12 +7704,13 @@ async function setUserBanned(target, ban) {
   await writeAdminLog(ban ? "ban_user" : "unban_user", target, 0);
 }
 
-/* Edit user (v19z, Owner only — every action re-checks
-   requireFounder; the Admin Panel has no rename/level/V
-   controls at all): rename login ID, set Level/XP, Verified V. */
+/* Edit user: Owner + Staff rename ID / Level/XP / country /
+   pending email (Staff cannot edit Owner/Staff). Verified V,
+   coins, roles and ban stay Owner-only below. */
 async function adminRenameUser(btn) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
   const next = $("admin-rename-input").value.trim().toLowerCase();
   const prev = String(target.username || "").toLowerCase();
@@ -7697,8 +7787,9 @@ async function adminRenameUser(btn) {
   }
 }
 async function adminSetLevelXP(kind) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
   let xp;
   if (kind === "level") {
@@ -7757,8 +7848,9 @@ async function adminToggleVerified(btn) {
   }
 }
 async function adminSetCountry() {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
   const country = $("admin-country-select").value;
   if (!COUNTRIES.some(c => c[0] === country))
@@ -7773,7 +7865,7 @@ async function adminSetCountry() {
     await writeAdminLog("set_country", target, 0,
       (target.country || "—") + " → " + country).catch(() => {});
     notifyUser(target.uid, "🌍", "Country updated",
-      "The Owner changed your country to " + country + ".",
+      "The " + editorActorLabel() + " changed your country to " + country + ".",
       "account").catch(() => {});
     toast("🌍 " + target.username + " country: " + country);
     await loadAdminDataAfterAction();
@@ -7788,8 +7880,9 @@ async function adminSetCountry() {
    mapping changes after the user confirms with their
    password, so the old email keeps working until then. */
 async function adminSetPendingEmail(btn) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
   const email = $("admin-email-input").value.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
@@ -7820,9 +7913,9 @@ async function adminSetPendingEmail(btn) {
     await db.ref().update(updates);
     if (target.uid === myUid && me) me.pendingEmail = email;
     await writeAdminLog("set_pending_email", target, 0,
-      "pending email set by Owner").catch(() => {});
+      "pending email set by " + editorActorLabel()).catch(() => {});
     notifyUser(target.uid, "📧", "Email change approved",
-      "The Owner approved a new email for you. Open Settings and confirm with your password to finish.",
+      "The " + editorActorLabel() + " approved a new email for you. Open Settings and confirm with your password to finish.",
       "account").catch(() => {});
     toast("📧 Pending email set for " + target.username +
       " — user confirms in Settings");
@@ -7835,8 +7928,9 @@ async function adminSetPendingEmail(btn) {
   }
 }
 async function adminCancelPendingEmail(btn) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target || !target.pendingEmail) return;
   if (!twoTapConfirm(btn,
       "⚠️ Tap again: cancel pending email for " + target.username))
@@ -7927,7 +8021,7 @@ async function adminBroadcast() {
     setAdminBusy(false);
   }
 }
-// Room search match for the Owner/Admin panel Rooms sections:
+// Room search match for the Owner/Staff/Admin panel Rooms sections:
 // room name or owner username, case-insensitive.
 function roomMatchesSearch(room, q) {
   return !q ||
@@ -9068,7 +9162,7 @@ async function submitHelpReport() {
       "problem_report");
     $("help-message").value = "";
     $("help-modal").classList.add("hidden");
-    toast("🆘 Problem sent to the Owner/Admin staff. They will reply by private chat.");
+    toast("🆘 Problem sent to the Owner/Staff/Admin staff. They will reply by private chat.");
   } catch (e) {
     helpError("Could not send your problem. Check your connection and try again.");
   } finally {
@@ -9153,7 +9247,7 @@ async function resolveReport(report, note, context, btn) {
   setBusy(true);
   showError("");
   try {
-    // Claim first so Owner/Admin cannot resolve/PM twice.
+    // Claim first so Owner/Staff/Admin cannot resolve/PM twice.
     const claim = await claimStatus(
       "reports/" + report.id + "/status", "open", "resolved");
     if (!claim.committed) throw new Error("already resolved");
@@ -9192,12 +9286,11 @@ async function resolveReport(report, note, context, btn) {
   }
 }
 
-/* ---------------- Admin Panel (⭐ Admin, room-focused) --------
-   Admins look after Official Rooms and manage all chatrooms:
-   enter/topic/rename/delete, broadcast, and ban/unban users
-   (sellers included — they are users, not staff; never the Owner
-   or another Admin). No coin minting or role assigning
-   approval — those are Owner-only. Client-enforced. */
+/* ---------------- Admin Panel (Owner/Staff/Admin) --------
+   Room-focused: Official Rooms, enter/topic/rename/delete,
+   broadcast/announcements, ban/unban by hierarchy
+   Owner > Staff > Admin. No coin minting, roles, or user
+   ID/level/country/email edits here. Client-enforced. */
 function adminPanelError(msg) {
   const el = $("admin-panel-error");
   el.textContent = msg || "";
@@ -9210,14 +9303,14 @@ function setAdminPanelBusy(busy) {
     .forEach(btn => { btn.disabled = busy; });
 }
 async function openAdminRoomPanel() {
-  if (!isAdmin()) return;
+  if (!canUseAdminPanel()) return;
   adminPanelError("");
   $("admin-panel-modal").classList.remove("hidden");
   saveViewState();
   await loadAdminPanelData();
 }
 async function loadAdminPanelData() {
-  if (!isAdmin() || adminPanelBusy) return;
+  if (!canUseAdminPanel() || adminPanelBusy) return;
   setAdminPanelBusy(true);
   adminPanelError("");
   try {
@@ -9225,7 +9318,7 @@ async function loadAdminPanelData() {
       db.ref("users").once("value"),
       db.ref("adminLogs").orderByChild("ts").limitToLast(100).once("value")
     ]);
-    if (!isAdmin()) return;
+    if (!canUseAdminPanel()) return;
     adminPanelUsers = usersSnap.exists() ? usersSnap.val() : {};
     const users = Object.values(adminPanelUsers).filter(u => u && u.username);
     $("admin-panel-stat-rooms").textContent = allRoomIds().length;
@@ -9272,7 +9365,7 @@ function adminPanelRoomRow(room) {
     </div>`;
 }
 function renderAdminPanelRooms() {
-  if (!isAdmin()) return;
+  if (!canUseAdminPanel()) return;
   const list = $("admin-panel-rooms-list");
   if (!list) return;
   const searchEl = $("admin-panel-rooms-search");
@@ -9331,7 +9424,7 @@ function renderAdminPanelRooms() {
     }));
 }
 function renderAdminPanelUsers() {
-  if (!isAdmin()) return;
+  if (!canUseAdminPanel()) return;
   const q = $("admin-panel-search").value.trim().toLowerCase();
   const users = Object.keys(adminPanelUsers)
     .map(uid => ({ uid, ...adminPanelUsers[uid] }))
@@ -9341,9 +9434,9 @@ function renderAdminPanelUsers() {
       a.username.localeCompare(b.username))
     .slice(0, 60);
   $("admin-panel-users-list").innerHTML = users.length ? users.map(u => {
-    // Users only (normal + sellers). Never Owner/Admin staff.
+    // Hierarchy Owner > Staff > Admin > everyone else.
     const canBan = u.uid !== myUid &&
-      u.role !== "founder" && u.role !== "admin";
+      modRank(me.role) > modRank(u.role);
     return `
     <div class="admin-room-row">
       ${avatarHTML(u)}
@@ -9362,10 +9455,10 @@ function renderAdminPanelUsers() {
         adminPanelToggleBan(btn.dataset.adminPanelBan, btn)));
 }
 async function adminPanelToggleBan(uid, btn) {
-  if (!isAdmin() || adminPanelBusy) return;
+  if (!canUseAdminPanel() || adminPanelBusy) return;
   const target = { uid, ...(adminPanelUsers[uid] || {}) };
   if (!target.username || uid === myUid ||
-      target.role === "founder" || target.role === "admin") return;
+      modRank(me.role) <= modRank(target.role)) return;
   const ban = !target.banned;
   if (!twoTapConfirm(btn, ban
       ? "⚠️ Tap again to ban " + target.username
@@ -9386,7 +9479,7 @@ async function adminPanelToggleBan(uid, btn) {
   }
 }
 async function adminPanelBroadcast() {
-  if (!isAdmin() || adminPanelBusy) return;
+  if (!canUseAdminPanel() || adminPanelBusy) return;
   const input = $("admin-panel-broadcast-input");
   const text = input.value.trim();
   if (!text) return adminPanelError("Write an announcement first.");
@@ -9407,14 +9500,10 @@ async function adminPanelBroadcast() {
   }
 }
 
-/* ---------------- Staff Panel (⭐ Admin only) -----------------
-   Staff = Owner + Admin ONLY. Head Mentor/Mentor/Merchant are
-   seller users and never see this panel. Admin gets it on top of
-   the room Admin Panel: user problems queue, supervision log,
-   staff team, PM users. The Owner keeps everything (problems,
-   logs, roles, coins) inside the Owner Panel. Mentor is gained
-   only by application to the Owner or Owner direct assign.
-   Client-enforced until RTDB rules are hardened. */
+/* ---------------- Staff Panel (Owner + Staff role) --------
+   Problems queue, supervision log, team list, PM + Edit user
+   (ID/Level/country/email). Sellers/Admin never see this panel.
+   Coin reload/minting and roles stay Owner-only. */
 function staffError(msg) {
   const el = $("staff-error");
   el.textContent = msg || "";
@@ -9430,8 +9519,9 @@ async function openStaffPanel() {
   staffError("");
   $("staff-role-line").innerHTML =
     "You are " + roleBadge(me.role) +
-    " — Official Staff with the Owner: solve user problems, " +
-    "watch the supervision log, help users by PM.";
+    (isFounder()
+      ? " — Owner: full control in the Owner Panel, plus Staff and Admin panels."
+      : " — Official Staff: solve problems, edit user ID/Level/country/email, help by PM. Coin reload goes through the Owner.");
   $("staff-modal").classList.remove("hidden");
   saveViewState();
   await loadStaffData();
@@ -9467,7 +9557,7 @@ async function loadStaffData() {
         ${log.detail ? " · " + esc(log.detail) : ""}
         <div class="card-sub">${log.adminName ? "by " + esc(log.adminName) + " · " : ""}${log.ts ? fmtDate(log.ts) + " · " + fmtTime(log.ts) : ""}</div>
       </div>`).join("")
-      : `<p class="empty-note">No Owner/Admin actions yet.</p>`;
+      : `<p class="empty-note">No Owner/Staff/Admin actions yet.</p>`;
   } catch (e) {
     staffError("Could not load staff data. Check your connection.");
   } finally {
@@ -9475,7 +9565,7 @@ async function loadStaffData() {
   }
 }
 function renderStaffList() {
-  const order = ["founder", "admin"]; // staff team = Owner + Admins
+  const order = ["founder", "staff", "admin"]; // Owner > Staff > Admin
   const users = Object.keys(staffUsers)
     .map(uid => ({ uid, ...staffUsers[uid] }))
     .filter(u => u.username && ROLE_INFO[u.role]);
@@ -9483,13 +9573,13 @@ function renderStaffList() {
     const group = users.filter(u => u.role === role)
       .sort((a, b) => a.username.localeCompare(b.username));
     if (!group.length) return "";
-    return `<div class="staff-group">${roleName(role)} · Official Staff (${group.length})</div>` +
+    return `<div class="staff-group">${roleName(role)} (${group.length})</div>` +
       group.map(u => `
       <div class="admin-room-row">
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
-          <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)} · Official Staff</span>
+          <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
         </span>
       </div>`).join("");
   }).join("") || `<p class="empty-note">No staff yet.</p>`;
@@ -9505,7 +9595,7 @@ function renderStaffUsers() {
     .slice(0, 60);
   $("staff-users-list").innerHTML = users.length ? users.map(u => {
     const action = u.uid === myUid ? ""
-      : `<button type="button" class="btn-soft" data-staff-pm="${esc(u.uid)}">💬 PM</button>`;
+      : `${canEditTarget(u) ? `<button type="button" class="btn-soft" data-staff-edit="${esc(u.uid)}">✏️ Edit</button>` : ""}<button type="button" class="btn-soft" data-staff-pm="${esc(u.uid)}">💬 PM</button>`;
     return `
     <div class="admin-room-row">
       ${avatarHTML(u)}
@@ -9516,6 +9606,9 @@ function renderStaffUsers() {
       <span class="admin-room-actions">${action}</span>
     </div>`;
   }).join("") : `<p class="empty-note">No users found.</p>`;
+  $("staff-users-list").querySelectorAll("[data-staff-edit]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      openStaffEditUser(btn.dataset.staffEdit)));
   $("staff-users-list").querySelectorAll("[data-staff-pm]").forEach(btn =>
     btn.addEventListener("click", () => {
       const uid = btn.dataset.staffPm;
@@ -9601,7 +9694,7 @@ function useCalculatorInSellForm() {
 }
 /* Coins flow DOWN the chain only: a seller cannot sell
    coins to their upline or to a higher-rank seller (Merchant →
-   Mentor/HMT, Mentor → HMT blocked; Owner/Admin are above all).
+   Mentor/HMT, Mentor → HMT blocked; Owner/Staff/Admin are above all).
    Normal users and downline/equal sellers are fine. */
 const SELLER_RANK = { merchant: 1, mentor: 2, head_mentor: 3 };
 function sellBlockReason(myRole, myUplineUid, buyer) {
@@ -9609,7 +9702,7 @@ function sellBlockReason(myRole, myUplineUid, buyer) {
   if (myUplineUid && buyer.uid === myUplineUid)
     return "🚫 You cannot sell coins to your upline. Coins flow " +
       "down only — sell to normal users or your downline.";
-  if (buyer.role === "founder" || buyer.role === "admin" ||
+  if (["founder", "staff", "admin"].includes(buyer.role) ||
       (SELLER_RANK[buyer.role] || 0) > (SELLER_RANK[myRole] || 0))
     return "🚫 Coins cannot be transferred to a higher seller (" +
       roleName(buyer.role) + "). Sell to normal users or your " +
@@ -9677,7 +9770,79 @@ async function openMerchantPanel() {
   await loadMerchantData();
 }
 // 🔄 Renewal Cycle card + Tasks + 🏷️ Tags & Trail (seller view).
-function renderRenewalPanel(profile, tags) {
+// HeyChum pink/navy design: 4 stat cards + Tagged/By user/
+// Payouts tabs. Trail rate stays 2% (trailCommissionFor).
+let merchantTrailTab = "tagged";
+let merchantTrailTags = [];
+let merchantTrailPayouts = [];
+let merchantTrailCycleStart = 0;
+function renderTrailTags() {
+  document.querySelectorAll("[data-trail-tab]").forEach(btn =>
+    btn.classList.toggle("active",
+      btn.dataset.trailTab === merchantTrailTab));
+  const list = $("merchant-tags-list");
+  if (!list) return;
+  const tags = merchantTrailTags || [];
+  const commissionOf = (t) =>
+    trailCommissionFor(Number(t.spending) || 0);
+  const initial = (name) =>
+    esc(String(name || "u").trim().charAt(0).toUpperCase() || "U");
+  if (merchantTrailTab === "payouts") {
+    const entries = [...(merchantTrailPayouts || [])]
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (entries.length) {
+      list.innerHTML = entries.slice(0, 50).map(e => `
+        <div class="trail-card payout">
+          <span class="trail-avatar">💸</span>
+          <span class="card-info">
+            <span class="card-name">Trail commission (2%)</span>
+            <span class="card-sub">${esc(e.label || "Trail commission")}${e.ts ? " · " + fmtDate(e.ts) + " " + fmtTime(e.ts) : ""}</span>
+          </span>
+          <span class="trail-amount">+🪙 ${fmtCredits(e.amount)}</span>
+        </div>`).join("");
+      return;
+    }
+    // No payout ledger entries yet: show per-user earned trail
+    // from tagged spending so the tab is never blank/wrong rate.
+    const earners = tags.filter(t => commissionOf(t) > 0)
+      .sort((a, b) => commissionOf(b) - commissionOf(a));
+    list.innerHTML = earners.length ? earners.map(t => `
+      <div class="trail-card payout">
+        <span class="trail-avatar">${initial(t.buyerName)}</span>
+        <span class="card-info">
+          <span class="card-name">${esc(t.buyerName || "user")}</span>
+          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · 2% trail</span>
+        </span>
+        <span class="trail-amount">+🪙 ${fmtCredits(commissionOf(t))}</span>
+      </div>`).join("")
+      : `<p class="empty-note">No trail payouts yet — tagged users' gift + game spending pays you 2% into your coins.</p>`;
+    return;
+  }
+  const sorted = merchantTrailTab === "byuser"
+    ? [...tags].sort((a, b) =>
+        (Number(b.spending) || 0) - (Number(a.spending) || 0))
+    : [...tags].sort((a, b) => (b.expiresAt || 0) - (a.expiresAt || 0));
+  list.innerHTML = sorted.length
+    ? sorted.slice(0, 50).map(t => {
+      const live = tagIsActive(t, now());
+      const kind = t.kind === "chain" ? "Downline"
+        : t.buyerRole ? roleName(t.buyerRole) : "Blue user";
+      return `
+      <div class="trail-card${live ? "" : " tag-expired"}">
+        <span class="trail-avatar">${initial(t.buyerName)}</span>
+        <span class="card-info">
+          <span class="card-name">${esc(t.buyerName || "user")} <span class="trail-kind">${esc(kind)}</span></span>
+          <span class="card-sub">Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : "—"} · ${live
+            ? "Expires " + fmtDate(t.expiresAt)
+            : "Expired " + fmtDate(t.expiresAt)}</span>
+          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · Trail +🪙 ${fmtCredits(commissionOf(t))}</span>
+        </span>
+        <span class="trail-amount">🪙 ${fmtCredits(t.spending)}</span>
+      </div>`;
+    }).join("")
+    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your coins.</p>`;
+}
+function renderRenewalPanel(profile, tags, trailPayouts) {
   const cycle = (profile && profile.cycle) || freshCycle(now());
   const tasks = cycle.tasks || {};
   const pts = renewalTaskPoints(tasks);
@@ -9748,27 +9913,17 @@ function renderRenewalPanel(profile, tags) {
       <div class="renewal-bar small"><div class="renewal-fill${t.cap && t.pts >= t.cap ? " maxed" : ""}" style="width:${Math.min(100, t.pct)}%"></div></div>
     </div>`).join("");
   const active = tags.filter(t => tagIsActive(t, now()));
+  merchantTrailTags = tags || [];
+  merchantTrailPayouts = trailPayouts || [];
+  merchantTrailCycleStart = Number(cycle.start) || 0;
+  const payoutsCycle = merchantTrailPayouts.filter(e =>
+    (Number(e.ts) || 0) >= merchantTrailCycleStart).length;
   $("merchant-trail-stats").innerHTML = `
-    <div class="admin-stat"><b>🪙 ${fmtCredits(cycle.trailCycle)}</b><span>Trail this cycle</span></div>
-    <div class="admin-stat"><b>🪙 ${fmtCredits(profile && profile.trailAllTime)}</b><span>Trail all-time</span></div>
-    <div class="admin-stat"><b>${active.length}</b><span>Active tags</span></div>`;
-  const sorted = [...tags].sort((a, b) =>
-    (b.expiresAt || 0) - (a.expiresAt || 0));
-  $("merchant-tags-list").innerHTML = sorted.length
-    ? sorted.slice(0, 50).map(t => {
-      const live = tagIsActive(t, now());
-      return `
-      <div class="admin-room-row${live ? "" : " tag-expired"}">
-        <span class="room-icon" style="background:#5b2333">🏷️</span>
-        <span class="card-info">
-          <span class="card-name">${esc(t.buyerName || "user")}</span>
-          <span class="card-sub">${t.kind === "chain" ? "Downline · " : t.buyerRole ? "" : "Blue user · "}Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : ""} · ${live
-            ? "Expires " + fmtDate(t.expiresAt)
-            : "Expired " + fmtDate(t.expiresAt)} · spent 🪙 ${fmtCredits(t.spending)}</span>
-        </span>
-      </div>`;
-    }).join("")
-    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your coins.</p>`;
+    <div class="trail-stat"><b>🪙 ${fmtCredits(cycle.trailCycle)}</b><span>Trail this cycle</span></div>
+    <div class="trail-stat"><b>🪙 ${fmtCredits(profile && profile.trailAllTime)}</b><span>Trail all-time</span></div>
+    <div class="trail-stat"><b>${fmtCredits(payoutsCycle)}</b><span>Payouts this cycle</span></div>
+    <div class="trail-stat"><b>${active.length}</b><span>Active tags</span></div>`;
+  renderTrailTags();
 }
 async function loadMerchantData() {
   if (merchantBusy) return;
@@ -9824,7 +9979,7 @@ async function loadMerchantData() {
     $("merchant-founder").classList.add("hidden");
     $("merchant-own").classList.remove("hidden");
     const [meSnap, salesSnap, reqSnap, myApps, downSnap, roleAppSnap,
-      tagsSnap] = await Promise.all([
+      tagsSnap, trailSnap] = await Promise.all([
       db.ref("users/" + myUid).once("value"),
       db.ref("sales").orderByChild("merchantUid").equalTo(myUid)
         .once("value"),
@@ -9840,6 +9995,9 @@ async function loadMerchantData() {
             .limitToLast(50).once("value")
         : Promise.resolve(null),
       db.ref("tags").orderByChild("sellerUid").equalTo(myUid)
+        .once("value").catch(() => null),
+      db.ref("users/" + myUid + "/coinHistory")
+        .orderByChild("type").equalTo("trail")
         .once("value").catch(() => null)
     ]);
     const allDownlineReqs = [];
@@ -9884,7 +10042,10 @@ async function loadMerchantData() {
     sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     // Repair any sale whose tag never landed (last 30 days).
     myTags = await backfillMyTags(sales, myTags).catch(() => myTags);
-    renderRenewalPanel(fresh, myTags);
+    const trailPayouts = [];
+    if (trailSnap) trailSnap.forEach(child =>
+      trailPayouts.push({ id: child.key, ...child.val() }));
+    renderRenewalPanel(fresh, myTags, trailPayouts);
     renderMerchantPromotion(myApps);
     renderMerchantRoleApplications();
     setMerchantBusy(true); // sync disabled on freshly rendered buttons
@@ -10269,7 +10430,7 @@ async function mpinSubmit() {
    user profile / PM Coins prefill it).
    Fields: Amount, Username, Confirm Username, Remarks
    (Optional), MPIN, Cancel / Transfer. Coins flow down only:
-   upline / higher-rank seller / Owner-Admin targets are blocked
+   upline / higher-rank seller / Owner-Staff-Admin targets are blocked
    (founder may send to anyone). MPIN is verified in-sheet;
    users with no MPIN get the create-MPIN flow first. */
 let transferBusy = false;
@@ -10350,7 +10511,7 @@ function validateTransferInput(input) {
     return { error: "You cannot transfer coins to yourself." };
   return { amount, username };
 }
-/* Block rule: upline / higher-rank seller / Owner-Admin.
+/* Block rule: upline / higher-rank seller / Owner-Staff-Admin.
    Founder (Owner) may send to anyone. Wording adapted from the
    seller rule so it reads as a transfer, not a sale. */
 function transferBlockReason(myRole, myUplineUid, target) {
@@ -10358,10 +10519,10 @@ function transferBlockReason(myRole, myUplineUid, target) {
   if (myUplineUid && target.uid === myUplineUid)
     return "🚫 You cannot transfer coins to your upline. Coins " +
       "flow down only — transfer to normal users or your downline.";
-  if (target.role === "founder" || target.role === "admin" ||
+  if (["founder", "staff", "admin"].includes(target.role) ||
       (SELLER_RANK[target.role] || 0) > (SELLER_RANK[myRole] || 0))
     return "🚫 Coins cannot be transferred to " +
-      (target.role === "founder" || target.role === "admin"
+      (["founder", "staff", "admin"].includes(target.role)
         ? "the " + roleName(target.role)
         : "a higher seller (" + roleName(target.role) + ")") +
       ". Transfer to normal users or your downline only.";
@@ -11126,9 +11287,11 @@ function init() {
     removeProfilePhoto("cover"));
   $("avatar-remove-btn").addEventListener("click", () =>
     removeProfilePhoto("avatar"));
-  $("admin-refresh-btn").addEventListener("click", loadAdminData);
+  $("admin-refresh-btn").addEventListener("click", () =>
+    adminEditMode === "staff" && !isFounder()
+      ? loadStaffEditData() : loadAdminData());
   $("admin-search").addEventListener("input", () => {
-    if (requireFounder()) renderAdminUsers();
+    if (canEditUsers()) renderAdminUsers();
   });
   $("admin-rooms-search").addEventListener("input", () => {
     if (requireFounder()) renderAdminRooms();
@@ -11171,6 +11334,11 @@ function init() {
   document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
     btn.addEventListener("click", () =>
       showMerchantTab(btn.dataset.merchantTab)));
+  document.querySelectorAll("[data-trail-tab]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      merchantTrailTab = btn.dataset.trailTab;
+      renderTrailTags();
+    }));
   $("merchant-calc-npr").addEventListener("input", () =>
     syncSellCalculator("npr"));
   $("merchant-calc-credits").addEventListener("input", () =>
