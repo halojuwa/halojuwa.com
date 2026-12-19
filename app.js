@@ -1729,8 +1729,11 @@ function ensureNotBanned() {
 
 /* ---------------- Auth screens ---------------- */
 function fillCountries() {
-  $("su-country").innerHTML = COUNTRIES.map(([name, flag]) =>
+  const options = COUNTRIES.map(([name, flag]) =>
     `<option value="${esc(name)}"${name === "Nepal" ? " selected" : ""}>${flag} ${esc(name)}</option>`).join("");
+  $("su-country").innerHTML = options;
+  const adminCountry = $("admin-country-select");
+  if (adminCountry) adminCountry.innerHTML = options;
 }
 function showAuth(which) {
   $("login-card").classList.toggle("hidden", which !== "login");
@@ -1913,8 +1916,8 @@ async function doSignup() {
   const dob = dobResult.ok ? dobResult.iso : "";
   const referral = normalizeReferralCode($("su-referral").value);
 
-  if (!/^[a-z0-9_]{3,20}$/.test(username))
-    return authError("signup-error", "Username must be 3–20 characters: letters, numbers or _ only.");
+  if (!/^[a-z0-9_]{7,20}$/.test(username))
+    return authError("signup-error", "Username must be more than 6 characters (7–20): letters, numbers or _ only.");
   if (password.length < 6)
     return authError("signup-error", "Password must be at least 6 characters.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
@@ -1997,12 +2000,24 @@ async function doLogin() {
       loading(false);
       return authError("login-error", "Wrong username or password.");
     }
-    const email = snap.val().email;
+    const mapping = snap.val() || {};
+    const email = mapping.email;
+    const pendingEmail = String(mapping.pendingEmail || "").trim();
     const persistence = $("login-remember").checked
       ? firebase.auth.Auth.Persistence.LOCAL
       : firebase.auth.Auth.Persistence.SESSION;
     await auth.setPersistence(persistence);
-    await auth.signInWithEmailAndPassword(email, password);
+    try {
+      await auth.signInWithEmailAndPassword(email, password);
+    } catch (firstError) {
+      // Owner-approved email change: if Firebase Auth already
+      // moved to the pending email but the DB mapping has not
+      // caught up, the pending email must still let them in.
+      if (!pendingEmail ||
+          pendingEmail.toLowerCase() === String(email || "").toLowerCase())
+        throw firstError;
+      await auth.signInWithEmailAndPassword(pendingEmail, password);
+    }
   } catch (e) {
     authError("login-error", friendlyAuthError(e));
   } finally {
@@ -2063,6 +2078,31 @@ async function enterApp(user) {
       { balanceAfter: WELCOME_CREDITS });
   } else {
     me = snap.val();
+  }
+  // Reconcile an Owner-approved email change: Firebase Auth is
+  // the source of truth for the login email. If Auth already
+  // moved (user confirmed, or clicked the verification link)
+  // sync profile + username mapping so login never breaks.
+  if (user.email && me.email &&
+      user.email.toLowerCase() !== String(me.email).toLowerCase()) {
+    const syncUpdates = {};
+    syncUpdates["users/" + myUid + "/email"] = user.email;
+    syncUpdates["users/" + myUid + "/emailVerified"] =
+      !!user.emailVerified;
+    syncUpdates["users/" + myUid + "/pendingEmail"] = null;
+    syncUpdates["users/" + myUid + "/pendingEmailSetAt"] = null;
+    syncUpdates["users/" + myUid + "/pendingEmailSetBy"] = null;
+    if (me.username)
+      syncUpdates["usernames/" + me.username] =
+        { uid: myUid, email: user.email };
+    try {
+      await db.ref().update(syncUpdates);
+      me.email = user.email;
+      me.emailVerified = !!user.emailVerified;
+      delete me.pendingEmail;
+      delete me.pendingEmailSetAt;
+      delete me.pendingEmailSetBy;
+    } catch (e) { /* login fallback via pendingEmail still works */ }
   }
   me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
@@ -2773,6 +2813,18 @@ function renderSettings() {
     $("settings-username").textContent = me ? "@" + me.username : "—";
   if ($("settings-email"))
     $("settings-email").textContent = (me && me.email) || "—";
+  if ($("settings-country"))
+    $("settings-country").textContent = me
+      ? flagOf(me.country) + " " + (me.country || "—") : "—";
+  const pendingBox = $("settings-pending-email-box");
+  if (pendingBox) {
+    const pending = me && me.pendingEmail;
+    pendingBox.classList.toggle("hidden", !pending);
+    if (pending && $("settings-pending-email-text"))
+      $("settings-pending-email-text").textContent =
+        "New email: " + pending + ". Current login email: " +
+        (me.email || "—") + ".";
+  }
   const blocked = (me && me.blockedUsers) || {};
   const ids = Object.keys(blocked);
   if ($("settings-blocked-note"))
@@ -2791,6 +2843,88 @@ async function sendPasswordReset() {
     await auth.sendPasswordResetEmail(email);
     toast("📧 Password reset link sent to " + email, 4500);
   } catch (e) { toast("Could not send reset email. Try again."); }
+}
+/* Owner-approved email change completion (v19z1). The Owner
+   only sets users/{uid}/pendingEmail — changing another user's
+   Firebase Auth email from this client is impossible, and
+   overwriting the DB login email alone would lock them out
+   (login resolves username -> mapping email -> Auth). So the
+   user confirms here with their password: reauthenticate,
+   update Auth email, then sync profile + mapping in one
+   multi-path update and send a verification link. If the
+   project requires verify-before-update, fall back to that
+   link flow; login's pendingEmail fallback + enterApp
+   reconciliation keep access working either way. */
+async function completePendingEmailChange() {
+  const errEl = $("settings-pending-email-error");
+  const fail = (msg) => {
+    if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); }
+  };
+  if (errEl) errEl.classList.add("hidden");
+  const user = auth.currentUser;
+  const pending = me && String(me.pendingEmail || "").trim();
+  const password = $("settings-pending-email-password").value;
+  if (!user || !pending) return fail("No pending email change.");
+  if (!password) return fail("Enter your current password.");
+  const btn = $("settings-pending-email-btn");
+  btn.disabled = true;
+  loading(true);
+  try {
+    const credential = firebase.auth.EmailAuthProvider
+      .credential(user.email, password);
+    await user.reauthenticateWithCredential(credential);
+    try {
+      await user.updateEmail(pending);
+    } catch (updateError) {
+      const code = (updateError && updateError.code) || "";
+      if ((code.includes("operation-not-allowed") ||
+           code.includes("requires-recent-login")) &&
+          typeof user.verifyBeforeUpdateEmail === "function") {
+        await user.verifyBeforeUpdateEmail(pending);
+        toast("📧 Open the link sent to " + pending +
+          ", then log in again to finish.", 6000);
+        return;
+      }
+      throw updateError;
+    }
+    // Auth email changed: sync DB now (enterApp also reconciles
+    // on next login if this write fails, and login falls back
+    // to the pending email meanwhile — no lockout).
+    const updates = {};
+    updates["users/" + myUid + "/email"] = pending;
+    updates["users/" + myUid + "/emailVerified"] = false;
+    updates["users/" + myUid + "/pendingEmail"] = null;
+    updates["users/" + myUid + "/pendingEmailSetAt"] = null;
+    updates["users/" + myUid + "/pendingEmailSetBy"] = null;
+    if (me.username)
+      updates["usernames/" + me.username] =
+        { uid: myUid, email: pending };
+    await db.ref().update(updates).catch(() => {});
+    me.email = pending;
+    me.emailVerified = false;
+    delete me.pendingEmail;
+    $("settings-pending-email-password").value = "";
+    try { await user.sendEmailVerification(); } catch (e) {}
+    startVerifyResendCooldown();
+    toast("📧 Email changed. Verify the link sent to " + pending, 5000);
+    showVerifyScreen(user, pending);
+  } catch (e) {
+    const code = (e && e.code) || "";
+    if (code.includes("wrong-password") ||
+        code.includes("invalid-credential") ||
+        code.includes("invalid-login-credentials"))
+      fail("Wrong password. Try again.");
+    else if (code.includes("email-already-in-use"))
+      fail("That email is already registered to another account. Contact Admin / Help Center.");
+    else if (code.includes("invalid-email"))
+      fail("That email address is not valid. Contact Admin / Help Center.");
+    else if (code.includes("too-many-requests"))
+      fail("Too many tries. Please wait a bit and try again.");
+    else fail(friendlyAuthError(e));
+  } finally {
+    btn.disabled = false;
+    loading(false);
+  }
 }
 
 /* ---------------- XP & credits ---------------- */
@@ -3291,8 +3425,8 @@ async function createRoom() {
   if (!ensureNotBanned() || createRoomBusy) return;
   const name = $("cr-name").value.trim();
   const desc = $("cr-desc").value.trim();
-  if (name.length < 3 || name.length > 30)
-    return createRoomError("Room name must be 3–30 characters.");
+  if (name.length < 8 || name.length > 30)
+    return createRoomError("Room name must be more than 7 characters (8–30).");
   if (desc.length > 80)
     return createRoomError("Description must be 80 characters or less.");
   createRoomBusy = true;
@@ -5448,6 +5582,13 @@ function renderProfile() {
   renderHouseFeesTotal();
   $("profile-status").value = me.status || "";
   $("profile-bio").value = me.bio || "";
+  if ($("profile-locked-username"))
+    $("profile-locked-username").textContent = "@" + (me.username || "—");
+  if ($("profile-locked-country"))
+    $("profile-locked-country").textContent =
+      flagOf(me.country) + " " + (me.country || "—");
+  if ($("profile-locked-email"))
+    $("profile-locked-email").textContent = me.email || "—";
   $("avatar-picker").innerHTML = AVATARS.map(a =>
     `<button data-avatar="${a}" class="${a === pickedAvatar ? "selected" : ""}">${a}</button>`).join("");
   $("color-picker").innerHTML = COLORS.map(c =>
@@ -7296,9 +7437,24 @@ function renderAdminSelected() {
     renameInput.value = target.username || "";
     $("admin-level-input").value = levelFromXP(target.xp);
     $("admin-xp-input").value = Number(target.xp) || 0;
+    $("admin-country-select").value =
+      COUNTRIES.some(c => c[0] === target.country)
+        ? target.country : "Other";
+    $("admin-email-input").value =
+      target.pendingEmail || target.email || "";
   }
-  ["admin-rename-btn", "admin-set-level-btn", "admin-set-xp-btn"]
+  ["admin-rename-btn", "admin-set-level-btn", "admin-set-xp-btn",
+   "admin-set-country-btn", "admin-set-email-btn",
+   "admin-cancel-email-btn"]
     .forEach(id => { $(id).disabled = adminBusy; });
+  $("admin-cancel-email-btn").classList
+    .toggle("hidden", !target.pendingEmail);
+  $("admin-email-note").textContent =
+    "Current login email: " + (target.email || "—") +
+    (target.pendingEmail
+      ? " · ⏳ Pending new email: " + target.pendingEmail +
+        " (waiting for user password confirmation in Settings)"
+      : "");
   const verifiedBtn = $("admin-verified-btn");
   const hasV = target.verified === true ||
     (target.role === "founder" && target.emailVerified);
@@ -7468,8 +7624,8 @@ async function adminRenameUser(btn) {
   if (!target) return adminError("Select a user first.");
   const next = $("admin-rename-input").value.trim().toLowerCase();
   const prev = String(target.username || "").toLowerCase();
-  if (!/^[a-z0-9_]{3,20}$/.test(next))
-    return adminError("Username must be 3–20 characters: letters, numbers or _ only.");
+  if (!/^[a-z0-9_]{7,20}$/.test(next))
+    return adminError("Username must be more than 6 characters (7–20): letters, numbers or _ only.");
   if (next === prev) return adminError("That is already their username.");
   if (!twoTapConfirm(btn,
       "⚠️ Tap again: rename " + prev + " → " + next +
@@ -7483,7 +7639,9 @@ async function adminRenameUser(btn) {
     // Claim the new ID first (transaction: only if free or
     // already this user's), so two renames can't collide.
     const claim = await db.ref("usernames/" + next).transaction(cur =>
-      !cur ? { uid: target.uid, email }
+      !cur ? { uid: target.uid, email,
+               ...(target.pendingEmail
+                 ? { pendingEmail: target.pendingEmail } : {}) }
         : cur.uid === target.uid ? cur : undefined);
     if (!claim.committed || !claim.snapshot.val() ||
         claim.snapshot.val().uid !== target.uid)
@@ -7492,7 +7650,9 @@ async function adminRenameUser(btn) {
     // Atomic move: profile name + new mapping, old mapping gone.
     const updates = {};
     updates["users/" + target.uid + "/username"] = next;
-    updates["usernames/" + next] = { uid: target.uid, email };
+    updates["usernames/" + next] = { uid: target.uid, email,
+      ...(target.pendingEmail
+        ? { pendingEmail: target.pendingEmail } : {}) };
     if (prev && prev !== next) updates["usernames/" + prev] = null;
     await db.ref().update(updates);
     claimed = false; // committed; no rollback from here
@@ -7592,6 +7752,114 @@ async function adminToggleVerified(btn) {
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("Verified change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminSetCountry() {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const country = $("admin-country-select").value;
+  if (!COUNTRIES.some(c => c[0] === country))
+    return adminError("Choose a country.");
+  if (country === target.country)
+    return adminError("That is already their country.");
+  setAdminBusy(true);
+  adminError("");
+  try {
+    await db.ref("users/" + target.uid + "/country").set(country);
+    if (target.uid === myUid && me) { me.country = country; renderMe(); }
+    await writeAdminLog("set_country", target, 0,
+      (target.country || "—") + " → " + country).catch(() => {});
+    notifyUser(target.uid, "🌍", "Country updated",
+      "The Owner changed your country to " + country + ".",
+      "account").catch(() => {});
+    toast("🌍 " + target.username + " country: " + country);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Country change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+/* Owner sets a pending email only (see
+   completePendingEmailChange): the login email in Auth + DB
+   mapping changes after the user confirms with their
+   password, so the old email keeps working until then. */
+async function adminSetPendingEmail(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const email = $("admin-email-input").value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return adminError("Please enter a valid email address.");
+  if (email === String(target.email || "").toLowerCase())
+    return adminError("That is already their login email.");
+  if (email === String(target.pendingEmail || "").toLowerCase())
+    return adminError("That email is already pending for this user.");
+  const clash = Object.keys(adminUsers || {}).some(uid =>
+    uid !== target.uid && adminUsers[uid] &&
+    (String(adminUsers[uid].email || "").toLowerCase() === email ||
+     String(adminUsers[uid].pendingEmail || "").toLowerCase() === email));
+  if (clash)
+    return adminError("That email is already used by another HeyChum user.");
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again: set pending email for " + target.username))
+    return;
+  toast("Processing…");
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const updates = {};
+    updates["users/" + target.uid + "/pendingEmail"] = email;
+    updates["users/" + target.uid + "/pendingEmailSetAt"] = now();
+    updates["users/" + target.uid + "/pendingEmailSetBy"] = myUid;
+    if (target.username)
+      updates["usernames/" + target.username + "/pendingEmail"] = email;
+    await db.ref().update(updates);
+    if (target.uid === myUid && me) me.pendingEmail = email;
+    await writeAdminLog("set_pending_email", target, 0,
+      "pending email set by Owner").catch(() => {});
+    notifyUser(target.uid, "📧", "Email change approved",
+      "The Owner approved a new email for you. Open Settings and confirm with your password to finish.",
+      "account").catch(() => {});
+    toast("📧 Pending email set for " + target.username +
+      " — user confirms in Settings");
+    $("admin-rename-input").dataset.uid = ""; // refill fields
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Email change failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+async function adminCancelPendingEmail(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target || !target.pendingEmail) return;
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again: cancel pending email for " + target.username))
+    return;
+  toast("Processing…");
+  setAdminBusy(true);
+  adminError("");
+  try {
+    const updates = {};
+    updates["users/" + target.uid + "/pendingEmail"] = null;
+    updates["users/" + target.uid + "/pendingEmailSetAt"] = null;
+    updates["users/" + target.uid + "/pendingEmailSetBy"] = null;
+    if (target.username)
+      updates["usernames/" + target.username + "/pendingEmail"] = null;
+    await db.ref().update(updates);
+    if (target.uid === myUid && me) delete me.pendingEmail;
+    await writeAdminLog("cancel_pending_email", target, 0)
+      .catch(() => {});
+    toast("Pending email cancelled for " + target.username);
+    $("admin-rename-input").dataset.uid = ""; // refill fields
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Cancel failed. Please try again.");
   } finally {
     setAdminBusy(false);
   }
@@ -7768,7 +8036,14 @@ function adminActionLabel(action) {
     reject_merchant: "✕ Rejected merchant application",
     approve_role: "🎖️ Approved role application (coins given)",
     reject_role: "✕ Rejected role application",
-    decline_role: "❌ Declined role application (role changed)"
+    decline_role: "❌ Declined role application (role changed)",
+    rename_user: "🆔 Renamed user ID",
+    set_level: "⭐ Set Level/XP",
+    verify_user: "✅ Gave Verified V",
+    unverify_user: "Removed Verified V",
+    set_country: "🌍 Changed country",
+    set_pending_email: "📧 Set pending email",
+    cancel_pending_email: "📧 Cancelled pending email"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
@@ -10931,6 +11206,12 @@ function init() {
   $("admin-set-level-btn").addEventListener("click", () => adminSetLevelXP("level"));
   $("admin-set-xp-btn").addEventListener("click", () => adminSetLevelXP("xp"));
   $("admin-verified-btn").addEventListener("click", (e) => adminToggleVerified(e.currentTarget));
+  $("admin-set-country-btn").addEventListener("click", adminSetCountry);
+  $("admin-set-email-btn").addEventListener("click", (e) => adminSetPendingEmail(e.currentTarget));
+  $("admin-cancel-email-btn").addEventListener("click", (e) => adminCancelPendingEmail(e.currentTarget));
+  const pendingEmailBtn = $("settings-pending-email-btn");
+  if (pendingEmailBtn)
+    pendingEmailBtn.addEventListener("click", completePendingEmailChange);
   $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
   $("banned-ok-btn").addEventListener("click", () => {
     $("banned-screen").classList.add("hidden");
