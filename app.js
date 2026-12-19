@@ -838,6 +838,7 @@ function recordCoinHistory(uid, amount, type, label, opts) {
   const entry = { amount: amount || 0, type: type || "other",
     label: label || "Coin change", ts: now() };
   if (opts.balanceAfter != null) entry.balanceAfter = opts.balanceAfter;
+  if (opts.remarks) entry.remarks = String(opts.remarks).slice(0, 120);
   return db.ref("users/" + uid + "/coinHistory").push(entry)
     .then(() => {}).catch(() => {});
 }
@@ -2305,8 +2306,8 @@ function menuAction(action) {
   } else if (action === "mpin") {
     openMpinSecurity();
   } else if (action === "send-credits") {
-    showView("peoples");
-    toast("💸 Tap a person, then choose Send Credits");
+    showView("menu");
+    openTransferCoins();
   } else if (action === "owner-panel") {
     if (isFounder()) openAdminPanel();
   } else if (action === "admin-panel") {
@@ -4203,7 +4204,7 @@ function readCustomBet(game) {
 
 function updateBalanceDisplays() {
   const bal = myCreditsLabel();
-  ["gift-balance", "games-balance", "transfer-balance", "store-balance"].forEach(id => {
+  ["gift-balance", "games-balance", "tc-balance", "store-balance"].forEach(id => {
     const el = $(id);
     if (el) el.textContent = bal;
   });
@@ -8269,100 +8270,248 @@ async function mpinSubmit() {
   }
 }
 
-/* ---------------- Credit transfer ---------------- */
+/* ---------------- Transfer Coins sheet ----------------
+   HeyChum's own pink/navy bottom sheet (Coins page Transfer,
+   menu Send Credits, user profile / PM Coins prefill it).
+   Fields: Amount, Username, Confirm Username, Remarks
+   (Optional), MPIN, Cancel / Transfer. Coins flow down only:
+   upline / higher-rank seller / Owner-Admin targets are blocked
+   (founder may send to anyone). MPIN is verified in-sheet;
+   users with no MPIN get the create-MPIN flow first. */
 let transferBusy = false;
-let transferArmedAmount = null; // amount awaiting second-tap confirmation
-
-function transferError(msg) {
-  const el = $("transfer-error");
+let tcMpinRecord = undefined; // undefined=unknown, null=none
+const tcNormName = (s) =>
+  String(s || "").trim().toLowerCase().replace(/^@+/, "");
+function tcError(msg) {
+  const el = $("tc-error");
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
 }
-function disarmTransfer() {
-  transferArmedAmount = null;
-  const btn = $("transfer-confirm-btn");
-  btn.disabled = false;
-  btn.textContent = "Send Credits";
+function tcSetBusy(busy) {
+  transferBusy = busy;
+  $("tc-submit-btn").disabled = busy;
+  $("tc-cancel-btn").disabled = busy;
+  $("tc-submit-btn").textContent = busy ? "Transferring…" : "Transfer";
 }
+function closeTransferCoins() {
+  if (transferBusy) return;
+  $("tc-mpin").value = "";
+  tcError("");
+  $("transfer-coins-modal").classList.add("hidden");
+}
+async function refreshTcMpinState() {
+  tcMpinRecord = await loadMpinRecord();
+  const has = !!tcMpinRecord;
+  const unlocked = now() < mpinUnlockedUntil;
+  $("tc-mpin").disabled = !has;
+  $("tc-mpin").placeholder = !has ? "Create MPIN first"
+    : unlocked ? "MPIN (unlocked ✓)" : "MPIN";
+  $("tc-mpin-create-btn").classList.toggle("hidden", has);
+  const note = $("tc-mpin-note");
+  note.textContent = !has
+    ? "🔐 You don't have an MPIN yet. Create one first, then transfer."
+    : unlocked
+      ? "🔓 MPIN unlocked for a few minutes — you can leave it blank."
+      : "";
+  note.classList.toggle("hidden", has && !unlocked);
+}
+function openTransferCoins(prefill) {
+  if (!me || !ensureNotBanned()) return;
+  prefill = prefill || {};
+  $("tc-amount").value = prefill.amount || "";
+  $("tc-username").value = prefill.username || "";
+  $("tc-confirm-username").value = prefill.username || "";
+  $("tc-remarks").value = "";
+  $("tc-mpin").value = "";
+  tcError("");
+  tcSetBusy(false);
+  updateBalanceDisplays();
+  $("transfer-coins-modal").classList.remove("hidden");
+  refreshTcMpinState();
+  setTimeout(() => $(prefill.username ? "tc-amount" : "tc-username").focus(), 80);
+}
+// Legacy entry points (user profile, PM Coins tab) prefill the sheet.
 function openTransfer() {
   if (!modalUser) return;
-  $("transfer-title").textContent = "💸 Send Credits to " + modalUser.username;
-  $("transfer-amount").value = 100;
-  transferError("");
-  disarmTransfer();
-  updateBalanceDisplays();
-  $("transfer-modal").classList.remove("hidden");
+  openTransferCoins({ username: modalUser.username, amount: 100 });
 }
-async function confirmTransfer() {
-  if (!ensureNotBanned() || transferBusy || !modalUser) return;
-  const target = modalUser;
-  const amount = Math.floor(Number($("transfer-amount").value));
-  if (!Number.isFinite(amount) || amount < 10 || amount > 10000)
-    return transferError("Enter an amount between 10 and 10,000 credits.");
-  if ((me.credits || 0) < amount)
-    return transferError("Not enough credits — you have 🪙 " + (me.credits || 0) + ".");
-  // Two-step confirm: first tap arms, second tap sends.
-  if (transferArmedAmount !== amount) {
-    transferArmedAmount = amount;
-    transferError("");
-    $("transfer-confirm-btn").textContent =
-      "Confirm: send 🪙 " + amount + " to " + target.username + "?";
-    return;
+/* Pure validation, separated so it can be sim-tested.
+   input: {amountRaw, username, confirmUsername, myUsername,
+   balance}; returns {error} or {amount, username}. */
+function validateTransferInput(input) {
+  const amount = Math.floor(Number(input.amountRaw));
+  if (!Number.isFinite(amount) || amount < 1 ||
+      String(input.amountRaw).trim() === "")
+    return { error: "Enter an amount of at least 🪙 1 coin." };
+  if (amount > (Number(input.balance) || 0))
+    return { error: "Not enough coins — you have 🪙 " +
+      fmtCredits(input.balance) + ", cannot transfer 🪙 " +
+      fmtCredits(amount) + "." };
+  const username = tcNormName(input.username);
+  if (!username) return { error: "Enter the receiver's username." };
+  if (username !== tcNormName(input.confirmUsername))
+    return { error: "Username and Confirm Username do not match. " +
+      "Type the same username in both fields." };
+  if (username === tcNormName(input.myUsername))
+    return { error: "You cannot transfer coins to yourself." };
+  return { amount, username };
+}
+/* Block rule: upline / higher-rank seller / Owner-Admin.
+   Founder (Owner) may send to anyone. Wording adapted from the
+   seller rule so it reads as a transfer, not a sale. */
+function transferBlockReason(myRole, myUplineUid, target) {
+  if (!target || myRole === "founder") return "";
+  if (myUplineUid && target.uid === myUplineUid)
+    return "🚫 You cannot transfer coins to your upline. Coins " +
+      "flow down only — transfer to normal users or your downline.";
+  if (target.role === "founder" || target.role === "admin" ||
+      (SELLER_RANK[target.role] || 0) > (SELLER_RANK[myRole] || 0))
+    return "🚫 Coins cannot be transferred to " +
+      (target.role === "founder" || target.role === "admin"
+        ? "the " + roleName(target.role)
+        : "a higher seller (" + roleName(target.role) + ")") +
+      ". Transfer to normal users or your downline only.";
+  return "";
+}
+/* Verify the in-sheet MPIN. Returns "" when OK, else an error
+   message. Honours the 5-try / 5-minute lock and 5-minute unlock. */
+async function verifyTcMpin(pinRaw) {
+  if (tcMpinRecord === undefined) await refreshTcMpinState();
+  if (!tcMpinRecord)
+    return "🔐 Create your MPIN first, then transfer.";
+  const pin = String(pinRaw || "").trim();
+  if (!pin && now() < mpinUnlockedUntil) return "";
+  if (now() < mpinLockUntil)
+    return "🔒 Too many wrong MPIN tries. Try again in " +
+      Math.ceil((mpinLockUntil - now()) / 60000) + " minute(s).";
+  if (!mpinValidFormat(pin))
+    return "Enter your 4–6 digit MPIN.";
+  const ok = await verifySecret(pin, tcMpinRecord.salt,
+    tcMpinRecord.hash);
+  if (!ok) {
+    mpinFails++;
+    if (mpinFails >= MPIN_MAX_FAILS) {
+      mpinLockUntil = now() + MPIN_UNLOCK_MS;
+      mpinFails = 0;
+      return "🔒 5 wrong MPIN tries — locked for 5 minutes.";
+    }
+    return "❌ Wrong MPIN. " + (MPIN_MAX_FAILS - mpinFails) +
+      " tries left.";
   }
-  if (!(await requireMpin("send 🪙 " + fmtCredits(amount) +
-      " credits to " + target.username))) return;
-  transferBusy = true;
-  $("transfer-confirm-btn").disabled = true;
-  $("transfer-confirm-btn").textContent = "Sending…";
+  mpinFails = 0;
+  mpinUnlockedUntil = now() + MPIN_UNLOCK_MS;
+  return "";
+}
+async function submitTransferCoins() {
+  if (transferBusy || !me || !ensureNotBanned()) return;
+  tcError("");
+  const remarks = $("tc-remarks").value.trim().slice(0, 120);
+  const checked = validateTransferInput({
+    amountRaw: $("tc-amount").value,
+    username: $("tc-username").value,
+    confirmUsername: $("tc-confirm-username").value,
+    myUsername: me.username,
+    balance: me.credits
+  });
+  if (checked.error) return tcError(checked.error);
+  const { amount, username } = checked;
+  tcSetBusy(true);
   try {
-    await changeCredits(-amount, "transfer_out",
-      "💸 Sent to " + target.username);
+    // Receiver must exist.
+    const nameSnap = await db.ref("usernames/" + username)
+      .once("value").catch(() => null);
+    if (!nameSnap || !nameSnap.exists() || !nameSnap.val().uid)
+      return tcError("❌ User \"" + username + "\" not found. " +
+        "Check the username spelling.");
+    const targetUid = nameSnap.val().uid;
+    if (targetUid === myUid)
+      return tcError("You cannot transfer coins to yourself.");
+    const targetSnap = await db.ref("users/" + targetUid)
+      .once("value").catch(() => null);
+    if (!targetSnap || !targetSnap.exists())
+      return tcError("❌ User \"" + username + "\" not found.");
+    const target = { uid: targetUid, ...targetSnap.val() };
+    if (target.banned)
+      return tcError("That user is banned and cannot receive coins.");
+    const block = transferBlockReason(me.role, me.uplineUid, target);
+    if (block) return tcError(block);
+    // MPIN: create-flow first when the user has none.
+    if (tcMpinRecord === undefined) await refreshTcMpinState();
+    if (!tcMpinRecord) {
+      tcError("🔐 Create your MPIN first, then tap Transfer again.");
+      $("tc-mpin-create-btn").classList.remove("hidden");
+      return;
+    }
+    const mpinErr = await verifyTcMpin($("tc-mpin").value);
+    if (mpinErr) { $("tc-mpin").value = ""; return tcError(mpinErr); }
+    // Deduct first (transaction, abort if balance dropped),
+    // then credit receiver; refund me if crediting fails.
+    await mergeStockIntoCoins(myUid, me).catch(() => {});
+    const deducted = await adjustUserCredits(myUid, -amount, true);
+    if (!deducted.committed)
+      return tcError("Not enough coins — you have 🪙 " +
+        fmtCredits(deducted.after) + ".");
+    let receiverAfter;
     try {
-      const creditResult = await db.ref("users/" + target.uid + "/credits")
-        .transaction(v => (v || 0) + amount);
-      recordCoinHistory(target.uid, amount, "transfer_in",
-        "💸 Received from " + me.username,
-        { balanceAfter: Number(creditResult.snapshot.val()) || 0 });
+      const credited = await adjustUserCredits(targetUid, amount, false);
+      receiverAfter = credited.after;
     } catch (e) {
-      // Refund if crediting them failed.
-      await changeCredits(amount, "refund",
-        "↩️ Refund: transfer to " + target.username + " failed");
+      await adjustUserCredits(myUid, amount, false).catch(() => {});
       throw e;
     }
-    await db.ref("transfers").push({
-      fromUid: myUid, toUid: target.uid,
+    me.credits = deducted.after;
+    renderMe();
+    updateBalanceDisplays();
+    const remarkText = remarks ? " — \"" + remarks + "\"" : "";
+    recordCoinHistory(myUid, -amount, "transfer_out",
+      "💸 Transferred to " + target.username + remarkText,
+      { balanceAfter: deducted.after, remarks });
+    recordCoinHistory(targetUid, amount, "transfer_in",
+      "💸 Received from " + me.username + remarkText,
+      { balanceAfter: receiverAfter, remarks });
+    db.ref("transfers").push({
+      fromUid: myUid, toUid: targetUid,
       fromName: me.username, toName: target.username,
-      amount, ts: now()
-    });
-    notifyUser(target.uid, "💸", "Credits received",
-      me.username + " sent you 🪙 " + amount + " credits", "credits");
-    // Notify them with a private message (best effort).
+      amount, remarks, ts: now()
+    }).catch(() => {});
+    notifyUser(targetUid, "💸", "Coins received",
+      me.username + " transferred you 🪙 " + fmtCredits(amount) +
+      " coins" + remarkText, "credits");
+    // PM to receiver (best effort).
     try {
-      const text = "💸 I sent you " + amount + " credits!";
-      await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages").push({
-        uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
+      const text = "💸 I transferred you 🪙 " + fmtCredits(amount) +
+        " coins." + (remarks ? "\n📝 Remarks: " + remarks : "");
+      await db.ref("pm/" + pmKey(myUid, targetUid) + "/messages").push({
+        uid: myUid, username: me.username, avatar: me.avatar,
+        color: me.color, role: me.role || "",
+        emailVerified: !!me.emailVerified, text, ts: now()
       });
-      await db.ref("pmThreads/" + myUid + "/" + target.uid).set({
+      await db.ref("pmThreads/" + myUid + "/" + targetUid).set({
         username: target.username, avatar: target.avatar || "😀",
         color: target.color || "#2a3460", role: target.role || "",
         last: "You: " + text, ts: now()
       });
-      await db.ref("pmThreads/" + target.uid + "/" + myUid).set({
+      await db.ref("pmThreads/" + targetUid + "/" + myUid).set({
         username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
+        role: me.role || "", emailVerified: !!me.emailVerified,
+        last: text, ts: now()
       });
     } catch (e) { /* transfer itself already succeeded */ }
-    updateBalanceDisplays();
-    $("transfer-modal").classList.add("hidden");
     $("user-modal").classList.add("hidden");
-    toast("💸 Sent " + amount + " credits to " + target.username + "!");
+    closeTransferCoinsForce();
+    toast("✅ Transferred 🪙 " + fmtCredits(amount) + " to " +
+      target.username + ". Balance: 🪙 " +
+      fmtCredits(deducted.after), 5000);
+    if (currentViewName === "coin-history") openCoinHistory();
   } catch (e) {
-    transferError("Transfer failed. Please try again.");
+    tcError("Transfer failed. Check your connection and try again.");
   } finally {
-    transferBusy = false;
-    disarmTransfer();
+    tcSetBusy(false);
   }
+}
+function closeTransferCoinsForce() {
+  $("tc-mpin").value = "";
+  $("transfer-coins-modal").classList.add("hidden");
 }
 
 /* ---------------- Daily Spin ---------------- */
@@ -8757,10 +8906,8 @@ function init() {
   $("coins-buy-btn").addEventListener("click", () => {
     walletReturnView = "coin-history"; openBuyCoins(true);
   });
-  $("coins-transfer-btn").addEventListener("click", () => {
-    showView("peoples");
-    toast("💸 Tap a person, then choose Send Credits");
-  });
+  $("coins-transfer-btn").addEventListener("click", () =>
+    openTransferCoins());
   $("coins-spin-row").addEventListener("click", openSpin);
   $("buy-coins-back-btn").addEventListener("click",
     () => closeWalletPage("buy-coins"));
@@ -8864,14 +9011,24 @@ function init() {
     if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
   });
   $("um-send-credits-btn").addEventListener("click", openTransfer);
-  $("transfer-confirm-btn").addEventListener("click", confirmTransfer);
-  $("transfer-amount").addEventListener("input", disarmTransfer);
-  document.querySelectorAll("[data-transfer-amount]").forEach(chip =>
-    chip.addEventListener("click", () => {
-      $("transfer-amount").value = chip.dataset.transferAmount;
-      disarmTransfer();
-      transferError("");
-    }));
+  $("tc-submit-btn").addEventListener("click", submitTransferCoins);
+  $("tc-cancel-btn").addEventListener("click", closeTransferCoins);
+  $("tc-close-btn").addEventListener("click", closeTransferCoins);
+  $("transfer-coins-modal").addEventListener("click", (e) => {
+    if (e.target === $("transfer-coins-modal")) closeTransferCoins();
+  });
+  $("tc-mpin-create-btn").addEventListener("click", async () => {
+    // Create-MPIN flow on top of the sheet; sheet stays open behind.
+    if (await requireMpin("transfer coins")) {
+      await refreshTcMpinState();
+      toast("🔐 MPIN ready — tap Transfer to send your coins.");
+    }
+  });
+  ["tc-amount", "tc-username", "tc-confirm-username", "tc-remarks", "tc-mpin"]
+    .forEach(id => $(id).addEventListener("input", () => tcError("")));
+  $("tc-mpin").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitTransferCoins();
+  });
 
   $("profile-save-btn").addEventListener("click", saveProfile);
   $("admin-open-btn").addEventListener("click", openAdminPanel);

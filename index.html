@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219l">
+<link rel="stylesheet" href="styles.css?v=20261219m">
 </head>
 <body>
 
@@ -97,7 +97,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19l</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19m</span></button>
     <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
   </header>
 
@@ -587,22 +587,35 @@
   </div>
 </div>
 
-<!-- Send credits modal -->
-<div id="transfer-modal" class="modal hidden">
-  <div class="modal-card">
-    <button class="modal-close" data-close="transfer-modal">✕</button>
-    <h3 id="transfer-title">💸 Send Credits</h3>
-    <p class="auth-sub">Your balance: <span id="transfer-balance">🪙 0</span></p>
-    <label class="field-label" for="transfer-amount">Amount (10–10,000 credits)</label>
-    <input id="transfer-amount" class="field" type="number" inputmode="numeric" min="10" max="10000" step="1" value="100">
-    <div class="bet-row transfer-quick">
-      <button type="button" class="bet-chip" data-transfer-amount="50">🪙 50</button>
-      <button type="button" class="bet-chip" data-transfer-amount="100">🪙 100</button>
-      <button type="button" class="bet-chip" data-transfer-amount="500">🪙 500</button>
-      <button type="button" class="bet-chip" data-transfer-amount="1000">🪙 1,000</button>
+<!-- Transfer Coins sheet (HeyChum own pink/navy design) -->
+<div id="transfer-coins-modal" class="modal tc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="tc-title">
+  <div class="modal-card tc-sheet">
+    <div class="tc-grab" aria-hidden="true"></div>
+    <div class="tc-head">
+      <span class="tc-head-icon" aria-hidden="true">🪙</span>
+      <div class="tc-head-text">
+        <h3 id="tc-title">Transfer Coins</h3>
+        <p class="tc-balance-line">Your balance: <b id="tc-balance">🪙 0</b></p>
+      </div>
+      <button type="button" id="tc-close-btn" class="tc-close" aria-label="Close transfer">✕</button>
     </div>
-    <p id="transfer-error" class="form-error hidden"></p>
-    <button id="transfer-confirm-btn" class="btn-primary">Send Credits</button>
+    <label class="field-label" for="tc-amount">Amount</label>
+    <input id="tc-amount" class="field tc-field" type="number" inputmode="numeric" min="1" step="1" placeholder="Amount">
+    <label class="field-label" for="tc-username">Username</label>
+    <input id="tc-username" class="field tc-field" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="Username">
+    <label class="field-label" for="tc-confirm-username">Confirm Username</label>
+    <input id="tc-confirm-username" class="field tc-field" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="Confirm Username">
+    <label class="field-label" for="tc-remarks">Remarks <span class="optional">(Optional)</span></label>
+    <input id="tc-remarks" class="field tc-field" type="text" autocomplete="off" maxlength="120" placeholder="Remarks (Optional)">
+    <label class="field-label" for="tc-mpin">MPIN</label>
+    <input id="tc-mpin" class="field tc-field tc-mpin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="MPIN">
+    <p id="tc-mpin-note" class="tc-mpin-note hidden"></p>
+    <button type="button" id="tc-mpin-create-btn" class="btn-soft tc-mpin-create hidden">🔐 Create MPIN first</button>
+    <p id="tc-error" class="form-error hidden" role="alert"></p>
+    <div class="tc-actions">
+      <button type="button" id="tc-cancel-btn" class="tc-cancel-btn">Cancel</button>
+      <button type="button" id="tc-submit-btn" class="tc-submit-btn">Transfer</button>
+    </div>
   </div>
 </div>
 
@@ -1009,7 +1022,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19l</b></p>
+    <p class="about-line">Version <b>2026.12.19m</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1139,6 +1152,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219l"></script>
+<script src="app.js?v=20261219m"></script>
 </body>
 </html>
