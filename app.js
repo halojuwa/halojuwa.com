@@ -9329,24 +9329,31 @@ function postAuthorPublic(author, post, atTs) {
   if (POST_PUBLIC_ROLES.includes(role)) return true;
   return !!vipOf(author || post, atTs);
 }
-function postVisibleTo(post, author, viewer, atTs) {
+function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
   if (!post || !post.uid || !viewer || !viewer.uid) return false;
   if (post.pinned) return true; // pinned: top of every feed
-  if (viewer.uid === post.uid) return true;
   if (viewer.role === "founder" || viewer.role === "staff")
     return true; // Owner/Staff see all (pin + moderation)
-  if (postAuthorPublic(author, post, atTs)) return true;
-  const vFriends = viewer.friends || {};
-  const vFollowing = viewer.following || {};
-  const aFriends = (author && author.friends) || {};
-  const aFollowers = (author && author.followers) || {};
-  return !!(vFriends[post.uid] || aFriends[viewer.uid] ||
-    vFollowing[post.uid] || aFollowers[viewer.uid]);
-}
-function postAudienceLabel(post, author, atTs) {
-  if (post && post.pinned) return "📌 Pinned for everyone";
-  return postAuthorPublic(author, post, atTs)
-    ? "🌍 Everyone" : "👥 Friends & followers";
+  const audienceOf = (uid, auth, snapshot) => {
+    if (viewer.uid === uid) return true;
+    if (postAuthorPublic(auth, snapshot, atTs)) return true;
+    const vFriends = viewer.friends || {};
+    const vFollowing = viewer.following || {};
+    const aFriends = (auth && auth.friends) || {};
+    const aFollowers = (auth && auth.followers) || {};
+    return !!(vFriends[uid] || aFriends[viewer.uid] ||
+      vFollowing[uid] || aFollowers[viewer.uid]);
+  };
+  if (!audienceOf(post.uid, author, post)) return false;
+  // Shared post (v20u): viewer must ALSO be in the original
+  // author's audience, so sharing never widens a private post.
+  // Original pinned / VIP / team posts are public to everyone.
+  const orig = post.sharedFrom;
+  if (orig && orig.uid && orig.uid !== post.uid && !orig.pinned) {
+    const origAuthor = authorsByUid ? authorsByUid[orig.uid] : null;
+    if (!audienceOf(orig.uid, origAuthor, orig)) return false;
+  }
+  return true;
 }
 const postPinAllowed = (role) => role === "founder" || role === "staff";
 const canPinPosts = () => postPinAllowed(me && me.role);
@@ -9367,7 +9374,8 @@ const postAuthorCache = {}; // uid -> {profile, at}
 async function fetchPostAuthors(posts) {
   const authors = {};
   const missing = [];
-  [...new Set(posts.map(p => p && p.uid).filter(Boolean))]
+  [...new Set(posts.flatMap(p => [p && p.uid,
+    p && p.sharedFrom && p.sharedFrom.uid]).filter(Boolean))]
     .forEach(uid => {
       if (uid === myUid) { authors[uid] = { ...(me || {}), uid }; return; }
       const c = postAuthorCache[uid];
@@ -9393,7 +9401,7 @@ async function ensurePostVisible(postId) {
     if (!s.exists()) { toast("Post not found."); return false; }
     const post = { id: postId, ...s.val() };
     const authors = await fetchPostAuthors([post]);
-    if (postVisibleTo(post, authors[post.uid], viewerForPosts()))
+    if (postVisibleTo(post, authors[post.uid], viewerForPosts(), null, authors))
       return true;
     toast("👥 This post is for friends & followers only.");
     return false;
@@ -9424,6 +9432,223 @@ const pinButtonHTML = (p) => canPinPosts()
 const pinnedBadgeHTML = (p) => p.pinned
   ? `<span class="pinned-badge">📌 Pinned${p.pinnedByName ? " by " + esc(p.pinnedByName) : ""}</span>`
   : "";
+/* Reactions + Share (v20u), HeyChum own style.
+   Tap Like = 👍; long-press / hover opens the reaction bar.
+   Stored posts/{id}/reactions/{uid} = key. Legacy likes/{uid}
+   count as 👍 until that user picks a reaction (then migrated). */
+const POST_REACTIONS = [
+  ["like", "👍", "Like"], ["love", "❤️", "Love"],
+  ["care", "🥰", "Care"], ["haha", "😆", "Haha"],
+  ["wow", "😮", "Wow"], ["sad", "😢", "Sad"],
+  ["angry", "😡", "Angry"]];
+const reactionInfo = (k) =>
+  POST_REACTIONS.find(r => r[0] === k) || POST_REACTIONS[0];
+function postReactionsOf(p) {
+  const out = {};
+  Object.keys(p.likes || {}).forEach(uid => { out[uid] = "like"; });
+  Object.entries(p.reactions || {}).forEach(([uid, k]) => {
+    if (POST_REACTIONS.some(r => r[0] === k)) out[uid] = k;
+  });
+  return out;
+}
+function reactionSummary(p) {
+  const counts = {};
+  Object.values(postReactionsOf(p)).forEach(k =>
+    counts[k] = (counts[k] || 0) + 1);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const top = POST_REACTIONS.filter(r => counts[r[0]])
+    .sort((a, b) => counts[b[0]] - counts[a[0]]).slice(0, 3);
+  return { counts, total, top };
+}
+function postActionsHTML(p) {
+  const mine = postReactionsOf(p)[myUid] || "";
+  const info = mine ? reactionInfo(mine) : null;
+  const sum = reactionSummary(p);
+  const commentCount = p.comments ? Object.keys(p.comments).length : 0;
+  const shareCount = Number(p.shareCount) || 0;
+  return `${sum.total ? `<div class="post-reaction-summary" title="${esc(POST_REACTIONS.filter(r => sum.counts[r[0]]).map(r => r[1] + " " + r[2] + " " + sum.counts[r[0]]).join(" · "))}"><span class="prs-icons">${sum.top.map(r => `<span class="prs-icon prs-${r[0]}">${r[1]}</span>`).join("")}</span> ${sum.total}</div>` : ""}
+    <div class="post-actions">
+      <span class="post-react-wrap">
+        <button type="button" data-react-btn="${esc(p.id)}" class="post-react-btn${mine ? " reacted react-" + mine : ""}" aria-haspopup="true">${info ? info[1] + " " + info[2] : "👍 Like"}</button>
+        <span class="post-reaction-bar" role="menu" aria-label="Choose reaction">${POST_REACTIONS.map(r =>
+          `<button type="button" data-react="${esc(p.id)}" data-reaction="${r[0]}" class="prb-btn${mine === r[0] ? " active" : ""}" title="${r[2]}" aria-label="${r[2]}"><span class="prb-emoji">${r[1]}</span><small>${r[2]}</small></button>`).join("")}</span>
+      </span>
+      <button type="button" data-comments="${esc(p.id)}">💬 ${commentCount || ""} Comment</button>
+      <button type="button" data-share-post="${esc(p.id)}">↗️ Share${shareCount ? " " + shareCount : ""}</button>
+      ${pinButtonHTML(p)}
+    </div>`;
+}
+function sharedOriginalHTML(p) {
+  const o = p.sharedFrom;
+  if (!o) return "";
+  return `<div class="shared-original">
+    <div class="post-head">${avatarHTML(o)}
+      <span class="card-info">
+        <span class="card-name">${vipNameHTML(o.username, o)}${roleBadge(o.role)}${verifiedBadge(o)}${vipBadge(o)}</span>
+        <span class="card-sub">${fmtDate(o.ts)} · ${fmtTime(o.ts)}</span>
+      </span>
+    </div>
+    ${o.text ? `<p class="post-text">${esc(o.text)}</p>` : ""}
+    ${validPhoto(o.photo) ? `<img class="post-photo" src="${validPhoto(o.photo)}" alt="Shared photo">` : ""}
+  </div>`;
+}
+const postBodyHTML = (p) =>
+  `${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
+   ${p.sharedFrom ? sharedOriginalHTML(p)
+     : validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}`;
+function bindPostActions(container, onChange) {
+  if (!container) return;
+  const done = () => { if (onChange) onChange(); };
+  container.querySelectorAll("[data-react-btn]").forEach(btn => {
+    let pressTimer = null, longPressed = false;
+    const wrap = btn.closest(".post-react-wrap");
+    const open = () => wrap && wrap.classList.add("bar-open");
+    const closeSoon = () => setTimeout(() =>
+      wrap && wrap.classList.remove("bar-open"), 350);
+    btn.addEventListener("pointerdown", () => {
+      longPressed = false;
+      pressTimer = setTimeout(() => { longPressed = true; open(); }, 420);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(ev =>
+      btn.addEventListener(ev, () => clearTimeout(pressTimer)));
+    btn.addEventListener("contextmenu", e => { e.preventDefault(); open(); });
+    btn.addEventListener("mouseenter", open);
+    if (wrap) wrap.addEventListener("mouseleave", closeSoon);
+    btn.addEventListener("click", () => {
+      if (longPressed) { longPressed = false; return; }
+      setPostReaction(btn.dataset.reactBtn, null).then(done);
+    });
+  });
+  container.querySelectorAll("[data-react]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const wrap = btn.closest(".post-react-wrap");
+      if (wrap) wrap.classList.remove("bar-open");
+      setPostReaction(btn.dataset.react, btn.dataset.reaction).then(done);
+    }));
+  container.querySelectorAll("[data-comments]").forEach(el =>
+    el.addEventListener("click", () => openComments(el.dataset.comments)));
+  container.querySelectorAll("[data-share-post]").forEach(el =>
+    el.addEventListener("click", () => openSharePost(el.dataset.sharePost)));
+  container.querySelectorAll("[data-pin-post]").forEach(el =>
+    el.addEventListener("click", async () => {
+      await togglePinPost(el.dataset.pinPost, !!el.dataset.pinned);
+      done();
+    }));
+}
+async function setPostReaction(postId, key) {
+  // key null = tap Like (toggle 👍 / remove any reaction);
+  // a key = pick that reaction (same key again removes it).
+  if (!ensureNotBanned()) return;
+  if (!(await ensurePostVisible(postId))) return;
+  try {
+    const snap = await db.ref("posts/" + postId).once("value");
+    if (!snap.exists()) return toast("Post not found.");
+    const post = { id: postId, ...snap.val() };
+    const mine = postReactionsOf(post)[myUid] || "";
+    const next = key === null ? (mine ? "" : "like")
+      : (mine === key ? "" : key);
+    const updates = {};
+    updates["reactions/" + myUid] = next || null;
+    updates["likes/" + myUid] = null; // legacy like migrated
+    await db.ref("posts/" + postId).update(updates);
+    if (next && next !== mine) {
+      addXP(1);
+      const info = reactionInfo(next);
+      notifyUser(post.uid, info[1], "New reaction",
+        me.username + " reacted " + info[1] + " " + info[2] +
+        " to your post", "reaction");
+    }
+  } catch (e) { toast("Could not react. Try again."); }
+}
+const postLink = (postId) =>
+  "https://halojuwa.com/?post=" + encodeURIComponent(postId);
+function openSharePost(postId) {
+  let sheet = $("share-post-sheet");
+  if (!sheet) {
+    sheet = document.createElement("div");
+    sheet.id = "share-post-sheet";
+    sheet.className = "share-sheet-backdrop hidden";
+    sheet.innerHTML = `<div class="share-sheet" role="dialog" aria-label="Share post">
+      <div class="share-sheet-head"><b>↗️ Share post</b>
+        <button type="button" data-share-close aria-label="Close">✕</button></div>
+      <textarea id="share-caption" maxlength="500" rows="3"
+        placeholder="Say something about this post… (optional)"></textarea>
+      <button type="button" class="share-main-btn" data-share-feed>📰 Share to my feed</button>
+      <div class="share-row">
+        <button type="button" data-share-copy>🔗 Copy link</button>
+        <button type="button" data-share-native>📤 More…</button>
+      </div>
+    </div>`;
+    document.body.appendChild(sheet);
+    sheet.addEventListener("click", e => {
+      if (e.target === sheet || e.target.closest("[data-share-close]"))
+        sheet.classList.add("hidden");
+    });
+    sheet.querySelector("[data-share-feed]").addEventListener("click", async () => {
+      const caption = $("share-caption").value.trim();
+      sheet.classList.add("hidden");
+      await sharePostToFeed(sheet.dataset.postId, caption);
+    });
+    sheet.querySelector("[data-share-copy]").addEventListener("click", async () => {
+      const link = postLink(sheet.dataset.postId);
+      try { await navigator.clipboard.writeText(link); toast("🔗 Link copied"); }
+      catch (e) { prompt("Copy this link:", link); }
+      sheet.classList.add("hidden");
+    });
+    sheet.querySelector("[data-share-native]").addEventListener("click", async () => {
+      const link = postLink(sheet.dataset.postId);
+      sheet.classList.add("hidden");
+      if (navigator.share) {
+        try { await navigator.share({ title: "HeyChum post", url: link }); }
+        catch (e) { /* user cancelled */ }
+      } else {
+        try { await navigator.clipboard.writeText(link); toast("🔗 Link copied"); }
+        catch (e) { prompt("Copy this link:", link); }
+      }
+    });
+  }
+  sheet.dataset.postId = postId;
+  $("share-caption").value = "";
+  sheet.classList.remove("hidden");
+  $("share-caption").focus();
+}
+async function sharePostToFeed(postId, caption) {
+  if (!ensureNotBanned()) return;
+  if (!(await ensurePostVisible(postId))) return;
+  try {
+    const snap = await db.ref("posts/" + postId).once("value");
+    if (!snap.exists()) return toast("Post not found.");
+    const orig = snap.val();
+    // Sharing a shared post shares the ORIGINAL post.
+    const src = orig.sharedFrom && orig.sharedFrom.postId
+      ? { ...orig.sharedFrom } : null;
+    const sharedFrom = src || {
+      postId, uid: orig.uid, username: orig.username || "",
+      avatar: orig.avatar || "", color: orig.color || "",
+      level: orig.level || 1, role: orig.role || "",
+      emailVerified: !!orig.emailVerified,
+      equippedFrame: orig.equippedFrame || "",
+      vipTier: orig.vipTier || "", vipExpiresAt: orig.vipExpiresAt || 0,
+      text: orig.text || "", photo: orig.photo || "",
+      ts: orig.ts || 0, pinned: !!orig.pinned };
+    await db.ref("posts").push({
+      uid: myUid, username: me.username, avatar: me.avatar,
+      color: me.color, level: levelFromXP(me.xp),
+      role: me.role || "", emailVerified: !!me.emailVerified,
+      equippedFrame: me.equippedFrame || "", ...vipSnapshot(me),
+      vipBoost: !!vipOf(me), text: caption || "",
+      sharedFrom, ts: now(), likes: {}, comments: {}
+    });
+    const targetId = sharedFrom.postId || postId;
+    db.ref("posts/" + targetId + "/shareCount")
+      .transaction(v => (Number(v) || 0) + 1).catch(() => {});
+    addXP(3);
+    notifyUser(sharedFrom.uid, "↗️", "Post shared",
+      me.username + " shared your post", "share");
+    toast("↗️ Shared to your feed");
+    if (currentViewName === "feed") renderFeed();
+  } catch (e) { toast("Could not share. Try again."); }
+}
 let feedRenderToken = 0;
 function renderFeed() {
   renderFeedHeader();
@@ -9453,36 +9678,22 @@ function renderFeed() {
         currentViewName !== "feed") return;
     const viewer = viewerForPosts();
     const posts = sortFeedPosts(all.filter(p =>
-      postVisibleTo(p, authors[p.uid], viewer))).slice(0, 50);
-    $("feed-list").innerHTML = posts.length ? posts.map(p => {
-      const likes = p.likes || {};
-      const liked = !!likes[myUid];
-      const commentCount = p.comments ? Object.keys(p.comments).length : 0;
-      return `<article class="post-card${p.pinned ? " pinned" : ""}">
+      postVisibleTo(p, authors[p.uid], viewer, null, authors))).slice(0, 50);
+    $("feed-list").innerHTML = posts.length ? posts.map(p =>
+      `<article class="post-card${p.pinned ? " pinned" : ""}">
         <div class="post-head">
           <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
           <span class="card-info">
             <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${pinnedBadgeHTML(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""} <span class="level-badge">Lv ${p.level || 1}</span></span>
-            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)} · <span class="post-audience">${postAudienceLabel(p, authors[p.uid])}</span></span>
+            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}${p.sharedFrom ? " · ↗️ shared a post" : ""}</span>
           </span>
         </div>
-        ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
-        ${validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}
-        <div class="post-actions">
-          <button data-like="${p.id}" class="${liked ? "liked" : ""}">${liked ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
-          <button data-comments="${p.id}">💬 ${commentCount} comments</button>
-          ${pinButtonHTML(p)}
-        </div>
-      </article>`;
-    }).join("") : `<p class="empty-note">No posts yet. Write the first one! ✍️</p>`;
+        ${postBodyHTML(p)}
+        ${postActionsHTML(p)}
+      </article>`).join("")
+      : `<p class="empty-note">No posts yet. Write the first one! ✍️</p>`;
     bindUserRows($("feed-list"));
-    document.querySelectorAll("[data-like]").forEach(el =>
-      el.addEventListener("click", () => toggleLike(el.dataset.like)));
-    document.querySelectorAll("[data-comments]").forEach(el =>
-      el.addEventListener("click", () => openComments(el.dataset.comments)));
-    document.querySelectorAll("[data-pin-post]").forEach(el =>
-      el.addEventListener("click", () =>
-        togglePinPost(el.dataset.pinPost, !!el.dataset.pinned)));
+    bindPostActions($("feed-list"));
   });
 }
 
@@ -9504,13 +9715,7 @@ async function createPost() {
     : "Posted! 📰 Friends & followers can see it");
 }
 
-async function toggleLike(postId) {
-  if (!(await ensurePostVisible(postId))) return;
-  const ref = db.ref("posts/" + postId + "/likes/" + myUid);
-  const snap = await ref.once("value");
-  if (snap.exists()) await ref.remove();
-  else { await ref.set(true); addXP(1); }
-}
+const toggleLike = (postId) => setPostReaction(postId, null);
 
 async function openComments(postId) {
   if (!(await ensurePostVisible(postId))) return;
@@ -10367,23 +10572,16 @@ document.addEventListener("click", (e) => {
    [Manage posts]. Own profile only for composer/manage. */
 const profilePostsState = {};
 function profilePostCardHTML(p, manage, author) {
-  const likes = p.likes || {};
-  const commentCount = p.comments ? Object.keys(p.comments).length : 0;
   return `<article class="post-card${p.pinned ? " pinned" : ""}">
     <div class="post-head">${avatarHTML(p)}
       <span class="card-info">
         <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${pinnedBadgeHTML(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""}</span>
-        <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)} · <span class="post-audience">${postAudienceLabel(p, author)}</span></span>
+        <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}${p.sharedFrom ? " · ↗️ shared a post" : ""}</span>
       </span>
       ${manage ? `<button type="button" class="post-delete-btn" data-delete-post="${esc(p.id)}" title="Delete post">🗑️ Delete</button>` : ""}
     </div>
-    ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
-    ${validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}
-    <div class="post-actions">
-      <button data-like="${esc(p.id)}" class="${likes[myUid] ? "liked" : ""}">${likes[myUid] ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
-      <button data-comments="${esc(p.id)}">💬 ${commentCount} comments</button>
-      ${pinButtonHTML(p)}
-    </div>
+    ${postBodyHTML(p)}
+    ${postActionsHTML(p)}
   </article>`;
 }
 function renderProfilePosts(prefix) {
@@ -10394,7 +10592,7 @@ function renderProfilePosts(prefix) {
   // Same visibility as Feed (v20t): normal posts only for the
   // author, friends and followers; pinned posts show to all.
   const visiblePosts = st.posts.filter(p =>
-    postVisibleTo(p, st.author, viewerForPosts()));
+    postVisibleTo(p, st.author, viewerForPosts(), null, st.authors));
   const shown = visiblePosts.filter(p =>
     st.filter === "photos" ? !!validPhoto(p.photo)
     : st.filter === "text" ? !validPhoto(p.photo) : true);
@@ -10442,16 +10640,7 @@ function renderProfilePosts(prefix) {
     btn.addEventListener("click", () => {
       st.filter = btn.dataset.fbFilter; renderProfilePosts(prefix);
     }));
-  el.querySelectorAll("[data-like]").forEach(btn =>
-    btn.addEventListener("click", () => toggleLike(btn.dataset.like)
-      .then(() => loadProfileSections(prefix, st.uid)).catch(() => {})));
-  el.querySelectorAll("[data-comments]").forEach(btn =>
-    btn.addEventListener("click", () => openComments(btn.dataset.comments)));
-  el.querySelectorAll("[data-pin-post]").forEach(btn =>
-    btn.addEventListener("click", async () => {
-      await togglePinPost(btn.dataset.pinPost, !!btn.dataset.pinned);
-      loadProfileSections(prefix, st.uid);
-    }));
+  bindPostActions(el, () => loadProfileSections(prefix, st.uid));
   el.querySelectorAll("[data-delete-post]").forEach(btn =>
     btn.addEventListener("click", async () => {
       if (!confirm("Delete this post?")) return;
@@ -10540,6 +10729,7 @@ async function loadProfileSections(prefix, uid) {
     const prev = profilePostsState[prefix] || {};
     profilePostsState[prefix] = {
       uid, posts: sortFeedPosts(posts), author: authors[uid] || null,
+      authors,
       filter: prev.uid === uid ? prev.filter || "all" : "all",
       filtersOpen: !!prev.filtersOpen, manage: !!prev.manage,
       draft: prev.uid === uid ? prev.draft || "" : "",
