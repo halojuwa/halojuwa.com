@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219z">
+<link rel="stylesheet" href="styles.css?v=20261219z1">
 </head>
 <body>
 
@@ -46,7 +46,8 @@
       <h1>Create your account</h1>
       <p class="auth-sub">Join HeyChum and start chatting in seconds. 🎁 New users get 🪙 30,000 free credits!</p>
       <label class="field-label" for="su-username">Username</label>
-      <input id="su-username" class="field" type="text" autocomplete="username" placeholder="3–20 letters, numbers, _" maxlength="20">
+      <input id="su-username" class="field" type="text" autocomplete="username" placeholder="7–20 letters, numbers, _" minlength="7" maxlength="20">
+      <p class="auth-sub">Username must be more than 6 characters.</p>
       <label class="field-label" for="su-password">Password</label>
       <input id="su-password" class="field" type="password" autocomplete="new-password" placeholder="At least 6 characters">
       <label class="field-label" for="su-email">Email</label>
@@ -97,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19z</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19z1</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -253,6 +254,12 @@
       <button type="button" id="coin-history-open-btn" class="btn-soft">🪙 Coin Wallet</button>
     </div>
     <div id="profile-edit-box" class="profile-edit-box hidden">
+      <div class="locked-account-box">
+        <div class="locked-account-row"><span>🔒 Username (ID)</span><b id="profile-locked-username">—</b></div>
+        <div class="locked-account-row"><span>🔒 Country</span><b id="profile-locked-country">—</b></div>
+        <div class="locked-account-row"><span>🔒 Email</span><b id="profile-locked-email">—</b></div>
+        <p class="locked-account-note">Username, country and email cannot be changed by yourself. Contact Admin / Help Center — only the Owner can change them.</p>
+      </div>
       <label class="field-label">Photos</label>
       <div class="photo-edit-row">
         <button type="button" id="cover-photo-btn" class="btn-soft">📷 Cover photo</button>
@@ -577,11 +584,22 @@
     </div>
     <h3 class="menu-section-title">ACCOUNT</h3>
     <div class="settings-card">
-      <div class="settings-row"><span>👤 Username</span><b id="settings-username">—</b></div>
-      <div class="settings-row"><span>📧 Email</span><b id="settings-email" class="settings-email">—</b></div>
+      <div class="settings-row"><span>🔒 Username (ID)</span><b id="settings-username">—</b></div>
+      <div class="settings-row"><span>🔒 Country</span><b id="settings-country">—</b></div>
+      <div class="settings-row"><span>🔒 Email</span><b id="settings-email" class="settings-email">—</b></div>
+      <p class="settings-note locked-settings-note">Username, country and email are locked. Contact Admin / Help Center — only the Owner can change them.</p>
+      <div id="settings-pending-email-box" class="pending-email-box hidden">
+        <b>📧 Owner approved a new email</b>
+        <p id="settings-pending-email-text" class="settings-note"></p>
+        <label class="field-label" for="settings-pending-email-password">Enter your current password to finish</label>
+        <input id="settings-pending-email-password" class="field" type="password" autocomplete="current-password" placeholder="Current password">
+        <p id="settings-pending-email-error" class="form-error hidden"></p>
+        <button type="button" id="settings-pending-email-btn" class="btn-primary">✅ Confirm new email</button>
+        <p class="settings-note">Your login email changes only after this confirmation, then a verification link is sent to the new email. Until then, your old email still works.</p>
+      </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19z</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19z1</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -812,7 +830,8 @@
     <h3>➕ Create your room</h3>
     <p id="cr-cost" class="auth-sub">Create your own chat room.</p>
     <label class="field-label" for="cr-name">Room name</label>
-    <input id="cr-name" class="field" type="text" maxlength="30" placeholder="e.g. Nepali Friends in Japan">
+    <input id="cr-name" class="field" type="text" minlength="8" maxlength="30" placeholder="e.g. Nepali Friends in Japan">
+    <p class="auth-sub">Room name must be more than 7 characters (8–30).</p>
     <label class="field-label">Room emoji</label>
     <div id="cr-emoji-grid" class="cr-emoji-grid"></div>
     <label class="field-label" for="cr-desc">Description <span class="optional">(optional)</span></label>
@@ -897,10 +916,25 @@
       <h4 class="admin-heading admin-edit-heading">✏️ Edit user <span class="auth-sub">(Owner only)</span></h4>
       <label class="field-label" for="admin-rename-input">🆔 Username (login ID)</label>
       <div class="admin-edit-row">
-        <input id="admin-rename-input" class="field" type="text" maxlength="20" autocomplete="off" placeholder="new username">
+        <input id="admin-rename-input" class="field" type="text" minlength="7" maxlength="20" autocomplete="off" placeholder="new username (7+ characters)">
         <button type="button" id="admin-rename-btn" class="btn-soft">Rename</button>
       </div>
-      <p class="auth-sub">3–20 characters: letters, numbers or _ only. The user logs in with the new ID after rename.</p>
+      <p class="auth-sub">More than 6 characters (7–20): letters, numbers or _ only. The user logs in with the new ID after rename.</p>
+      <label class="field-label" for="admin-country-select">🌍 Country</label>
+      <div class="admin-edit-row">
+        <select id="admin-country-select" class="field"></select>
+        <button type="button" id="admin-set-country-btn" class="btn-soft">Set country</button>
+      </div>
+      <label class="field-label" for="admin-email-input">📧 Email address</label>
+      <div class="admin-edit-row">
+        <input id="admin-email-input" class="field" type="email" autocomplete="off" placeholder="new email address">
+        <button type="button" id="admin-set-email-btn" class="btn-soft">Set email</button>
+      </div>
+      <div class="admin-actions">
+        <button type="button" id="admin-cancel-email-btn" class="btn-soft danger-soft hidden">✕ Cancel pending email</button>
+      </div>
+      <p id="admin-email-note" class="auth-sub">Current login email: —</p>
+      <p class="auth-sub">Owner sets the new email here. For safety, the user must confirm with their password in Settings before the login email changes — the old email keeps working until then, so nobody gets locked out.</p>
       <div class="admin-edit-grid">
         <div>
           <label class="field-label" for="admin-level-input">⭐ Level</label>
@@ -1235,7 +1269,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19z</b></p>
+    <p class="about-line">Version <b>2026.12.19z1</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1371,6 +1405,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219z"></script>
+<script src="app.js?v=20261219z1"></script>
 </body>
 </html>
