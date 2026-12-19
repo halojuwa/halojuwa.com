@@ -146,11 +146,13 @@ const FRAME_GRADIENTS = {
   galaxy: "conic-gradient(#7c3aed,#2563eb,#ec4899,#312e81,#7c3aed)",
   frost: "linear-gradient(135deg,#bae6fd,#ffffff,#38bdf8,#e0f2fe)",
   royal: "conic-gradient(#92400e,#fde68a,#b45309,#fff3b0,#92400e)",
-  wreath: "conic-gradient(#166534,#22c55e,#dc2626,#14532d,#facc15,#166534)"
+  wreath: "conic-gradient(#166534,#22c55e,#dc2626,#14532d,#facc15,#166534)",
+  official: "conic-gradient(#ff2e7e,#facc15,#fff7cc,#ff7a00,#ec4899,#fde68a,#ff2e7e)"
 };
 /* Legacy frame ids are re-themed to the expanded catalogue so
    anyone who already bought Pink/Gold/Diamond keeps a frame. */
 const DEFAULT_FRAMES = [
+  { id: "frame-heychum-official", name: "HeyChum Official", gradient: "official", price: 250000, effect: "royal" },
   { id: "frame-gold", name: "Chum Gold", gradient: "gold", price: 30000 },
   { id: "frame-silver-halo", name: "Moon Silver", gradient: "silver", price: 30000, effect: "glow" },
   { id: "frame-sapphire", name: "Himalaya Blue", gradient: "sapphire", price: 50000 },
@@ -835,7 +837,8 @@ function equippedFrameOf(user) {
   if (own && own.expired) return null;
   return frame;
 }
-/* Unique HeyChum frame art (v19z8 local preview): every default
+/* Unique HeyChum frame art (v19z8; ONLY King Crown + Royal Wings
+   flaming in v19z9, other frames keep their v19z8 design): every default
    frame gets its OWN animated SVG decoration around the avatar
    (rays, moon, Himalaya peaks, flames, wings…) instead of a plain
    gradient ring, so frames read as HeyChum designs, not copies of
@@ -846,6 +849,7 @@ function equippedFrameOf(user) {
    avatar circle sits at centre 50,50 with radius ~38 in a
    100x100 viewBox and decorations live in the 38–50 band. */
 const FRAME_ART = {
+  "frame-heychum-official": "official",
   "frame-gold": "rays",
   "frame-silver-halo": "moon",
   "frame-sapphire": "himalaya",
@@ -885,6 +889,63 @@ const fdCrown = (cx, cy, k) =>
     <circle cx="-14" cy="-10" r="3" fill="#ffd54d"/><circle cx="0" cy="-13" r="3.4" fill="#ffd54d"/><circle cx="14" cy="-10" r="3" fill="#ffd54d"/>
     <circle cx="-9" cy="12" r="2.4" fill="#dc2626"/><circle cx="0" cy="12" r="2.7" fill="#2563eb"/><circle cx="9" cy="12" r="2.4" fill="#059669"/>
   </g>`;
+
+/* Flaming royal art helpers (v19z9): purple/red flame ring, dark
+   feather wings, gold chain + trident — original HeyChum SVG. */
+const fdFlameRing = (n, r, cols) => {
+  const flame = "M0 -11 C4.6 -5 6.4 -1 5 3.6 C3.8 8 -3.8 8 -5 3.6 C-6.4 -1 -4.6 -5 0 -11Z";
+  return fdAround(n, (a, i) => { const pt = fdP(r, a);
+    return `<g transform="translate(${pt[0]} ${pt[1]}) rotate(${a + 90})"><g class="fd-flicker" style="animation-delay:${-i * .14}s">` +
+      `<path d="${flame}" fill="${cols[i % cols.length]}" opacity=".95"/>` +
+      `<path d="${flame}" transform="scale(.52)" fill="#fde68a"/></g></g>`; });
+};
+const fdDarkWing = (side) => {
+  // Layered dark feathers fanning out, purple/red tips, gold edge.
+  const rows = [
+    { y: 30, len: 34, ang: -38, fill: "#1e1033" },
+    { y: 40, len: 38, ang: -18, fill: "#2a1450" },
+    { y: 50, len: 39, ang: 2,   fill: "#1a0b2e" },
+    { y: 60, len: 35, ang: 22,  fill: "#33135c" },
+    { y: 69, len: 28, ang: 42,  fill: "#20093d" }
+  ];
+  const bx = side < 0 ? 30 : 70;
+  const feathers = rows.map((r, i) => {
+    const a = side < 0 ? 180 - r.ang : r.ang;
+    const L = r.len;
+    const d = `M0 0 C${L * .35} ${-7 - i} ${L * .8} ${-6} ${L} 0 C${L * .78} ${5.5} ${L * .35} ${6.5} 0 0Z`;
+    const tip = `M${L * .72} ${-3.4} C${L * .88} ${-2.4} ${L * .96} ${-1} ${L} 0 C${L * .94} ${2.2} ${L * .84} ${3.6} ${L * .72} ${3.8} C${L * .8} ${1.4} ${L * .8} ${-1.2} ${L * .72} ${-3.4}Z`;
+    return `<g transform="translate(${bx} ${r.y}) rotate(${a})">` +
+      `<path d="${d}" fill="${r.fill}" stroke="#7c3aed" stroke-width="1.1" stroke-linejoin="round"/>` +
+      `<path d="${tip}" fill="${i % 2 ? "#dc2626" : "#a855f7"}" opacity=".9"/>` +
+      `<path d="M3 0 L${L * .92} 0" stroke="rgba(250,204,21,.55)" stroke-width="1"/></g>`;
+  }).join("");
+  return `<g class="${side < 0 ? "fd-flap-l" : "fd-flap-r"}">${feathers}` +
+    `<ellipse cx="${bx}" cy="50" rx="4.2" ry="13" fill="#241040" stroke="#f59e0b" stroke-width="1.1"/></g>`;
+};
+const fdChain = () => {
+  let s = "";
+  for (let i = 0; i <= 10; i++) {
+    const a = 28 + i * 12.4, pt = fdP(45.5, a);
+    s += `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="3.6" ry="2.3" fill="none" stroke="#fbbf24" stroke-width="1.7" transform="rotate(${a + 90} ${pt[0]} ${pt[1]})"/>`;
+  }
+  return s;
+};
+const fdTrident = (x, y, rot) =>
+  `<g transform="translate(${x} ${y}) rotate(${rot})" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" fill="none">` +
+  `<line x1="0" y1="-2" x2="0" y2="22"/><path d="M-7 -12 L-7 -3 Q-7 2 0 2 Q7 2 7 -3 L7 -12"/>` +
+  `<path d="M0 -16 L0 2"/><polygon points="-7,-17 -4.6,-11 -9.4,-11" fill="#fbbf24" stroke="none"/>` +
+  `<polygon points="0,-21 2.6,-14 -2.6,-14" fill="#fde68a" stroke="none"/>` +
+  `<polygon points="7,-17 9.4,-11 4.6,-11" fill="#fbbf24" stroke="none"/></g>`;
+const fdBigCrown = (cx, cy, k) =>
+  `<g transform="translate(${cx} ${cy}) scale(${k})">` +
+  `<path d="M-20 10 L-23 -12 L-11 -2 L-6 -18 L0 -4 L6 -18 L11 -2 L23 -12 L20 10Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.8" stroke-linejoin="round"/>` +
+  `<path d="M-20 10 L-23 -12 L-11 -2 L-6 -18 L0 -4 L6 -18 L11 -2 L23 -12 L20 10Z" fill="url(#fdGoldSheen)" opacity=".35"/>` +
+  `<rect x="-20" y="10" width="40" height="7" rx="3" fill="#d97706" stroke="#92400e" stroke-width="1.5"/>` +
+  `<circle cx="-23" cy="-14" r="3.2" fill="#fde68a"/><circle cx="-6" cy="-20" r="3.4" fill="#fde68a"/>` +
+  `<circle cx="6" cy="-20" r="3.4" fill="#fde68a"/><circle cx="23" cy="-14" r="3.2" fill="#fde68a"/>` +
+  `<polygon points="0,-9 4.4,-3 0,3.4 -4.4,-3" fill="#dc2626" stroke="#fecaca"/>` +
+  `<circle cx="-12" cy="13.5" r="2.7" fill="#dc2626"/><circle cx="0" cy="13.5" r="3" fill="#a855f7"/><circle cx="12" cy="13.5" r="2.7" fill="#dc2626"/></g>`;
+
 function frameDecoSVG(art) {
   if (!art) return "";
   let body = "";
@@ -968,27 +1029,40 @@ function frameDecoSVG(art) {
         `<line x1="50" y1="2" x2="50" y2="18" transform="rotate(${r} 50 10)"/>`).join("") +
       `</g><circle cx="50" cy="10" r="2.6" fill="#e0f2fe"/>`;
   } else if (art === "crown") {
-    // King Crown: big crown on top, gold laurel leaves below
-    body = [12, 42, 72, 108, 138, 168].map((a) => { const p = fdP(44.5, a);
-        return `<ellipse cx="${p[0]}" cy="${p[1]}" rx="8.6" ry="4" fill="#d97706" stroke="#92400e" stroke-width=".9" transform="rotate(${a + 58} ${p[0]} ${p[1]})"/>`;
+    // King Crown v19z9: flaming gold crown, red/purple flame ring,
+    // dark-gold laurel, chain + ruby drop. Original HeyChum art.
+    body = fdFlameRing(16, 43, ["#7c3aed", "#dc2626", "#f97316", "#a855f7"]) +
+      [18, 48, 78, 102, 132, 162].map((a) => { const pt = fdP(41, a);
+        return `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="9" ry="4.2" fill="#3b1d05" stroke="#f59e0b" stroke-width="1.1" transform="rotate(${a + 58} ${pt[0]} ${pt[1]})"/>`;
       }).join("") +
-      `<g class="fd-float">${fdCrown(50, 13, 1.05)}</g>` +
-      fdStar(10, 34, 4.5, "#fde68a") + fdStar(90, 34, 4.5, "#fde68a", -.9);
+      fdChain() +
+      `<g class="fd-float">${fdBigCrown(50, 15, 1.12)}</g>` +
+      fdGem(50, 94, 6.5, "#dc2626") +
+      fdStar(9, 30, 4.5, "#fde68a") + fdStar(91, 30, 4.5, "#f0abfc", -.9);
   } else if (art === "wings") {
-    // Royal Wings: layered feather wings, mini crown, ruby drop
-    const feather = "M0 0 C8 -9 18 -10.5 27 -1.5 C18 6 8 7 0 0Z";
-    const wing = (side) => {
-      const bx = side < 0 ? 21 : 79;
-      const fans = side < 0 ? [214, 184, 154] : [-34, -4, 26];
-      return `<g class="${side < 0 ? "fd-flap-l" : "fd-flap-r"}">` +
-        fans.map((a, i) =>
-          `<path d="${feather}" fill="${["#fff7cc", "#fde68a", "#f59e0b"][i]}" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round" transform="translate(${bx} 50) rotate(${a}) scale(${[0.95, 1.05, 0.9][i]})"/>`).join("") +
-        `<circle cx="${bx}" cy="50" r="5" fill="#fbbf24" stroke="#92400e" stroke-width="1.2"/></g>`;
-    };
-    body = wing(-1) + wing(1) +
-      `<g class="fd-float">${fdCrown(50, 10, .68)}</g>` +
-      fdGem(50, 92, 6.5, "#dc2626") +
-      fdStar(24, 84, 4, "#fde68a") + fdStar(76, 84, 4, "#fde68a", -.8);
+    // Royal Wings v19z9: big dark wings, animated purple/red flame
+    // ring, gold crown, trident, gold chain, ruby. Own design.
+    body = fdFlameRing(18, 42.5, ["#7c3aed", "#dc2626", "#a855f7", "#f97316"]) +
+      fdDarkWing(-1) + fdDarkWing(1) +
+      fdTrident(88, 26, 24) +
+      fdChain() +
+      `<g class="fd-float">${fdBigCrown(50, 13, 1.02)}</g>` +
+      fdGem(50, 94.5, 7, "#dc2626") +
+      fdStar(16, 84, 4.2, "#fde68a") + fdStar(84, 84, 4.2, "#f0abfc", -.8) +
+      fdStar(50, 2.5, 3.6, "#ffffff", -.4);
+  } else if (art === "official") {
+    // HeyChum Official: premium gold/pink crown + star badge,
+    // gold laurel, pink gems — official look, no flames.
+    body = fdAround(12, (a, i) => { const p = fdP(44, a);
+        return i % 2 ? fdGem(p[0], p[1], 4.6, "#ec4899")
+                     : fdStar(p[0], p[1], 5, "#facc15", -i * .3); }) +
+      [25, 55, 85, 95, 125, 155].map((a) => { const pt = fdP(40.5, a);
+        return `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="8.6" ry="3.8" fill="#92400e" stroke="#facc15" stroke-width="1.1" transform="rotate(${a + 58} ${pt[0]} ${pt[1]})"/>`;
+      }).join("") +
+      `<g class="fd-float">${fdBigCrown(50, 14, 1.08)}</g>` +
+      `<g class="fd-pulse"><circle cx="50" cy="92" r="9.5" fill="#ff2e7e" stroke="#facc15" stroke-width="2.6"/>` +
+      fdStar(50, 92, 6, "#ffffff") + `</g>` +
+      fdStar(10, 28, 4.6, "#f9a8d4") + fdStar(90, 28, 4.6, "#fde68a", -.8);
   } else if (art === "wreath") {
     // Winter Wreath: green leaves, red berries, bow at the bottom
     body = fdAround(16, (a, i) => { const p = fdP(43.5, a);
@@ -1000,7 +1074,7 @@ function frameDecoSVG(art) {
       `<circle cx="50" cy="90" r="4" fill="#b91c1c" stroke="#7f1d1d"/></g>`;
   }
   return body
-    ? `<svg class="frame-deco" viewBox="0 0 100 100" aria-hidden="true" focusable="false">${body}</svg>`
+    ? `<svg class="frame-deco" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="fdGoldSheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#fde68a"/><stop offset="1" stop-color="#b45309"/></linearGradient></defs>${body}</svg>`
     : "";
 }
 function avatarHTML(user, cls) {
@@ -6869,6 +6943,17 @@ function renderStore() {
   document.querySelectorAll("[data-store-remove]").forEach(el =>
     el.addEventListener("click", () => removeStoreItem(el)));
 }
+/* Frame equip must show at once on profile/feed/menu, not only
+   Store (user reported "frames is not changed" in v19z8). */
+function refreshFrameViews() {
+  try {
+    if (currentViewName === "profile") renderProfile();
+    if (currentViewName === "user-profile" &&
+        typeof renderUserProfile === "function") renderUserProfile();
+    if (currentViewName === "feed") renderFeed();
+    if (currentViewName === "menu") renderMenuUser();
+  } catch (e) { /* view re-renders on next open anyway */ }
+}
 async function buyFrame(frameId) {
   const frame = frameById(frameId);
   if (!frame || !me) return;
@@ -6890,7 +6975,7 @@ async function buyFrame(frameId) {
   }).catch(() => {});
   toast("🖼️ " + frame.name + " bought and equipped!" +
     (frame.seasonal ? " (" + (frame.days || 30) + " days)" : ""));
-  renderStore(); renderMe();
+  renderStore(); renderMe(); refreshFrameViews();
 }
 async function toggleEquipFrame(frameId) {
   if (!me) return;
@@ -6905,7 +6990,7 @@ async function toggleEquipFrame(frameId) {
     .catch(() => {});
   toast(next ? "🖼️ " + (frame ? frame.name : "Frame") + " equipped!"
     : "🖼️ Frame taken off.");
-  renderStore(); renderMe();
+  renderStore(); renderMe(); refreshFrameViews();
 }
 async function buyBubble(bubbleId) {
   const bubble = bubbleById(bubbleId);
