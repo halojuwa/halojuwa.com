@@ -7714,8 +7714,8 @@ async function adminRenameUser(btn) {
   if (!target) return adminError("Select a user first.");
   const next = $("admin-rename-input").value.trim().toLowerCase();
   const prev = String(target.username || "").toLowerCase();
-  if (!/^[a-z0-9_]{7,20}$/.test(next))
-    return adminError("Username must be more than 6 characters (7–20): letters, numbers or _ only.");
+  if (!/^[a-z0-9_]{3,20}$/.test(next))
+    return adminError("Username must be 3–20 characters: letters, numbers or _ only.");
   if (next === prev) return adminError("That is already their username.");
   if (!twoTapConfirm(btn,
       "⚠️ Tap again: rename " + prev + " → " + next +
