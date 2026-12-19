@@ -1,5 +1,5 @@
 /* ============================================================
-   HeyChum v2 — Mig33/MigX-style social chat with real accounts
+   HeyChum v2 — original HeyChum social chat with real accounts
    Username + password (Firebase Auth), chatrooms, peoples,
    feed, friends, gifts, levels, daily spin. All live via
    Firebase Realtime Database. No demo data.
@@ -88,14 +88,197 @@ function gamesBlockedMessage(room) {
   return "🚫 Only " + enabled.map(k => GAME_DEFS[k].label).join(", ") +
     " can be played in this room.";
 }
-const GIFTS = [
-  { id: "rose",    emoji: "🌹", name: "Rose",    price: 10 },
+/* Store catalogue (v19z7): defaults below merge with RTDB
+   storeGifts/storeFrames. Owner+Staff add custom items there;
+   removing a default writes {removed:true} (tombstone), removing
+   a custom item deletes its node. Premium gifts animate across
+   the chat (GIF-style CSS) and count for seller renewal. */
+const DEFAULT_GIFTS = [
+  { id: "rose",    emoji: "🌹", name: "Rose",    price: 10, popular: true },
   { id: "coffee",  emoji: "☕", name: "Coffee",  price: 15 },
-  { id: "heart",   emoji: "❤️", name: "Heart",   price: 20 },
+  { id: "heart",   emoji: "❤️", name: "Heart",   price: 20, popular: true },
   { id: "cake",    emoji: "🍰", name: "Cake",    price: 30 },
-  { id: "crown",   emoji: "👑", name: "Crown",   price: 100 },
-  { id: "diamond", emoji: "💎", name: "Diamond", price: 250 }
+  { id: "crown",   emoji: "👑", name: "Crown",   price: 100, special: true },
+  { id: "diamond", emoji: "💎", name: "Diamond", price: 250, special: true },
+  { id: "best-sis", emoji: "👭", label: "BEST SISTER", name: "Best Sister", price: 300, popular: true },
+  { id: "you-are-mine", emoji: "💍", label: "FOREVER YOURS", name: "Forever Yours", price: 400, special: true },
+  { id: "love-brother", emoji: "👬", label: "BEST BROTHER", name: "Best Brother", price: 400 },
+  { id: "donut", emoji: "🍩", name: "Donut", price: 250, popular: true },
+  { id: "goodbye", emoji: "👋", label: "GOODBYE", name: "Goodbye", price: 350 },
+  { id: "good-luck", emoji: "🍀", label: "GOOD LUCK", name: "Good Luck", price: 500, special: true },
+  { id: "good-morning", emoji: "☀️", label: "GOOD MORNING", name: "Good Morning", price: 300, popular: true },
+  { id: "good-night", emoji: "🌙", label: "GOOD NIGHT", name: "Good Night", price: 400 },
+  { id: "good-friday", emoji: "🎉", label: "GOOD FRIDAY", name: "Good Friday", price: 500, special: true },
+  { id: "hello-cutie", emoji: "🥰", label: "HELLO SWEETIE", name: "Hello Sweetie", price: 450, popular: true },
+  { id: "slap", emoji: "🖐️", label: "SLAP!", name: "Slap", price: 350, special: true },
+  { id: "my-janu", emoji: "💖", label: "MY DEAR", name: "My Dear", price: 600, special: true },
+  { id: "i-will-save-you", emoji: "🦸", label: "HERO RESCUE", name: "Hero Rescue", price: 700, special: true },
+  { id: "stupid", emoji: "🤪", label: "SILLY YOU", name: "Silly You", price: 350 },
+  { id: "thank-you", emoji: "🙏", label: "THANK YOU", name: "Thank You", price: 300, popular: true },
+  { id: "sorry", emoji: "🥺", label: "SORRY", name: "Sorry", price: 300 },
+  { id: "miss-you", emoji: "💌", label: "MISS YOU", name: "Miss You", price: 450, special: true },
+  { id: "happy-birthday", emoji: "🎂", label: "HAPPY BIRTHDAY", name: "Happy Birthday", price: 800, popular: true, special: true },
+  { id: "congratulations", emoji: "🏆", label: "CONGRATS", name: "Congratulations", price: 1000, special: true },
+  { id: "best-friend", emoji: "🤝", label: "BEST FRIEND", name: "Best Friend", price: 500, popular: true },
+  { id: "i-love-you", emoji: "💘", label: "I LOVE YOU", name: "I Love You", price: 900, special: true },
+  { id: "teddy", emoji: "🧸", name: "Teddy", price: 650, popular: true },
+  { id: "bouquet", emoji: "💐", name: "Bouquet", price: 550 },
+  { id: "helicopter", emoji: "🚁", name: "Helicopter", price: 50000, premium: true, anim: "fly" },
+  { id: "plane",      emoji: "✈️", name: "Plane",      price: 100000, premium: true, anim: "fly" },
+  { id: "supercar",   emoji: "🏎️", name: "Super Car",  price: 150000, premium: true, anim: "drive" },
+  { id: "yacht",      emoji: "🛥️", name: "Yacht",      price: 200000, premium: true, anim: "sail" },
+  { id: "private-jet", emoji: "🛩️", name: "Private Jet", price: 500000, premium: true, anim: "fly" }
 ];
+const FRAME_GRADIENTS = {
+  pink: "linear-gradient(135deg,#ff2e7e,#ff7eb0,#ff2e7e)",
+  gold: "linear-gradient(135deg,#b8860b,#ffd54d,#fff3b0,#ffd54d)",
+  diamond: "linear-gradient(135deg,#00c2ff,#b3f0ff,#7c3aed,#00c2ff)",
+  purple: "linear-gradient(135deg,#7c3aed,#c084fc,#7c3aed)",
+  rainbow: "conic-gradient(#ff2e7e,#ff7a00,#ffd54d,#2ee66b,#00c2ff,#7c3aed,#ff2e7e)",
+  ocean: "linear-gradient(135deg,#0891b2,#22d3ee,#2563eb)",
+  fire: "linear-gradient(135deg,#dc2626,#ff7a00,#ffd54d,#dc2626)",
+  silver: "linear-gradient(135deg,#64748b,#f8fafc,#94a3b8,#e2e8f0)",
+  sapphire: "linear-gradient(135deg,#1d4ed8,#38bdf8,#172554,#60a5fa)",
+  ruby: "linear-gradient(135deg,#881337,#fb7185,#7f1d1d,#f43f5e)",
+  cyan: "linear-gradient(135deg,#06b6d4,#a5f3fc,#0891b2)",
+  starlight: "conic-gradient(#172554,#facc15,#312e81,#fde68a,#172554)",
+  sparkle: "conic-gradient(#f59e0b,#fff7cc,#d97706,#fde68a,#f59e0b)",
+  galaxy: "conic-gradient(#7c3aed,#2563eb,#ec4899,#312e81,#7c3aed)",
+  frost: "linear-gradient(135deg,#bae6fd,#ffffff,#38bdf8,#e0f2fe)",
+  royal: "conic-gradient(#92400e,#fde68a,#b45309,#fff3b0,#92400e)",
+  wreath: "conic-gradient(#166534,#22c55e,#dc2626,#14532d,#facc15,#166534)"
+};
+/* Legacy frame ids are re-themed to the expanded catalogue so
+   anyone who already bought Pink/Gold/Diamond keeps a frame. */
+const DEFAULT_FRAMES = [
+  { id: "frame-gold", name: "Chum Gold", gradient: "gold", price: 30000 },
+  { id: "frame-silver-halo", name: "Moon Silver", gradient: "silver", price: 30000, effect: "glow" },
+  { id: "frame-sapphire", name: "Himalaya Blue", gradient: "sapphire", price: 50000 },
+  { id: "frame-ruby", name: "Ruby Heart", gradient: "ruby", price: 50000 },
+  { id: "frame-neon-cyan", name: "Neon Sky", gradient: "cyan", price: 75000, effect: "glow" },
+  { id: "frame-pink", name: "Neon Rose", gradient: "pink", price: 75000, effect: "glow" },
+  { id: "frame-starlight", name: "Star Dust", gradient: "starlight", price: 120000, effect: "sparkle" },
+  { id: "frame-sparkle-gold", name: "Golden Spark", gradient: "sparkle", price: 120000, effect: "sparkle" },
+  { id: "frame-diamond", name: "Galaxy Dream", gradient: "galaxy", price: 120000, effect: "sparkle" },
+  { id: "frame-frost", name: "Frost Snow", gradient: "frost", price: 120000, effect: "sparkle" },
+  { id: "frame-kingmaker", name: "King Crown", gradient: "royal", price: 50000, effect: "royal" },
+  { id: "frame-royal", name: "Royal Wings", gradient: "royal", price: 200000, effect: "royal" },
+  { id: "frame-christmas-wreath", name: "Winter Wreath", gradient: "wreath",
+    price: 25000, effect: "sparkle", seasonal: true, days: 30,
+    saleUntil: "12-31" }
+];
+const BUBBLE_STYLES = ["gradient","ocean","hearts","ice","sparkle","sakura","gold","party"];
+const DEFAULT_BUBBLES = [
+  { id: "bubble-gradient-pill", name: "Rainbow Entry", icon: "💫", style: "gradient", price: 15000 },
+  { id: "bubble-ocean-wave", name: "Ocean Entry", icon: "🌊", style: "ocean", price: 20000 },
+  { id: "bubble-hearts", name: "Heart Entry", icon: "💖", style: "hearts", price: 25000 },
+  { id: "bubble-ice", name: "Ice Entry", icon: "❄️", style: "ice", price: 25000 },
+  { id: "bubble-sparkle", name: "Sparkle Entry", icon: "✨", style: "sparkle", price: 30000 },
+  { id: "bubble-sakura", name: "Sakura Entry", icon: "🌸", style: "sakura", price: 30000 },
+  { id: "bubble-neon-party", name: "Party Neon", icon: "🎉", style: "party", price: 35000 },
+  { id: "bubble-royal-gold", name: "Royal Entry", icon: "👑", style: "gold", price: 40000 }
+];
+const DEFAULT_EMOJI_PACKS = [
+  { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
+    emojis: ["💘","💝","💞","💓","💗","💖","💕","🫰","😍","🥰","😘","💋"] },
+  { id: "pack-funny", name: "Chum Funny Pack", icon: "🤣", price: 10000,
+    emojis: ["🤣","😂","🤪","😜","🙃","🤡","👻","💀","🫠","🤭","😹","🙈"] },
+  { id: "pack-nepal", name: "Himalaya Pack", icon: "🇳🇵", price: 15000,
+    emojis: ["🇳🇵","🏔️","🙏","🛕","🌺","🍵","🥟","🎶","🪔","🌄","🦏","🐯"] },
+  { id: "pack-party", name: "Chum Party Pack", icon: "🎉", price: 15000,
+    emojis: ["🎉","🥳","🎊","🍾","🥂","🎂","🎁","🪩","🎤","💃","🕺","🔥"] }
+];
+let storeGiftOverrides = {};   // storeGifts node (custom + tombstones)
+let storeFrameOverrides = {};  // storeFrames node
+let storeBubbleOverrides = {}; // storeBubbles node
+let storeEmojiPackOverrides = {}; // storeEmojiPacks node
+let storeGiftStats = {};       // giftStats node: sent counts (Popular)
+let storeGiftsRef = null, storeFramesRef = null;
+let storeBubblesRef = null, storeEmojiPacksRef = null, giftStatsRef = null;
+let storeTab = "gifts";
+let storeGiftFilter = "all";   // all | premium | popular | special
+let storeGiftSearch = "";
+let storeGiftSort = "featured"; // featured | low | high
+const validStorePrice = (v) => Number.isInteger(Number(v)) &&
+  Number(v) >= 1 && Number(v) <= 10000000;
+function mergedStoreItems(defaults, overrides, kind) {
+  const map = (overrides && typeof overrides === "object") ? overrides : {};
+  const out = [];
+  const seen = {};
+  for (const d of defaults) {
+    seen[d.id] = true;
+    const o = map[d.id];
+    if (o && o.removed) continue;
+    out.push({ ...d });
+  }
+  for (const id of Object.keys(map)) {
+    if (seen[id]) continue;
+    const o = map[id];
+    if (!o || o.removed || !o.name || !validStorePrice(o.price)) continue;
+    const base = { id, name: String(o.name).slice(0, 30),
+      price: Number(o.price), custom: true };
+    if (kind === "gift")
+      out.push({ ...base,
+        emoji: String(o.emoji || "🎁").slice(0, 8),
+        label: String(o.label || "").slice(0, 18),
+        premium: !!o.premium, popular: !!o.popular,
+        special: !!o.special,
+        anim: o.premium ? "bounce" : "" });
+    else if (kind === "frame")
+      out.push({ ...base,
+        gradient: FRAME_GRADIENTS[o.gradient] ? o.gradient : "pink",
+        effect: ["glow","sparkle","royal"].includes(o.effect) ? o.effect : "",
+        seasonal: !!o.seasonal,
+        days: o.seasonal ? Math.min(365, Math.max(1, Math.floor(Number(o.days) || 30))) : 0,
+        saleUntil: o.seasonal ? String(o.saleUntil || "12-31").slice(0, 5) : "" });
+    else if (kind === "bubble")
+      out.push({ ...base,
+        icon: String(o.icon || "💬").slice(0, 8),
+        style: BUBBLE_STYLES.includes(o.style) ? o.style : "gradient" });
+    else if (kind === "emojiPack")
+      out.push({ ...base,
+        icon: String(o.icon || "😀").slice(0, 8),
+        emojis: (Array.isArray(o.emojis) ? o.emojis : [])
+          .map(e => String(e).slice(0, 8)).filter(Boolean).slice(0, 24) });
+  }
+  return out;
+}
+const storeGifts = () => mergedStoreItems(DEFAULT_GIFTS, storeGiftOverrides, "gift");
+const storeFrames = () => mergedStoreItems(DEFAULT_FRAMES, storeFrameOverrides, "frame");
+const storeBubbles = () => mergedStoreItems(DEFAULT_BUBBLES, storeBubbleOverrides, "bubble");
+const storeEmojiPacks = () => mergedStoreItems(DEFAULT_EMOJI_PACKS, storeEmojiPackOverrides, "emojiPack");
+const giftById = (id) => storeGifts().find(g => g.id === id) || null;
+const frameById = (id) => storeFrames().find(f => f.id === id) || null;
+const bubbleById = (id) => storeBubbles().find(b => b.id === id) || null;
+const emojiPackById = (id) => storeEmojiPacks().find(p => p.id === id) || null;
+const frameGradientCSS = (frame) =>
+  FRAME_GRADIENTS[frame && frame.gradient] || FRAME_GRADIENTS.pink;
+const giftSentCount = (g) => Math.max(0, Math.floor(Number(
+  storeGiftStats && storeGiftStats[g.id] &&
+  storeGiftStats[g.id].sentCount) || 0));
+/* Frame ownership: true = forever; {expiresAt} = seasonal.
+   Expired seasonal frames stay in Mine but cannot equip. */
+function frameOwnership(frame, user, atTs) {
+  if (!frame || !user || !user.ownedFrames) return null;
+  const own = user.ownedFrames[frame.id];
+  if (!own) return null;
+  const at = atTs || Date.now();
+  if (own === true) return { owned: true, forever: true, expired: false };
+  const expiresAt = Number(own.expiresAt) || 0;
+  return { owned: true, forever: false, expiresAt,
+    expired: !!expiresAt && expiresAt <= at };
+}
+function frameSaleOpen(frame, atTs) {
+  if (!frame || !frame.seasonal) return true;
+  const at = new Date(atTs || Date.now());
+  const m = /^(\d{2})-(\d{2})$/.exec(frame.saleUntil || "12-31");
+  if (!m) return true;
+  // Seasonal sale runs Nov 1 through the sale-until date (Dec 31).
+  const start = new Date(at.getFullYear(), 10, 1).getTime();
+  const end = new Date(at.getFullYear(), Number(m[1]) - 1,
+    Number(m[2]), 23, 59, 59, 999).getTime();
+  return at.getTime() >= start && at.getTime() <= end;
+}
 const AVATARS = ["😀","😎","🥰","😇","🤩","😺","🦁","🐼","🦊","🐸","🌸","⭐","🔥","💎","🎧","⚽","🚀","🍀","🦋","🐯"];
 const COLORS = ["#ff2e7e","#2563eb","#7c3aed","#059669","#d97706","#dc2626","#0891b2","#db2777"];
 const EMOJIS = ["😀","😂","🥰","😍","😎","🤔","😢","😡","👍","👏","🙏","🔥","❤️","💔","🎉","🌹","☕","🍰","👑","💎","⭐","🌙","☀️","🇳🇵","🇯🇵","👋","🤝","💪","🎵","⚽","🚀","😴","😘","🥳","😇","🤩","😜","🤗","🫶","💯"];
@@ -440,6 +623,11 @@ let modalUser = null;     // user shown on user-profile page {uid, ...profile}
 let profileReturn = { view: "feed", roomId: null, pmUid: null };
 let profileLoadToken = 0;
 let giftTarget = null;    // {uid, username} or null = room gift picker chooses
+let giftPreselect = null;  // gift chosen in Store, awaiting receiver pick
+let giftBusy = false;
+let premiumSeen = {};      // premium message keys already animated
+let premiumOverlayTimer = null;
+let pmOpenedAt = 0;
 let commentsPostId = null;
 let allUsers = {};        // uid -> profile (for peoples/leaderboard)
 let listeners = [];       // {ref, event} to detach on view change
@@ -625,6 +813,28 @@ function avatarPhotoOf(user) {
   const live = user.uid && allUsers[user.uid];
   return live ? validPhoto(live.avatarPhoto) : "";
 }
+/* Equipped avatar frame (Store): users/{uid}/equippedFrame.
+   Message/presence snapshots may not carry it, so fall back to
+   the live profile (me / allUsers) like avatar photos do. */
+function equippedFrameOf(user) {
+  if (!user) return null;
+  let id = user.equippedFrame;
+  let owner = user;
+  if (user.uid && user.uid === myUid && me) {
+    if (!id) id = me.equippedFrame;
+    owner = me;
+  } else if (user.uid && allUsers[user.uid]) {
+    if (!id) id = allUsers[user.uid].equippedFrame;
+    owner = allUsers[user.uid];
+  }
+  if (!id) return null;
+  const frame = frameById(id);
+  if (!frame) return null;
+  // An expired seasonal frame no longer shows anywhere.
+  const own = frameOwnership(frame, owner);
+  if (own && own.expired) return null;
+  return frame;
+}
 function avatarHTML(user, cls) {
   const color = (user && user.color) || "#2a3460";
   const emoji = (user && user.avatar) || "😀";
@@ -633,7 +843,12 @@ function avatarHTML(user, cls) {
     ? `<span class="online-dot ${presenceOf(user)}"></span>` : "";
   const inner = photo
     ? `<img class="avatar-photo" src="${photo}" alt="">` : esc(emoji);
-  return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${inner}${dot}</div>`;
+  const frame = equippedFrameOf(user);
+  const frameCls = frame ? " has-frame" +
+    (frame.effect ? " frame-effect-" + frame.effect : "") : "";
+  const frameStyle = frame
+    ? `;--frame-gradient:${frameGradientCSS(frame)}` : "";
+  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${esc(color)}44${frameStyle}">${inner}${dot}</div>`;
 }
 function setAvatarEl(el, user) {
   if (!el || !user) return;
@@ -642,6 +857,13 @@ function setAvatarEl(el, user) {
     ? `<img class="avatar-photo" src="${photo}" alt="">`
     : esc(user.avatar || "😀");
   el.style.background = (user.color || "#2a3460") + "55";
+  const frame = equippedFrameOf(user);
+  el.classList.toggle("has-frame", !!frame);
+  ["glow", "sparkle", "royal"].forEach(e =>
+    el.classList.toggle("frame-effect-" + e,
+      !!frame && frame.effect === e));
+  if (frame) el.style.setProperty("--frame-gradient", frameGradientCSS(frame));
+  else el.style.removeProperty("--frame-gradient");
 }
 /* HeyChum roles (v19z2). A user holds ONE role at a time
    (users/{uid}/role): founder (Owner, gold O, all powers),
@@ -925,6 +1147,8 @@ const canUseSellerPanel = () => isSeller() || isFounder();
 const isStaff = () => isFounder() || isStaffRole() || isAdmin();
 const canUseStaffPanel = () => isFounder() || isStaffRole();
 const canUseAdminPanel = () => isStaff();
+// Store management is Owner + Staff ONLY (never Admin/sellers).
+const canManageStore = () => isFounder() || isStaffRole();
 const canResolveReports = () => isFounder() || isStaffRole();
 const canEditUsers = () => isFounder() || isStaffRole();
 // Staff may edit Admin/seller/normal users, never Owner/Staff/self.
@@ -1083,7 +1307,8 @@ function recordGiftSentLog(gift, toUid, toName) {
   if (!myUid || !gift) return;
   db.ref("users/" + myUid + "/giftSentLog").push({
     toUid: toUid || "", toName: toName || "the room",
-    emoji: gift.emoji, name: gift.name, price: gift.price, ts: now()
+    emoji: gift.emoji, name: gift.name, price: gift.price,
+    premium: !!gift.premium, ts: now()
   }).catch(() => {});
 }
 function recordGiftSentValue(price) {
@@ -1745,7 +1970,7 @@ const COIN_HISTORY_CATEGORIES = {
   contest_refund: [],
   daily_reward: ["spin", "daily", "streak"],
   level_bonus: [],
-  purchase: ["merchant_buy", "merchant_sale", "merchant_stock",
+  purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "merchant_buy", "merchant_sale", "merchant_stock",
     "role_fee", "stock_move", "stock_merge", "admin_remove"],
   trail: ["trail"],
   room: ["room_create", "house_fee"]
@@ -1755,7 +1980,8 @@ const COIN_HISTORY_ICONS = {
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
-  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪",
+  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪", frame_buy: "🖼️",
+  bubble_buy: "💬", emoji_pack_buy: "😀",
   role_fee: "🎖️", stock_move: "🔄", stock_merge: "🏪", trail: "🏷️"
 };
 // ROOM_PURE_START
@@ -2373,6 +2599,45 @@ async function enterApp(user) {
         !$("games-modal").classList.contains("hidden") && !gameBusy)
       openGames();
   });
+  // Store catalogue (custom gifts/frames + removed defaults),
+  // live for everyone; only Owner+Staff can write it (UI guard).
+  [storeGiftsRef, storeFramesRef, storeBubblesRef,
+    storeEmojiPacksRef, giftStatsRef].forEach(r => { if (r) r.off(); });
+  storeGiftsRef = db.ref("storeGifts");
+  storeGiftsRef.on("value", (snap) => {
+    storeGiftOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+    if (!$("gift-modal").classList.contains("hidden") && !giftPreselect)
+      renderGiftGrid();
+  });
+  storeFramesRef = db.ref("storeFrames");
+  storeFramesRef.on("value", (snap) => {
+    storeFrameOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+    renderMe();
+  });
+  storeBubblesRef = db.ref("storeBubbles");
+  storeBubblesRef.on("value", (snap) => {
+    storeBubbleOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+  });
+  storeEmojiPacksRef = db.ref("storeEmojiPacks");
+  storeEmojiPacksRef.on("value", (snap) => {
+    storeEmojiPackOverrides = snap.exists() &&
+      typeof snap.val() === "object" ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+    rebuildEmojiBars();
+  });
+  giftStatsRef = db.ref("giftStats");
+  giftStatsRef.on("value", (snap) => {
+    storeGiftStats = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden") &&
+        storeGiftFilter === "popular") renderStore();
+  });
   renderMe();
   // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
   // restoringView stops the intermediate navigation overwriting it.
@@ -2414,6 +2679,14 @@ function leaveApp() {
   botGameRoomId = null;
   if (myProfileRef) { myProfileRef.off(); myProfileRef = null; }
   if (favRoomsRef) { favRoomsRef.off(); favRoomsRef = null; }
+  [storeGiftsRef, storeFramesRef, storeBubblesRef,
+    storeEmojiPacksRef, giftStatsRef].forEach(r => { if (r) r.off(); });
+  storeGiftsRef = storeFramesRef = storeBubblesRef = null;
+  storeEmojiPacksRef = giftStatsRef = null;
+  storeGiftOverrides = {}; storeFrameOverrides = {};
+  storeBubbleOverrides = {}; storeEmojiPackOverrides = {};
+  storeGiftStats = {};
+  hidePremiumGift();
   favRooms = {};
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
   myNotifications = [];
@@ -2641,6 +2914,9 @@ function renderMe() {
   if (!canUseStaffPanel()) $("staff-modal").classList.add("hidden");
   if (!canUseSellerPanel()) $("merchant-modal").classList.add("hidden");
   if (!isNormalUser()) $("become-merchant-modal").classList.add("hidden");
+  // Role/balance/frame changes reflect in an open Store at once
+  // (manage section hides the moment Owner/Staff role is lost).
+  if (!$("view-store").classList.contains("hidden")) renderStore();
   renderMenuUser();
 }
 
@@ -3875,6 +4151,8 @@ function joinRoomPresence(room) {
     username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
     cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
+    equippedFrame: me.equippedFrame || "",
+    equippedBubble: me.equippedBubble || "",
     emailVerified: !!me.emailVerified, ts: now()
   });
 }
@@ -3943,7 +4221,7 @@ async function openRoom(room) {
     if (!currentRoom || currentRoom.id !== room.id) return;
     const m = snap.val();
     if (!m || !(Number(m.ts) >= joinTs)) return;
-    renderRoomMessage(m);
+    renderRoomMessage(m, snap.key);
     scrollBottom($("room-messages"));
   });
   const botRef = db.ref("rooms/" + room.id + "/botgame");
@@ -3959,6 +4237,16 @@ async function openRoom(room) {
   listen(presRef, "value", (snap) => {
     lastRoomUsers = snap.exists() ? snap.val() : {};
     renderRoomUsers();
+  });
+  // Entry bubbles: announce users who join after me (presence
+  // ts newer than my entry), styled with their equipped bubble.
+  listen(presRef, "child_added", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    if (!snap.key || snap.key === myUid) return;
+    const u = snap.val() || {};
+    if (!((Number(u.ts) || 0) > roomEnteredAt + 400)) return;
+    renderRoomEntryBubble(u);
+    scrollBottom($("room-messages"));
   });
   listen(db.ref("rooms/" + room.id + "/topic"), "value", (snap) => {
     if (!currentRoom || currentRoom.id !== room.id) return;
@@ -4039,11 +4327,31 @@ function renderRoomUsers() {
     btn.addEventListener("click", () => muteRoomUser(btn.dataset.mute)));
 }
 
-function renderRoomMessage(m) {
+/* Entry bubble (Store > Bubbles): "username [level] has
+   entered." in the joiner's equipped bubble style. */
+function entryBubbleHTML(username, level, bubble) {
+  const style = bubble && BUBBLE_STYLES.includes(bubble.style)
+    ? bubble.style : "gradient";
+  const icon = bubble ? bubble.icon : "⭐";
+  return `<span class="entry-bubble bubble-style-${style}">` +
+    `${esc(icon)} ${esc(username || "user")} [${Number(level) || 1}] ` +
+    `has entered.</span>`;
+}
+function renderRoomEntryBubble(u) {
   const box = $("room-messages");
+  if (!box || !u) return;
+  const bubble = u.equippedBubble ? bubbleById(u.equippedBubble) : null;
+  const div = document.createElement("div");
+  div.className = "system-msg entry-bubble-wrap";
+  div.innerHTML = entryBubbleHTML(u.username, u.level, bubble);
+  box.appendChild(div);
+}
+function renderRoomMessage(m, key) {
+  const box = $("room-messages");
+  maybeAnimatePremium(m, key, roomEnteredAt - 2000);
   if (m.system) {
     const div = document.createElement("div");
-    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
+    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
     div.textContent = m.text;
     box.appendChild(div);
     return;
@@ -4080,88 +4388,264 @@ async function sendRoomMessage() {
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
     cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
+    equippedFrame: me.equippedFrame || "",
     emailVerified: !!me.emailVerified, text, ts: now()
   });
   addXP(5, currentRoom.id);
 }
 
-/* ---------------- Gifts ---------------- */
-function openGiftPicker(target) {
-  // target: {uid, username} — in a room with no target, user picks from room presence first
+/* ---------------- Gifts + premium animation ----------------
+   Normal + premium + Owner/Staff custom gifts all come from the
+   merged store catalogue. Premium sends post a type:"premiumGift"
+   message in room/PM; every client in that chat (sender too, via
+   child_added) plays the big flying animation once per message. */
+function showPremiumGift(gift, fromName, toName) {
+  const overlay = $("premium-gift-overlay");
+  if (!overlay || !gift) return;
+  const emojiEl = $("premium-gift-emoji");
+  emojiEl.textContent = gift.emoji || "🎁";
+  emojiEl.className = "premium-gift-emoji anim-" +
+    (["fly", "drive", "sail", "bounce"].includes(gift.anim)
+      ? gift.anim : "bounce");
+  $("premium-gift-caption").textContent =
+    (fromName || "Someone") + " sent " + (gift.name || "a premium gift") +
+    (toName ? " to " + toName : " to the room") + "! 💎";
+  overlay.classList.remove("hidden");
+  // Restart the CSS animation even for back-to-back gifts.
+  emojiEl.style.animation = "none";
+  void emojiEl.offsetWidth;
+  emojiEl.style.animation = "";
+  if (premiumOverlayTimer) clearTimeout(premiumOverlayTimer);
+  premiumOverlayTimer = setTimeout(hidePremiumGift, 3600);
+}
+function hidePremiumGift() {
+  const overlay = $("premium-gift-overlay");
+  if (overlay) overlay.classList.add("hidden");
+  if (premiumOverlayTimer) {
+    clearTimeout(premiumOverlayTimer); premiumOverlayTimer = null;
+  }
+}
+// Play once per message key, only for fresh messages (PM history
+// replay on open must not animate old premium gifts).
+function maybeAnimatePremium(m, key, freshAfter) {
+  if (!m || m.type !== "premiumGift" || !m.premiumGift) return;
+  if (key && premiumSeen[key]) return;
+  if (key) premiumSeen[key] = true;
+  if ((Number(m.ts) || 0) < (freshAfter || 0)) return;
+  showPremiumGift(m.premiumGift, m.fromName || m.username,
+    m.toName || "");
+}
+function giftItemHTML(g) {
+  return `<button type="button" class="gift-item${g.premium ? " premium" : ""}" data-gift="${esc(g.id)}">
+      <div class="g-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</div>
+      <div class="g-name">${esc(g.name)}</div>
+      <div class="g-price">🪙 ${fmtCredits(g.price)}</div>
+    </button>`;
+}
+function renderGiftGrid() {
+  const gifts = storeGifts();
+  const normal = gifts.filter(g => !g.premium);
+  const premium = gifts.filter(g => g.premium);
+  $("gift-grid").innerHTML =
+    (normal.length ? `<h4 class="gift-group-title">🎁 Gifts</h4>
+      <div class="gift-grid">${normal.map(giftItemHTML).join("")}</div>` : "") +
+    (premium.length ? `<h4 class="gift-group-title">💎 Premium animated</h4>
+      <div class="gift-grid premium">${premium.map(giftItemHTML).join("")}</div>` : "") +
+    (!gifts.length ? `<p class="empty-note">No gifts in the store right now.</p>` : "");
+  document.querySelectorAll("#gift-grid [data-gift]").forEach(el =>
+    el.addEventListener("click", () => {
+      const gift = giftById(el.dataset.gift);
+      if (gift) sendGift(gift);
+    }));
+}
+function openGiftPicker(target, opts) {
+  opts = opts || {};
   giftTarget = target || null;
-  $("gift-title").textContent = giftTarget
-    ? "Send a gift to " + giftTarget.username
-    : "Send a gift in " + (currentRoom ? currentRoom.name : "chat");
+  giftPreselect = opts.gift || null;
   $("gift-balance").textContent = myCreditsLabel();
-  $("gift-grid").innerHTML = GIFTS.map(g => `
-    <button class="gift-item" data-gift="${g.id}">
-      <div class="g-emoji">${g.emoji}</div>
-      <div class="g-name">${g.name}</div>
-      <div class="g-price">🪙 ${g.price}</div>
-    </button>`).join("");
-  document.querySelectorAll("[data-gift]").forEach(el =>
-    el.addEventListener("click", () => sendGift(GIFTS.find(g => g.id === el.dataset.gift))));
+  const recipientBox = $("gift-recipient");
+  if (giftPreselect) {
+    // From Store: gift chosen, now pick the receiver.
+    $("gift-title").textContent = "Send " + giftPreselect.emoji + " " +
+      giftPreselect.name + " (🪙 " + fmtCredits(giftPreselect.price) + ") to…";
+    $("gift-grid").innerHTML = "";
+    recipientBox.classList.remove("hidden");
+    $("gift-recipient-search").value = "";
+    renderGiftRecipients("");
+    loadGiftRecipients();
+  } else {
+    recipientBox.classList.add("hidden");
+    $("gift-title").textContent = giftTarget
+      ? "Send a gift to " + giftTarget.username
+      : "Send a gift in " + (currentRoom ? currentRoom.name : "chat");
+    renderGiftGrid();
+  }
   $("gift-modal").classList.remove("hidden");
 }
-
+async function loadGiftRecipients() {
+  try {
+    const snap = await db.ref("users").limitToLast(500).once("value");
+    if (snap.exists()) allUsers = { ...snap.val(), ...allUsers };
+    if (giftPreselect && !$("gift-modal").classList.contains("hidden"))
+      renderGiftRecipients($("gift-recipient-search").value);
+  } catch (e) { /* list from cache still shows */ }
+}
+function renderGiftRecipients(query) {
+  const q = String(query || "").trim().toLowerCase();
+  const users = Object.keys(allUsers)
+    .map(uid => ({ uid, ...allUsers[uid] }))
+    .filter(u => u.username && u.uid !== myUid && !u.banned)
+    .filter(u => !q || u.username.toLowerCase().includes(q))
+    .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+      a.username.localeCompare(b.username))
+    .slice(0, 30);
+  $("gift-recipient-list").innerHTML = users.length ? users.map(u => `
+    <button type="button" class="gift-recipient-row" data-recipient="${esc(u.uid)}">
+      ${avatarHTML(u)}
+      <span class="card-info"><span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
+      <span class="card-sub">${u.online ? "🟢 Online" : "⚪ Offline"} · Lv ${levelFromXP(u.xp)}</span></span>
+      <span class="store-send-btn">Send ›</span>
+    </button>`).join("")
+    : `<p class="empty-note">No user found. Try another username.</p>`;
+  document.querySelectorAll("[data-recipient]").forEach(el =>
+    el.addEventListener("click", () => {
+      const u = allUsers[el.dataset.recipient];
+      if (!u || !giftPreselect) return;
+      giftTarget = { uid: el.dataset.recipient, username: u.username };
+      const gift = giftPreselect;
+      giftPreselect = null;
+      sendGift(gift);
+    }));
+}
+/* Gift receiver reward (owner direction 2026-12-19): sender
+   pays the full price; the receiver gets 5% of the price back
+   in coins (rounded, at least 1 coin) to attract users. XP is
+   split sender 80% / receiver 20% of a total pool:
+   floor(price/1000)*10, at least 10, capped at 500 — so a
+   100,000 gift = 500 XP pool (sender 400, receiver 100) and
+   the receiver also gets 5,000 coins. This is separate from
+   the 5% trail pending paid to the sender's tagger. */
+function giftReward(price) {
+  const p = Math.max(0, Math.floor(Number(price) || 0));
+  const totalXP = Math.min(500, Math.max(10, Math.floor(p / 1000) * 10));
+  const receiverXP = Math.round(totalXP * 0.2);
+  return {
+    coins: p > 0 ? Math.max(1, Math.round(p * 0.05)) : 0,
+    totalXP, receiverXP, senderXP: totalXP - receiverXP
+  };
+}
+// Credit the receiver's 5% coins + 20% XP in one profile
+// transaction (level recomputed from the new XP), then record
+// coin history. Best-effort like the other gift side-effects:
+// a failure here must not undo the gift itself.
+async function creditGiftReceiver(target, gift, reward) {
+  try {
+    let balanceAfter = null;
+    const result = await db.ref("users/" + target.uid)
+      .transaction(cur => {
+        if (!cur || typeof cur !== "object") return cur;
+        const xp = (Number(cur.xp) || 0) + reward.receiverXP;
+        balanceAfter = (Number(cur.credits) || 0) + reward.coins;
+        return { ...cur, credits: balanceAfter, xp,
+          level: levelFromXP(xp) };
+      });
+    if (!result.committed) return false;
+    recordCoinHistory(target.uid, reward.coins, "gift_received",
+      "🎁 Gift reward (5%): " + gift.emoji + " " + gift.name +
+      " from " + me.username,
+      balanceAfter != null ? { balanceAfter } : {});
+    return true;
+  } catch (e) { return false; }
+}
 async function sendGift(gift) {
+  if (!gift || giftBusy) return;
   if (!ensureNotBanned()) return;
-  if ((me.credits || 0) < gift.price) {
-    toast("Not enough credits for " + gift.name + " 🪙");
+  if (giftTarget && giftTarget.uid === myUid) {
+    toast("You cannot send a gift to yourself 🎁");
     return;
   }
-  let target = giftTarget;
-  if (!target) {
-    // Room gift with no chosen person: gift the room (announce only)
+  if ((me.credits || 0) < gift.price) {
+    toast("Not enough coins for " + gift.name + " 🪙");
+    return;
+  }
+  giftBusy = true;
+  try {
+    const target = giftTarget;
+    const reward = giftReward(gift.price);
+    const toName = target ? target.username : "the room";
     await changeCredits(-gift.price, "gift_sent",
-      "🎁 Gift: " + gift.emoji + " " + gift.name + " to the room");
+      "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + toName);
+    const premiumMsg = gift.premium ? {
+      type: "premiumGift",
+      premiumGift: { id: gift.id, emoji: gift.emoji, name: gift.name,
+        price: gift.price, premium: true, anim: gift.anim || "bounce" },
+      fromUid: myUid, fromName: me.username,
+      toUid: target ? target.uid : "", toName: target ? target.username : ""
+    } : {};
+    if (target) {
+      await db.ref("users/" + target.uid + "/giftsReceived")
+        .transaction(v => (v || 0) + 1);
+      await db.ref("users/" + target.uid + "/giftsReceivedValue")
+        .transaction(v => (v || 0) + gift.price).catch(() => {});
+      await db.ref("users/" + target.uid + "/giftLog").push({
+        fromUid: myUid, fromName: me.username, emoji: gift.emoji,
+        name: gift.name, price: gift.price,
+        premium: !!gift.premium, ts: now()
+      }).catch(() => {});
+      await creditGiftReceiver(target, gift, reward);
+      notifyUser(target.uid, gift.premium ? "💎" : "🎁",
+        gift.premium ? "Premium gift received" : "Gift received",
+        me.username + " sent you a " + gift.emoji + " " + gift.name +
+        "! You got 🪙 " + fmtCredits(reward.coins) + " (5%) + " +
+        reward.receiverXP + " XP 🎉",
+        "gift");
+      awardCycleTask(target.uid, "giftReceivedValue", gift.price);
+    }
+    recordGiftSentLog(gift, target ? target.uid : "", toName);
+    db.ref("giftStats/" + gift.id + "/sentCount")
+      .transaction(v => (Number(v) || 0) + 1).catch(() => {});
+    recordGiftSentValue(gift.price);
+    awardCycleTask(myUid, "giftsSentValue", gift.price);
+    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
+    payTrailCommission(gift.price, "sent a gift", "gift");
+    const announce = me.username + " sent " + gift.emoji + " " +
+      gift.name + " to " + toName + "!";
     if (currentRoom) {
       await db.ref("rooms/" + currentRoom.id + "/messages").push({
-        system: true, gift: true, ts: now(),
-        text: `${me.username} sent a ${gift.emoji} ${gift.name} to the room!`
+        system: true, gift: true, ...premiumMsg, text: announce, ts: now()
       });
+    } else if (currentPM && target && currentPM.uid === target.uid) {
+      await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages").push({
+        uid: myUid, username: me.username, avatar: me.avatar,
+        color: me.color, role: me.role || "",
+        equippedFrame: me.equippedFrame || "",
+        emailVerified: !!me.emailVerified,
+        ...premiumMsg, text: announce, ts: now()
+      });
+      await db.ref("pmThreads/" + myUid + "/" + target.uid).set({
+        username: target.username, avatar: currentPM.avatar,
+        color: currentPM.color, role: currentPM.role || "",
+        last: "You: " + announce, ts: now()
+      }).catch(() => {});
+      await db.ref("pmThreads/" + target.uid + "/" + myUid).set({
+        username: me.username, avatar: me.avatar, color: me.color,
+        role: me.role || "", emailVerified: !!me.emailVerified,
+        last: announce, ts: now()
+      }).catch(() => {});
+    } else if (gift.premium) {
+      // Store/profile send with no open chat: sender sees the
+      // animation now, receiver gets the notification above.
+      showPremiumGift(gift, me.username, toName);
     }
-    addXP(10, currentRoom && currentRoom.id);
-    awardCycleTask(myUid, "giftsSentValue", gift.price);
-    recordGiftSentValue(gift.price);
-    recordGiftSentLog(gift, "", "the room");
-    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
-    payTrailCommission(gift.price, "sent a gift");
+    addXP(reward.senderXP, currentRoom && currentRoom.id);
     $("gift-modal").classList.add("hidden");
-    toast(gift.emoji + " " + gift.name + " sent!");
-    return;
+    giftPreselect = null;
+    toast(gift.emoji + " " + gift.name + " sent to " + toName +
+      "! +" + reward.senderXP + " XP");
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+  } finally {
+    giftBusy = false;
   }
-  await changeCredits(-gift.price, "gift_sent",
-    "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + target.username);
-  await db.ref("users/" + target.uid + "/giftsReceived")
-    .transaction(v => (v || 0) + 1);
-  await db.ref("users/" + target.uid + "/giftsReceivedValue")
-    .transaction(v => (v || 0) + gift.price).catch(() => {});
-  recordGiftSentLog(gift, target.uid, target.username);
-  await db.ref("users/" + target.uid + "/giftLog").push({
-    fromUid: myUid, fromName: me.username, emoji: gift.emoji,
-    name: gift.name, price: gift.price, ts: now()
-  }).catch(() => {});
-  notifyUser(target.uid, "🎁", "Gift received",
-    me.username + " sent you a " + gift.emoji + " " + gift.name + "!", "gift");
-  const announce = `${me.username} sent ${gift.emoji} ${gift.name} to ${target.username}!`;
-  if (currentRoom) {
-    await db.ref("rooms/" + currentRoom.id + "/messages").push({
-      system: true, gift: true, ts: now(), text: announce
-    });
-  } else {
-    toast(gift.emoji + " " + gift.name + " sent to " + target.username + "!");
-  }
-  addXP(10, currentRoom && currentRoom.id);
-  if (!currentRoom) recordGiftSentValue(gift.price);
-  if (currentRoom) {
-    awardCycleTask(myUid, "giftsSentValue", gift.price);
-    recordGiftSentValue(gift.price);
-    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
-    awardCycleTask(target.uid, "giftReceivedValue", gift.price);
-  }
-  payTrailCommission(gift.price, "sent a gift");
-  $("gift-modal").classList.add("hidden");
 }
 
 /* ---------------- Peoples & user modal ---------------- */
@@ -4529,6 +5013,7 @@ async function openPM(uid) {
     u = snap.val();
   }
   currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
+  pmOpenedAt = now();
   currentViewName = "pm";
   saveViewState(); // refresh inside this PM returns to this PM
   if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
@@ -4545,9 +5030,11 @@ async function openPM(uid) {
   const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
   listen(ref, "child_added", (snap) => {
     const m = snap.val();
+    maybeAnimatePremium(m, snap.key, pmOpenedAt - 2000);
     const mine = m.uid === myUid;
     const div = document.createElement("div");
-    div.className = "msg" + (mine ? " mine" : "");
+    div.className = "msg" + (mine ? " mine" : "") +
+      (m.type === "premiumGift" ? " premium-gift-msg" : "");
     div.innerHTML = `
       ${avatarHTML(m)}
       <div class="msg-body">
@@ -4569,7 +5056,7 @@ async function sendPM() {
   if (!text || !currentPM) return;
   input.value = "";
   $("pm-emoji-bar").classList.add("hidden");
-  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now() };
+  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", equippedFrame: me.equippedFrame || "", emailVerified: !!me.emailVerified, text, ts: now() };
   await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
   await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
     username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "",
@@ -5051,7 +5538,8 @@ const XP_SOURCES = [
   ["📰", "Feed post", "+10 XP"],
   ["💬", "Comment on a post", "+3 XP"],
   ["❤️", "Like a post", "+1 XP"],
-  ["🎁", "Send a gift", "+10 XP"],
+  ["🎁", "Send a gift", "80% of gift XP"],
+  ["💝", "Receive a gift", "20% XP + 5% coins"],
   ["🎮", "Play a solo game", "+5 XP"],
   ["🏆", "Win a bot game (LowCard/Cricket/Ludo)", "+20 XP"],
   ["🎡", "Daily Spin (once a day)", "+10 XP"]
@@ -5072,9 +5560,10 @@ function openLevelGuide(u) {
     <p class="level-guide-text">XP never goes down and never expires. Every level needs more XP than the last: Level 2 at 100 XP, Level 3 at 400, Level 4 at 900, Level 5 at 1,600 — each level adds 100 XP more than the previous jump. Level up is announced in your chatroom 🎉</p>
     <h3>How to earn XP</h3>
     ${XP_SOURCES.map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
+    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>5% of the gift price in coins</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 5,000.</p>
     <h3>Level table</h3>${rows.join("")}
     <h3>💡 Tips</h3>
-    <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Winning bot games gives the biggest XP (+20). Higher level shows in Peoples Top 20 and on your profile.</p>`;
+    <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Big premium gifts give the biggest XP (up to 400 for the sender). Higher level shows in Peoples Top 20 and on your profile.</p>`;
   $("level-guide-modal").classList.remove("hidden");
 }
 document.addEventListener("click", (e) => {
@@ -5963,7 +6452,7 @@ function renderCoinHistory() {
    web yet, so the store buttons are "coming soon"). Coin
    amounts only — prices are set in the store, never invented
    here. Merchants still sell coins in chat (see Peoples).
-   Store: gift list with prices; premium gifts coming. Back
+   Store: gifts / premium / frames tabs. Back
    returns to walletReturnView (menu or Coins page). */
 const COIN_PACKAGES = [10000, 50000, 100000, 500000, 1000000];
 function openBuyCoins(keepReturn) {
@@ -6006,18 +6495,420 @@ function openStore(keepReturn) {
   showView("store");
   window.scrollTo(0, 0);
 }
+function storeRemoveBtnHTML(kind, id) {
+  if (!canManageStore()) return "";
+  return `<button type="button" class="store-remove-btn" data-store-remove="${kind}:${esc(id)}">🗑 Remove</button>`;
+}
+/* Gifts: search + All/Premium/Popular/Special chips + price
+   sort, 4-column grid. Popular ranks by real sent count
+   (giftStats); before any sends it shows flagged trending. */
+function filteredStoreGifts() {
+  let gifts = storeGifts();
+  const q = storeGiftSearch.trim().toLowerCase();
+  if (q) gifts = gifts.filter(g =>
+    g.name.toLowerCase().includes(q) ||
+    String(g.label || "").toLowerCase().includes(q));
+  if (storeGiftFilter === "premium")
+    gifts = gifts.filter(g => g.premium);
+  else if (storeGiftFilter === "special")
+    gifts = gifts.filter(g => g.special);
+  else if (storeGiftFilter === "popular") {
+    const sent = gifts.filter(g => giftSentCount(g) > 0)
+      .sort((a, b) => giftSentCount(b) - giftSentCount(a));
+    gifts = sent.length ? sent : gifts.filter(g => g.popular);
+  }
+  if (storeGiftSort === "low")
+    gifts = [...gifts].sort((a, b) => a.price - b.price);
+  else if (storeGiftSort === "high")
+    gifts = [...gifts].sort((a, b) => b.price - a.price);
+  return gifts;
+}
+function storeGiftCardHTML(g) {
+  const sent = giftSentCount(g);
+  return `<div class="store-gift-card${g.premium ? " premium" : ""}">
+      ${g.premium ? `<span class="store-diamond-badge" title="Premium">💎</span>` : ""}
+      <button type="button" class="store-gift-tap" data-store-send="${esc(g.id)}"
+        aria-label="Send ${esc(g.name)}">
+        <span class="store-gift-tile">
+          <span class="store-card-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</span>
+          ${g.label ? `<span class="store-gift-label">${esc(g.label)}</span>` : ""}
+        </span>
+        <span class="store-card-name">${esc(g.name)}</span>
+        <span class="store-price-pill">🪙 ${fmtShortCredits(g.price)}</span>
+        ${storeGiftFilter === "popular" && sent
+          ? `<span class="store-sent-count">🔥 ${fmtCredits(sent)} sent</span>` : ""}
+      </button>
+      ${storeRemoveBtnHTML("gift", g.id)}
+    </div>`;
+}
+function storeFrameCardHTML(f) {
+  const own = frameOwnership(f, me);
+  const equipped = !!(me && me.equippedFrame === f.id && own && !own.expired);
+  const saleOpen = frameSaleOpen(f);
+  let btn, priceLine;
+  if (own && own.expired) {
+    priceLine = "Expired";
+    btn = saleOpen
+      ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)} · Buy again</button>`
+      : `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
+  } else if (equipped) {
+    priceLine = own.forever ? "Owned · Forever"
+      : "Owned · until " + fmtDate(own.expiresAt);
+    btn = `<button type="button" class="store-send-btn equipped" data-frame-equip="${esc(f.id)}">✓ Wearing · Take off</button>`;
+  } else if (own) {
+    priceLine = own.forever ? "Owned · Forever"
+      : "Owned · until " + fmtDate(own.expiresAt);
+    btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}">Equip</button>`;
+  } else if (!saleOpen) {
+    priceLine = "🪙 " + fmtShortCredits(f.price) + " · " + (f.days || 30) + " days";
+    btn = `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
+  } else {
+    priceLine = "🪙 " + fmtShortCredits(f.price) + " · " +
+      (f.seasonal ? (f.days || 30) + " days" : "Forever");
+    btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)}</button>`;
+  }
+  return `<div class="store-card frame-card">
+      <div class="store-frame-stage">
+        ${f.seasonal ? `<span class="store-season-badge">Until Dec 31</span>` : ""}
+        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, ownedFrames: { [f.id]: true } }, "big")}</div>
+      </div>
+      <div class="store-card-name">${esc(f.name)}</div>
+      <div class="store-card-sub">${esc(priceLine)}</div>
+      ${btn}
+      ${storeRemoveBtnHTML("frame", f.id)}
+    </div>`;
+}
+function storeBubbleCardHTML(b) {
+  const owned = !!(me && me.ownedBubbles && me.ownedBubbles[b.id]);
+  const equipped = !!(me && me.equippedBubble === b.id);
+  const btn = equipped
+    ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}">✓ Wearing · Take off</button>`
+    : owned
+      ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
+      : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(b.price)}</button>`;
+  return `<div class="store-bubble-card">
+      <div class="store-bubble-stage">${entryBubbleHTML((me && me.username) || "you",
+        levelFromXP(me && me.xp), b)}</div>
+      <div class="store-card-name">${esc(b.name)}</div>
+      <div class="store-card-sub">${owned ? "Owned · Forever"
+        : "🪙 " + fmtShortCredits(b.price) + " · Forever"}</div>
+      ${btn}
+      ${storeRemoveBtnHTML("bubble", b.id)}
+    </div>`;
+}
+function storeEmojiPackCardHTML(pack) {
+  const owned = !!(me && me.ownedEmojiPacks && me.ownedEmojiPacks[pack.id]);
+  return `<div class="store-emoji-card">
+      <div class="store-emoji-head"><span class="store-emoji-icon">${esc(pack.icon)}</span>
+        <span><b>${esc(pack.name)}</b>
+        <small>${owned ? "✓ Unlocked · in your emoji picker"
+          : "🪙 " + fmtShortCredits(pack.price) + " · Forever"}</small></span></div>
+      <div class="store-emoji-preview">${pack.emojis.map(e =>
+        `<span>${esc(e)}</span>`).join("")}</div>
+      ${owned
+        ? `<button type="button" class="store-send-btn equipped" disabled>✓ Unlocked</button>`
+        : `<button type="button" class="store-send-btn" data-pack-buy="${esc(pack.id)}">🪙 ${fmtShortCredits(pack.price)} · Unlock</button>`}
+      ${storeRemoveBtnHTML("emojiPack", pack.id)}
+    </div>`;
+}
 function renderStore() {
   const bal = $("store-balance");
   if (bal) bal.textContent = myCreditsLabel();
-  const list = $("store-gift-list");
-  if (!list) return;
-  list.innerHTML = GIFTS.map(g => `
-    <div class="store-gift-row">
-      <span class="store-gift-emoji">${g.emoji}</span>
-      <span class="card-info"><span class="card-name">${esc(g.name)}</span>
-      <span class="card-sub">Send it to make someone smile</span></span>
-      <span class="store-gift-price">🪙 ${fmtCredits(g.price)}</span>
-    </div>`).join("");
+  if (!["gifts", "frames", "bubbles", "emoji"].includes(storeTab))
+    storeTab = "gifts";
+  document.querySelectorAll("[data-store-tab]").forEach(t =>
+    t.classList.toggle("active", t.dataset.storeTab === storeTab));
+  ["gifts", "frames", "bubbles", "emoji"].forEach(tab =>
+    $("store-panel-" + tab).classList.toggle("hidden", tab !== storeTab));
+  // Gifts
+  document.querySelectorAll("[data-gift-filter]").forEach(c =>
+    c.classList.toggle("active", c.dataset.giftFilter === storeGiftFilter));
+  const sortBtn = $("store-gift-sort-btn");
+  if (sortBtn) sortBtn.textContent = storeGiftSort === "low"
+    ? "↕ Price ↑" : storeGiftSort === "high" ? "↕ Price ↓" : "↕ Sort";
+  const searchEl = $("store-gift-search");
+  if (searchEl && searchEl.value !== storeGiftSearch)
+    searchEl.value = storeGiftSearch;
+  const gifts = filteredStoreGifts();
+  $("store-gift-list").innerHTML = gifts.map(storeGiftCardHTML).join("") ||
+    `<p class="empty-note store-empty">No gifts match. Try another search 🎁</p>`;
+  // Frames: wearing now / always / seasonal / mine
+  const frames = storeFrames();
+  const always = frames.filter(f => !f.seasonal);
+  const seasonal = frames.filter(f => f.seasonal);
+  const mine = frames.filter(f => frameOwnership(f, me));
+  const wearing = me && me.equippedFrame ? frameById(me.equippedFrame) : null;
+  const wearingOwn = wearing ? frameOwnership(wearing, me) : null;
+  $("store-wearing-now").innerHTML = `<div class="store-wearing-card">
+      ${avatarHTML({ ...(me || {}), uid: myUid, online: undefined }, "big")}
+      <span class="store-wearing-text"><small>WEARING NOW</small>
+      <b>${wearing && wearingOwn && !wearingOwn.expired
+        ? esc(wearing.name) : "No frame"}</b>
+      <span>Pick one below. It shows around your picture everywhere on HeyChum.</span></span>
+      ${wearing && wearingOwn && !wearingOwn.expired
+        ? `<button type="button" class="btn-soft" data-frame-equip="${esc(wearing.id)}">Take off</button>` : ""}
+    </div>`;
+  $("store-frames-count").textContent = always.length;
+  $("store-frame-list").innerHTML = always.map(storeFrameCardHTML).join("") ||
+    `<p class="empty-note">No frames right now.</p>`;
+  $("store-seasonal-list").innerHTML = seasonal.map(storeFrameCardHTML).join("") ||
+    `<p class="empty-note">No seasonal frames right now.</p>`;
+  $("store-mine-count").textContent = mine.length;
+  $("store-mine-list").innerHTML = mine.map(storeFrameCardHTML).join("") ||
+    `<p class="empty-note">You own no frames yet 🖼️</p>`;
+  // Bubbles
+  const bubbles = storeBubbles();
+  const wearingBubble = me && me.equippedBubble
+    ? bubbleById(me.equippedBubble) : null;
+  $("store-bubble-wearing").innerHTML = `<div class="store-wearing-card bubble">
+      <span class="store-wearing-text"><small>ENTERING ROOMS AS</small>
+      ${wearingBubble
+        ? entryBubbleHTML((me && me.username) || "you",
+            levelFromXP(me && me.xp), wearingBubble)
+        : `<b>No bubble</b><span>Pick one below for your room entry.</span>`}</span>
+      ${wearingBubble
+        ? `<button type="button" class="btn-soft" data-bubble-equip="${esc(wearingBubble.id)}">Take off</button>` : ""}
+    </div>
+    <h3 class="store-section-title">Bubbles <span class="store-count">${bubbles.length}</span></h3>`;
+  $("store-bubble-list").innerHTML = bubbles.map(storeBubbleCardHTML).join("") ||
+    `<p class="empty-note">No bubbles right now.</p>`;
+  // Emoji packs
+  $("store-emoji-list").innerHTML =
+    storeEmojiPacks().map(storeEmojiPackCardHTML).join("") ||
+    `<p class="empty-note">No emoji packs right now.</p>`;
+  $("store-manage").classList.toggle("hidden", !canManageStore());
+  document.querySelectorAll("[data-store-send]").forEach(el =>
+    el.addEventListener("click", () => {
+      const gift = giftById(el.dataset.storeSend);
+      if (gift) openGiftPicker(null, { gift });
+    }));
+  document.querySelectorAll("[data-frame-buy]").forEach(el =>
+    el.addEventListener("click", () => buyFrame(el.dataset.frameBuy)));
+  document.querySelectorAll("[data-frame-equip]").forEach(el =>
+    el.addEventListener("click", () => toggleEquipFrame(el.dataset.frameEquip)));
+  document.querySelectorAll("[data-bubble-buy]").forEach(el =>
+    el.addEventListener("click", () => buyBubble(el.dataset.bubbleBuy)));
+  document.querySelectorAll("[data-bubble-equip]").forEach(el =>
+    el.addEventListener("click", () => toggleEquipBubble(el.dataset.bubbleEquip)));
+  document.querySelectorAll("[data-pack-buy]").forEach(el =>
+    el.addEventListener("click", () => buyEmojiPack(el.dataset.packBuy)));
+  document.querySelectorAll("[data-store-remove]").forEach(el =>
+    el.addEventListener("click", () => removeStoreItem(el)));
+}
+async function buyFrame(frameId) {
+  const frame = frameById(frameId);
+  if (!frame || !me) return;
+  const own = frameOwnership(frame, me);
+  if (own && !own.expired) return toggleEquipFrame(frameId);
+  if (!frameSaleOpen(frame))
+    return toast("🎄 " + frame.name + " season ended. Come back next season!");
+  if ((me.credits || 0) < frame.price)
+    return toast("Not enough coins for " + frame.name + " 🪙");
+  await changeCredits(-frame.price, "frame_buy",
+    "🖼️ Frame: " + frame.name);
+  const record = frame.seasonal
+    ? { boughtAt: now(), expiresAt: now() + (frame.days || 30) * 86400000 }
+    : true;
+  me.ownedFrames = { ...(me.ownedFrames || {}), [frameId]: record };
+  me.equippedFrame = frameId;
+  await db.ref("users/" + myUid).update({
+    ["ownedFrames/" + frameId]: record, equippedFrame: frameId
+  }).catch(() => {});
+  toast("🖼️ " + frame.name + " bought and equipped!" +
+    (frame.seasonal ? " (" + (frame.days || 30) + " days)" : ""));
+  renderStore(); renderMe();
+}
+async function toggleEquipFrame(frameId) {
+  if (!me) return;
+  const frame = frameById(frameId);
+  const own = frameOwnership(frame, me);
+  if (!own) return;
+  if (own.expired)
+    return toast("🖼️ " + frame.name + " expired. Buy again in Store.");
+  const next = me.equippedFrame === frameId ? "" : frameId;
+  me.equippedFrame = next;
+  await db.ref("users/" + myUid + "/equippedFrame").set(next || null)
+    .catch(() => {});
+  toast(next ? "🖼️ " + (frame ? frame.name : "Frame") + " equipped!"
+    : "🖼️ Frame taken off.");
+  renderStore(); renderMe();
+}
+async function buyBubble(bubbleId) {
+  const bubble = bubbleById(bubbleId);
+  if (!bubble || !me) return;
+  if (me.ownedBubbles && me.ownedBubbles[bubbleId])
+    return toggleEquipBubble(bubbleId);
+  if ((me.credits || 0) < bubble.price)
+    return toast("Not enough coins for " + bubble.name + " 🪙");
+  await changeCredits(-bubble.price, "bubble_buy",
+    "💬 Bubble: " + bubble.name);
+  me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
+  me.equippedBubble = bubbleId;
+  await db.ref("users/" + myUid).update({
+    ["ownedBubbles/" + bubbleId]: true, equippedBubble: bubbleId
+  }).catch(() => {});
+  toast("💬 " + bubble.name + " bubble bought and equipped!");
+  renderStore(); renderMe();
+}
+async function toggleEquipBubble(bubbleId) {
+  if (!me || !(me.ownedBubbles && me.ownedBubbles[bubbleId])) return;
+  const next = me.equippedBubble === bubbleId ? "" : bubbleId;
+  me.equippedBubble = next;
+  await db.ref("users/" + myUid + "/equippedBubble").set(next || null)
+    .catch(() => {});
+  const bubble = bubbleById(bubbleId);
+  toast(next ? "💬 " + (bubble ? bubble.name : "Bubble") + " equipped!"
+    : "💬 Bubble taken off.");
+  renderStore(); renderMe();
+}
+async function buyEmojiPack(packId) {
+  const pack = emojiPackById(packId);
+  if (!pack || !me) return;
+  if (me.ownedEmojiPacks && me.ownedEmojiPacks[packId])
+    return toast("😀 " + pack.name + " already unlocked.");
+  if ((me.credits || 0) < pack.price)
+    return toast("Not enough coins for " + pack.name + " 🪙");
+  await changeCredits(-pack.price, "emoji_pack_buy",
+    "😀 Emoji pack: " + pack.name);
+  me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
+  await db.ref("users/" + myUid + "/ownedEmojiPacks/" + packId)
+    .set(true).catch(() => {});
+  rebuildEmojiBars();
+  toast("😀 " + pack.name + " unlocked! Open the emoji picker 🎉");
+  renderStore(); renderMe();
+}
+/* Owner + Staff store management. Every write re-checks the
+   role, so Admin/seller/normal accounts cannot add or remove
+   even if they force the hidden form visible. */
+function storeManageGuard() {
+  if (canManageStore()) return true;
+  toast("🚫 Only Owner and Staff can manage the store.");
+  return false;
+}
+function validStoreNamePrice(name, price) {
+  if (name.length < 2 || name.length > 30) {
+    toast("Name must be 2–30 characters."); return false;
+  }
+  if (!validStorePrice(price)) {
+    toast("Price must be 1–10,000,000 coins."); return false;
+  }
+  return true;
+}
+const newStoreId = (kind) => "custom-" + kind + "-" +
+  now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+async function addStoreGift() {
+  if (!storeManageGuard()) return;
+  const name = $("store-new-gift-name").value.trim();
+  const emoji = $("store-new-gift-emoji").value.trim();
+  const price = Math.floor(Number($("store-new-gift-price").value));
+  const premium = $("store-new-gift-premium").checked;
+  const popular = $("store-new-gift-popular").checked;
+  const special = $("store-new-gift-special").checked;
+  if (!validStoreNamePrice(name, price)) return;
+  if (!emoji || emoji.length > 8)
+    return toast("Add an emoji / icon text (max 8 characters).");
+  await db.ref("storeGifts/" + newStoreId("gift")).set({
+    name, emoji, price, premium, popular, special,
+    createdBy: myUid, createdByName: me.username, ts: now()
+  });
+  ["store-new-gift-name", "store-new-gift-emoji",
+    "store-new-gift-price"].forEach(id => { $(id).value = ""; });
+  ["store-new-gift-premium", "store-new-gift-popular",
+    "store-new-gift-special"].forEach(id => { $(id).checked = false; });
+  storeTab = "gifts";
+  storeGiftFilter = premium ? "premium" : special ? "special"
+    : popular ? "popular" : "all";
+  toast("🎁 Gift added: " + emoji + " " + name);
+  renderStore();
+}
+async function addStoreFrame() {
+  if (!storeManageGuard()) return;
+  const name = $("store-new-frame-name").value.trim();
+  const gradient = $("store-new-frame-gradient").value;
+  const price = Math.floor(Number($("store-new-frame-price").value));
+  if (!validStoreNamePrice(name, price)) return;
+  if (!FRAME_GRADIENTS[gradient]) return toast("Pick a frame colour.");
+  await db.ref("storeFrames/" + newStoreId("frame")).set({
+    name, gradient, price,
+    createdBy: myUid, createdByName: me.username, ts: now()
+  });
+  $("store-new-frame-name").value = "";
+  $("store-new-frame-price").value = "";
+  storeTab = "frames";
+  toast("🖼️ Frame added: " + name);
+  renderStore();
+}
+async function addStoreBubble() {
+  if (!storeManageGuard()) return;
+  const name = $("store-new-bubble-name").value.trim();
+  const icon = $("store-new-bubble-icon").value.trim() || "💬";
+  const style = $("store-new-bubble-style").value;
+  const price = Math.floor(Number($("store-new-bubble-price").value));
+  if (!validStoreNamePrice(name, price)) return;
+  if (icon.length > 8 || !BUBBLE_STYLES.includes(style))
+    return toast("Pick a bubble icon and style.");
+  await db.ref("storeBubbles/" + newStoreId("bubble")).set({
+    name, icon, style, price,
+    createdBy: myUid, createdByName: me.username, ts: now()
+  });
+  $("store-new-bubble-name").value = "";
+  $("store-new-bubble-icon").value = "";
+  $("store-new-bubble-price").value = "";
+  storeTab = "bubbles";
+  toast("💬 Bubble added: " + icon + " " + name);
+  renderStore();
+}
+async function addStoreEmojiPack() {
+  if (!storeManageGuard()) return;
+  const name = $("store-new-pack-name").value.trim();
+  const icon = $("store-new-pack-icon").value.trim() || "😀";
+  const price = Math.floor(Number($("store-new-pack-price").value));
+  const emojis = $("store-new-pack-emojis").value.trim()
+    .split(/\s+/).filter(Boolean).slice(0, 24);
+  if (!validStoreNamePrice(name, price)) return;
+  if (icon.length > 8 || !emojis.length)
+    return toast("Add pack icon and at least one emoji.");
+  await db.ref("storeEmojiPacks/" + newStoreId("pack")).set({
+    name, icon, emojis, price,
+    createdBy: myUid, createdByName: me.username, ts: now()
+  });
+  ["store-new-pack-name", "store-new-pack-icon",
+    "store-new-pack-emojis", "store-new-pack-price"]
+    .forEach(id => { $(id).value = ""; });
+  storeTab = "emoji";
+  toast("😀 Emoji pack added: " + icon + " " + name);
+  renderStore();
+}
+async function removeStoreItem(btn) {
+  if (!storeManageGuard()) return;
+  const [kind, id] = String(btn.dataset.storeRemove || "").split(":");
+  const item = kind === "gift" ? giftById(id)
+    : kind === "frame" ? frameById(id)
+    : kind === "bubble" ? bubbleById(id)
+    : kind === "emojiPack" ? emojiPackById(id) : null;
+  if (!item) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = "1";
+    btn.textContent = "⚠️ Tap again to remove " + item.name;
+    btn.classList.add("armed");
+    setTimeout(() => {
+      if (btn.isConnected) {
+        delete btn.dataset.armed;
+        btn.textContent = "🗑 Remove";
+        btn.classList.remove("armed");
+      }
+    }, 4000);
+    return;
+  }
+  const node = { gift: "storeGifts/", frame: "storeFrames/",
+    bubble: "storeBubbles/", emojiPack: "storeEmojiPacks/" }[kind];
+  if (!node) return;
+  if (item.custom) await db.ref(node + id).remove();
+  else await db.ref(node + id).set({
+    removed: true, removedBy: myUid, ts: now()
+  });
+  toast("🗑 Removed " + item.name + " from the store.");
+  renderStore();
 }
 function closeWalletPage(name) {
   if (currentViewName !== name) return;
@@ -8587,7 +9478,7 @@ async function cancelMyRoleApplication(appOrId) {
   }
   return true;
 }
-/* ---- Choose-upline chooser (MigX-style list with Apply) ---- */
+/* ---- Choose-upline chooser (HeyChum list with Apply) ---- */
 let uplineCandidatesCache = null; // {ts, users:[{uid,...}]}
 async function loadUplineCandidates(type) {
   if (!uplineCandidatesCache ||
@@ -10121,7 +11012,7 @@ function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
       pts: pts.games, cap: 200, pct: pts.games / 2 },
     { icon: "👑", label: "Send premium gifts",
       progress: fmtCredits(tasks.premiumSentCount) +
-        " / 10 premium gifts · 200 pts for 10 (premium gifts coming soon)",
+        " / 10 premium gifts · 200 pts for 10 premium gifts",
       pts: pts.premium, cap: 200, pct: pts.premium / 2 },
     { icon: "🎁", label: "Invite friends (email verified)",
       progress: fmtCredits(tasks.invitesVerified) +
@@ -11045,9 +11936,19 @@ async function doSpin() {
 }
 
 /* ---------------- Emoji bars ---------------- */
+function unlockedEmojiPacks() {
+  if (!me || !me.ownedEmojiPacks) return [];
+  return storeEmojiPacks().filter(pack => me.ownedEmojiPacks[pack.id]);
+}
 function buildEmojiBar(barId, inputId) {
   const bar = $(barId);
-  bar.innerHTML = EMOJIS.map(e => `<button type="button">${e}</button>`).join("");
+  if (!bar) return;
+  const packHTML = unlockedEmojiPacks().map(pack =>
+    `<span class="emoji-pack-title">${esc(pack.icon)} ${esc(pack.name)}</span>` +
+    pack.emojis.map(e => `<button type="button">${esc(e)}</button>`).join("")
+  ).join("");
+  bar.innerHTML = EMOJIS.map(e => `<button type="button">${e}</button>`).join("") +
+    packHTML;
   bar.querySelectorAll("button").forEach(btn =>
     btn.addEventListener("click", () => {
       const input = $(inputId);
@@ -11062,7 +11963,11 @@ function buildEmojiBar(barId, inputId) {
     }));
 }
 
-/* ---------------- MigX-style in-chat bottom bar ---------------- */
+function rebuildEmojiBars() {
+  buildEmojiBar("room-emoji-bar", "room-input");
+  buildEmojiBar("pm-emoji-bar", "pm-input");
+}
+/* ---------------- HeyChum in-chat bottom bar ---------------- */
 function closeChatPanels() {
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
@@ -11382,6 +12287,39 @@ function init() {
     () => closeWalletPage("store"));
   $("store-close-btn").addEventListener("click",
     () => closeWalletPage("store"));
+  document.querySelectorAll("[data-store-tab]").forEach(t =>
+    t.addEventListener("click", () => {
+      storeTab = t.dataset.storeTab;
+      renderStore();
+    }));
+  $("store-add-gift-btn").addEventListener("click", addStoreGift);
+  $("store-add-frame-btn").addEventListener("click", addStoreFrame);
+  $("store-add-bubble-btn").addEventListener("click", addStoreBubble);
+  $("store-add-pack-btn").addEventListener("click", addStoreEmojiPack);
+  $("store-buy-coins-btn").addEventListener("click", () => {
+    walletReturnView = "store"; openBuyCoins(true);
+  });
+  $("store-gift-search").addEventListener("input", (e) => {
+    storeGiftSearch = e.target.value;
+    renderStore();
+    const el = $("store-gift-search");
+    el.focus();
+    try { el.setSelectionRange(el.value.length, el.value.length); }
+    catch (err) { /* noop */ }
+  });
+  document.querySelectorAll("[data-gift-filter]").forEach(chip =>
+    chip.addEventListener("click", () => {
+      storeGiftFilter = chip.dataset.giftFilter;
+      renderStore();
+    }));
+  $("store-gift-sort-btn").addEventListener("click", () => {
+    storeGiftSort = storeGiftSort === "featured" ? "low"
+      : storeGiftSort === "low" ? "high" : "featured";
+    renderStore();
+  });
+  $("gift-recipient-search").addEventListener("input", (e) =>
+    renderGiftRecipients(e.target.value));
+  $("premium-gift-overlay").addEventListener("click", hidePremiumGift);
   $("leaderboard-back-btn").addEventListener("click", closeLeaderboard);
   $("leaderboard-close-btn").addEventListener("click", closeLeaderboard);
   $("spin-open-btn").addEventListener("click", openSpin);
