@@ -2245,23 +2245,17 @@ function renderMe() {
   setAvatarEl($("me-avatar"), me);
   $("me-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("me-level").textContent = "Lv " + lvl;
-  $("me-credits").textContent = myCreditsLabel();
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
   const spinBtn = $("spin-open-btn");
   spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin Rewards";
-  $("admin-open-btn").classList.toggle("hidden", !isFounder());
+  // Panels live in the ☰ menu only (no doubles on profile);
+  // still force-close a panel if the role behind it was lost.
   if (!isFounder()) $("admin-modal").classList.add("hidden");
-  $("admin-panel-open-btn").classList.toggle("hidden", !isAdmin());
   if (!isAdmin()) $("admin-panel-modal").classList.add("hidden");
-  $("staff-open-btn").classList.toggle("hidden", !canUseStaffPanel());
   if (!canUseStaffPanel()) $("staff-modal").classList.add("hidden");
-  $("merchant-open-btn").classList.toggle("hidden", !canUseSellerPanel());
-  if (!canUseSellerPanel())
-    $("merchant-modal").classList.add("hidden");
-  $("become-merchant-open-btn").classList.toggle("hidden", !isNormalUser());
-  if (!isNormalUser())
-    $("become-merchant-modal").classList.add("hidden");
+  if (!canUseSellerPanel()) $("merchant-modal").classList.add("hidden");
+  if (!isNormalUser()) $("become-merchant-modal").classList.add("hidden");
   renderMenuUser();
 }
 
@@ -2270,6 +2264,7 @@ function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
   setAvatarEl($("menu-avatar"), me);
+  setAvatarEl($("header-avatar"), me);
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
@@ -2310,6 +2305,11 @@ function closeMenu() {
   const back = VIEWS.includes(menuReturnView) && menuReturnView !== "menu"
     ? menuReturnView : "feed";
   showView(back);
+}
+function openOwnProfile() {
+  userNavSeq++;
+  showView("profile");
+  window.scrollTo(0, 0);
 }
 function openNotifications() {
   userNavSeq++;
@@ -3946,7 +3946,7 @@ async function sendComment() {
    HMT black/gold, Mentor red, Merchant purple, user blue/pink),
    big avatar, badge + role-coloured name, role title, presence,
    level + XP bar, stats row, About / Gifts / Posts tabs.
-   Coins stat is OWN profile only — other balances stay hidden.
+   No coin balance on profiles — the coin wallet shows it.
    House fees show only to the Owner himself. */
 let pickedAvatar = null, pickedColor = null;
 const PROFILE_COVERS = ["founder", "admin", "head_mentor", "mentor", "merchant"];
@@ -4014,11 +4014,10 @@ function profileStatsHTML(u, isOwn) {
   const giftValue = Number(u.giftsReceivedValue) || 0;
   const giftCount = Number(u.giftsReceived) || 0;
   return `
-    ${isOwn ? `<div class="profile-stat" title="🪙 ${fmtCredits(u.credits)}"><b>🪙 ${fmtShortCoins(u.credits)}</b>Coins</div>` : ""}
     <div class="profile-stat"><b>🎁 ${giftValue ? "🪙 " + fmtCredits(giftValue) : fmtCredits(giftCount)}</b>Gifts received${giftValue && giftCount ? " (" + fmtCredits(giftCount) + ")" : ""}</div>
     <div class="profile-stat"><b>🤝 ${fmtCredits(Object.keys(u.friends || {}).length)}</b>Friends</div>
     <div class="profile-stat"><b>⭐ ${levelFromXP(u.xp)}</b>Level</div>
-    ${isOwn ? "" : `<div class="profile-stat"><b>${fmtCredits(u.xp)}</b>XP</div>`}`;
+    <div class="profile-stat"><b>${fmtCredits(u.xp)}</b>XP</div>`;
 }
 function profileAboutHTML(u, isOwn) {
   const rows = [
@@ -4205,7 +4204,6 @@ function renderProfile() {
   $("profile-stats").innerHTML = profileStatsHTML(me, true);
   $("my-tab-about").innerHTML = profileAboutHTML(me, true);
   renderHouseFeesTotal();
-  $("admin-open-btn").classList.toggle("hidden", !isFounder());
   $("profile-status").value = me.status || "";
   $("profile-bio").value = me.bio || "";
   $("avatar-picker").innerHTML = AVATARS.map(a =>
@@ -4268,6 +4266,7 @@ async function saveProfile() {
   toast("Profile saved ✓");
   $("profile-edit-box").classList.add("hidden");
   renderProfile();
+  renderMenuUser();
 }
 
 /* ---------------- Coins wallet page ----------------
@@ -9108,6 +9107,8 @@ function init() {
   $("menu-btn").addEventListener("click", openMenu);
   $("home-logo-btn").addEventListener("click", goHome);
   $("notifications-btn").addEventListener("click", openNotifications);
+  $("header-avatar-btn").addEventListener("click", openOwnProfile);
+  $("me-card").addEventListener("click", openOwnProfile);
   $("menu-back-btn").addEventListener("click", closeMenu);
   $("menu-close-btn").addEventListener("click", closeMenu);
   window.__hcAppReady = true;
@@ -9339,7 +9340,6 @@ function init() {
   bindProfileTabs("data-up-tab", "up");
   $("profile-edit-btn").addEventListener("click", () =>
     $("profile-edit-box").classList.toggle("hidden"));
-  $("profile-invite-btn").addEventListener("click", openReferral);
   $("tc-submit-btn").addEventListener("click", submitTransferCoins);
   $("tc-cancel-btn").addEventListener("click", closeTransferCoins);
   $("tc-close-btn").addEventListener("click", closeTransferCoins);
@@ -9376,7 +9376,6 @@ function init() {
     removeProfilePhoto("cover"));
   $("avatar-remove-btn").addEventListener("click", () =>
     removeProfilePhoto("avatar"));
-  $("admin-open-btn").addEventListener("click", openAdminPanel);
   $("admin-refresh-btn").addEventListener("click", loadAdminData);
   $("admin-search").addEventListener("input", () => {
     if (requireFounder()) renderAdminUsers();
@@ -9410,13 +9409,10 @@ function init() {
   document.querySelectorAll("[data-admin-role]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminSetRole(btn.dataset.adminRole || null, btn)));
-  $("admin-panel-open-btn").addEventListener("click", openAdminRoomPanel);
   $("admin-panel-refresh-btn").addEventListener("click", loadAdminPanelData);
   $("admin-panel-search").addEventListener("input", renderAdminPanelUsers);
   $("admin-panel-rooms-search").addEventListener("input", renderAdminPanelRooms);
   $("admin-panel-broadcast-btn").addEventListener("click", adminPanelBroadcast);
-  $("staff-open-btn").addEventListener("click", openStaffPanel);
-  $("merchant-open-btn").addEventListener("click", openMerchantPanel);
   $("staff-refresh-btn").addEventListener("click", loadStaffData);
   $("staff-search").addEventListener("input", renderStaffUsers);
   $("merchant-refresh-btn").addEventListener("click", loadMerchantData);
@@ -9441,7 +9437,6 @@ function init() {
     openCoinHistory();
   });
   $("merchant-mpin-btn").addEventListener("click", openMpinSecurity);
-  $("mpin-open-btn").addEventListener("click", openMpinSecurity);
   $("mpin-submit-btn").addEventListener("click", mpinSubmit);
   $("mpin-cancel-btn").addEventListener("click", () => closeMpin(false));
   $("mpin-close-btn").addEventListener("click", () => closeMpin(false));
@@ -9454,8 +9449,6 @@ function init() {
     $("merchant-modal").classList.add("hidden");
     openAdminPanel();
   });
-  $("become-merchant-open-btn").addEventListener("click", openBecomeMerchant);
-  $("help-open-btn").addEventListener("click", openHelp);
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);
   $("admin-ban-btn").addEventListener("click", (e) => adminToggleBan(e.currentTarget));
@@ -9465,7 +9458,6 @@ function init() {
     bannedHandling = false;
     showAuth("login");
   });
-  $("logout-btn").addEventListener("click", doLogout);
 
   // Splash stays up until auth resolves: refresh never shows login
   // to a signed-in user. Remember-me defaults checked -> LOCAL

@@ -122,7 +122,8 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   margin-bottom: 6px;
   box-shadow: 0 14px 34px rgba(255,46,126,.25);
 }
-.me-card { display: flex; gap: 14px; align-items: center; margin-top: 18px; }
+.me-card { display: flex; gap: 14px; align-items: center; margin-top: 18px; width: 100%; background: none; border: none; padding: 0; color: inherit; font-family: inherit; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.me-card:active { transform: scale(.99); }
 .me-info { flex: 1; min-width: 0; }
 .me-name { font-size: 21px; font-weight: 800; color: #fff; }
 .me-meta { color: #ffe3ee; font-size: 14px; margin: 4px 0 8px; display: flex; gap: 10px; align-items: center; }
@@ -771,7 +772,7 @@ textarea.field { font-family: inherit; resize: none; }
      pointer-events:none on a sticky header can swallow taps
      meant for its buttons). */
   position: sticky; top: 0; z-index: 160;
-  display: grid; grid-template-columns: 52px 1fr 52px;
+  display: grid; grid-template-columns: 112px 1fr 112px;
   align-items: center; gap: 7px;
   padding: 10px;
   background: rgba(11,16,38,.92);
@@ -780,6 +781,7 @@ textarea.field { font-family: inherit; resize: none; }
 }
 #app-header button { pointer-events: auto; }
 .menu-btn {
+  justify-self: start;
   width: 52px; height: 52px; min-width: 52px; min-height: 52px; padding: 0;
   border-radius: 14px; flex: none; white-space: nowrap;
   border: 2px solid rgba(255,255,255,.85);
@@ -812,6 +814,21 @@ textarea.field { font-family: inherit; resize: none; }
   -webkit-tap-highlight-color: transparent;
 }
 .header-bell:active { transform: scale(.94); }
+.header-right { display: flex; align-items: center; gap: 8px; justify-self: end; }
+/* Small circle profile photo top-right, tap -> own profile. */
+.header-avatar-btn {
+  width: 52px; height: 52px; min-width: 52px; min-height: 52px;
+  border-radius: 999px; padding: 0; background: none; border: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.header-avatar-btn:active { transform: scale(.94); }
+.avatar.header-avatar {
+  width: 44px; height: 44px; font-size: 23px;
+  border: 2px solid rgba(255,255,255,.85);
+  box-shadow: 0 4px 14px rgba(255,46,126,.4);
+}
 .header-badge {
   position: absolute; top: -3px; right: -3px;
   background: var(--red); color: #fff; font-style: normal;
@@ -1294,7 +1311,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .dob-row { display: grid; grid-template-columns: 1.1fr 1.4fr 1fr; gap: 8px; }
 .dob-field { min-width: 0; padding-left: 10px; padding-right: 6px; }
 
-/* Profiles v19o: role cover banner, hero, stats, tabs */
+/* Profiles v19p: role cover banner, hero, stats, tabs */
 .profile-hero { border-radius: 26px; overflow: hidden; background: var(--card); margin-bottom: 12px; text-align: center; padding-bottom: 18px; }
 .profile-cover { height: 92px; position: relative; }
 .profile-cover.cover-founder { background: linear-gradient(135deg,#7a4d00,#ffb300 45%,#ffe082 70%,#b8860b); }
@@ -1334,7 +1351,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .gift-log-info span { color:var(--muted); font-size:13px; }
 .gift-log-price { font-weight:900; color:#ffd54f; white-space:nowrap; }
 
-/* Profile photos v19o: Facebook-style cover + circle avatar,
+/* Profile photos (v19o, cleanup v19p): Facebook-style cover + circle avatar,
    glowing ring, glass card, achievements, gift wall */
 .avatar { overflow: visible; }
 .avatar-photo { width:100%; height:100%; object-fit:cover; border-radius:50%; display:block; }
