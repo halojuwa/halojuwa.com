@@ -835,6 +835,174 @@ function equippedFrameOf(user) {
   if (own && own.expired) return null;
   return frame;
 }
+/* Unique HeyChum frame art (v19z8 local preview): every default
+   frame gets its OWN animated SVG decoration around the avatar
+   (rays, moon, Himalaya peaks, flames, wings…) instead of a plain
+   gradient ring, so frames read as HeyChum designs, not copies of
+   another app. Keyed by frame id — ids, names, prices, seasonal
+   and ownership logic are untouched. Custom Owner/Staff frames
+   have no art key and keep the gradient ring + effect rendering.
+   The SVG box is 132% of the avatar (see .frame-deco), so the
+   avatar circle sits at centre 50,50 with radius ~38 in a
+   100x100 viewBox and decorations live in the 38–50 band. */
+const FRAME_ART = {
+  "frame-gold": "rays",
+  "frame-silver-halo": "moon",
+  "frame-sapphire": "himalaya",
+  "frame-ruby": "ruby",
+  "frame-neon-cyan": "neonsky",
+  "frame-pink": "rose",
+  "frame-starlight": "stardust",
+  "frame-sparkle-gold": "flames",
+  "frame-diamond": "galaxy",
+  "frame-frost": "frost",
+  "frame-kingmaker": "crown",
+  "frame-royal": "wings",
+  "frame-christmas-wreath": "wreath"
+};
+const frameArtOf = (frame) => (frame && FRAME_ART[frame.id]) || "";
+const fdP = (r, a) => {
+  const t = a * Math.PI / 180;
+  return [+(50 + r * Math.cos(t)).toFixed(1),
+    +(50 + r * Math.sin(t)).toFixed(1)];
+};
+const fdPts = (arr) => arr.map(p => p.join(",")).join(" ");
+function fdAround(n, fn, off) {
+  let s = "";
+  for (let i = 0; i < n; i++) s += fn((off == null ? -90 : off) + i * 360 / n, i);
+  return s;
+}
+const fdStar = (cx, cy, s, fill, delay) =>
+  `<path class="fd-twinkle" style="animation-delay:${delay || 0}s" fill="${fill}" d="M${cx} ${cy - s} Q${cx + s * .18} ${cy - s * .18} ${cx + s} ${cy} Q${cx + s * .18} ${cy + s * .18} ${cx} ${cy + s} Q${cx - s * .18} ${cy + s * .18} ${cx - s} ${cy} Q${cx - s * .18} ${cy - s * .18} ${cx} ${cy - s}Z"/>`;
+const fdGem = (cx, cy, s, fill) =>
+  `<polygon points="${cx},${cy - s} ${cx + s * .72},${cy} ${cx},${cy + s} ${cx - s * .72},${cy}" fill="${fill}" stroke="rgba(255,255,255,.55)" stroke-width="1"/>`;
+const fdHeart = (cx, cy, s, fill, cls) =>
+  `<g class="${cls || ""}"><path transform="translate(${cx - s} ${cy - s}) scale(${2 * s / 24})" fill="${fill}" stroke="rgba(0,0,0,.25)" stroke-width="1.4" d="M12 21s-8.2-5.6-10.1-10.2C.4 7.2 2.9 3.6 6.4 3.6c2 0 4 1.2 5.6 3.1 1.6-1.9 3.6-3.1 5.6-3.1 3.5 0 6 3.6 4.5 7.2C20.2 15.4 12 21 12 21Z"/></g>`;
+const fdCrown = (cx, cy, k) =>
+  `<g transform="translate(${cx} ${cy}) scale(${k})">
+    <polygon points="-18,9 -14,-8 -6,2 0,-11 6,2 14,-8 18,9" fill="#fbbf24" stroke="#92400e" stroke-width="1.6" stroke-linejoin="round"/>
+    <rect x="-18" y="9" width="36" height="6" rx="2.5" fill="#f59e0b" stroke="#92400e" stroke-width="1.4"/>
+    <circle cx="-14" cy="-10" r="3" fill="#ffd54d"/><circle cx="0" cy="-13" r="3.4" fill="#ffd54d"/><circle cx="14" cy="-10" r="3" fill="#ffd54d"/>
+    <circle cx="-9" cy="12" r="2.4" fill="#dc2626"/><circle cx="0" cy="12" r="2.7" fill="#2563eb"/><circle cx="9" cy="12" r="2.4" fill="#059669"/>
+  </g>`;
+function frameDecoSVG(art) {
+  if (!art) return "";
+  let body = "";
+  if (art === "rays") {
+    // Chum Gold: rotating sun rays + coin dots
+    body = `<g class="fd-spin">${fdAround(12, (a, i) =>
+      `<polygon points="${fdPts([fdP(38.5, a - 6.5), fdP(50, a), fdP(38.5, a + 6.5)])}" fill="${i % 2 ? "#f59e0b" : "#ffd54d"}" stroke="#b45309" stroke-width=".8"/>`)}</g>` +
+      fdAround(12, (a) => { const p = fdP(44.5, a);
+        return `<circle cx="${p[0]}" cy="${p[1]}" r="2" fill="#fff3b0"/>`; }, -75);
+  } else if (art === "moon") {
+    // Moon Silver: crescent moon, stars, dotted orbit
+    body = `<circle class="fd-spin-rev" cx="50" cy="50" r="44" fill="none" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 9.5"/>` +
+      `<g class="fd-float"><path fill-rule="evenodd" d="M53.5 23 a14.5 14.5 0 1 0 29 0 a14.5 14.5 0 1 0 -29 0 M64 19.5 a11.5 11.5 0 1 0 23 0 a11.5 11.5 0 1 0 -23 0" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/></g>` +
+      fdStar(16, 19, 7, "#f8fafc") + fdStar(8, 47, 5, "#cbd5e1", -.7) +
+      fdStar(24, 83, 6, "#f8fafc", -1.2) + fdGem(77, 79, 6, "#94a3b8") +
+      fdGem(50, 93.5, 5, "#e2e8f0");
+  } else if (art === "himalaya") {
+    // Himalaya Blue: snow peaks in front, prayer flags on top
+    const flagCols = ["#2563eb", "#f8fafc", "#dc2626", "#16a34a", "#facc15"];
+    body = `<path d="M${fdP(45, -155).join(" ")} A45 45 0 0 1 ${fdP(45, -25).join(" ")}" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="1.4"/>` +
+      `<g class="fd-float">${[-140, -115, -90, -65, -40].map((a, i) => {
+        const p = fdP(45, a);
+        return `<rect x="-4.8" y="-3.6" width="9.6" height="7.2" rx="1.2" fill="${flagCols[i]}" stroke="rgba(0,0,0,.3)" transform="translate(${p[0]} ${p[1]}) rotate(${a + 90})"/>`;
+      }).join("")}</g>` +
+      `<polygon points="10,82 27,57 43,84" fill="#1e40af" stroke="rgba(255,255,255,.4)"/>` +
+      `<polygon points="57,84 73,57 90,82" fill="#1d4ed8" stroke="rgba(255,255,255,.4)"/>` +
+      `<polygon points="30,88 50,59 70,88" fill="#2563eb" stroke="rgba(255,255,255,.5)"/>` +
+      `<polygon points="43.5,68.5 50,59 56.5,68.5 52.5,66 50,69 47.5,66" fill="#ffffff"/>` +
+      `<polygon points="22.5,64 27,57 31.5,64 28.8,62 27,64.5 25.2,62" fill="#e0f2fe"/>` +
+      `<polygon points="68.5,64 73,57 77.5,64 74.8,62 73,64.5 70.2,62" fill="#e0f2fe"/>`;
+  } else if (art === "ruby") {
+    // Ruby Heart: pulsing heart on top, faceted ruby gems around
+    body = fdAround(8, (a, i) => {
+        if (i === 0) return "";
+        const p = fdP(43.5, a);
+        return fdGem(p[0], p[1], i % 2 ? 5 : 6.2, i % 2 ? "#fb7185" : "#e11d48");
+      }) + fdHeart(50, 11, 10.5, "#f43f5e", "fd-pulse");
+  } else if (art === "neonsky") {
+    // Neon Sky: segmented neon arcs spinning opposite + lightning bolt
+    body = `<circle class="fd-spin-fast" cx="50" cy="50" r="43.5" fill="none" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" stroke-dasharray="36 16"/>` +
+      `<circle class="fd-spin-rev" cx="50" cy="50" r="48" fill="none" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="3 22"/>` +
+      `<path class="fd-pulse" d="M54 1 L42 15 L49.5 15 L45 27 L60 11 L52 11Z" fill="#facc15" stroke="#a16207" stroke-width="1.2" stroke-linejoin="round"/>`;
+  } else if (art === "rose") {
+    // Neon Rose: a rose flower with leaves + pink neon arc segments
+    const petals = fdAround(6, (a, i) => {
+      const p = [20 + 5.4 * Math.cos(a * Math.PI / 180),
+        19 + 5.4 * Math.sin(a * Math.PI / 180)];
+      return `<ellipse cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" rx="6.4" ry="4.4" fill="${i % 2 ? "#f43f5e" : "#fb7185"}" stroke="#881337" stroke-width=".9" transform="rotate(${a} ${p[0].toFixed(1)} ${p[1].toFixed(1)})"/>`;
+    });
+    body = `<circle class="fd-spin-rev" cx="50" cy="50" r="44" fill="none" stroke="#f472b6" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="24 18"/>` +
+      `<ellipse cx="7" cy="31" rx="6.5" ry="3.2" fill="#22c55e" transform="rotate(-38 7 31)"/>` +
+      `<ellipse cx="33" cy="8" rx="6.5" ry="3.2" fill="#16a34a" transform="rotate(-18 33 8)"/>` +
+      `<g class="fd-pulse">${petals}<circle cx="20" cy="19" r="4.6" fill="#be123c"/><circle cx="20" cy="19" r="2.2" fill="#fda4af"/></g>` +
+      fdHeart(84, 66, 5.5, "#f472b6") + fdHeart(66, 88, 4.5, "#fb7185");
+  } else if (art === "stardust") {
+    // Star Dust: twinkling stars on a dotted orbit
+    body = `<circle class="fd-spin" cx="50" cy="50" r="43" fill="none" stroke="#facc15" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1 8"/>` +
+      fdAround(8, (a, i) => { const p = fdP(44, a);
+        return fdStar(p[0], p[1], i % 2 ? 5 : 7.5,
+          ["#facc15", "#ffffff", "#a5b4fc"][i % 3], -i * .35); });
+  } else if (art === "flames") {
+    // Golden Spark: flickering flame tongues all around
+    const flame = "M0 -10 C3.8 -4.5 5.4 -1 4.3 3.2 C3.2 7 -3.2 7 -4.3 3.2 C-5.4 -1 -3.8 -4.5 0 -10Z";
+    body = fdAround(12, (a, i) => { const p = fdP(42.5, a);
+      return `<g transform="translate(${p[0]} ${p[1]}) rotate(${a + 90})"><g class="fd-flicker" style="animation-delay:${-i * .18}s">` +
+        `<path d="${flame}" fill="${["#dc2626", "#f97316", "#f59e0b"][i % 3]}"/>` +
+        `<path d="${flame}" transform="scale(.55)" fill="#fde68a"/></g></g>`; });
+  } else if (art === "galaxy") {
+    // Galaxy Dream: tilted orbit ring with a ringed planet + stars
+    body = `<circle cx="50" cy="50" r="42" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-dasharray="14 10" class="fd-spin-rev"/>` +
+      `<g class="fd-spin-slow"><ellipse cx="50" cy="50" rx="42" ry="15.5" fill="none" stroke="#a78bfa" stroke-width="3" transform="rotate(-18 50 50)"/>` +
+      `<g transform="translate(89.9 37)"><circle r="6.2" fill="#38bdf8" stroke="#1d4ed8" stroke-width="1.4"/><ellipse rx="9.5" ry="3" fill="none" stroke="#f0abfc" stroke-width="2.4" transform="rotate(-18)"/></g></g>` +
+      fdStar(14, 24, 5.5, "#e9d5ff") + fdStar(84, 78, 5, "#f0abfc", -.8) +
+      fdStar(20, 80, 4.5, "#93c5fd", -1.4);
+  } else if (art === "frost") {
+    // Frost Snow: ice crystal spikes + a snowflake on top
+    body = fdAround(12, (a, i) =>
+      `<polygon points="${fdPts([fdP(38, a - 5), fdP(i % 2 ? 46 : 50.5, a), fdP(38, a + 5)])}" fill="${i % 2 ? "#ffffff" : "#bae6fd"}" stroke="#38bdf8" stroke-width="1"/>`) +
+      `<g class="fd-spin-slow" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">` +
+      [0, 60, 120].map(r =>
+        `<line x1="50" y1="2" x2="50" y2="18" transform="rotate(${r} 50 10)"/>`).join("") +
+      `</g><circle cx="50" cy="10" r="2.6" fill="#e0f2fe"/>`;
+  } else if (art === "crown") {
+    // King Crown: big crown on top, gold laurel leaves below
+    body = [12, 42, 72, 108, 138, 168].map((a) => { const p = fdP(44.5, a);
+        return `<ellipse cx="${p[0]}" cy="${p[1]}" rx="8.6" ry="4" fill="#d97706" stroke="#92400e" stroke-width=".9" transform="rotate(${a + 58} ${p[0]} ${p[1]})"/>`;
+      }).join("") +
+      `<g class="fd-float">${fdCrown(50, 13, 1.05)}</g>` +
+      fdStar(10, 34, 4.5, "#fde68a") + fdStar(90, 34, 4.5, "#fde68a", -.9);
+  } else if (art === "wings") {
+    // Royal Wings: layered feather wings, mini crown, ruby drop
+    const feather = "M0 0 C8 -9 18 -10.5 27 -1.5 C18 6 8 7 0 0Z";
+    const wing = (side) => {
+      const bx = side < 0 ? 21 : 79;
+      const fans = side < 0 ? [214, 184, 154] : [-34, -4, 26];
+      return `<g class="${side < 0 ? "fd-flap-l" : "fd-flap-r"}">` +
+        fans.map((a, i) =>
+          `<path d="${feather}" fill="${["#fff7cc", "#fde68a", "#f59e0b"][i]}" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round" transform="translate(${bx} 50) rotate(${a}) scale(${[0.95, 1.05, 0.9][i]})"/>`).join("") +
+        `<circle cx="${bx}" cy="50" r="5" fill="#fbbf24" stroke="#92400e" stroke-width="1.2"/></g>`;
+    };
+    body = wing(-1) + wing(1) +
+      `<g class="fd-float">${fdCrown(50, 10, .68)}</g>` +
+      fdGem(50, 92, 6.5, "#dc2626") +
+      fdStar(24, 84, 4, "#fde68a") + fdStar(76, 84, 4, "#fde68a", -.8);
+  } else if (art === "wreath") {
+    // Winter Wreath: green leaves, red berries, bow at the bottom
+    body = fdAround(16, (a, i) => { const p = fdP(43.5, a);
+        return `<ellipse cx="${p[0]}" cy="${p[1]}" rx="7" ry="3.4" fill="${["#16a34a", "#15803d", "#22c55e"][i % 3]}" stroke="#14532d" stroke-width=".8" transform="rotate(${a + 62} ${p[0]} ${p[1]})"/>`; }) +
+      fdAround(8, (a) => { const p = fdP(45, a);
+        return `<circle class="fd-pulse" cx="${p[0]}" cy="${p[1]}" r="3" fill="#dc2626" stroke="#7f1d1d"/>`; }, -67.5) +
+      `<g class="fd-float"><polygon points="50,90 37,82 39,96" fill="#dc2626" stroke="#7f1d1d" stroke-linejoin="round"/>` +
+      `<polygon points="50,90 63,82 61,96" fill="#ef4444" stroke="#7f1d1d" stroke-linejoin="round"/>` +
+      `<circle cx="50" cy="90" r="4" fill="#b91c1c" stroke="#7f1d1d"/></g>`;
+  }
+  return body
+    ? `<svg class="frame-deco" viewBox="0 0 100 100" aria-hidden="true" focusable="false">${body}</svg>`
+    : "";
+}
 function avatarHTML(user, cls) {
   const color = (user && user.color) || "#2a3460";
   const emoji = (user && user.avatar) || "😀";
@@ -844,24 +1012,30 @@ function avatarHTML(user, cls) {
   const inner = photo
     ? `<img class="avatar-photo" src="${photo}" alt="">` : esc(emoji);
   const frame = equippedFrameOf(user);
+  const art = frameArtOf(frame);
   const frameCls = frame ? " has-frame" +
-    (frame.effect ? " frame-effect-" + frame.effect : "") : "";
+    (frame.effect ? " frame-effect-" + frame.effect : "") +
+    (art ? " frame-art-" + art : "") : "";
   const frameStyle = frame
     ? `;--frame-gradient:${frameGradientCSS(frame)}` : "";
-  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${esc(color)}44${frameStyle}">${inner}${dot}</div>`;
+  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${esc(color)}44${frameStyle}">${inner}${frameDecoSVG(art)}${dot}</div>`;
 }
 function setAvatarEl(el, user) {
   if (!el || !user) return;
   const photo = avatarPhotoOf(user);
-  el.innerHTML = photo
-    ? `<img class="avatar-photo" src="${photo}" alt="">`
-    : esc(user.avatar || "😀");
-  el.style.background = (user.color || "#2a3460") + "55";
   const frame = equippedFrameOf(user);
+  const art = frameArtOf(frame);
+  el.innerHTML = (photo
+    ? `<img class="avatar-photo" src="${photo}" alt="">`
+    : esc(user.avatar || "😀")) + frameDecoSVG(art);
+  el.style.background = (user.color || "#2a3460") + "55";
   el.classList.toggle("has-frame", !!frame);
   ["glow", "sparkle", "royal"].forEach(e =>
     el.classList.toggle("frame-effect-" + e,
       !!frame && frame.effect === e));
+  [...el.classList].filter(c => c.startsWith("frame-art-"))
+    .forEach(c => el.classList.remove(c));
+  if (art) el.classList.add("frame-art-" + art);
   if (frame) el.style.setProperty("--frame-gradient", frameGradientCSS(frame));
   else el.style.removeProperty("--frame-gradient");
 }

@@ -1747,10 +1747,41 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .store-manage-box .field{margin:0}
 .store-check{display:flex;align-items:center;gap:9px;font-weight:800;font-size:14px;color:var(--muted)}
 .store-check input{width:20px;height:20px;accent-color:#ff2e7e}
-/* Avatar frames: gradient ring around any .avatar */
+/* Avatar frames: gradient ring around any .avatar. Ring size is
+   in % so it scales from 28px chat chips to the 96px profile
+   avatar; default frames also carry a unique animated SVG
+   decoration (.frame-deco, v19z8) in the band outside the ring.
+   Custom Owner/Staff frames have no decoration and keep this
+   ring + their glow/sparkle/royal effect. */
 .avatar.has-frame{box-shadow:0 0 0 3px var(--bg),0 0 14px rgba(255,46,126,.45)}
-.avatar.has-frame::after{content:"";position:absolute;inset:-5px;border-radius:50%;padding:3.5px;background:var(--frame-gradient,linear-gradient(135deg,#ff2e7e,#ff7eb0));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;pointer-events:none}
-.avatar .online-dot{z-index:2}
+.avatar.has-frame::after{content:"";position:absolute;inset:-6%;border-radius:50%;padding:max(2.5px,5.2%);background:var(--frame-gradient,linear-gradient(135deg,#ff2e7e,#ff7eb0));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;pointer-events:none;z-index:2}
+.avatar .online-dot{z-index:4}
+.frame-deco{position:absolute;inset:-16%;width:132%;height:132%;pointer-events:none;z-index:3;overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
+.fd-spin{transform-origin:50px 50px;animation:fdSpin 16s linear infinite}
+.fd-spin-slow{transform-origin:50px 50px;animation:fdSpin 26s linear infinite}
+.fd-spin-fast{transform-origin:50px 50px;animation:fdSpin 7s linear infinite}
+.fd-spin-rev{transform-origin:50px 50px;animation:fdSpinRev 11s linear infinite}
+.fd-pulse{transform-box:fill-box;transform-origin:center;animation:fdPulse 2.2s ease-in-out infinite}
+.fd-twinkle{transform-box:fill-box;transform-origin:center;animation:fdTwinkle 1.9s ease-in-out infinite}
+.fd-float{animation:fdFloat 3.2s ease-in-out infinite}
+.fd-flicker{transform-box:fill-box;transform-origin:50% 88%;animation:fdFlicker 1.15s ease-in-out infinite}
+.fd-flap-l{transform-box:fill-box;transform-origin:96% 50%;animation:fdFlapL 2.6s ease-in-out infinite}
+.fd-flap-r{transform-box:fill-box;transform-origin:4% 50%;animation:fdFlapR 2.6s ease-in-out infinite}
+@keyframes fdSpin{to{transform:rotate(360deg)}}
+@keyframes fdSpinRev{to{transform:rotate(-360deg)}}
+@keyframes fdPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.13)}}
+@keyframes fdTwinkle{0%,100%{transform:scale(.72);opacity:.55}50%{transform:scale(1.12);opacity:1}}
+@keyframes fdFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.4px)}}
+@keyframes fdFlicker{0%,100%{transform:scale(1,1)}50%{transform:scale(.9,1.16)}}
+@keyframes fdFlapL{0%,100%{transform:rotate(0)}50%{transform:rotate(-5deg)}}
+@keyframes fdFlapR{0%,100%{transform:rotate(0)}50%{transform:rotate(5deg)}}
+@media (prefers-reduced-motion:reduce){.frame-deco *{animation:none!important}}
+/* A worn frame replaces the rainbow profile/podium ring so the
+   two designs do not clash, and name text clears the decoration */
+.avatar-ring:has(.has-frame){background:transparent;box-shadow:none}
+.profile-glass:has(.has-frame) .profile-name{margin-top:22px}
+.lb-pod-avatar:has(.has-frame){background:transparent;box-shadow:none}
+.lb-pod:has(.has-frame){gap:13px}
 /* Gift sheet groups + Store receiver picker */
 .gift-sheet{max-height:88dvh;overflow-y:auto}
 .gift-reward-note{background:linear-gradient(90deg,rgba(255,46,126,.18),rgba(255,122,0,.18));border:1px solid rgba(255,122,0,.45);border-radius:14px;padding:10px 12px;font-size:13px;line-height:1.45;margin:0 0 6px}
@@ -1850,9 +1881,13 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .emoji-pack-title{grid-column:1/-1;color:#ff9ec4;font-weight:1000;font-size:13px;padding:8px 4px 2px;text-align:left}
 .avatar.has-frame.frame-effect-glow{box-shadow:0 0 0 3px var(--bg),0 0 20px rgba(255,46,126,.75),0 0 34px rgba(0,194,255,.35)}
 .avatar.has-frame.frame-effect-sparkle{box-shadow:0 0 0 3px var(--bg),0 0 18px rgba(255,213,77,.8)}
-.avatar.has-frame.frame-effect-sparkle::before{content:"✦";position:absolute;top:-13px;right:-7px;color:#ffd54d;font-size:14px;text-shadow:0 0 8px #ffd54d;z-index:3;pointer-events:none}
+/* The lone ✦ / thicker ring are now only the fallback look for
+   custom frames; default frames have their own SVG decoration */
+.avatar.has-frame.frame-effect-sparkle:not([class*="frame-art-"])::before{content:"✦";position:absolute;top:-13px;right:-7px;color:#ffd54d;font-size:14px;text-shadow:0 0 8px #ffd54d;z-index:3;pointer-events:none}
 .avatar.has-frame.frame-effect-royal{box-shadow:0 0 0 3px var(--bg),0 0 22px rgba(245,158,11,.85)}
-.avatar.has-frame.frame-effect-royal::after{inset:-7px;padding:5px}
+.avatar.has-frame.frame-effect-royal:not([class*="frame-art-"])::after{inset:-9%;padding:max(3.5px,7%)}
+.avatar.has-frame.frame-art-crown::after,.avatar.has-frame.frame-art-wings::after{inset:-7.5%;padding:max(3px,6.4%)}
+.avatar.has-frame.frame-art-moon::after{inset:-5%;padding:max(2px,3.6%)}
 @media (max-width:380px){.store-gift-grid{gap:7px}.store-gift-tile .store-card-emoji{font-size:29px}.store-frame-stage{min-height:128px}.entry-bubble{font-size:13px;padding:8px 13px}}
 #view-store .menu-page-title{font-size:21px;white-space:nowrap}
 #view-store .store-tabs{overflow:visible}
