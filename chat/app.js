@@ -975,6 +975,21 @@ function recordGamePlayed() {
   db.ref("users/" + myUid + "/gamesPlayedTotal")
     .transaction(v => (Number(v) || 0) + 1).catch(() => {});
 }
+function recordGameLog(entry) {
+  if (!myUid || !entry) return;
+  db.ref("users/" + myUid + "/gameLog").push({
+    game: entry.game || "", name: entry.name || "Game",
+    icon: entry.icon || "🎮", bet: Number(entry.bet) || 0,
+    result: entry.result || "Played", ts: now()
+  }).catch(() => {});
+}
+function recordGiftSentLog(gift, toUid, toName) {
+  if (!myUid || !gift) return;
+  db.ref("users/" + myUid + "/giftSentLog").push({
+    toUid: toUid || "", toName: toName || "the room",
+    emoji: gift.emoji, name: gift.name, price: gift.price, ts: now()
+  }).catch(() => {});
+}
 function recordGiftSentValue(price) {
   if (!myUid || !price) return;
   if (me) me.giftsSentValue = (Number(me.giftsSentValue) || 0) + price;
@@ -3420,6 +3435,7 @@ async function sendGift(gift) {
     addXP(10, currentRoom && currentRoom.id);
     awardCycleTask(myUid, "giftsSentValue", gift.price);
     recordGiftSentValue(gift.price);
+    recordGiftSentLog(gift, "", "the room");
     if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     payTrailCommission(gift.price, "sent a gift");
     $("gift-modal").classList.add("hidden");
@@ -3432,6 +3448,7 @@ async function sendGift(gift) {
     .transaction(v => (v || 0) + 1);
   await db.ref("users/" + target.uid + "/giftsReceivedValue")
     .transaction(v => (v || 0) + gift.price).catch(() => {});
+  recordGiftSentLog(gift, target.uid, target.username);
   await db.ref("users/" + target.uid + "/giftLog").push({
     fromUid: myUid, fromName: me.username, emoji: gift.emoji,
     name: gift.name, price: gift.price, ts: now()
@@ -3901,7 +3918,8 @@ function renderFeed() {
             <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
           </span>
         </div>
-        <p class="post-text">${esc(p.text)}</p>
+        ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
+        ${validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}
         <div class="post-actions">
           <button data-like="${p.id}" class="${liked ? "liked" : ""}">${liked ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
           <button data-comments="${p.id}">💬 ${commentCount} comments</button>
@@ -3976,7 +3994,7 @@ async function sendComment() {
    Own design: role cover banner (Owner gold crown, Admin orange,
    HMT black/gold, Mentor red, Merchant purple, user blue/pink),
    big avatar, badge + role-coloured name, role title, presence,
-   level + XP bar, stats row, About / Gifts / Posts tabs.
+   level + XP bar, stats row, About / Posts tabs (gift wall stays).
    No coin balance on profiles — the coin wallet shows it.
    House fees show only to the Owner himself. */
 let pickedAvatar = null, pickedColor = null;
@@ -4068,9 +4086,9 @@ function profileStatsHTML(u, isOwn) {
     isOwn
       ? `<button type="button" class="profile-stat" id="footprints-stat" title="Who visited your profile"><b>👣 ${fmtCredits(footprints)}</b>Footprints ›</button>`
       : cell("👣", fmtCredits(footprints), "Footprints"),
-    cell("🎁", "🪙 " + fmtShortCoins(giftSentTotalOf(u)), "Gift sent"),
-    cell("💝", "🪙 " + fmtShortCoins(giftReceived), "Gift received"),
-    cell("🎮", fmtCredits(gamesPlayedTotalOf(u)), "Games played")
+    `<button type="button" class="profile-stat" data-stat-detail="sent" data-stat-uid="${esc(u.uid || "")}" title="Gifts sent details"><b>🎁 🪙 ${fmtShortCoins(giftSentTotalOf(u))}</b>Gift sent ›</button>`,
+    `<button type="button" class="profile-stat" data-stat-detail="received" data-stat-uid="${esc(u.uid || "")}" title="Gifts received details"><b>💝 🪙 ${fmtShortCoins(giftReceived)}</b>Gift received ›</button>`,
+    `<button type="button" class="profile-stat" data-stat-detail="games" data-stat-uid="${esc(u.uid || "")}" title="Games played details"><b>🎮 ${fmtCredits(gamesPlayedTotalOf(u))}</b>Games played ›</button>`
   ].join("");
 }
 /* Follow system: users/{me}/following/{uid} + mirrored
@@ -4255,61 +4273,243 @@ document.addEventListener("click", (e) => {
   const uid = el.dataset.levelGuide;
   openLevelGuide(uid && uid === myUid ? me : (allUsers[uid] ? { uid, ...allUsers[uid] } : me));
 });
+/* Stat detail sheets (v19s): Gifts Sent / Gifts Received as a
+   GRID of gift cards (big emoji, ×count badge, name below),
+   Games Played as grid per game — own HeyChum pink style.
+   Recent list under the grid shows who/when. Logs recorded
+   going forward: giftSentLog, giftLog (existing), gameLog. */
+async function openStatDetail(kind, uid) {
+  uid = uid || myUid;
+  const body = $("stat-detail-body");
+  const titles = { sent: "🎁 Gifts Sent", received: "💝 Gifts Received",
+    games: "🎮 Games Played" };
+  const paths = { sent: "giftSentLog", received: "giftLog", games: "gameLog" };
+  body.innerHTML = `<h3>${titles[kind] || "Details"}</h3>
+    <p class="empty-note">Loading…</p>`;
+  $("stat-detail-modal").classList.remove("hidden");
+  let entries = [];
+  try {
+    const snap = await db.ref("users/" + uid + "/" + paths[kind])
+      .orderByChild("ts").limitToLast(200).once("value");
+    snap.forEach(c => entries.push(c.val()));
+    entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  } catch (e) { entries = []; }
+  if (!entries.length) {
+    body.innerHTML = `<h3>${titles[kind]}</h3>
+      <p class="empty-note">${kind === "games"
+        ? "No game details yet — play a game and it will show here 🎮"
+        : "No gift details yet — gifts will show here 🎁"}</p>`;
+    return;
+  }
+  const groups = {};
+  entries.forEach(e => {
+    const key = kind === "games" ? (e.name || "Game")
+      : (e.emoji || "🎁") + "|" + (e.name || "Gift");
+    groups[key] = groups[key] || { count: 0, value: 0,
+      icon: kind === "games" ? (e.icon || "🎮") : (e.emoji || "🎁"),
+      name: e.name || (kind === "games" ? "Game" : "Gift") };
+    groups[key].count++;
+    groups[key].value += Number(kind === "games" ? e.bet : e.price) || 0;
+  });
+  const cards = Object.values(groups)
+    .sort((a, b) => b.count - a.count || b.value - a.value);
+  const totalCoins = entries.reduce((s, e) =>
+    s + (Number(kind === "games" ? e.bet : e.price) || 0), 0);
+  const recent = entries.slice(0, 20).map(e => {
+    const who = kind === "sent" ? "to " + (e.toName || "someone")
+      : kind === "received" ? "from " + (e.fromName || "someone") : "";
+    const main = kind === "games"
+      ? `${esc(e.icon || "🎮")} ${esc(e.name || "Game")} · ${esc(e.result || "Played")}`
+      : `${esc(e.emoji || "🎁")} ${esc(e.name || "Gift")} ${esc(who)}`;
+    const coins = Number(kind === "games" ? e.bet : e.price) || 0;
+    return `<div class="stat-recent-row">
+      <span class="stat-recent-info"><b>${main}</b>
+      <span>${e.ts ? fmtDate(e.ts) + " · " + fmtTime(e.ts) : ""}</span></span>
+      <span class="stat-recent-coins">🪙 ${fmtCredits(coins)}</span></div>`;
+  }).join("");
+  body.innerHTML = `<h3>${titles[kind]}</h3>
+    <p class="stat-detail-total">${kind === "games"
+      ? fmtCredits(entries.length) + " games · 🪙 " + fmtCredits(totalCoins) + " total bets"
+      : fmtCredits(entries.length) + " gifts · 🪙 " + fmtCredits(totalCoins) + " total"}</p>
+    <div class="stat-grid">${cards.map(g => `
+      <div class="stat-grid-card">
+        <span class="stat-grid-count">×${g.count}</span>
+        <span class="stat-grid-icon">${esc(g.icon)}</span>
+        <span class="stat-grid-name">${esc(g.name)}</span>
+        <span class="stat-grid-value">🪙 ${fmtCredits(g.value)}</span>
+      </div>`).join("")}</div>
+    <h4 class="stat-recent-title">Recent</h4>${recent}`;
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-stat-detail]");
+  if (el) openStatDetail(el.dataset.statDetail, el.dataset.statUid);
+});
+
+/* Profile Posts (v19s), Facebook-style in English:
+   "All posts" + Filters, circle avatar + "Share your
+   feelings..." composer + photo icon, [Reel] [Live video],
+   [Manage posts]. Own profile only for composer/manage. */
+const profilePostsState = {};
+function profilePostCardHTML(p, manage) {
+  const likes = p.likes || {};
+  const commentCount = p.comments ? Object.keys(p.comments).length : 0;
+  return `<article class="post-card">
+    <div class="post-head">${avatarHTML(p)}
+      <span class="card-info">
+        <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)}</span>
+        <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
+      </span>
+      ${manage ? `<button type="button" class="post-delete-btn" data-delete-post="${esc(p.id)}" title="Delete post">🗑️ Delete</button>` : ""}
+    </div>
+    ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
+    ${validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}
+    <div class="post-actions">
+      <button data-like="${esc(p.id)}" class="${likes[myUid] ? "liked" : ""}">${likes[myUid] ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
+      <button data-comments="${esc(p.id)}">💬 ${commentCount} comments</button>
+    </div>
+  </article>`;
+}
+function renderProfilePosts(prefix) {
+  const st = profilePostsState[prefix];
+  const el = $(prefix + "-tab-posts");
+  if (!st || !el) return;
+  const isOwn = st.uid === myUid;
+  const shown = st.posts.filter(p =>
+    st.filter === "photos" ? !!validPhoto(p.photo)
+    : st.filter === "text" ? !validPhoto(p.photo) : true);
+  el.innerHTML = `
+    <div class="fb-posts-head">
+      <span class="fb-posts-title">All posts</span>
+      <button type="button" class="fb-filters-btn" data-fb-filters>Filters</button>
+    </div>
+    <div class="fb-filter-row ${st.filtersOpen ? "" : "hidden"}">
+      ${[["all", "All"], ["photos", "🖼️ Photos"], ["text", "✍️ Text"]].map(([k, label]) =>
+        `<button type="button" class="fb-filter-chip ${st.filter === k ? "active" : ""}" data-fb-filter="${k}">${label}</button>`).join("")}
+    </div>
+    ${isOwn ? `
+    <div class="fb-composer">
+      <div class="fb-composer-row">
+        ${avatarHTML(me)}
+        <input type="text" class="fb-composer-input" maxlength="500"
+          placeholder="Share your feelings..." aria-label="Share your feelings">
+        <button type="button" class="fb-photo-btn" data-fb-photo title="Add photo" aria-label="Add photo">🖼️</button>
+        <input type="file" accept="image/*" class="hidden" data-fb-photo-input aria-label="Choose post photo">
+      </div>
+      ${st.photoData ? `<div class="fb-photo-preview">
+        <img src="${st.photoData}" alt="Selected photo">
+        <button type="button" data-fb-photo-remove aria-label="Remove photo">✕</button></div>` : ""}
+      <div class="fb-composer-actions">
+        <button type="button" class="fb-action-btn" data-fb-reel>🎬 Reel</button>
+        <button type="button" class="fb-action-btn" data-fb-live>📹 Live video</button>
+        <button type="button" class="fb-post-btn" data-fb-post>Post</button>
+      </div>
+    </div>
+    <button type="button" class="fb-manage-btn" data-fb-manage>💬 Manage posts${st.manage ? " ✓" : ""}</button>` : ""}
+    <div class="fb-posts-list">${shown.length
+      ? shown.map(p => profilePostCardHTML(p, isOwn && st.manage)).join("")
+      : `<p class="empty-note">${st.filter === "all"
+          ? "No posts yet 📰" : "No " + st.filter + " posts yet 📰"}</p>`}</div>`;
+  const input = el.querySelector(".fb-composer-input");
+  if (input && st.draft) input.value = st.draft;
+  if (input) input.addEventListener("input", () => { st.draft = input.value; });
+  el.querySelector("[data-fb-filters]").addEventListener("click", () => {
+    st.filtersOpen = !st.filtersOpen; renderProfilePosts(prefix);
+  });
+  el.querySelectorAll("[data-fb-filter]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      st.filter = btn.dataset.fbFilter; renderProfilePosts(prefix);
+    }));
+  el.querySelectorAll("[data-like]").forEach(btn =>
+    btn.addEventListener("click", () => toggleLike(btn.dataset.like)
+      .then(() => loadProfileSections(prefix, st.uid)).catch(() => {})));
+  el.querySelectorAll("[data-comments]").forEach(btn =>
+    btn.addEventListener("click", () => openComments(btn.dataset.comments)));
+  el.querySelectorAll("[data-delete-post]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      if (!confirm("Delete this post?")) return;
+      try {
+        await db.ref("posts/" + btn.dataset.deletePost).remove();
+        toast("Post deleted ✓");
+        loadProfileSections(prefix, st.uid);
+      } catch (e) { toast("Could not delete post."); }
+    }));
+  if (!isOwn) return;
+  el.querySelector("[data-fb-reel]").addEventListener("click", () =>
+    toast("🎬 Reel coming soon!"));
+  el.querySelector("[data-fb-live]").addEventListener("click", () =>
+    toast("📹 Live video coming soon!"));
+  el.querySelector("[data-fb-manage]").addEventListener("click", () => {
+    st.manage = !st.manage; renderProfilePosts(prefix);
+    if (st.manage) toast("Manage posts: tap 🗑️ Delete on a post");
+  });
+  const fileInput = el.querySelector("[data-fb-photo-input]");
+  el.querySelector("[data-fb-photo]").addEventListener("click", () =>
+    fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    if (!/^image\//.test(file.type || ""))
+      return toast("Please choose an image 📷");
+    toast("Adding photo… 📷");
+    try {
+      st.photoData = await compressProfilePhoto(file, "post");
+      renderProfilePosts(prefix);
+    } catch (e) { toast("Could not add photo. Try another image."); }
+  });
+  const removeBtn = el.querySelector("[data-fb-photo-remove]");
+  if (removeBtn) removeBtn.addEventListener("click", () => {
+    st.photoData = ""; renderProfilePosts(prefix);
+  });
+  el.querySelector("[data-fb-post]").addEventListener("click", async () => {
+    if (!ensureNotBanned()) return;
+    const text = (input.value || "").trim();
+    if (!text && !st.photoData)
+      return toast("Write something or add a photo first ✍️");
+    try {
+      await db.ref("posts").push({
+        uid: myUid, username: me.username, avatar: me.avatar,
+        color: me.color, level: levelFromXP(me.xp),
+        role: me.role || "", emailVerified: !!me.emailVerified,
+        text, photo: st.photoData || "", ts: now(),
+        likes: {}, comments: {}
+      });
+      st.draft = ""; st.photoData = "";
+      addXP(10);
+      toast("Posted! 📰");
+      loadProfileSections(prefix, st.uid);
+    } catch (e) { toast("Could not post. Try again."); }
+  });
+}
 async function loadProfileSections(prefix, uid) {
   const token = ++profileLoadToken;
-  const giftsEl = $(prefix + "-tab-gifts");
   const postsEl = $(prefix + "-tab-posts");
-  if (giftsEl) giftsEl.innerHTML = `<p class="empty-note">Loading gifts…</p>`;
-  if (postsEl) postsEl.innerHTML = `<p class="empty-note">Loading posts…</p>`;
+  if (postsEl && !profilePostsState[prefix])
+    postsEl.innerHTML = `<p class="empty-note">Loading posts…</p>`;
   try {
     const snap = await db.ref("users/" + uid + "/giftLog")
       .orderByChild("ts").limitToLast(20).once("value");
-    if (token !== profileLoadToken || !giftsEl) return;
+    if (token !== profileLoadToken) return;
     const gifts = [];
     snap.forEach(c => gifts.push(c.val()));
     gifts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     renderGiftWall(prefix, gifts);
-    giftsEl.innerHTML = gifts.length ? gifts.map(g => `
-      <div class="gift-log-row">
-        <span class="gift-log-emoji">${esc(g.emoji || "🎁")}</span>
-        <span class="gift-log-info"><b>${esc(g.name || "Gift")} from ${esc(g.fromName || "someone")}</b>
-        <span>${g.ts ? fmtDate(g.ts) + " · " + fmtTime(g.ts) : ""}</span></span>
-        <span class="gift-log-price">🪙 ${fmtCredits(g.price)}</span>
-      </div>`).join("")
-      : `<p class="empty-note">No gifts received yet 🎁</p>`;
-  } catch (e) {
-    if (token === profileLoadToken && giftsEl)
-      giftsEl.innerHTML = `<p class="empty-note">Could not load gifts.</p>`;
-  }
+  } catch (e) { /* gift wall stays as-is */ }
   try {
     const snap = await db.ref("posts").orderByChild("uid")
-      .equalTo(uid).limitToLast(20).once("value");
+      .equalTo(uid).limitToLast(50).once("value");
     if (token !== profileLoadToken || !postsEl) return;
     const posts = [];
     snap.forEach(c => posts.push({ id: c.key, ...c.val() }));
     posts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    postsEl.innerHTML = posts.length ? posts.map(p => {
-      const likes = p.likes || {};
-      const commentCount = p.comments ? Object.keys(p.comments).length : 0;
-      return `<article class="post-card">
-        <div class="post-head">${avatarHTML(p)}
-          <span class="card-info">
-            <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)}</span>
-            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
-          </span>
-        </div>
-        <p class="post-text">${esc(p.text)}</p>
-        <div class="post-actions">
-          <button data-like="${esc(p.id)}" class="${likes[myUid] ? "liked" : ""}">${likes[myUid] ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
-          <button data-comments="${esc(p.id)}">💬 ${commentCount} comments</button>
-        </div>
-      </article>`;
-    }).join("") : `<p class="empty-note">No feed posts yet 📰</p>`;
-    postsEl.querySelectorAll("[data-like]").forEach(el =>
-      el.addEventListener("click", () => toggleLike(el.dataset.like)
-        .then(() => loadProfileSections(prefix, uid)).catch(() => {})));
-    postsEl.querySelectorAll("[data-comments]").forEach(el =>
-      el.addEventListener("click", () => openComments(el.dataset.comments)));
+    const prev = profilePostsState[prefix] || {};
+    profilePostsState[prefix] = {
+      uid, posts, filter: prev.uid === uid ? prev.filter || "all" : "all",
+      filtersOpen: !!prev.filtersOpen, manage: !!prev.manage,
+      draft: prev.uid === uid ? prev.draft || "" : "",
+      photoData: prev.uid === uid ? prev.photoData || "" : ""
+    };
+    renderProfilePosts(prefix);
   } catch (e) {
     if (token === profileLoadToken && postsEl)
       postsEl.innerHTML = `<p class="empty-note">Could not load posts.</p>`;
@@ -4349,14 +4549,14 @@ async function compressProfilePhoto(file, kind) {
       i.onerror = reject;
       i.src = url;
     });
-    const ratio = kind === "cover" ? 16 / 9 : 1;
+    const ratio = kind === "cover" ? 16 / 9 : kind === "post" ? 4 / 3 : 1;
     let cropW = img.naturalWidth, cropH = img.naturalWidth / ratio;
     if (cropH > img.naturalHeight) {
       cropH = img.naturalHeight; cropW = img.naturalHeight * ratio;
     }
     const sx = (img.naturalWidth - cropW) / 2;
     const sy = (img.naturalHeight - cropH) / 2;
-    let outW = Math.min(kind === "cover" ? 1000 : 400, Math.round(cropW));
+    let outW = Math.min(kind === "avatar" ? 400 : 1000, Math.round(cropW));
     for (let attempt = 0; attempt < 8; attempt++) {
       const outH = Math.round(outW / ratio);
       const canvas = document.createElement("canvas");
@@ -4412,7 +4612,7 @@ function bindProfileTabs(attr, prefix) {
       const tab = btn.getAttribute(attr);
       document.querySelectorAll("[" + attr + "]").forEach(b =>
         b.classList.toggle("active", b === btn));
-      ["about", "gifts", "posts"].forEach(t =>
+      ["about", "posts"].forEach(t =>
         $(prefix + "-tab-" + t).classList.toggle("hidden", t !== tab));
     }));
 }
@@ -4867,6 +5067,12 @@ async function playGame(game, animate, outcomeFn) {
     if (outcome.payout < bet)
       await paySoloHouseFee(game, bet - outcome.payout, bet, roomId);
     updateBalanceDisplays();
+    recordGameLog({ game, name: soloLabel.replace(/^\S+\s/, ""),
+      icon: soloLabel.split(" ")[0], bet,
+      result: outcome.payout > bet ? "Won 🪙 " + fmtCredits(outcome.payout)
+        : outcome.payout === bet ? "Bet back 🪙 " + fmtCredits(outcome.payout)
+        : outcome.payout > 0 ? "Won 🪙 " + fmtCredits(outcome.payout)
+        : "Lost 🪙 " + fmtCredits(bet) });
     await announceGame(roomId, outcome.announce);
     $("games-result").textContent = outcome.result;
     toast(outcome.result);
@@ -5651,6 +5857,8 @@ async function startBotGame(uiType, betOverride) {
     }
     awardCycleTask(myUid, "gamesCount", 1);
     recordGamePlayed();
+    recordGameLog({ game: type, name: botGameTitle(type),
+      icon: botGameIcon(type), bet, result: "Started game" });
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(uiType);
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
@@ -5713,6 +5921,8 @@ async function joinBotGame() {
     }
     awardCycleTask(myUid, "gamesCount", 1);
     recordGamePlayed();
+    recordGameLog({ game: game.type, name: botGameTitle(game.type),
+      icon: botGameIcon(game.type), bet, result: "Joined game" });
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(botUiType(game.type));
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
