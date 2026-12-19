@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219o">
+<link rel="stylesheet" href="styles.css?v=20261219p">
 </head>
 <body>
 
@@ -97,8 +97,11 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19o</span></button>
-    <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19p</span></button>
+    <span class="header-right">
+      <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
+      <button type="button" id="header-avatar-btn" class="header-avatar-btn" title="My Profile" aria-label="Open my profile"><span id="header-avatar" class="avatar header-avatar">😀</span></button>
+    </span>
   </header>
 
   <!-- CHATROOMS -->
@@ -163,14 +166,14 @@
   <section id="view-feed" class="view">
     <div class="home-hero">
       <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
-      <div class="me-card">
+      <button type="button" id="me-card" class="me-card" aria-label="Open my profile">
         <div id="me-avatar" class="avatar big">😀</div>
-        <div class="me-info">
+        <span class="me-info">
           <div id="me-username" class="me-name">—</div>
-          <div class="me-meta"><span id="me-level" class="level-badge">Lv 1</span> <span id="me-credits">🪙 0</span></div>
+          <div class="me-meta"><span id="me-level" class="level-badge">Lv 1</span></div>
           <div class="xp-bar"><div id="me-xp-fill"></div></div>
-        </div>
-      </div>
+        </span>
+      </button>
       <div class="home-actions">
         <button id="spin-open-btn" class="btn-soft">🎡 Daily Spin Rewards</button>
         <button id="refer-open-btn" class="btn-soft">🎁 Invite Friends</button>
@@ -258,8 +261,6 @@
     <div class="profile-actions">
       <button type="button" id="profile-edit-btn" class="btn-soft">✏️ Edit Profile</button>
       <button type="button" id="coin-history-open-btn" class="btn-soft">🪙 Coin Wallet</button>
-      <button type="button" id="mpin-open-btn" class="btn-soft">🔐 MPIN</button>
-      <button type="button" id="profile-invite-btn" class="btn-soft">🎁 Invite Friends</button>
     </div>
     <div id="profile-edit-box" class="profile-edit-box hidden">
       <label class="field-label">Photos</label>
@@ -291,13 +292,6 @@
     <div id="my-tab-about" class="profile-tab-panel"></div>
     <div id="my-tab-gifts" class="profile-tab-panel hidden"></div>
     <div id="my-tab-posts" class="profile-tab-panel hidden"></div>
-    <button id="admin-open-btn" class="btn-admin hidden">👑 Owner Panel</button>
-    <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
-    <button id="staff-open-btn" class="btn-staff hidden">🛡️ Staff Panel</button>
-    <button id="merchant-open-btn" class="btn-merchant hidden">🏪 Merchant Panel</button>
-    <button id="become-merchant-open-btn" class="btn-merchant hidden">🎖️ Apply Merchant / Mentor</button>
-    <button id="help-open-btn" class="btn-help">🆘 Help / Report Problem</button>
-    <button id="logout-btn" class="btn-danger">Log out</button>
   </section>
 
   <!-- USER PROFILE (other user / owner, full page) -->
@@ -357,7 +351,6 @@
   </div>
   <nav class="menu-items">
     <button class="menu-item" data-menu="peoples"><span class="menu-icon">👥</span>Peoples</button>
-    <button class="menu-item" data-menu="profile"><span class="menu-icon">👤</span>Profile</button>
     <div class="menu-divider"></div>
     <button id="menu-create-room-item" class="menu-item staff hidden" data-menu="create-room"><span class="menu-icon">➕</span>Create Room</button>
     <button class="menu-item" data-menu="leaderboard"><span class="menu-icon">🏆</span>Leaderboard</button>
@@ -1057,7 +1050,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19o</b></p>
+    <p class="about-line">Version <b>2026.12.19p</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1173,7 +1166,14 @@
     showOnly("notifications");
     window.scrollTo(0, 0);
   }
+  function profile() {
+    if (window.__hcAppReady) return;
+    showOnly("profile");
+    window.scrollTo(0, 0);
+  }
   bind("menu-btn", open);
+  bind("header-avatar-btn", profile);
+  bind("me-card", profile);
   bind("home-logo-btn", home);
   bind("notifications-btn", notifications);
   bind("menu-back-btn", back);
@@ -1187,6 +1187,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219o"></script>
+<script src="app.js?v=20261219p"></script>
 </body>
 </html>
