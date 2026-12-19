@@ -396,7 +396,9 @@ let me = null;            // my profile object (users/{uid})
 let myUid = null;
 let currentRoom = null;
 let currentPM = null;     // {uid, username, avatar, color, level}
-let modalUser = null;     // user shown in profile modal {uid, ...profile}
+let modalUser = null;     // user shown on user-profile page {uid, ...profile}
+let profileReturn = { view: "feed", roomId: null, pmUid: null };
+let profileLoadToken = 0;
 let giftTarget = null;    // {uid, username} or null = room gift picker chooses
 let commentsPostId = null;
 let allUsers = {};        // uid -> profile (for peoples/leaderboard)
@@ -519,12 +521,38 @@ function detachAll() {
   listeners.forEach(l => l.ref.off(l.event));
   listeners = [];
 }
+/* Profile photos: compressed JPEG data URLs stored in
+   users/{uid}/avatarPhoto + coverPhoto (no Firebase Storage).
+   Only strict data:image base64 is ever rendered. */
+const validPhoto = (p) => typeof p === "string" && p.length < 400000 &&
+  /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : "";
+function avatarPhotoOf(user) {
+  if (!user) return "";
+  const own = validPhoto(user.avatarPhoto);
+  if (own) return own;
+  // Posts/messages store only the emoji; look the photo up live.
+  if (user.uid && user.uid === myUid && me)
+    return validPhoto(me.avatarPhoto);
+  const live = user.uid && allUsers[user.uid];
+  return live ? validPhoto(live.avatarPhoto) : "";
+}
 function avatarHTML(user, cls) {
   const color = (user && user.color) || "#2a3460";
   const emoji = (user && user.avatar) || "😀";
+  const photo = avatarPhotoOf(user);
   const dot = user && "online" in user
     ? `<span class="online-dot${user.online ? "" : " off"}"></span>` : "";
-  return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${esc(emoji)}${dot}</div>`;
+  const inner = photo
+    ? `<img class="avatar-photo" src="${photo}" alt="">` : esc(emoji);
+  return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${inner}${dot}</div>`;
+}
+function setAvatarEl(el, user) {
+  if (!el || !user) return;
+  const photo = avatarPhotoOf(user);
+  el.innerHTML = photo
+    ? `<img class="avatar-photo" src="${photo}" alt="">`
+    : esc(user.avatar || "😀");
+  el.style.background = (user.color || "#2a3460") + "55";
 }
 /* MigX/mig33-style roles. A user holds ONE role at a time
    (users/{uid}/role): founder (Owner, all powers) and admin are
@@ -2080,6 +2108,8 @@ function saveViewState(panelOverride) {
     roomId: view === "room" && currentRoom ? currentRoom.id : null,
     pmUid: view === "pm" && currentPM ? currentPM.uid : null,
     panel: panelOverride !== undefined ? panelOverride : openRestorablePanel(),
+    profileUid: view === "user-profile" && modalUser ? modalUser.uid : null,
+    profileReturn: view === "user-profile" ? profileReturn : null,
     returnView: view === "menu" ? menuReturnView
       : view === "coin-history" ? coinHistoryReturnView
       : (view === "buy-coins" || view === "store") ? walletReturnView
@@ -2108,7 +2138,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu", "coin-history", "buy-coins", "store"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2126,6 +2156,12 @@ async function restoreViewState() {
     await openPM(s.pmUid);
     if (userNavSeq !== navAtStart) return;
     if (!currentPM) showView("friends"); // PM user gone: friends list, not home
+  } else if (s.view === "user-profile" && s.profileUid && s.profileUid !== myUid) {
+    await openUserModal(s.profileUid,
+      s.profileReturn && typeof s.profileReturn === "object"
+        ? s.profileReturn : { view: "feed", roomId: null, pmUid: null });
+    if (userNavSeq !== navAtStart) return;
+    if (currentViewName !== "user-profile") showView("feed");
   } else if (s.view === "coin-history") {
     await openCoinHistory(s.returnView);
   } else if (s.view === "buy-coins" || s.view === "store") {
@@ -2160,7 +2196,7 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "menu", "coin-history", "buy-coins", "store"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store"];
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -2197,6 +2233,7 @@ function showView(name) {
     if (name === "friends") renderFriends();
     if (name === "notifications") renderNotifications();
     if (name === "profile") renderProfile();
+    if (name === "user-profile") renderUserProfile();
     if (name === "menu") renderMenuUser();
     if (name === "store") renderStore();
   } catch (e) { /* page stays open; navigation already saved */ }
@@ -2205,8 +2242,7 @@ function showView(name) {
 function renderMe() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
-  $("me-avatar").textContent = me.avatar || "😀";
-  $("me-avatar").style.background = (me.color || "#2a3460") + "55";
+  setAvatarEl($("me-avatar"), me);
   $("me-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("me-level").textContent = "Lv " + lvl;
   $("me-credits").textContent = myCreditsLabel();
@@ -2233,8 +2269,7 @@ function renderMe() {
 function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
-  $("menu-avatar").textContent = me.avatar || "😀";
-  $("menu-avatar").style.background = (me.color || "#2a3460") + "55";
+  setAvatarEl($("menu-avatar"), me);
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
@@ -3373,6 +3408,12 @@ async function sendGift(gift) {
     "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + target.username);
   await db.ref("users/" + target.uid + "/giftsReceived")
     .transaction(v => (v || 0) + 1);
+  await db.ref("users/" + target.uid + "/giftsReceivedValue")
+    .transaction(v => (v || 0) + gift.price).catch(() => {});
+  await db.ref("users/" + target.uid + "/giftLog").push({
+    fromUid: myUid, fromName: me.username, emoji: gift.emoji,
+    name: gift.name, price: gift.price, ts: now()
+  }).catch(() => {});
   notifyUser(target.uid, "🎁", "Gift received",
     me.username + " sent you a " + gift.emoji + " " + gift.name + "!", "gift");
   const announce = `${me.username} sent ${gift.emoji} ${gift.name} to ${target.username}!`;
@@ -3515,44 +3556,58 @@ function drawPeoples() {
     }));
 }
 
-async function openUserModal(uid) {
+/* Other-user / owner profile: full page (view-user-profile),
+   opened from peoples, feed, room, PM, friends, search.
+   Back returns to where the user came from (room/PM reopen). */
+async function openUserModal(uid, returnOverride) {
   if (!uid) return;
   if (uid === myUid) { showView("profile"); return; }
+  if (returnOverride) {
+    profileReturn = returnOverride;
+  } else if (currentViewName !== "user-profile") {
+    profileReturn = {
+      view: currentViewName === "room" ? "chatrooms"
+        : currentViewName === "pm" ? "friends" : currentViewName,
+      roomId: currentViewName === "room" && currentRoom ? currentRoom.id : null,
+      pmUid: currentViewName === "pm" && currentPM ? currentPM.uid : null
+    };
+  }
   let u = allUsers[uid];
-  if (!u) {
+  try {
     const snap = await db.ref("users/" + uid).once("value");
-    if (!snap.exists()) return toast("User not found.");
-    u = snap.val();
-  }
+    if (snap.exists()) u = snap.val();
+  } catch (e) { /* fall back to cached profile */ }
+  if (!u) return toast("User not found.");
   modalUser = { uid, ...u };
-  $("um-avatar").outerHTML = avatarHTML(u, "huge").replace('class="avatar', 'id="um-avatar" class="avatar');
-  $("um-username").innerHTML = esc(u.username) + roleBadge(u.role, true) + verifiedBadge(u) +
-    (u.uplineName ? `<span class="verified-badge" title="Upline">🏪 under ${esc(u.uplineName)}</span>` : "") +
-    " " + flagOf(u.country);
-  $("um-meta").textContent =
-    `${u.online ? "🟢 Online" : "⚪ Offline"} · ${u.gender || ""} · ${u.country || ""} · Joined ${fmtDate(u.createdAt || now())}`;
-  $("um-bio").textContent = u.bio || "";
-  const merchantBox = $("um-merchant");
-  if (isSellerRole(u.role)) {
-    merchantBox.innerHTML = "🏪 <b>Merchant</b> (" + roleName(u.role) + ") " +
-      tierBadgeHTML(u) + " 🔄 " + cyclePointsOf(u.cycle) + " pts" +
-      "<br><span>Buy coins: private-chat this merchant to arrange payment.</span>";
-    merchantBox.classList.remove("hidden");
-    $("um-buy-btn").classList.remove("hidden");
-  } else {
-    merchantBox.classList.add("hidden");
-    $("um-buy-btn").classList.add("hidden");
+  showView("user-profile");
+  window.scrollTo(0, 0);
+}
+function closeUserProfile() {
+  if (currentViewName !== "user-profile") return;
+  const r = profileReturn || { view: "feed" };
+  if (r.pmUid) { openPM(r.pmUid); return; }
+  if (r.roomId) {
+    const room = ROOMS.find(x => x.id === r.roomId);
+    if (room) { openRoom(room); return; }
   }
-  $("um-stats").innerHTML = `
-    <span><b>${levelFromXP(u.xp)}</b>Level</span>
-    <span><b>${u.xp || 0}</b>XP</span>
-    <span><b>${u.giftsReceived || 0}</b>Gifts</span>
-    <span><b>${Object.keys(u.friends || {}).length}</b>Friends</span>`;
-  const isFriend = !!(me.friends && me.friends[uid]);
-  const friendBtn = $("um-friend-btn");
-  friendBtn.textContent = isFriend ? "✓ Friends" : "➕ Add Friend";
-  friendBtn.disabled = isFriend;
-  $("user-modal").classList.remove("hidden");
+  showView(VIEWS.includes(r.view) && r.view !== "user-profile" ? r.view : "feed");
+}
+function renderUserProfile() {
+  const u = modalUser;
+  if (!u) return;
+  $("up-hero").innerHTML = profileHeroHTML(u, false);
+  $("up-stats").innerHTML = profileStatsHTML(u, false);
+  $("up-tab-about").innerHTML = profileAboutHTML(u, false);
+  const isFriend = !!(me.friends && me.friends[u.uid]);
+  const requested = !!sentFriendRequests[u.uid];
+  const incoming = !!incomingFriendRequests[u.uid];
+  const friendBtn = $("up-friend-btn");
+  friendBtn.textContent = isFriend ? "✓ Friends"
+    : incoming ? "✅ Accept Friend"
+    : requested ? "Request sent ✓" : "➕ Add Friend";
+  friendBtn.disabled = isFriend || requested;
+  $("up-buy-btn").classList.toggle("hidden", !isSellerRole(u.role));
+  loadProfileSections("up", u.uid);
 }
 
 async function sendFriendRequestTo(target) {
@@ -3571,8 +3626,8 @@ async function sendFriendRequestTo(target) {
 async function sendFriendRequest() {
   if (!modalUser) return;
   if (await sendFriendRequestTo(modalUser)) {
-    $("um-friend-btn").textContent = "Request sent ✓";
-    $("um-friend-btn").disabled = true;
+    $("up-friend-btn").textContent = "Request sent ✓";
+    $("up-friend-btn").disabled = true;
     drawFriendSearch();
   }
 }
@@ -3739,7 +3794,6 @@ async function openPM(uid) {
   currentViewName = "pm";
   saveViewState(); // refresh inside this PM returns to this PM
   if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
-  $("user-modal").classList.add("hidden");
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
   $("tab-bar").classList.add("hidden");
   $("app-header").classList.add("hidden");
@@ -3887,28 +3941,272 @@ async function sendComment() {
   addXP(3);
 }
 
-/* ---------------- Profile ---------------- */
+/* ---------------- Profiles (own / user / owner) ----------------
+   Own design: role cover banner (Owner gold crown, Admin orange,
+   HMT black/gold, Mentor red, Merchant purple, user blue/pink),
+   big avatar, badge + role-coloured name, role title, presence,
+   level + XP bar, stats row, About / Gifts / Posts tabs.
+   Coins stat is OWN profile only — other balances stay hidden.
+   House fees show only to the Owner himself. */
 let pickedAvatar = null, pickedColor = null;
+const PROFILE_COVERS = ["founder", "admin", "head_mentor", "mentor", "merchant"];
+const profileCoverClass = (role) =>
+  "cover-" + (PROFILE_COVERS.includes(role) ? role : "user");
+function profilePresenceHTML(u, isOwn) {
+  if (isOwn || u.online)
+    return `<span class="on">🟢 Online now</span>`;
+  if (u.lastSeen)
+    return `⚪ Last seen ${fmtDate(u.lastSeen)} · ${fmtTime(u.lastSeen)}`;
+  return "⚪ Offline";
+}
+function profileAchievementsHTML(u) {
+  const chips = [];
+  if (u.role === "founder") chips.push("👑 Founder");
+  else if (ROLE_INFO[u.role]) chips.push(ROLE_INFO[u.role].icon + " " + ROLE_INFO[u.role].label);
+  if (u.emailVerified) chips.push("✓ Verified");
+  const giftVal = Number(u.giftsReceivedValue) || 0;
+  const sentVal = giftsSentValueOf(u.cycle && u.cycle.tasks);
+  if (giftVal >= 50000 || sentVal >= 50000) chips.push("🎁 Top Gifter");
+  const games = gamesCountOf(u.cycle && u.cycle.tasks);
+  if (games >= 100) chips.push("🎮 Game Star");
+  if (levelFromXP(u.xp) >= 10) chips.push("⭐ Level " + levelFromXP(u.xp));
+  if (isSellerRole(u.role) && cyclePointsOf(u.cycle) >= 300)
+    chips.push("🏆 Trusted Seller");
+  if (!chips.length) chips.push("🌱 New Member");
+  return `<div class="profile-achievements">${chips.map(c =>
+    `<span class="achievement-chip">${esc(c)}</span>`).join("")}</div>`;
+}
+function profileHeroHTML(u, isOwn) {
+  const lvl = levelFromXP(u.xp);
+  const xp = Number(u.xp) || 0;
+  const nextXp = xpForLevel(lvl + 1);
+  const roleTitle = ROLE_INFO[u.role]
+    ? ROLE_INFO[u.role].icon + " " + ROLE_INFO[u.role].label
+    : "⭐ HeyChum Member";
+  const meta = [u.gender, u.country ? flagOf(u.country) + " " + u.country : ""]
+    .filter(Boolean).join(" · ");
+  const cover = validPhoto(u.coverPhoto);
+  return `<div class="profile-hero">
+    <div class="profile-cover ${profileCoverClass(u.role)}">${cover
+      ? `<img class="profile-cover-photo" src="${cover}" alt="">`
+      : u.role === "founder" ? `<span class="profile-cover-crown">👑</span>` : ""}
+      ${isOwn ? `<button type="button" class="cover-camera" data-photo="cover" aria-label="Change cover photo">📷<span>Cover</span></button>` : ""}
+    </div>
+    <div class="profile-glass">
+      <div class="profile-avatar-wrap">
+        <div class="avatar-ring">${avatarHTML({ ...u, online: isOwn ? true : !!u.online }, "huge")}</div>
+        ${isOwn ? `<button type="button" class="avatar-camera" data-photo="avatar" aria-label="Change profile photo">📷</button>` : ""}
+      </div>
+      <div class="profile-name">${roomIdNameHTML(u.username || "—", u.role, u.uid, !!u.emailVerified, cyclePointsOf(u.cycle))}${roleBadge(u.role, true)}${verifiedBadge(u, true)}${tierBadgeHTML(u)}</div>
+      <div class="profile-role-title">${esc(roleTitle)}${u.uplineName ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
+      ${u.status ? `<div class="profile-status-line">${esc(u.status)}</div>` : ""}
+      <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
+      <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
+      ${profileAchievementsHTML(u)}
+      <div class="profile-xp-wrap">
+        <div class="profile-xp-label"><span>⭐ Level ${lvl}</span><span>${fmtCredits(Math.max(0, nextXp - xp))} XP to Level ${lvl + 1}</span></div>
+        <div class="xp-bar"><div style="width:${xpProgress(u.xp)}%"></div></div>
+      </div>
+    </div>
+  </div>`;
+}
+function profileStatsHTML(u, isOwn) {
+  const giftValue = Number(u.giftsReceivedValue) || 0;
+  const giftCount = Number(u.giftsReceived) || 0;
+  return `
+    ${isOwn ? `<div class="profile-stat" title="🪙 ${fmtCredits(u.credits)}"><b>🪙 ${fmtShortCoins(u.credits)}</b>Coins</div>` : ""}
+    <div class="profile-stat"><b>🎁 ${giftValue ? "🪙 " + fmtCredits(giftValue) : fmtCredits(giftCount)}</b>Gifts received${giftValue && giftCount ? " (" + fmtCredits(giftCount) + ")" : ""}</div>
+    <div class="profile-stat"><b>🤝 ${fmtCredits(Object.keys(u.friends || {}).length)}</b>Friends</div>
+    <div class="profile-stat"><b>⭐ ${levelFromXP(u.xp)}</b>Level</div>
+    ${isOwn ? "" : `<div class="profile-stat"><b>${fmtCredits(u.xp)}</b>XP</div>`}`;
+}
+function profileAboutHTML(u, isOwn) {
+  const rows = [
+    ["Username", "@" + (u.username || "—")],
+    ["Role", ROLE_INFO[u.role] ? roleName(u.role) : "Member (U)"],
+    u.gender ? ["Gender", u.gender] : null,
+    u.country ? ["Country", flagOf(u.country) + " " + u.country] : null,
+    u.uplineName ? ["Upline", u.uplineName] : null,
+    ["Member since", fmtDate(u.createdAt || now())],
+    isSellerRole(u.role) ? ["Seller points", "🔄 " + cyclePointsOf(u.cycle) + " pts"] : null
+  ].filter(Boolean);
+  return `<div class="profile-about-card">
+    ${u.bio ? `<p class="profile-bio" style="margin:0 0 10px">${esc(u.bio)}</p>`
+      : `<p class="empty-note" style="margin:0 0 10px">${isOwn ? "No bio yet — tap Edit Profile ✏️" : "No bio yet."}</p>`}
+    ${isSellerRole(u.role) ? `<p style="margin:0 0 10px">🏪 <b>Coin seller</b> ${tierBadgeHTML(u)}<br><span class="card-sub">Buy coins: private-chat this seller to arrange payment.</span></p>` : ""}
+    ${rows.map(([k, v]) => `<div class="about-row"><span class="about-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}
+  </div>`;
+}
+async function loadProfileSections(prefix, uid) {
+  const token = ++profileLoadToken;
+  const giftsEl = $(prefix + "-tab-gifts");
+  const postsEl = $(prefix + "-tab-posts");
+  if (giftsEl) giftsEl.innerHTML = `<p class="empty-note">Loading gifts…</p>`;
+  if (postsEl) postsEl.innerHTML = `<p class="empty-note">Loading posts…</p>`;
+  try {
+    const snap = await db.ref("users/" + uid + "/giftLog")
+      .orderByChild("ts").limitToLast(20).once("value");
+    if (token !== profileLoadToken || !giftsEl) return;
+    const gifts = [];
+    snap.forEach(c => gifts.push(c.val()));
+    gifts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    renderGiftWall(prefix, gifts);
+    giftsEl.innerHTML = gifts.length ? gifts.map(g => `
+      <div class="gift-log-row">
+        <span class="gift-log-emoji">${esc(g.emoji || "🎁")}</span>
+        <span class="gift-log-info"><b>${esc(g.name || "Gift")} from ${esc(g.fromName || "someone")}</b>
+        <span>${g.ts ? fmtDate(g.ts) + " · " + fmtTime(g.ts) : ""}</span></span>
+        <span class="gift-log-price">🪙 ${fmtCredits(g.price)}</span>
+      </div>`).join("")
+      : `<p class="empty-note">No gifts received yet 🎁</p>`;
+  } catch (e) {
+    if (token === profileLoadToken && giftsEl)
+      giftsEl.innerHTML = `<p class="empty-note">Could not load gifts.</p>`;
+  }
+  try {
+    const snap = await db.ref("posts").orderByChild("uid")
+      .equalTo(uid).limitToLast(20).once("value");
+    if (token !== profileLoadToken || !postsEl) return;
+    const posts = [];
+    snap.forEach(c => posts.push({ id: c.key, ...c.val() }));
+    posts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    postsEl.innerHTML = posts.length ? posts.map(p => {
+      const likes = p.likes || {};
+      const commentCount = p.comments ? Object.keys(p.comments).length : 0;
+      return `<article class="post-card">
+        <div class="post-head">${avatarHTML(p)}
+          <span class="card-info">
+            <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)}</span>
+            <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
+          </span>
+        </div>
+        <p class="post-text">${esc(p.text)}</p>
+        <div class="post-actions">
+          <button data-like="${esc(p.id)}" class="${likes[myUid] ? "liked" : ""}">${likes[myUid] ? "❤️" : "🤍"} ${Object.keys(likes).length}</button>
+          <button data-comments="${esc(p.id)}">💬 ${commentCount} comments</button>
+        </div>
+      </article>`;
+    }).join("") : `<p class="empty-note">No feed posts yet 📰</p>`;
+    postsEl.querySelectorAll("[data-like]").forEach(el =>
+      el.addEventListener("click", () => toggleLike(el.dataset.like)
+        .then(() => loadProfileSections(prefix, uid)).catch(() => {})));
+    postsEl.querySelectorAll("[data-comments]").forEach(el =>
+      el.addEventListener("click", () => openComments(el.dataset.comments)));
+  } catch (e) {
+    if (token === profileLoadToken && postsEl)
+      postsEl.innerHTML = `<p class="empty-note">Could not load posts.</p>`;
+  }
+}
+function renderGiftWall(prefix, gifts) {
+  const wall = $(prefix + "-wall");
+  if (!wall) return;
+  if (!gifts.length) { wall.innerHTML = ""; return; }
+  const byEmoji = {};
+  gifts.forEach(g => {
+    const e = g.emoji || "🎁";
+    byEmoji[e] = byEmoji[e] || { count: 0, value: 0 };
+    byEmoji[e].count++;
+    byEmoji[e].value += Number(g.price) || 0;
+  });
+  const top = Object.entries(byEmoji)
+    .sort((a, b) => b[1].value - a[1].value).slice(0, 8);
+  const total = gifts.reduce((sum, g) => sum + (Number(g.price) || 0), 0);
+  wall.innerHTML = `<div class="gift-wall">
+    <div class="gift-wall-head"><b>🎁 Gift wall</b>
+      <span>Received 🪙 ${fmtCredits(total)} in gifts</span></div>
+    <div class="gift-wall-row">${top.map(([emoji, v]) =>
+      `<span class="gift-wall-item" title="🪙 ${fmtCredits(v.value)}">${esc(emoji)}${v.count > 1 ? `<small>×${v.count}</small>` : ""}</span>`).join("")}</div>
+  </div>`;
+}
+/* Compress a picked photo in the browser: cover cropped 16:9
+   max 1000px wide, avatar square max 400px, JPEG ~0.72,
+   shrinking quality/size until under ~180KB. Stored as a data
+   URL in the user profile (no Firebase Storage). */
+async function compressProfilePhoto(file, kind) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    const ratio = kind === "cover" ? 16 / 9 : 1;
+    let cropW = img.naturalWidth, cropH = img.naturalWidth / ratio;
+    if (cropH > img.naturalHeight) {
+      cropH = img.naturalHeight; cropW = img.naturalHeight * ratio;
+    }
+    const sx = (img.naturalWidth - cropW) / 2;
+    const sy = (img.naturalHeight - cropH) / 2;
+    let outW = Math.min(kind === "cover" ? 1000 : 400, Math.round(cropW));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const outH = Math.round(outW / ratio);
+      const canvas = document.createElement("canvas");
+      canvas.width = outW; canvas.height = outH;
+      canvas.getContext("2d").drawImage(img, sx, sy, cropW, cropH, 0, 0, outW, outH);
+      for (const q of [0.72, 0.6, 0.5, 0.4]) {
+        const data = canvas.toDataURL("image/jpeg", q);
+        if (data.length < 245000) return data; // ~180KB binary
+      }
+      outW = Math.round(outW * 0.8);
+    }
+    return canvas.toDataURL("image/jpeg", 0.4);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+async function handleProfilePhoto(kind, file) {
+  if (!file || !me) return;
+  if (!/^image\//.test(file.type || "")) {
+    toast("Please choose an image 📷");
+    return;
+  }
+  toast("Uploading photo… 📷");
+  try {
+    const data = await compressProfilePhoto(file, kind);
+    const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
+    await db.ref("users/" + myUid).update({ [field]: data });
+    me[field] = data;
+    allUsers[myUid] = allUsers[myUid] || {}; allUsers[myUid][field] = data;
+    toast(kind === "cover" ? "Cover photo updated ✓" : "Profile photo updated ✓");
+    renderProfile();
+    renderMenuUser();
+  } catch (e) {
+    toast("Could not upload photo. Try another image.");
+  }
+}
+async function removeProfilePhoto(kind) {
+  const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
+  try {
+    await db.ref("users/" + myUid).update({ [field]: null });
+    me[field] = null;
+    allUsers[myUid] = allUsers[myUid] || {}; allUsers[myUid][field] = null;
+    toast("Photo removed ✓");
+    renderProfile();
+    renderMenuUser();
+  } catch (e) {
+    toast("Could not remove photo.");
+  }
+}
+function bindProfileTabs(attr, prefix) {
+  document.querySelectorAll("[" + attr + "]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute(attr);
+      document.querySelectorAll("[" + attr + "]").forEach(b =>
+        b.classList.toggle("active", b === btn));
+      ["about", "gifts", "posts"].forEach(t =>
+        $(prefix + "-tab-" + t).classList.toggle("hidden", t !== tab));
+    }));
+}
 function renderProfile() {
   if (!me) return;
   pickedAvatar = me.avatar; pickedColor = me.color;
-  $("profile-avatar").outerHTML =
-    avatarHTML({ ...me, online: undefined }, "huge").replace('class="avatar', 'id="profile-avatar" class="avatar');
-  $("profile-username").textContent = me.username + " " + flagOf(me.country);
-  $("profile-badge").innerHTML = roleBadge(me.role, true) +
-    tierBadgeHTML(me) + verifiedBadge(me, true) +
-    (me.uplineName ? `<span class="verified-badge large" title="Your upline">🏪 under ${esc(me.uplineName)}</span>` : "");
-  $("profile-meta").textContent =
-    `${me.gender || ""} · ${me.country || ""} · Joined ${fmtDate(me.createdAt || now())}`;
-  $("profile-xp-fill").style.width = xpProgress(me.xp) + "%";
-  $("profile-stats").innerHTML = `
-    <span><b>${levelFromXP(me.xp)}</b>Level</span>
-    <span><b>${me.xp || 0}</b>XP</span>
-    <span><b>${creditsLabel(me.credits)}</b>Credits</span>
-    <span><b>${me.giftsReceived || 0}</b>Gifts</span>
-    <span><b>${Object.keys(me.friends || {}).length}</b>Friends</span>`;
+  $("profile-hero").innerHTML = profileHeroHTML(me, true);
+  $("profile-stats").innerHTML = profileStatsHTML(me, true);
+  $("my-tab-about").innerHTML = profileAboutHTML(me, true);
   renderHouseFeesTotal();
   $("admin-open-btn").classList.toggle("hidden", !isFounder());
+  $("profile-status").value = me.status || "";
   $("profile-bio").value = me.bio || "";
   $("avatar-picker").innerHTML = AVATARS.map(a =>
     `<button data-avatar="${a}" class="${a === pickedAvatar ? "selected" : ""}">${a}</button>`).join("");
@@ -3926,9 +4224,16 @@ function renderProfile() {
       document.querySelectorAll("[data-color]").forEach(b =>
         b.classList.toggle("selected", b.dataset.color === pickedColor));
     }));
+  document.querySelectorAll("[data-photo]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      $(btn.dataset.photo + "-photo-input").click()));
+  $("cover-remove-btn").classList.toggle("hidden", !validPhoto(me.coverPhoto));
+  $("avatar-remove-btn").classList.toggle("hidden", !validPhoto(me.avatarPhoto));
+  loadProfileSections("my", myUid);
 }
 
 // Founder only: total house fees earned (sum of last 500 records).
+// Shown ONLY on the Owner's own profile, never to other users.
 async function renderHouseFeesTotal() {
   const el = $("profile-house-fees");
   if (!el) return;
@@ -3945,19 +4250,23 @@ async function renderHouseFeesTotal() {
     let total = 0;
     snap.forEach(child => { total += (child.val() && child.val().fee) || 0; });
     if (me && me.role === "founder")
-      el.textContent = "🏦 House fees earned: " + total;
+      el.textContent = "🏦 House fees earned: 🪙 " + fmtCredits(total);
   } catch (e) {
     el.textContent = "🏦 House fees earned: —";
   }
 }
 
 async function saveProfile() {
-  await db.ref("users/" + myUid).update({
+  const patch = {
     avatar: pickedAvatar || me.avatar,
     color: pickedColor || me.color,
+    status: $("profile-status").value.trim().slice(0, 60),
     bio: $("profile-bio").value.trim()
-  });
+  };
+  await db.ref("users/" + myUid).update(patch);
+  Object.assign(me, patch); // hero updates now, listener confirms
   toast("Profile saved ✓");
+  $("profile-edit-box").classList.add("hidden");
   renderProfile();
 }
 
@@ -7041,9 +7350,13 @@ function helpError(msg) {
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
 }
-function openHelp() {
+function openHelp(prefill) {
   if (!me || !ensureNotBanned()) return;
   helpError("");
+  if (prefill) {
+    $("help-category").value = prefill.category || "User";
+    $("help-message").value = prefill.message || "";
+  }
   $("help-modal").classList.remove("hidden");
   saveViewState();
   if (!restoringView) $("help-message").focus();
@@ -8492,7 +8805,6 @@ async function submitTransferCoins() {
         last: text, ts: now()
       });
     } catch (e) { /* transfer itself already succeeded */ }
-    $("user-modal").classList.add("hidden");
     closeTransferCoinsForce();
     toast("✅ Transferred 🪙 " + fmtCredits(amount) + " to " +
       target.username + ". Balance: 🪙 " +
@@ -9002,12 +9314,32 @@ function init() {
   $("comment-send-btn").addEventListener("click", sendComment);
   $("comment-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendComment(); });
 
-  $("um-friend-btn").addEventListener("click", sendFriendRequest);
-  $("um-pm-btn").addEventListener("click", () => { if (modalUser) openPM(modalUser.uid); });
-  $("um-gift-btn").addEventListener("click", () => {
+  $("up-back-btn").addEventListener("click", closeUserProfile);
+  $("up-close-btn").addEventListener("click", closeUserProfile);
+  $("up-friend-btn").addEventListener("click", async () => {
+    if (!modalUser) return;
+    if (incomingFriendRequests[modalUser.uid]) {
+      await acceptRequest(modalUser.uid).catch(() => {});
+      renderUserProfile();
+    } else sendFriendRequest();
+  });
+  $("up-pm-btn").addEventListener("click", () => { if (modalUser) openPM(modalUser.uid); });
+  $("up-gift-btn").addEventListener("click", () => {
     if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
   });
-  $("um-send-credits-btn").addEventListener("click", openTransfer);
+  $("up-transfer-btn").addEventListener("click", openTransfer);
+  $("up-buy-btn").addEventListener("click", () => {
+    if (modalUser) openPM(modalUser.uid);
+  });
+  $("up-report-btn").addEventListener("click", () => {
+    if (modalUser) openHelp({ category: "User",
+      message: "Report user @" + modalUser.username + ": " });
+  });
+  bindProfileTabs("data-my-tab", "my");
+  bindProfileTabs("data-up-tab", "up");
+  $("profile-edit-btn").addEventListener("click", () =>
+    $("profile-edit-box").classList.toggle("hidden"));
+  $("profile-invite-btn").addEventListener("click", openReferral);
   $("tc-submit-btn").addEventListener("click", submitTransferCoins);
   $("tc-cancel-btn").addEventListener("click", closeTransferCoins);
   $("tc-close-btn").addEventListener("click", closeTransferCoins);
@@ -9028,6 +9360,22 @@ function init() {
   });
 
   $("profile-save-btn").addEventListener("click", saveProfile);
+  $("cover-photo-btn").addEventListener("click", () =>
+    $("cover-photo-input").click());
+  $("avatar-photo-btn").addEventListener("click", () =>
+    $("avatar-photo-input").click());
+  $("cover-photo-input").addEventListener("change", (e) => {
+    handleProfilePhoto("cover", e.target.files[0]);
+    e.target.value = "";
+  });
+  $("avatar-photo-input").addEventListener("change", (e) => {
+    handleProfilePhoto("avatar", e.target.files[0]);
+    e.target.value = "";
+  });
+  $("cover-remove-btn").addEventListener("click", () =>
+    removeProfilePhoto("cover"));
+  $("avatar-remove-btn").addEventListener("click", () =>
+    removeProfilePhoto("avatar"));
   $("admin-open-btn").addEventListener("click", openAdminPanel);
   $("admin-refresh-btn").addEventListener("click", loadAdminData);
   $("admin-search").addEventListener("input", () => {
@@ -9110,9 +9458,6 @@ function init() {
   $("help-open-btn").addEventListener("click", openHelp);
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
   $("help-submit-btn").addEventListener("click", submitHelpReport);
-  $("um-buy-btn").addEventListener("click", () => {
-    if (modalUser) openPM(modalUser.uid);
-  });
   $("admin-ban-btn").addEventListener("click", (e) => adminToggleBan(e.currentTarget));
   $("admin-broadcast-btn").addEventListener("click", adminBroadcast);
   $("banned-ok-btn").addEventListener("click", () => {
