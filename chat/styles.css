@@ -939,15 +939,6 @@ textarea.field { font-family: inherit; resize: none; }
 .admin-room-actions { flex-wrap: wrap; justify-content: flex-end; }
 
 /* Become a Merchant + Chatrooms tab */
-.home-quick-links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.home-quick-link {
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-  padding: 14px 4px; border-radius: 16px; border: 1px solid var(--border);
-  background: var(--card2); color: var(--text); font-weight: 800; font-size: 13px;
-  cursor: pointer;
-}
-.home-quick-link span { font-size: 24px; }
-.home-quick-link:active { transform: scale(.97); }
 .merchant-req {
   background: rgba(234,88,12,.12); border: 1px solid rgba(234,88,12,.4);
   border-radius: 14px; padding: 12px 14px; line-height: 1.55; font-size: 14.5px;
@@ -1453,3 +1444,16 @@ button.profile-xp-wrap:active{transform:scale(.98)}
 .streak-day.milestone{border:1px solid rgba(255,213,77,.55)}
 .streak-card h3{margin:20px 0 8px}
 .streak-close{width:100%;margin-top:16px;min-height:52px}
+
+/* Social lists v19v */
+.social-list-card{text-align:left;max-height:88dvh;overflow-y:auto}
+.social-list-row{align-items:center}
+.social-list-row .friend-search-info{flex:1;min-width:0}
+.social-list-row .card-actions{flex:none;display:flex;gap:8px;align-items:center}
+.social-list-action,.social-list-pm{white-space:nowrap}
+.social-list-you{color:var(--muted);font-weight:800;font-size:13px;padding:0 6px}
+.social-list-close{width:100%;margin-top:16px;min-height:52px}
+@media (max-width:420px){
+  .social-list-row{flex-wrap:wrap}
+  .social-list-row .card-actions{flex:1 1 100%;justify-content:flex-end}
+}
