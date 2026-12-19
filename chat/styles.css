@@ -159,7 +159,11 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border-radius: 50%;
   background: var(--green); border: 2.5px solid var(--bg);
 }
-.online-dot.off { background: #5b6791; }
+.online-dot.off, .online-dot.offline { background: #5b6791; }
+.online-dot.busy { background: #ff3b30; }
+.online-dot.away { background: #f59e0b; }
+.presence-busy { color: #ff8a80; font-weight: 800; }
+.presence-away { color: #fbbf24; font-weight: 800; }
 
 /* Rooms + cards */
 .room-card, .card-row {
@@ -1492,4 +1496,112 @@ button.profile-xp-wrap:active{transform:scale(.98)}
   .lb-score{font-size:12px}
   .lb-pod-name{font-size:13px}
   .lb-pod-1 .lb-pod-name{font-size:14.5px}
+}
+
+/* ---------- v19x menu cards / status / banner / settings ---------- */
+.menu-status-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.menu-status-pill {
+  flex: 1; min-height: 46px; border-radius: 999px; padding: 9px 2px;
+  background: var(--card); border: 1.5px solid rgba(255,255,255,.08);
+  color: var(--muted); font-size: 13.5px; font-weight: 800;
+  cursor: pointer; touch-action: manipulation; white-space: nowrap;
+}
+.menu-status-pill.active {
+  background: #fff; color: #141a38; border-color: #fff;
+  box-shadow: 0 6px 16px rgba(0,0,0,.3);
+}
+.menu-contest-banner {
+  width: 100%; display: flex; align-items: center; gap: 12px;
+  text-align: left; padding: 15px 16px; margin-bottom: 12px;
+  border-radius: 20px; color: #fff; cursor: pointer;
+  background: linear-gradient(120deg, #ff2e7e, #ff8a00);
+  box-shadow: 0 10px 24px rgba(255,46,126,.35);
+  touch-action: manipulation;
+}
+.menu-contest-banner:active { transform: scale(.985); }
+.menu-contest-icon { font-size: 34px; flex: none; }
+.menu-contest-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.menu-contest-info b { font-size: 17px; font-weight: 900; overflow-wrap: anywhere; }
+.menu-contest-info small { font-size: 13px; font-weight: 700; opacity: .92; }
+.menu-search { margin-bottom: 6px; border-radius: 999px; }
+.menu-section { margin-top: 16px; }
+.menu-section-title {
+  color: var(--muted); font-size: 12.5px; font-weight: 900;
+  letter-spacing: 1.4px; margin: 14px 4px 10px;
+}
+.menu-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.menu-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  text-align: left; padding: 16px; min-height: 104px;
+  background: var(--card); border: 1px solid rgba(255,255,255,.06);
+  border-radius: 20px; color: var(--text); cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.menu-card:active { transform: scale(.97); background: var(--card2); }
+.menu-card-icon { font-size: 28px; line-height: 1.1; }
+.menu-card b { font-size: 16px; font-weight: 900; }
+.menu-card small { color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.menu-item-chev { margin-left: auto; color: var(--muted); font-size: 20px; }
+.hc-create-box {
+  background: var(--card); border: 1px solid rgba(255,46,126,.35);
+  border-radius: 20px; padding: 16px; margin-bottom: 16px;
+}
+.hc-create-box h3 { font-size: 17px; font-weight: 900; }
+.hc-create-box h3 small { color: var(--muted); font-size: 12.5px; }
+.hc-create-box .btn-primary { margin-top: 14px; width: 100%; }
+.hc-post-card {
+  background: var(--card); border: 1px solid rgba(255,255,255,.06);
+  border-radius: 20px; padding: 16px; margin-bottom: 12px;
+}
+.hc-post-card.ended { opacity: .65; }
+.hc-post-head { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.hc-post-head b { flex: 1; overflow-wrap: anywhere; }
+.hc-post-badge {
+  flex: none; font-size: 11.5px; font-weight: 900; padding: 4px 10px;
+  border-radius: 999px; background: rgba(34,197,94,.18); color: #4ade80;
+}
+.hc-post-card.ended .hc-post-badge { background: rgba(154,166,204,.18); color: var(--muted); }
+.hc-post-prize { color: #ffd54d; font-weight: 900; margin-top: 8px; }
+.hc-post-body { margin-top: 8px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hc-post-meta { color: var(--muted); font-size: 13px; font-weight: 700; margin-top: 10px; }
+.hc-post-delete { margin-top: 12px; }
+.settings-note { color: var(--muted); font-size: 13px; font-weight: 600; margin: -4px 4px 4px; }
+.settings-card {
+  background: var(--card); border: 1px solid rgba(255,255,255,.06);
+  border-radius: 20px; padding: 6px 16px;
+}
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  width: 100%; padding: 14px 0; font-size: 16px; font-weight: 800;
+  border-bottom: 1px solid rgba(255,255,255,.06); text-align: left;
+}
+.settings-card > .settings-row:last-child { border-bottom: none; }
+.settings-row small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+.settings-btn { color: var(--text); cursor: pointer; touch-action: manipulation; }
+.settings-email { overflow-wrap: anywhere; text-align: right; font-size: 14px; }
+.settings-toggle {
+  appearance: none; -webkit-appearance: none; flex: none;
+  width: 52px; height: 30px; border-radius: 999px; cursor: pointer;
+  background: var(--field); position: relative; transition: background .2s;
+}
+.settings-toggle::after {
+  content: ""; position: absolute; top: 3px; left: 3px;
+  width: 24px; height: 24px; border-radius: 50%; background: #fff;
+  transition: left .2s;
+}
+.settings-toggle:checked { background: var(--pink); }
+.settings-toggle:checked::after { left: 25px; }
+/* Light theme (basic variable swap; gradients stay HeyChum pink) */
+html[data-theme="light"] {
+  --bg: #f2f4fb; --card: #ffffff; --card2: #e8ecfa;
+  --field: #e3e8f8; --text: #141a38; --muted: #5b6791;
+}
+html[data-theme="light"] .menu-card,
+html[data-theme="light"] .menu-item,
+html[data-theme="light"] .settings-card,
+html[data-theme="light"] .hc-post-card,
+html[data-theme="light"] .hc-create-box { border-color: rgba(20,26,56,.08); }
+html[data-theme="light"] .menu-status-pill { border-color: rgba(20,26,56,.1); }
+html[data-theme="light"] .menu-status-pill.active {
+  background: #141a38; color: #fff; border-color: #141a38;
 }

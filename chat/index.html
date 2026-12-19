@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219w">
+<link rel="stylesheet" href="styles.css?v=20261219x">
 </head>
 <body>
 
@@ -97,7 +97,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19w</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19x</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -329,6 +329,14 @@
     </span>
     <span class="menu-chevron">›</span>
   </button>
+  <!-- v19x menu: v1 card sections + status selector, contest
+       banner, menu search. Create Room removed (Chatrooms tab). -->
+  <div class="menu-status-row" role="group" aria-label="My status">
+    <button type="button" class="menu-status-pill" data-status-set="online">🟢 Online</button>
+    <button type="button" class="menu-status-pill" data-status-set="busy">🔴 Busy</button>
+    <button type="button" class="menu-status-pill" data-status-set="away">🟡 Away</button>
+    <button type="button" class="menu-status-pill" data-status-set="offline">⚪ Offline</button>
+  </div>
   <div class="menu-coin-card">
     <button type="button" id="menu-coin-open-btn" class="menu-coin-main" aria-label="Open Coins">
       <span class="menu-coin-icon">🪙</span>
@@ -340,24 +348,44 @@
       <button type="button" id="menu-store-btn" class="menu-coin-store">🏪 Store</button>
     </div>
   </div>
-  <nav class="menu-items">
-    <button class="menu-item" data-menu="peoples"><span class="menu-icon">👥</span>Peoples</button>
-    <div class="menu-divider"></div>
-    <button id="menu-create-room-item" class="menu-item staff hidden" data-menu="create-room"><span class="menu-icon">➕</span>Create Room</button>
-    <button class="menu-item" data-menu="leaderboard"><span class="menu-icon">🏆</span>Leaderboard</button>
-    <button class="menu-item" data-menu="spin"><span class="menu-icon">🎡</span><span id="menu-spin-label">Daily Spin</span></button>
-    <button class="menu-item" data-menu="invite-friends"><span class="menu-icon">🎁</span>Invite Friends</button>
-    <button class="menu-item" data-menu="mpin"><span class="menu-icon">🔐</span>MPIN Security</button>
-    <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel"><span class="menu-icon">👑</span>Owner Panel</button>
-    <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel"><span class="menu-icon">⭐</span>Admin Panel</button>
-    <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel"><span class="menu-icon">🛡️</span>Staff Panel</button>
-    <button id="menu-seller-item" class="menu-item merchant hidden" data-menu="seller-panel"><span class="menu-icon">🏪</span>Merchant Panel</button>
-    <button id="menu-become-merchant-item" class="menu-item merchant hidden" data-menu="become-merchant"><span class="menu-icon">🎖️</span>Apply Merchant / Mentor</button>
-    <button class="menu-item help" data-menu="help"><span class="menu-icon">🆘</span>Help / Report Problem</button>
-    <div class="menu-divider"></div>
-    <button class="menu-item" data-menu="about"><span class="menu-icon">ℹ️</span>About HeyChum</button>
-    <button class="menu-item danger" data-menu="logout"><span class="menu-icon">🚪</span>Log Out</button>
-  </nav>
+  <button type="button" id="menu-contest-banner" class="menu-contest-banner" data-menu="contests">
+    <span class="menu-contest-icon">🎉</span>
+    <span class="menu-contest-info"><b id="menu-contest-title">Contests coming soon</b><small id="menu-contest-sub">Tap to see HeyChum contests</small></span>
+    <span class="menu-chevron">›</span>
+  </button>
+  <input id="menu-search" class="field menu-search" type="text" placeholder="🔍 Search menu…" aria-label="Search menu">
+  <p id="menu-search-empty" class="empty-note hidden">No menu item matches 🔍</p>
+  <div class="menu-section" data-menu-section>
+    <h3 class="menu-section-title">EXPLORE</h3>
+    <div class="menu-card-grid">
+      <button class="menu-card" data-menu="peoples" data-search="peoples people find friends users"><span class="menu-card-icon">👥</span><b>Peoples</b><small>Find friends</small></button>
+      <button class="menu-card" data-menu="leaderboard" data-search="leaderboard stars rank top"><span class="menu-card-icon">🏆</span><b>Leaderboard</b><small>HeyChum Stars</small></button>
+      <button class="menu-card" data-menu="contests" data-search="contests contest win coins prizes events"><span class="menu-card-icon">🎉</span><b>Contests</b><small>Win coins</small></button>
+      <button class="menu-card" data-menu="announcements" data-search="announcements announcement news updates events"><span class="menu-card-icon">📣</span><b>Announcements</b><small>News &amp; events</small></button>
+    </div>
+  </div>
+  <div class="menu-section" data-menu-section>
+    <h3 class="menu-section-title">EARN &amp; PLAY</h3>
+    <div class="menu-card-grid">
+      <button class="menu-card" data-menu="spin" data-search="daily spin wheel free coins lucky"><span class="menu-card-icon">🎡</span><b id="menu-spin-label">Daily Spin</b><small>Free coins daily</small></button>
+      <button class="menu-card" data-menu="invite-friends" data-search="invite friends referral earn bonus"><span class="menu-card-icon">🎁</span><b>Invite Friends</b><small>+20,000 each</small></button>
+      <button id="menu-seller-card" class="menu-card" data-menu="become-merchant" data-search="become seller merchant mentor panel sell coins"><span class="menu-card-icon" id="menu-seller-icon">🏪</span><b id="menu-seller-label">Become Seller</b><small id="menu-seller-sub">Merchant / Mentor</small></button>
+      <button class="menu-card" data-menu="streak" data-search="streak daily login fire bonus"><span class="menu-card-icon">🔥</span><b>Streak</b><small id="menu-streak-label">Daily login bonus</small></button>
+    </div>
+  </div>
+  <div class="menu-section" data-menu-section>
+    <h3 class="menu-section-title">MY HEYCHUM</h3>
+    <nav class="menu-items">
+      <button class="menu-item" data-menu="settings" data-search="settings preferences theme notifications sound privacy account"><span class="menu-icon">⚙️</span>Settings<span class="menu-chevron menu-item-chev">›</span></button>
+      <button class="menu-item" data-menu="mpin" data-search="mpin security pin password"><span class="menu-icon">🔐</span>MPIN &amp; Security<span class="menu-chevron menu-item-chev">›</span></button>
+      <button id="menu-owner-item" class="menu-item founder hidden" data-menu="owner-panel" data-search="owner panel admin manage"><span class="menu-icon">👑</span>Owner Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel" data-search="admin panel rooms manage"><span class="menu-icon">⭐</span>Admin Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button id="menu-staff-item" class="menu-item staff-panel hidden" data-menu="staff-panel" data-search="staff panel problems help users"><span class="menu-icon">🛡️</span>Staff Panel<span class="menu-chevron menu-item-chev">›</span></button>
+      <button class="menu-item help" data-menu="help" data-search="help report problem support"><span class="menu-icon">🆘</span>Help &amp; Report<span class="menu-chevron menu-item-chev">›</span></button>
+      <button class="menu-item" data-menu="about" data-search="about heychum version"><span class="menu-icon">ℹ️</span>About HeyChum<span class="menu-chevron menu-item-chev">›</span></button>
+      <button class="menu-item danger" data-menu="logout" data-search="log out logout sign out"><span class="menu-icon">🚪</span>Log Out<span class="menu-chevron menu-item-chev">›</span></button>
+    </nav>
+  </div>
   </section>
 
   <!-- COINS wallet page (balance, spending, history) -->
@@ -463,6 +491,85 @@
     </div>
     <div id="lb-body"></div>
     <button type="button" id="lb-my-rank" class="lb-my-rank hidden"></button>
+  </section>
+
+  <!-- CONTESTS (v19x: Owner/Admin create, everyone views) -->
+  <section id="view-contests" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="contests-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">🎉 Contests</span>
+      <button type="button" id="contests-close-btn" class="menu-close" aria-label="Close contests">✕</button>
+    </div>
+    <div id="contest-create-box" class="hc-create-box hidden">
+      <h3>➕ Create contest <small>(Owner / Admin)</small></h3>
+      <label class="field-label" for="contest-title">Title</label>
+      <input id="contest-title" class="field" type="text" maxlength="80" placeholder="e.g. 🎄 Christmas Gift Contest">
+      <label class="field-label" for="contest-prize">Prize (coins)</label>
+      <input id="contest-prize" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 100000">
+      <label class="field-label" for="contest-desc">Description</label>
+      <textarea id="contest-desc" class="field" rows="3" maxlength="500" placeholder="How to join, how winner is chosen…"></textarea>
+      <label class="field-label" for="contest-end">End date</label>
+      <input id="contest-end" class="field" type="date">
+      <p id="contest-error" class="form-error hidden"></p>
+      <button type="button" id="contest-create-btn" class="btn-primary">🎉 Publish contest</button>
+    </div>
+    <div id="contests-list" class="card-list"></div>
+  </section>
+
+  <!-- ANNOUNCEMENTS (v19x: Owner/Admin post, everyone views) -->
+  <section id="view-announcements" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="announcements-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">📣 Announcements</span>
+      <button type="button" id="announcements-close-btn" class="menu-close" aria-label="Close announcements">✕</button>
+    </div>
+    <div id="announcement-create-box" class="hc-create-box hidden">
+      <h3>➕ Post announcement <small>(Owner / Admin)</small></h3>
+      <label class="field-label" for="announcement-title">Title</label>
+      <input id="announcement-title" class="field" type="text" maxlength="80" placeholder="Announcement title">
+      <label class="field-label" for="announcement-body">Message</label>
+      <textarea id="announcement-body" class="field" rows="4" maxlength="1000" placeholder="Write the announcement…"></textarea>
+      <p id="announcement-error" class="form-error hidden"></p>
+      <button type="button" id="announcement-create-btn" class="btn-primary">📣 Publish announcement</button>
+    </div>
+    <div id="announcements-list" class="card-list"></div>
+  </section>
+
+  <!-- SETTINGS (v19x) -->
+  <section id="view-settings" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="settings-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">⚙️ Settings</span>
+      <button type="button" id="settings-close-btn" class="menu-close" aria-label="Close settings">✕</button>
+    </div>
+    <h3 class="menu-section-title">MY STATUS</h3>
+    <div class="menu-status-row" role="group" aria-label="My status">
+      <button type="button" class="menu-status-pill" data-status-set="online">🟢 Online</button>
+      <button type="button" class="menu-status-pill" data-status-set="busy">🔴 Busy</button>
+      <button type="button" class="menu-status-pill" data-status-set="away">🟡 Away</button>
+      <button type="button" class="menu-status-pill" data-status-set="offline">⚪ Offline</button>
+    </div>
+    <p class="settings-note">Offline = appear offline to other people.</p>
+    <h3 class="menu-section-title">APP</h3>
+    <div class="settings-card">
+      <label class="settings-row"><span>🔔 Notifications<small>Show the unread badge on the bell</small></span><input type="checkbox" id="settings-notifications" class="settings-toggle"></label>
+      <label class="settings-row"><span>🔊 Sound<small>Sound effects preference</small></span><input type="checkbox" id="settings-sound" class="settings-toggle"></label>
+      <label class="settings-row"><span>🌙 Dark theme<small>Off = light theme</small></span><input type="checkbox" id="settings-theme" class="settings-toggle"></label>
+    </div>
+    <h3 class="menu-section-title">PRIVACY</h3>
+    <div class="settings-card">
+      <label class="settings-row"><span>👣 Footprints<small>Record my visit when I open a profile</small></span><input type="checkbox" id="settings-footprints" class="settings-toggle"></label>
+      <div class="settings-row settings-blocked"><span>🚫 Blocked users<small id="settings-blocked-note">No blocked users</small></span></div>
+      <div id="settings-blocked-list"></div>
+    </div>
+    <h3 class="menu-section-title">ACCOUNT</h3>
+    <div class="settings-card">
+      <div class="settings-row"><span>👤 Username</span><b id="settings-username">—</b></div>
+      <div class="settings-row"><span>📧 Email</span><b id="settings-email" class="settings-email">—</b></div>
+      <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19x</small></span><span class="menu-chevron">›</span></button>
+    </div>
   </section>
 
   <!-- Bottom tab bar -->
@@ -1089,7 +1196,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19w</b></p>
+    <p class="about-line">Version <b>2026.12.19x</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1152,7 +1259,7 @@
    all fire for one tap without toggling the page shut. */
 (function () {
   var VIEWS = ["feed","chatrooms","room","peoples","friends",
-               "notifications","pm","profile","user-profile","menu","coin-history","buy-coins","store"];
+               "notifications","pm","profile","user-profile","menu","coin-history","buy-coins","store","leaderboard","contests","announcements","settings"];
   var prevView = "feed";
   function viewEl(name) { return document.getElementById("view-" + name); }
   function menuVisible() {
@@ -1225,6 +1332,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219w"></script>
+<script src="app.js?v=20261219x"></script>
 </body>
 </html>
