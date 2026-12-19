@@ -167,12 +167,12 @@ function referralTotals(records) {
    Mentor tags Merchant, Merchant tags blue (normal) user; HMT
    is tagged under the Owner/app system. A coin sale only tags
    a blue buyer under a Merchant seller — never seller-to-seller.
-   A tagged user's gift spending + game bets pay 2% trail to
+   A tagged user's gift spending + game bets pay 5% trail to
    their tagger's coins (Owner too). */
 // RENEWAL_PURE_START
 const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
 const RENEWAL_MIN_POINTS = 300;
-const TRAIL_RATE = 0.02;
+const TRAIL_RATE = 0.05;
 const TAG_MS = 30 * 24 * 60 * 60 * 1000;
 /* Role colour tiers (owner direction 2026-12-18): a seller's
    chatroom ID colour follows cycle points — 300 🟣 Purple,
@@ -304,7 +304,11 @@ function planTagBackfill(sales, existingTags, sellerUid, sellerName,
       buyerName: sale.buyerName || (cur && cur.buyerName) || "",
       taggedAt: keep ? (cur.taggedAt || sale.ts) : sale.ts,
       expiresAt,
-      spending: keep ? (Number(cur.spending) || 0) : 0
+      spending: keep ? (Number(cur.spending) || 0) : 0,
+      spendingGift: keep ? (Number(cur.spendingGift) || 0) : 0,
+      spendingGame: keep ? (Number(cur.spendingGame) || 0) : 0,
+      ...(keep && cur.trailAccrued != null
+        ? { trailAccrued: Number(cur.trailAccrued) || 0 } : {})
     } });
   }
   return plan;
@@ -331,7 +335,11 @@ function planChainTagBackfill(users, existingTags, taggerUid,
       taggedAt: keep && cur.taggedAt ? cur.taggedAt
         : Math.min(at, Number(u.roleSince) || at),
       expiresAt: at + TAG_MS,
-      spending: keep ? (Number(cur.spending) || 0) : 0
+      spending: keep ? (Number(cur.spending) || 0) : 0,
+      spendingGift: keep ? (Number(cur.spendingGift) || 0) : 0,
+      spendingGame: keep ? (Number(cur.spendingGame) || 0) : 0,
+      ...(keep && cur.trailAccrued != null
+        ? { trailAccrued: Number(cur.trailAccrued) || 0 } : {})
     } });
   }
   return plan;
@@ -389,6 +397,38 @@ const tagIsActive = (tag, at) =>
   !!(tag && tag.sellerUid && (tag.expiresAt || 0) > at);
 const trailCommissionFor = (spend) =>
   Math.floor((Number(spend) || 0) * TRAIL_RATE);
+/* Trail payout timing (owner direction 2026-12-19): 5% of a
+   tagged user's gift + game spending accrues as PENDING for
+   the Nepal calendar day (Asia/Kathmandu, UTC+5:45) and is
+   paid once after 00:00 Nepal time — never instantly. */
+const NEPAL_OFFSET_MS = (5 * 60 + 45) * 60 * 1000;
+function nepalDateStr(ts) {
+  const d = new Date((Number(ts) || 0) + NEPAL_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) +
+    "-" + p(d.getUTCDate());
+}
+// Split a seller's trailPending buckets {YYYY-MM-DD: {...}}
+// into due (before today Nepal), today's pending, and totals.
+function trailPendingPlan(pending, today) {
+  const due = [];
+  let dueTotal = 0, pendingToday = 0, pendingTotal = 0;
+  for (const date of Object.keys(pending || {}).sort()) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const amount = Math.max(0,
+      Math.floor(Number(pending[date] && pending[date].amount) || 0));
+    pendingTotal += amount;
+    if (date < today) { due.push({ date, amount }); dueTotal += amount; }
+    else if (date === today) pendingToday += amount;
+  }
+  return { due, dueTotal, pendingToday, pendingTotal };
+}
+// Lifetime trail earned from one tag: new tags track the exact
+// accrued amount (trailAccrued, 5% era + legacy base); tags from
+// the instant-2% era fall back to 2% of their spending.
+const trailEarnedOf = (t) => t && t.trailAccrued != null
+  ? Math.max(0, Math.floor(Number(t.trailAccrued) || 0))
+  : Math.floor((Number(t && t.spending) || 0) * 0.02);
 // RENEWAL_PURE_END
 
 /* ---------------- State ---------------- */
@@ -1132,7 +1172,11 @@ async function writeTagRecord(taggedUid, fields) {
       : (fields.taggedAt || now()),
     expiresAt: fields.expiresAt || now() + TAG_MS,
     spending: keep ? (Number(cur.spending) || 0)
-      : (Number(fields.spending) || 0)
+      : (Number(fields.spending) || 0),
+    spendingGift: keep ? (Number(cur.spendingGift) || 0) : 0,
+    spendingGame: keep ? (Number(cur.spendingGame) || 0) : 0,
+    ...(keep && cur.trailAccrued != null
+      ? { trailAccrued: Number(cur.trailAccrued) || 0 } : {})
   });
   return true;
 }
@@ -1288,13 +1332,14 @@ async function backfillMyTags(sales, myTags) {
   return filterMyChainTags(merged, usersByUid, myUid,
     me ? me.role : "");
 }
-// A tagged user's gift spending / game bet pays 2% trail
+// A tagged user's gift spending / game bet accrues 5% trail
 // commission UP one chain level: blue -> Merchant, Merchant ->
-// Mentor, Mentor -> HMT, HMT -> Owner/app system — always
-// into the tagger's single coin balance (credits). Minted by the system, like house fees
-// in reverse. Off-chain legacy tags pay nothing and are
-// removed. Notification throttled to once a day; every
-// commission still lands in coin history + panel stats.
+// Mentor, Mentor -> HMT, HMT -> Owner/app system. It is NOT
+// paid instantly: it lands in the tagger's trailPending bucket
+// for today's Nepal date and settleTrailPending pays it once
+// after 00:00 Nepal time. Off-chain legacy tags pay nothing
+// and are removed. Accrual notification throttled to once a
+// day; the payout itself notifies at settlement.
 async function payTrailCommission(spendAmount, kindLabel) {
   try {
     const spend = Math.floor(Number(spendAmount) || 0);
@@ -1319,36 +1364,145 @@ async function payTrailCommission(spendAmount, kindLabel) {
       await db.ref("tags/" + myUid).remove().catch(() => {});
       return;
     }
-    await db.ref("tags/" + myUid + "/spending")
-      .transaction(cur => (Number(cur) || 0) + spend).catch(() => {});
     const commission = trailCommissionFor(spend);
+    const isGift = /gift/i.test(kindLabel || "");
+    // Tag totals: spending + gift/game breakdown + exact trail
+    // accrued. A legacy tag's trailAccrued starts from its
+    // instant-2% earnings so lifetime earned never jumps.
+    await db.ref("tags/" + myUid).transaction(cur => {
+      if (!cur || cur.sellerUid !== tag.sellerUid) return cur;
+      const prevSpend = Number(cur.spending) || 0;
+      return { ...cur,
+        spending: prevSpend + spend,
+        spendingGift: (Number(cur.spendingGift) || 0) +
+          (isGift ? spend : 0),
+        spendingGame: (Number(cur.spendingGame) || 0) +
+          (isGift ? 0 : spend),
+        trailAccrued: (cur.trailAccrued != null
+          ? Number(cur.trailAccrued) || 0
+          : Math.floor(prevSpend * 0.02)) + commission };
+    }).catch(() => {});
+    // Any logged-in user's spend also settles the tagger's due
+    // (pre-today Nepal) pending, so payouts do not wait for the
+    // seller to open the app. Idempotent transaction.
+    await settleTrailPending(tag.sellerUid).catch(() => {});
     if (commission <= 0) return;
-    const credited = await adjustUserCredits(
-      tag.sellerUid, commission, false);
-    if (!credited.committed) return;
-    recordCoinHistory(tag.sellerUid, commission, "trail",
-      "🏷️ Trail commission — " + me.username +
-      " " + kindLabel + " 🪙 " + fmtCredits(spend),
-      { balanceAfter: credited.after });
-    await db.ref("users/" + tag.sellerUid + "/trailAllTime")
-      .transaction(cur => (Number(cur) || 0) + commission)
-      .catch(() => {});
-    if (!taggerIsOwner)
-      await awardCycleTask(tag.sellerUid, "trailCommission",
-        commission);
+    const today = nepalDateStr(now());
+    const bucketRef = db.ref("users/" + tag.sellerUid +
+      "/trailPending/" + today);
+    await bucketRef.once("value").catch(() => null);
+    await bucketRef.transaction(cur => {
+      const b = cur && typeof cur === "object" ? cur : {};
+      const byUser = { ...(b.byUser || {}) };
+      const mine = { ...(byUser[myUid] || {}) };
+      mine.name = me.username || mine.name || "";
+      mine.amount = (Number(mine.amount) || 0) + commission;
+      mine.spending = (Number(mine.spending) || 0) + spend;
+      mine.gift = (Number(mine.gift) || 0) + (isGift ? spend : 0);
+      mine.game = (Number(mine.game) || 0) + (isGift ? 0 : spend);
+      byUser[myUid] = mine;
+      return { amount: (Number(b.amount) || 0) + commission,
+        spending: (Number(b.spending) || 0) + spend,
+        giftSpending: (Number(b.giftSpending) || 0) +
+          (isGift ? spend : 0),
+        gameSpending: (Number(b.gameSpending) || 0) +
+          (isGift ? 0 : spend),
+        byUser, updatedAt: now() };
+    }).catch(() => {});
     const lastNotify = Number(seller.lastTrailNotifyAt) ||
       (seller.cycle && Number(seller.cycle.lastTrailNotifyAt)) || 0;
     if (now() - lastNotify > 24 * 60 * 60 * 1000) {
       await db.ref("users/" + tag.sellerUid +
         (taggerIsOwner ? "/lastTrailNotifyAt"
           : "/cycle/lastTrailNotifyAt")).set(now()).catch(() => {});
-      notifyUser(tag.sellerUid, "🏷️", "Trail commission earned",
-        "Your tagged users are spending — trail commission is " +
-        "added to your coins" +
-        ". See Merchant Panel → Tags & Trail.",
+      notifyUser(tag.sellerUid, "🏷️", "Trail commission pending",
+        "Your tagged users are spending — 5% trail is pending " +
+        "and paid after 00:00 Nepal time. " +
+        "See Merchant Panel → Tags & Trail.",
         "renewal");
     }
   } catch (e) { /* best effort */ }
+}
+// Pay a seller/Owner every trailPending bucket dated before
+// today (Nepal). The whole profile node is transacted, so
+// credits, trailAllTime, renewal trail points (20 pts per
+// 100,000 PAID trail), deterministic coinHistory +
+// notification keys (trail_payout_YYYYMMDD) and bucket removal
+// land in ONE write: refresh / multi-device / another user's
+// trigger re-runs see the buckets gone and pay nothing twice.
+const trailSettleInFlight = new Set();
+async function settleTrailPending(uid) {
+  if (!uid || trailSettleInFlight.has(uid)) return 0;
+  trailSettleInFlight.add(uid);
+  try {
+    const today = nepalDateStr(now());
+    await db.ref("users/" + uid).once("value").catch(() => null);
+    let paid = 0;
+    const result = await db.ref("users/" + uid).transaction(cur => {
+      paid = 0;
+      if (!cur || typeof cur !== "object" || !cur.trailPending)
+        return cur;
+      const plan = trailPendingPlan(cur.trailPending, today);
+      if (!plan.due.length) return cur;
+      const next = { ...cur };
+      const pending = { ...cur.trailPending };
+      let balance = Number(cur.credits) || 0;
+      const history = { ...(cur.coinHistory || {}) };
+      const notifications = { ...(cur.notifications || {}) };
+      const ts = now();
+      for (const { date, amount } of plan.due) {
+        delete pending[date];
+        if (amount <= 0) continue;
+        const key = "trail_payout_" + date.replace(/-/g, "");
+        if (history[key]) continue; // already paid, just clear
+        balance += amount;
+        paid += amount;
+        history[key] = { amount, type: "trail",
+          label: "🏷️ Trail daily payout (5%) — " + date +
+            " Nepal",
+          balanceAfter: balance, ts };
+        notifications[key] = { icon: "🏷️",
+          title: "Trail payout received",
+          body: "You received 🪙 " + fmtCredits(amount) +
+            " trail commission (5%) for " + date +
+            ". See Merchant Panel → Tags & Trail.",
+          ts, read: false, type: "renewal",
+          fromUid: "", fromName: "HeyChum" };
+      }
+      next.trailPending = pending;
+      if (paid > 0) {
+        next.credits = balance;
+        next.coinHistory = history;
+        next.notifications = notifications;
+        next.trailAllTime =
+          (Number(cur.trailAllTime) || 0) + paid;
+        // Renewal points count PAID trail only.
+        if (isSellerRole(cur.role) && cur.cycle && cur.cycle.start) {
+          const cycle = { ...cur.cycle,
+            tasks: { ...(cur.cycle.tasks || {}) } };
+          cycle.tasks.trailCommission =
+            (Number(cycle.tasks.trailCommission) || 0) + paid;
+          cycle.trailCycle =
+            (Number(cycle.trailCycle) || 0) + paid;
+          cycle.points = renewalTaskPoints(cycle.tasks).total;
+          next.cycle = cycle;
+        }
+      }
+      return next;
+    });
+    if (result.committed && paid > 0 && uid === myUid && me) {
+      const fresh = result.snapshot.val() || {};
+      me.credits = Number(fresh.credits) || 0;
+      me.trailAllTime = Number(fresh.trailAllTime) || 0;
+      me.trailPending = fresh.trailPending || {};
+      if (fresh.cycle) me.cycle = fresh.cycle;
+      renderMe();
+      toast("🏷️ Trail payout received: 🪙 " + fmtCredits(paid) +
+        " (5% daily, Nepal time)", 5500);
+    }
+    return paid;
+  } catch (e) { return 0; /* next open / spend retries */ }
+  finally { trailSettleInFlight.delete(uid); }
 }
 // Settle one seller's cycle: init if missing, warn below minimum
 // at 7/1 days left, renew (>=300) or remove role (<300) at cycle
@@ -2239,6 +2393,7 @@ async function enterApp(user) {
   // bonus auto-claims with popup. After restore so showView's
   // closeAllModals cannot hide the popup.
   checkDailyStreak().catch(() => {});
+  settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
   expireOldApplications();
@@ -2247,6 +2402,7 @@ async function enterApp(user) {
     expireOldApplications();
     checkMyRenewal().catch(() => {});
     checkDailyStreak().catch(() => {}); // app left open past midnight
+    settleTrailPending(myUid).catch(() => {});
   }, 60 * 60 * 1000);
 }
 
@@ -8509,7 +8665,6 @@ async function openBecomeMerchant() {
   cancelBtn.classList.add("hidden");
   cancelBtn.disabled = false;
   cancelBtn.textContent = "✕ Cancel my pending application";
-  $("become-merchant-message").disabled = false;
   let pending = null;
   try {
     await expireOldApplications();
@@ -8521,7 +8676,6 @@ async function openBecomeMerchant() {
       statusEl.classList.add("pending-application-card");
       statusEl.textContent = pendingApplicationText(latest);
       statusEl.scrollIntoView({ behavior: "smooth", block: "center" });
-      $("become-merchant-message").disabled = true;
       cancelBtn.classList.remove("hidden");
       cancelBtn.onclick = async () => {
         if (becomeMerchantBusy) { toast("⏳ Please wait…"); return; }
@@ -8587,7 +8741,7 @@ async function submitMerchantApplication(type, target, btn) {
     toast("❌ Could not send application");
     return;
   }
-  const message = $("become-merchant-message").value;
+  const message = "";
   becomeMerchantBusy = true;
   document.querySelectorAll("#become-merchant-modal .upline-apply-btn")
     .forEach(b => { b.disabled = true; });
@@ -8608,7 +8762,6 @@ async function submitMerchantApplication(type, target, btn) {
       await openBecomeMerchant(); // pending card at top explains
       return;
     }
-    $("become-merchant-message").value = "";
     toast("✅ " + roleName(type) + " application sent to " +
       (target.username || "your upline") +
       " — they have been notified!", 4500);
@@ -8735,14 +8888,13 @@ async function submitPromotionApplication(type, target, btn) {
     (target.username || "your upline") + "…");
   try {
     const sent = await submitRoleApplication(
-      type, $("merchant-promotion-message").value, target);
+      type, "", target);
     if (!sent) {
       toast("⏳ You already have a pending application — see the pending card", 5000);
       merchantBusy = false;
       await loadMerchantData(); // status card shows the pending one
       return;
     }
-    $("merchant-promotion-message").value = "";
     toast("✅ " + roleName(type) + " application sent to " +
       (target.username || "your upline") +
       " — they have been notified!", 4500);
@@ -9768,16 +9920,19 @@ async function openMerchantPanel() {
   $("merchant-modal").classList.remove("hidden");
   saveViewState();
   await expireOldApplications();
+  await settleTrailPending(myUid).catch(() => {});
   await checkMyRenewal();
   if (!canUseSellerPanel()) return; // role removed by renewal sweep
   await loadMerchantData();
 }
 // 🔄 Renewal Cycle card + Tasks + 🏷️ Tags & Trail (seller view).
 // HeyChum pink/navy design: 4 stat cards + Tagged/By user/
-// Payouts tabs. Trail rate stays 2% (trailCommissionFor).
+// Payouts tabs. Trail is 5%, pending per Nepal day, paid
+// after 00:00 Nepal time (settleTrailPending).
 let merchantTrailTab = "tagged";
 let merchantTrailTags = [];
 let merchantTrailPayouts = [];
+let merchantTrailPending = {};
 let merchantTrailCycleStart = 0;
 function renderTrailTags() {
   document.querySelectorAll("[data-trail-tab]").forEach(btn =>
@@ -9786,8 +9941,14 @@ function renderTrailTags() {
   const list = $("merchant-tags-list");
   if (!list) return;
   const tags = merchantTrailTags || [];
-  const commissionOf = (t) =>
-    trailCommissionFor(Number(t.spending) || 0);
+  const commissionOf = (t) => trailEarnedOf(t);
+  const todayNepal = nepalDateStr(now());
+  const pendingByUser = (merchantTrailPending &&
+    merchantTrailPending[todayNepal] &&
+    merchantTrailPending[todayNepal].byUser) || {};
+  const pendingOf = (t) => Math.max(0, Math.floor(Number(
+    pendingByUser[t.buyerUid] &&
+    pendingByUser[t.buyerUid].amount) || 0));
   const initial = (name) =>
     esc(String(name || "u").trim().charAt(0).toUpperCase() || "U");
   if (merchantTrailTab === "payouts") {
@@ -9798,15 +9959,14 @@ function renderTrailTags() {
         <div class="trail-card payout">
           <span class="trail-avatar">💸</span>
           <span class="card-info">
-            <span class="card-name">Trail commission (2%)</span>
+            <span class="card-name">${/daily payout/i.test(e.label || "") ? "Trail daily payout (5%)" : "Trail commission (2% legacy)"}</span>
             <span class="card-sub">${esc(e.label || "Trail commission")}${e.ts ? " · " + fmtDate(e.ts) + " " + fmtTime(e.ts) : ""}</span>
           </span>
           <span class="trail-amount">+🪙 ${fmtCredits(e.amount)}</span>
         </div>`).join("");
       return;
     }
-    // No payout ledger entries yet: show per-user earned trail
-    // from tagged spending so the tab is never blank/wrong rate.
+      // No payout ledger entries yet: show per-user earned trail.
     const earners = tags.filter(t => commissionOf(t) > 0)
       .sort((a, b) => commissionOf(b) - commissionOf(a));
     list.innerHTML = earners.length ? earners.map(t => `
@@ -9814,11 +9974,11 @@ function renderTrailTags() {
         <span class="trail-avatar">${initial(t.buyerName)}</span>
         <span class="card-info">
           <span class="card-name">${esc(t.buyerName || "user")}</span>
-          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · 2% trail</span>
+          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · Gift 🪙 ${fmtCredits(t.spendingGift)} · Game 🪙 ${fmtCredits(t.spendingGame)}</span>
         </span>
         <span class="trail-amount">+🪙 ${fmtCredits(commissionOf(t))}</span>
       </div>`).join("")
-      : `<p class="empty-note">No trail payouts yet — tagged users' gift + game spending pays you 2% into your coins.</p>`;
+      : `<p class="empty-note">No trail payouts yet — tagged users' gift + game spending accrues 5% pending, paid after 00:00 Nepal time.</p>`;
     return;
   }
   const sorted = merchantTrailTab === "byuser"
@@ -9838,14 +9998,15 @@ function renderTrailTags() {
           <span class="card-sub">Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : "—"} · ${live
             ? "Expires " + fmtDate(t.expiresAt)
             : "Expired " + fmtDate(t.expiresAt)}</span>
-          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · Trail +🪙 ${fmtCredits(commissionOf(t))}</span>
+          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · Gift 🪙 ${fmtCredits(t.spendingGift)} · Game 🪙 ${fmtCredits(t.spendingGame)}</span>
+          <span class="card-sub">Trail earned +🪙 ${fmtCredits(commissionOf(t))}${pendingOf(t) ? " · ⏳ Pending today 🪙 " + fmtCredits(pendingOf(t)) : ""}</span>
         </span>
-        <span class="trail-amount">🪙 ${fmtCredits(t.spending)}</span>
+        <span class="trail-amount">+🪙 ${fmtCredits(commissionOf(t))}</span>
       </div>`;
     }).join("")
-    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending pays you 2% trail commission into your coins.</p>`;
+    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending accrues 5% trail commission, paid after 00:00 Nepal time.</p>`;
 }
-function renderRenewalPanel(profile, tags, trailPayouts) {
+function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
   const cycle = (profile && profile.cycle) || freshCycle(now());
   const tasks = cycle.tasks || {};
   const pts = renewalTaskPoints(tasks);
@@ -9918,6 +10079,18 @@ function renderRenewalPanel(profile, tags, trailPayouts) {
   const active = tags.filter(t => tagIsActive(t, now()));
   merchantTrailTags = tags || [];
   merchantTrailPayouts = trailPayouts || [];
+  merchantTrailPending = trailPending ||
+    (profile && profile.trailPending) || {};
+  const trailPlan = trailPendingPlan(merchantTrailPending,
+    nepalDateStr(now()));
+  const pendingEl = $("merchant-trail-pending");
+  if (pendingEl) pendingEl.innerHTML =
+    "⏳ Pending today: 🪙 " + fmtCredits(trailPlan.pendingToday) +
+    "<small>5% trail · paid once after 00:00 Nepal time" +
+    (trailPlan.pendingTotal > trailPlan.pendingToday
+      ? " · 🪙 " + fmtCredits(trailPlan.pendingTotal -
+          trailPlan.pendingToday) + " earlier pending" : "") +
+    "</small>";
   merchantTrailCycleStart = Number(cycle.start) || 0;
   const payoutsCycle = merchantTrailPayouts.filter(e =>
     (Number(e.ts) || 0) >= merchantTrailCycleStart).length;
@@ -10048,7 +10221,7 @@ async function loadMerchantData() {
     const trailPayouts = [];
     if (trailSnap) trailSnap.forEach(child =>
       trailPayouts.push({ id: child.key, ...child.val() }));
-    renderRenewalPanel(fresh, myTags, trailPayouts);
+    renderRenewalPanel(fresh, myTags, trailPayouts, fresh.trailPending);
     renderMerchantPromotion(myApps);
     renderMerchantRoleApplications();
     setMerchantBusy(true); // sync disabled on freshly rendered buttons
@@ -11092,8 +11265,10 @@ function init() {
   // Last-chance save when tab is hidden/closed (refresh included).
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveViewState();
-    else if (me && myUid && !loggingOut)
+    else if (me && myUid && !loggingOut) {
       checkDailyStreak().catch(() => {}); // reopened on a new day
+      settleTrailPending(myUid).catch(() => {});
+    }
   });
   window.addEventListener("beforeunload", () => saveViewState());
 
