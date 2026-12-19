@@ -9934,6 +9934,50 @@ let merchantTrailTags = [];
 let merchantTrailPayouts = [];
 let merchantTrailPending = {};
 let merchantTrailCycleStart = 0;
+// Compact coin amount for trail rows: 616k, 7.26m.
+function fmtShortCredits(n) {
+  const v = Math.max(0, Math.floor(Number(n) || 0));
+  if (v >= 1000000) return (v / 1000000).toFixed(2).replace(/\.?0+$/, "") + "m";
+  if (v >= 10000) return (v / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return fmtCredits(v);
+}
+// Spending detail sheet for one tagged user (Tagged tab tap).
+function openTrailSpending(idx) {
+  const t = (merchantTrailTags || [])[idx];
+  const body = $("trail-spending-body");
+  if (!t || !body) return;
+  const live = tagIsActive(t, now());
+  const kind = t.kind === "chain" ? "Downline"
+    : t.buyerRole ? roleName(t.buyerRole) : "Blue user";
+  const todayNepal = nepalDateStr(now());
+  const pendingByUser = (merchantTrailPending &&
+    merchantTrailPending[todayNepal] &&
+    merchantTrailPending[todayNepal].byUser) || {};
+  const pending = Math.max(0, Math.floor(Number(
+    pendingByUser[t.buyerUid] &&
+    pendingByUser[t.buyerUid].amount) || 0));
+  const initial = esc(String(t.buyerName || "u").trim()
+    .charAt(0).toUpperCase() || "U");
+  body.innerHTML = `
+    <div class="trail-sheet-head">
+      <span class="trail-avatar big">${initial}</span>
+      <div>
+        <div class="trail-sheet-name">${esc(t.buyerName || "user")} <span class="trail-kind">${esc(kind)}</span></div>
+        <div class="card-sub">Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : "—"} · ${live ? "Expires " : "Expired "}${t.expiresAt ? fmtDate(t.expiresAt) : "—"}</div>
+      </div>
+    </div>
+    <div class="trail-spend-grid">
+      <div><b>🪙 ${fmtCredits(t.spendingGift)}</b><span>🎁 Gift spend</span></div>
+      <div><b>🪙 ${fmtCredits(t.spendingGame)}</b><span>🎮 Game spend</span></div>
+      <div><b>🪙 ${fmtCredits(t.spending)}</b><span>Total spend</span></div>
+      <div class="trail-spend-trail"><b>+🪙 ${fmtCredits(trailEarnedOf(t))}</b><span>Trail earned (5%)</span></div>
+    </div>
+    <p class="trail-sheet-note">${pending
+      ? "⏳ Pending today: 🪙 " + fmtCredits(pending) +
+        " — paid once after 00:00 Nepal time."
+      : "Trail from this user accrues 5% pending each day, paid once after 00:00 Nepal time."}</p>`;
+  $("trail-spending-modal").classList.remove("hidden");
+}
 function renderTrailTags() {
   document.querySelectorAll("[data-trail-tab]").forEach(btn =>
     btn.classList.toggle("active",
@@ -9981,30 +10025,55 @@ function renderTrailTags() {
       : `<p class="empty-note">No trail payouts yet — tagged users' gift + game spending accrues 5% pending, paid after 00:00 Nepal time.</p>`;
     return;
   }
-  const sorted = merchantTrailTab === "byuser"
-    ? [...tags].sort((a, b) =>
-        (Number(b.spending) || 0) - (Number(a.spending) || 0))
-    : [...tags].sort((a, b) => (b.expiresAt || 0) - (a.expiresAt || 0));
-  list.innerHTML = sorted.length
-    ? sorted.slice(0, 50).map(t => {
-      const live = tagIsActive(t, now());
-      const kind = t.kind === "chain" ? "Downline"
-        : t.buyerRole ? roleName(t.buyerRole) : "Blue user";
-      return `
-      <div class="trail-card${live ? "" : " tag-expired"}">
+  const kindOf = (t) => t.kind === "chain" ? "Downline"
+    : t.buyerRole ? roleName(t.buyerRole) : "Blue user";
+  const emptyNote = `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending accrues 5% trail commission, paid after 00:00 Nepal time.</p>`;
+  if (!tags.length) { list.innerHTML = emptyNote; return; }
+  if (merchantTrailTab === "byuser") {
+    // By user: amounts list, biggest trail earner first.
+    const sorted = [...tags].sort((a, b) =>
+      commissionOf(b) - commissionOf(a) ||
+      (Number(b.spending) || 0) - (Number(a.spending) || 0));
+    list.innerHTML =
+      `<p class="trail-list-count">Trail earned by user · all-time</p>` +
+      sorted.slice(0, 50).map(t => `
+      <div class="trail-card trail-byuser-row">
         <span class="trail-avatar">${initial(t.buyerName)}</span>
         <span class="card-info">
-          <span class="card-name">${esc(t.buyerName || "user")} <span class="trail-kind">${esc(kind)}</span></span>
-          <span class="card-sub">Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : "—"} · ${live
-            ? "Expires " + fmtDate(t.expiresAt)
-            : "Expired " + fmtDate(t.expiresAt)}</span>
-          <span class="card-sub">Spent 🪙 ${fmtCredits(t.spending)} · Gift 🪙 ${fmtCredits(t.spendingGift)} · Game 🪙 ${fmtCredits(t.spendingGame)}</span>
-          <span class="card-sub">Trail earned +🪙 ${fmtCredits(commissionOf(t))}${pendingOf(t) ? " · ⏳ Pending today 🪙 " + fmtCredits(pendingOf(t)) : ""}</span>
+          <span class="card-name">${esc(t.buyerName || "user")} <span class="trail-kind">${esc(kindOf(t))}</span></span>
+          <span class="card-sub">Gift 🪙 ${fmtCredits(t.spendingGift)} · Game 🪙 ${fmtCredits(t.spendingGame)}${pendingOf(t) ? " · ⏳ Pending today 🪙 " + fmtCredits(pendingOf(t)) : ""}</span>
         </span>
-        <span class="trail-amount">+🪙 ${fmtCredits(commissionOf(t))}</span>
-      </div>`;
-    }).join("")
-    : `<p class="empty-note">No tagged users yet — your downline sellers are tagged under you, and blue users who buy coins from a Merchant are tagged under that Merchant, for 30 days. Their gift + game spending accrues 5% trail commission, paid after 00:00 Nepal time.</p>`;
+        <span class="trail-amount-stack">
+          <span class="trail-amount">+${fmtShortCredits(commissionOf(t))}</span>
+          <span class="trail-amount-sub">${fmtShortCredits(t.spending)} spent all-time</span>
+        </span>
+      </div>`).join("");
+    return;
+  }
+  // Tagged: simple who + dates list; tap a row for spending detail.
+  const sorted = tags.map((t, idx) => ({ t, idx }))
+    .sort((a, b) => (b.t.expiresAt || 0) - (a.t.expiresAt || 0));
+  const activeCount = tags.filter(t => tagIsActive(t, now())).length;
+  list.innerHTML =
+    `<p class="trail-list-count">${activeCount} tagged user${activeCount === 1 ? "" : "s"}</p>` +
+    sorted.slice(0, 50).map(({ t, idx }) => {
+      const live = tagIsActive(t, now());
+      return `
+      <button type="button" class="trail-card trail-tagged-row${live ? "" : " tag-expired"}" data-trail-spending="${idx}">
+        <span class="trail-avatar">${initial(t.buyerName)}</span>
+        <span class="card-info">
+          <span class="card-name">${esc(t.buyerName || "user")} <span class="trail-kind">${esc(kindOf(t))}</span></span>
+        </span>
+        <span class="trail-dates">
+          <span>Tagged ${t.taggedAt ? fmtDate(t.taggedAt) : "—"}</span>
+          <b>${live ? "Expires " : "Expired "}${t.expiresAt ? fmtDate(t.expiresAt) : "—"}</b>
+          <span class="trail-tap-hint">Tap for spending ›</span>
+        </span>
+      </button>`;
+    }).join("");
+  list.querySelectorAll("[data-trail-spending]").forEach(row =>
+    row.addEventListener("click", () =>
+      openTrailSpending(Number(row.dataset.trailSpending))));
 }
 function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
   const cycle = (profile && profile.cycle) || freshCycle(now());
@@ -11517,6 +11586,9 @@ function init() {
       merchantTrailTab = btn.dataset.trailTab;
       renderTrailTags();
     }));
+  const trailInfoBtn = $("merchant-trail-info-btn");
+  if (trailInfoBtn) trailInfoBtn.addEventListener("click", () =>
+    $("trail-info-modal").classList.remove("hidden"));
   $("merchant-calc-npr").addEventListener("input", () =>
     syncSellCalculator("npr"));
   $("merchant-calc-credits").addEventListener("input", () =>
