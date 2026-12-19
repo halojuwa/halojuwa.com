@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219p">
+<link rel="stylesheet" href="styles.css?v=20261219q">
 </head>
 <body>
 
@@ -97,10 +97,9 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19p</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19q</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
-      <button type="button" id="header-avatar-btn" class="header-avatar-btn" title="My Profile" aria-label="Open my profile"><span id="header-avatar" class="avatar header-avatar">😀</span></button>
     </span>
   </header>
 
@@ -292,6 +291,8 @@
     <div id="my-tab-about" class="profile-tab-panel"></div>
     <div id="my-tab-gifts" class="profile-tab-panel hidden"></div>
     <div id="my-tab-posts" class="profile-tab-panel hidden"></div>
+    <div id="my-footprints" class="profile-extra hidden"></div>
+    <div id="you-may-know" class="profile-extra"></div>
   </section>
 
   <!-- USER PROFILE (other user / owner, full page) -->
@@ -305,6 +306,7 @@
     <div id="up-stats" class="profile-stats-row"></div>
     <div id="up-wall"></div>
     <div class="profile-actions">
+      <button type="button" id="up-follow-btn" class="btn-soft btn-follow">➕ Follow</button>
       <button type="button" id="up-pm-btn" class="btn-soft">💬 PM</button>
       <button type="button" id="up-friend-btn" class="btn-soft">➕ Add Friend</button>
       <button type="button" id="up-gift-btn" class="btn-soft">🎁 Send Gift</button>
@@ -1172,7 +1174,6 @@
     window.scrollTo(0, 0);
   }
   bind("menu-btn", open);
-  bind("header-avatar-btn", profile);
   bind("me-card", profile);
   bind("home-logo-btn", home);
   bind("notifications-btn", notifications);
@@ -1187,6 +1188,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219p"></script>
+<script src="app.js?v=20261219q"></script>
 </body>
 </html>
