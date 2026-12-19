@@ -1632,3 +1632,10 @@ html[data-theme="light"] .menu-status-pill.active {
 }
 .contest-banner-actions { display: flex; gap: 10px; margin-bottom: 6px; }
 .contest-banner-actions .btn-soft { flex: 1; }
+
+/* v19z Owner Panel Edit user */
+.admin-edit-heading{margin-top:14px}
+.admin-edit-row{display:flex;gap:8px;align-items:center}
+.admin-edit-row .field{flex:1;min-width:0;padding-left:10px;padding-right:6px}
+.admin-edit-row .btn-soft{padding-left:12px;padding-right:12px;white-space:nowrap}
+.admin-edit-grid{display:grid;grid-template-columns:1fr;gap:4px}
