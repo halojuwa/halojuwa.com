@@ -152,7 +152,10 @@ const FRAME_GRADIENTS = {
   frost: "linear-gradient(135deg,#bae6fd,#ffffff,#38bdf8,#e0f2fe)",
   royal: "conic-gradient(#92400e,#fde68a,#b45309,#fff3b0,#92400e)",
   wreath: "conic-gradient(#166534,#22c55e,#dc2626,#14532d,#facc15,#166534)",
-  official: "conic-gradient(#ff2e7e,#facc15,#fff7cc,#ff7a00,#ec4899,#fde68a,#ff2e7e)"
+  official: "conic-gradient(#ff2e7e,#facc15,#fff7cc,#ff7a00,#ec4899,#fde68a,#ff2e7e)",
+  vipSilver: "conic-gradient(#2563eb,#f8fafc,#dc2626,#16a34a,#facc15,#cbd5e1,#2563eb)",
+  vipGold: "conic-gradient(#dc2626,#facc15,#fff7cc,#2563eb,#f59e0b,#16a34a,#dc2626)",
+  vipDiamond: "conic-gradient(#7c3aed,#38bdf8,#ffffff,#ec4899,#facc15,#2563eb,#7c3aed)"
 };
 /* Legacy frame ids are re-themed to the expanded catalogue so
    anyone who already bought Pink/Gold/Diamond keeps a frame. */
@@ -170,11 +173,14 @@ const DEFAULT_FRAMES = [
   { id: "frame-frost", name: "Frost Snow", gradient: "frost", price: 120000, effect: "sparkle" },
   { id: "frame-kingmaker", name: "King Crown", gradient: "royal", price: 50000, effect: "royal" },
   { id: "frame-royal", name: "Royal Wings", gradient: "royal", price: 200000, effect: "royal" },
+  { id: "frame-vip-silver", name: "Star VIP Silver", gradient: "vipSilver", price: 0, effect: "glow", vipTier: "silver" },
+  { id: "frame-vip-gold", name: "Star VIP Gold", gradient: "vipGold", price: 0, effect: "sparkle", vipTier: "gold" },
+  { id: "frame-vip-diamond", name: "Star VIP Diamond", gradient: "vipDiamond", price: 0, effect: "royal", vipTier: "diamond" },
   { id: "frame-christmas-wreath", name: "Winter Wreath", gradient: "wreath",
     price: 25000, effect: "sparkle", seasonal: true, days: 30,
     saleUntil: "12-31" }
 ];
-const BUBBLE_STYLES = ["gradient","ocean","hearts","ice","sparkle","sakura","gold","party"];
+const BUBBLE_STYLES = ["gradient","ocean","hearts","ice","sparkle","sakura","gold","party","vip-silver","vip-gold","vip-diamond"];
 const DEFAULT_BUBBLES = [
   { id: "bubble-gradient-pill", name: "Rainbow Entry", icon: "💫", style: "gradient", price: 15000 },
   { id: "bubble-ocean-wave", name: "Ocean Entry", icon: "🌊", style: "ocean", price: 20000 },
@@ -183,7 +189,10 @@ const DEFAULT_BUBBLES = [
   { id: "bubble-sparkle", name: "Sparkle Entry", icon: "✨", style: "sparkle", price: 30000 },
   { id: "bubble-sakura", name: "Sakura Entry", icon: "🌸", style: "sakura", price: 30000 },
   { id: "bubble-neon-party", name: "Party Neon", icon: "🎉", style: "party", price: 35000 },
-  { id: "bubble-royal-gold", name: "Royal Entry", icon: "👑", style: "gold", price: 40000 }
+  { id: "bubble-royal-gold", name: "Royal Entry", icon: "👑", style: "gold", price: 40000 },
+  { id: "bubble-vip-silver", name: "Star Silver Entry", icon: "🥈", style: "vip-silver", price: 0, vipTier: "silver" },
+  { id: "bubble-vip-gold", name: "Star Gold Entry", icon: "🥇", style: "vip-gold", price: 0, vipTier: "gold" },
+  { id: "bubble-vip-diamond", name: "Star Diamond Entry", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond" }
 ];
 const DEFAULT_EMOJI_PACKS = [
   { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
@@ -266,7 +275,15 @@ const giftSentCount = (g) => Math.max(0, Math.floor(Number(
 /* Frame ownership: true = forever; {expiresAt} = seasonal.
    Expired seasonal frames stay in Mine but cannot equip. */
 function frameOwnership(frame, user, atTs) {
-  if (!frame || !user || !user.ownedFrames) return null;
+  if (!frame || !user) return null;
+  if (frame.vipTier) {
+    const vip = typeof vipOf === "function" ? vipOf(user, atTs) : null;
+    return vip && vip.rank >= (VIP_TIERS[frame.vipTier] || {}).rank
+      ? { owned: true, forever: false, expiresAt: vip.expiresAt,
+          expired: false, vip: true }
+      : null;
+  }
+  if (!user.ownedFrames) return null;
   const own = user.ownedFrames[frame.id];
   if (!own) return null;
   const at = atTs || Date.now();
@@ -285,6 +302,14 @@ function frameSaleOpen(frame, atTs) {
   const end = new Date(at.getFullYear(), Number(m[1]) - 1,
     Number(m[2]), 23, 59, 59, 999).getTime();
   return at.getTime() >= start && at.getTime() <= end;
+}
+function bubbleOwned(bubble, user, atTs) {
+  if (!bubble || !user) return false;
+  if (bubble.vipTier) {
+    const vip = typeof vipOf === "function" ? vipOf(user, atTs) : null;
+    return !!(vip && vip.rank >= (VIP_TIERS[bubble.vipTier] || {}).rank);
+  }
+  return !!(user.ownedBubbles && user.ownedBubbles[bubble.id]);
 }
 const AVATARS = ["😀","😎","🥰","😇","🤩","😺","🦁","🐼","🦊","🐸","🌸","⭐","🔥","💎","🎧","⚽","🚀","🍀","🦋","🐯"];
 const COLORS = ["#ff2e7e","#2563eb","#7c3aed","#059669","#d97706","#dc2626","#0891b2","#db2777"];
@@ -644,7 +669,11 @@ const COIN_CONTROL_DEFAULTS = {
   multiAccountWarnDevice: true,
   multiAccountBlockDeviceSignup: false, maxAccountsPerDevice: 1,
   multiAccountIpCheck: false, multiAccountWarnIp: true,
-  multiAccountBlockIpSignup: false, maxAccountsPerIp: 1
+  multiAccountBlockIpSignup: false, maxAccountsPerIp: 1,
+  vipSilverPrice: 100000, vipGoldPrice: 300000,
+  vipDiamondPrice: 800000, vipSilverDaily: 5000,
+  vipGoldDaily: 15000, vipDiamondDaily: 40000,
+  luckyDrawHouseFeePercent: 5, redEnvelopeHouseFeePercent: 2
 };
 function normalizeCoinControl(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -693,7 +722,15 @@ function normalizeCoinControl(raw) {
     multiAccountIpCheck: src.multiAccountIpCheck === true,
     multiAccountWarnIp: src.multiAccountWarnIp !== false,
     multiAccountBlockIpSignup: src.multiAccountBlockIpSignup === true,
-    maxAccountsPerIp: Math.max(1, amount("maxAccountsPerIp", 100))
+    maxAccountsPerIp: Math.max(1, amount("maxAccountsPerIp", 100)),
+    vipSilverPrice: amount("vipSilverPrice"),
+    vipGoldPrice: amount("vipGoldPrice"),
+    vipDiamondPrice: amount("vipDiamondPrice"),
+    vipSilverDaily: amount("vipSilverDaily"),
+    vipGoldDaily: amount("vipGoldDaily"),
+    vipDiamondDaily: amount("vipDiamondDaily"),
+    luckyDrawHouseFeePercent: percent("luckyDrawHouseFeePercent"),
+    redEnvelopeHouseFeePercent: percent("redEnvelopeHouseFeePercent")
   };
 }
 const coinControlStreakBonuses = (settings) => {
@@ -933,6 +970,364 @@ function sellerLimitMessage(check) {
     " this month (Nepal). Remaining limit 🪙 " +
     fmt(check.monthlyRemaining) + ".";
 }
+
+/* HeyChum Star VIP pure logic (v20i). Own prayer-flag/gold
+   membership. Profile: users/{uid}/vip {tier, expiresAt,...};
+   message/presence/post snapshots carry vipTier + vipExpiresAt
+   + vipRainbow + vipQuiet. Buying while active simply extends
+   from the current expiry and keeps the higher tier, so an
+   upgrade/renew never loses paid days (no prorate refund). */
+const VIP_TIERS = {
+  silver: { key: "silver", rank: 1, icon: "🥈", label: "Silver",
+    days: 7, priceKey: "vipSilverPrice", dailyKey: "vipSilverDaily",
+    frameId: "frame-vip-silver", bubbleId: "bubble-vip-silver" },
+  gold: { key: "gold", rank: 2, icon: "🥇", label: "Gold",
+    days: 30, priceKey: "vipGoldPrice", dailyKey: "vipGoldDaily",
+    frameId: "frame-vip-gold", bubbleId: "bubble-vip-gold" },
+  diamond: { key: "diamond", rank: 3, icon: "💎", label: "Diamond",
+    days: 30, priceKey: "vipDiamondPrice",
+    dailyKey: "vipDiamondDaily", frameId: "frame-vip-diamond",
+    bubbleId: "bubble-vip-diamond" }
+};
+function vipOf(user, atTs) {
+  if (!user) return null;
+  const raw = user.vip && typeof user.vip === "object" ? user.vip : null;
+  const tierKey = raw ? raw.tier : user.vipTier;
+  const tier = VIP_TIERS[tierKey];
+  if (!tier) return null;
+  const expiresAt = Number(raw ? raw.expiresAt : user.vipExpiresAt) || 0;
+  const at = Number(atTs) || Date.now();
+  if (!expiresAt || expiresAt <= at) return null;
+  const prefs = user.vipPrefs && typeof user.vipPrefs === "object"
+    ? user.vipPrefs : {};
+  return { ...tier, tier: tier.key, expiresAt,
+    startedAt: Number(raw && raw.startedAt) || 0,
+    source: (raw && raw.source) || "",
+    rainbow: raw ? prefs.rainbowName !== false
+      : user.vipRainbow !== false,
+    quietEntry: raw ? prefs.quietEntry === true
+      : user.vipQuiet === true,
+    grandEntrance: raw ? prefs.grandEntrance !== false
+      : user.vipGrand !== false,
+    daysLeft: Math.max(1, Math.ceil((expiresAt - at) / 86400000)) };
+}
+const vipPriceOf = (tierKey, settings) => {
+  const tier = VIP_TIERS[tierKey];
+  return tier ? normalizeCoinControl(settings)[tier.priceKey] : 0;
+};
+const vipDailyOf = (tierKey, settings) => {
+  const tier = VIP_TIERS[tierKey];
+  return tier ? normalizeCoinControl(settings)[tier.dailyKey] : 0;
+};
+function vipPurchasePlan(user, tierKey, settings, atTs) {
+  const tier = VIP_TIERS[tierKey];
+  if (!tier) return null;
+  const at = Number(atTs) || Date.now();
+  const current = vipOf(user, at);
+  const base = current ? Math.max(at, current.expiresAt) : at;
+  const nextTier = current && current.rank > tier.rank
+    ? VIP_TIERS[current.tier] : tier;
+  return { tier: tier.key, label: tier.label, icon: tier.icon,
+    days: tier.days, price: vipPriceOf(tierKey, settings),
+    daily: vipDailyOf(tierKey, settings),
+    currentTier: current ? current.tier : "",
+    nextTier: nextTier.key, nextLabel: nextTier.label,
+    expiresAt: base + tier.days * 86400000,
+    action: !current ? "buy"
+      : tier.rank > current.rank ? "upgrade" : "renew" };
+}
+function vipDailyClaimPlan(user, settings, atTs) {
+  const at = Number(atTs) || Date.now();
+  const vip = vipOf(user, at);
+  const today = nepalDateStr(at);
+  if (!vip) return { ok: false, reason: "not_vip", today, amount: 0 };
+  if (user && user.vipDailyClaimDate === today)
+    return { ok: false, reason: "claimed", today, vip,
+      amount: vipDailyOf(vip.tier, settings) };
+  return { ok: true, reason: "", today, vip,
+    amount: vipDailyOf(vip.tier, settings) };
+}
+/* Room owner/moderator cannot kick/mute an active VIP;
+   Owner/Staff/Admin still can (subject to role hierarchy). */
+function vipKickProtection(actorRole, targetUser, atTs) {
+  const vip = vipOf(targetUser, atTs);
+  if (!vip) return { protected: false, vip: null };
+  const team = ["founder", "staff", "admin"].includes(actorRole);
+  return { protected: !team, vip };
+}
+const vipTransferMultiplier = (user, atTs) =>
+  vipOf(user, atTs) ? 2 : 1;
+function vipSnapshot(user, atTs) {
+  const vip = vipOf(user, atTs);
+  if (!vip) return { vipTier: "", vipExpiresAt: 0,
+    vipRainbow: false, vipQuiet: false, vipGrand: false };
+  return { vipTier: vip.tier, vipExpiresAt: vip.expiresAt,
+    vipRainbow: vip.rainbow, vipQuiet: vip.quietEntry,
+    vipGrand: vip.grandEntrance };
+}
+// VIP_PURE_END
+
+/* Lucky Draw pure logic (v20i). Winner index is derived from
+   the sealed seed hash + final sorted ticket IDs, so any client
+   can auto-draw after end time and everyone can verify the same
+   winner. Creator keeps the seed on their device and may reveal
+   it; SHA-256(seed) must match the published fingerprint. */
+function luckyDrawTickets(draw) {
+  const src = draw && draw.tickets && typeof draw.tickets === "object"
+    ? draw.tickets : {};
+  return Object.keys(src).sort().map(id => ({ id, ...(src[id] || {}) }))
+    .filter(t => t.uid);
+}
+function luckyDrawPot(draw) {
+  const price = Math.max(0, Math.floor(Number(draw && draw.ticketPrice) || 0));
+  return price * luckyDrawTickets(draw).length;
+}
+function luckyDrawPayout(draw, settings) {
+  const pot = luckyDrawPot(draw);
+  const prize = Math.max(0, Math.floor(Number(draw && draw.prizeCoins) || 0));
+  const feePercent = normalizeCoinControl(settings).luckyDrawHouseFeePercent;
+  const houseFee = Math.floor(pot * feePercent / 100);
+  return { pot, prize, feePercent, houseFee,
+    winnerCoins: prize + Math.max(0, pot - houseFee) };
+}
+function luckyHashIndex(text, count) {
+  if (!count) return -1;
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i++) {
+    h1 ^= s.charCodeAt(i); h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = (Math.imul(h2 ^ s.charCodeAt(i), 0x85ebca6b) >>> 0);
+  }
+  return ((h1 ^ h2) >>> 0) % count;
+}
+function luckyDrawWinner(draw) {
+  const tickets = luckyDrawTickets(draw);
+  if (!tickets.length) return null;
+  const index = luckyHashIndex(
+    String((draw && draw.seedHash) || "") + "|" +
+    tickets.map(t => t.id).join(","), tickets.length);
+  return { ...tickets[index], index, ticketCount: tickets.length };
+}
+function luckyBuyCheck(draw, uid, qty, atTs) {
+  const q = Math.floor(Number(qty) || 0);
+  const at = Number(atTs) || Date.now();
+  if (!draw || draw.status !== "open")
+    return { ok: false, reason: "closed", qty: q };
+  if (draw.endsAt && draw.endsAt <= at)
+    return { ok: false, reason: "ended", qty: q };
+  if (q < 1 || q > 1000) return { ok: false, reason: "qty", qty: q };
+  const mine = luckyDrawTickets(draw).filter(t => t.uid === uid).length;
+  const max = Math.max(0, Math.floor(Number(draw.maxTicketsPerUser) || 0));
+  if (max && mine + q > max)
+    return { ok: false, reason: "max", qty: q, mine, max,
+      remaining: Math.max(0, max - mine) };
+  return { ok: true, reason: "", qty: q, mine, max,
+    remaining: max ? Math.max(0, max - mine) : Infinity,
+    cost: q * Math.max(0, Math.floor(Number(draw.ticketPrice) || 0)) };
+}
+// LUCKY_PURE_END
+
+/* Red Envelope pure logic (v20i): total coins split random or
+   equal among N grabbers, house fee % from total, unclaimed
+   net refunded after expiry. Shares are fixed at send time. */
+function redEnvelopePlan(totalRaw, countRaw, mode, settings) {
+  const total = Math.floor(Number(totalRaw) || 0);
+  const count = Math.floor(Number(countRaw) || 0);
+  const feePercent = normalizeCoinControl(settings)
+    .redEnvelopeHouseFeePercent;
+  if (total < 10) return { ok: false, reason: "total", total, count };
+  if (count < 1 || count > 100)
+    return { ok: false, reason: "count", total, count };
+  const fee = Math.floor(total * feePercent / 100);
+  const net = total - fee;
+  if (net < count) return { ok: false, reason: "too_small",
+    total, count, fee, feePercent, net };
+  return { ok: true, total, count, fee, feePercent, net,
+    mode: mode === "equal" ? "equal" : "random" };
+}
+function redEnvelopeShares(net, count, mode, rand) {
+  const n = Math.max(1, Math.floor(Number(count) || 1));
+  const total = Math.max(n, Math.floor(Number(net) || 0));
+  const random = typeof rand === "function" ? rand : Math.random;
+  if (mode === "equal") {
+    const base = Math.floor(total / n), rem = total - base * n;
+    return Array.from({ length: n }, (_, i) => base + (i < rem ? 1 : 0));
+  }
+  // Random luck: everyone at least 1, remaining by random weights.
+  const weights = Array.from({ length: n }, () => 0.15 + random());
+  const weightSum = weights.reduce((s, w) => s + w, 0);
+  const extra = total - n;
+  const shares = weights.map(w => 1 + Math.floor(extra * w / weightSum));
+  let left = total - shares.reduce((s, v) => s + v, 0);
+  let i = Math.floor(random() * n);
+  while (left > 0) { shares[i % n]++; left--; i++; }
+  return shares;
+}
+function redEnvelopeGrabCheck(env, uid, atTs) {
+  const at = Number(atTs) || Date.now();
+  if (!env || env.status !== "open")
+    return { ok: false, reason: "closed" };
+  if (env.expiresAt && env.expiresAt <= at)
+    return { ok: false, reason: "expired" };
+  if (uid && env.senderUid === uid)
+    return { ok: false, reason: "sender" };
+  if (uid && env.grabs && env.grabs[uid])
+    return { ok: false, reason: "grabbed",
+      amount: Number(env.grabs[uid].amount) || 0 };
+  const claimed = Object.keys(env.grabs || {}).length;
+  if (claimed >= (Number(env.count) || 0))
+    return { ok: false, reason: "empty", claimed };
+  return { ok: true, reason: "", claimed,
+    amount: Number((env.shares || [])[claimed]) || 0 };
+}
+function redEnvelopeUnclaimed(env) {
+  const claimedTotal = Object.values(env && env.grabs || {})
+    .reduce((s, g) => s + (Number(g && g.amount) || 0), 0);
+  return Math.max(0, (Number(env && env.netTotal) || 0) - claimedTotal);
+}
+// RED_ENVELOPE_PURE_END
+
+/* Merchant Network + Coin Sale pure logic (v20j). Orders at
+   coinOrders/{id}; escrow coins are reserved from the seller
+   balance on accept (users/{seller}/escrowCoins + escrowOrders
+   guard) and only move to the buyer on confirm / dispute
+   release, or back to the seller on cancel / dispute refund.
+   Coin amounts only in public UI — never cash prices. */
+const COIN_ORDER_STATUSES = ["requested", "accepted", "paid",
+  "completed", "rejected", "cancelled", "expired", "disputed",
+  "resolved_release", "resolved_refund"];
+const COIN_ORDER_TIMEOUT_MS = 24 * 3600000;
+const PAYMENT_METHODS = ["eSewa", "Khalti", "Bank transfer",
+  "Cash", "IME Pay", "FonePay", "Other"];
+function normalizeSellerProfile(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const methods = (Array.isArray(src.paymentMethods)
+    ? src.paymentMethods : Object.values(src.paymentMethods || {}))
+    .map(m => String(m || "").trim().slice(0, 30))
+    .filter((m, i, a) => m && a.indexOf(m) === i).slice(0, 8);
+  return { paymentMethods: methods,
+    promoText: String(src.promoText || "").trim().slice(0, 120),
+    promoBonusPercent: Math.min(100, Math.max(0,
+      Math.floor(Number(src.promoBonusPercent) || 0))),
+    openForOrders: src.openForOrders !== false,
+    updatedAt: Number(src.updatedAt) || 0 };
+}
+function coinOrderPlan(amountRaw, sellerProfileRaw) {
+  const amount = Math.floor(Number(amountRaw) || 0);
+  const profile = normalizeSellerProfile(sellerProfileRaw);
+  if (amount < 100) return { ok: false, reason: "min", amount,
+    bonusCoins: 0, totalCoins: 0, profile };
+  if (amount > 1000000) return { ok: false, reason: "max", amount,
+    bonusCoins: 0, totalCoins: 0, profile };
+  const bonusCoins = Math.floor(amount * profile.promoBonusPercent / 100);
+  return { ok: true, reason: "", amount, bonusCoins,
+    totalCoins: amount + bonusCoins, profile };
+}
+function coinOrderTransition(order, action, actorUid, actorRole, atTs) {
+  const at = Number(atTs) || Date.now();
+  if (!order || !COIN_ORDER_STATUSES.includes(order.status))
+    return { ok: false, reason: "status" };
+  const isBuyer = actorUid && actorUid === order.buyerUid;
+  const isSeller = actorUid && actorUid === order.sellerUid;
+  const isResolver = ["founder", "staff"].includes(actorRole);
+  const timedOut = ["requested", "accepted"].includes(order.status) &&
+    order.expiresAt && order.expiresAt <= at;
+  const done = (status, extra) =>
+    ({ ok: true, status, ...(extra || {}) });
+  switch (action) {
+    case "accept":
+      return isSeller && order.status === "requested" && !timedOut
+        ? done("accepted", { escrow: "reserve" })
+        : { ok: false, reason: timedOut ? "expired" : "not_allowed" };
+    case "reject":
+      return isSeller && order.status === "requested"
+        ? done("rejected") : { ok: false, reason: "not_allowed" };
+    case "cancel":
+      if (order.status === "requested" && isBuyer) return done("cancelled");
+      if (order.status === "accepted" && (isBuyer || isSeller))
+        return done("cancelled", { escrow: "refund" });
+      return { ok: false, reason: "not_allowed" };
+    case "paid":
+      return isBuyer && order.status === "accepted"
+        ? done("paid") : { ok: false, reason: "not_allowed" };
+    case "confirm":
+      return isSeller && order.status === "paid"
+        ? done("completed", { escrow: "release" })
+        : { ok: false, reason: "not_allowed" };
+    case "dispute":
+      return (isBuyer || isSeller) &&
+          ["accepted", "paid"].includes(order.status)
+        ? done("disputed") : { ok: false, reason: "not_allowed" };
+    case "resolve_release":
+      return isResolver && order.status === "disputed"
+        ? done("resolved_release", { escrow: "release" })
+        : { ok: false, reason: "not_allowed" };
+    case "resolve_refund":
+      return isResolver && order.status === "disputed"
+        ? done("resolved_refund", { escrow: "refund" })
+        : { ok: false, reason: "not_allowed" };
+    case "expire":
+      return timedOut
+        ? done("expired",
+            order.status === "accepted" ? { escrow: "refund" } : {})
+        : { ok: false, reason: "not_expired" };
+    case "rate":
+      return isBuyer && ["completed", "resolved_release"]
+          .includes(order.status) && !order.rating
+        ? done(order.status, { rate: true })
+        : { ok: false, reason: order.rating ? "rated" : "not_allowed" };
+    default:
+      return { ok: false, reason: "action" };
+  }
+}
+function sellerRatingOf(user) {
+  const s = user && user.sellerStats && typeof user.sellerStats === "object"
+    ? user.sellerStats : {};
+  const count = Math.max(0, Math.floor(Number(s.ratingCount) || 0));
+  const sum = Math.max(0, Number(s.ratingSum) || 0);
+  return { count, sum, avg: count ? sum / count : 0,
+    salesCount: Math.max(0, Math.floor(Number(s.salesCount) || 0)),
+    coinsSold: Math.max(0, Math.floor(Number(s.coinsSold) || 0)) };
+}
+function sellerTrusted(user) {
+  const r = sellerRatingOf(user);
+  return (r.count >= 5 && r.avg >= 4.5) || r.salesCount >= 20;
+}
+function sellerDirectorySort(sellers, favUids) {
+  const favs = favUids || {};
+  return [...(sellers || [])].sort((a, b) => {
+    const fa = favs[a.uid] ? 1 : 0, fb = favs[b.uid] ? 1 : 0;
+    if (fa !== fb) return fb - fa;
+    const oa = presenceOf(a) !== "offline" ? 1 : 0;
+    const ob = presenceOf(b) !== "offline" ? 1 : 0;
+    if (oa !== ob) return ob - oa;
+    const ra = sellerRatingOf(a), rb = sellerRatingOf(b);
+    if (rb.avg !== ra.avg) return rb.avg - ra.avg;
+    if (rb.salesCount !== ra.salesCount)
+      return rb.salesCount - ra.salesCount;
+    return String(a.username || "").localeCompare(String(b.username || ""));
+  });
+}
+function coinOrderSalesSummary(orders, sellerUid, atTs) {
+  const at = Number(atTs) || Date.now();
+  const today = nepalDateStr(at), month = today.slice(0, 7);
+  let todayCoins = 0, monthCoins = 0, todayCount = 0, monthCount = 0,
+    pending = 0;
+  (orders || []).forEach(o => {
+    if (!o || o.sellerUid !== sellerUid) return;
+    if (["requested", "accepted", "paid", "disputed"].includes(o.status))
+      pending++;
+    if (!["completed", "resolved_release"].includes(o.status)) return;
+    const ts = Number(o.completedAt || o.resolvedAt || o.createdAt) || 0;
+    if (!ts) return;
+    const date = nepalDateStr(ts);
+    const coins = Number(o.totalCoins || o.amount) || 0;
+    if (date === today) { todayCoins += coins; todayCount++; }
+    if (date.slice(0, 7) === month) { monthCoins += coins; monthCount++; }
+  });
+  return { todayCoins, monthCoins, todayCount, monthCount, pending };
+}
+// COIN_ORDER_PURE_END
 // COIN_CONTROL_PURE_END
 let coinControl = normalizeCoinControl(null);
 let coinControlLoaded = false;
@@ -942,6 +1337,14 @@ function applyCoinControl(raw) {
   coinControl = normalizeCoinControl(raw);
   coinControlLoaded = true;
   if (typeof renderCoinControl === "function") renderCoinControl();
+  if (typeof renderVip === "function" &&
+      document.getElementById("view-vip") &&
+      !document.getElementById("view-vip").classList.contains("hidden"))
+    renderVip();
+  if (typeof renderLuckyDraw === "function" &&
+      document.getElementById("view-lucky-draw") &&
+      !document.getElementById("view-lucky-draw").classList.contains("hidden"))
+    renderLuckyDraw();
   if (typeof renderMultiAccountWarnings === "function")
     renderMultiAccountWarnings();
   if (typeof renderCoinBusiness === "function" &&
@@ -1630,6 +2033,7 @@ function equippedFrameOf(user) {
   if (!frame) return null;
   // An expired seasonal frame no longer shows anywhere.
   const own = frameOwnership(frame, owner);
+  if (frame.vipTier && (!own || own.expired)) return null;
   if (own && own.expired) return null;
   return frame;
 }
@@ -1658,7 +2062,10 @@ const FRAME_ART = {
   "frame-frost": "frost",
   "frame-kingmaker": "crown",
   "frame-royal": "wings",
-  "frame-christmas-wreath": "wreath"
+  "frame-christmas-wreath": "wreath",
+  "frame-vip-silver": "vipsilver",
+  "frame-vip-gold": "vipgold",
+  "frame-vip-diamond": "vipdiamond"
 };
 const frameArtOf = (frame) => (frame && FRAME_ART[frame.id]) || "";
 const fdP = (r, a) => {
@@ -1859,6 +2266,21 @@ function frameDecoSVG(art) {
       `<g class="fd-pulse"><circle cx="50" cy="92" r="9.5" fill="#ff2e7e" stroke="#facc15" stroke-width="2.6"/>` +
       fdStar(50, 92, 6, "#ffffff") + `</g>` +
       fdStar(10, 28, 4.6, "#f9a8d4") + fdStar(90, 28, 4.6, "#fde68a", -.8);
+  } else if (art.startsWith("vip")) {
+    // Star VIP: prayer-flag arc + gold star, tier gems. Own design.
+    const flagCols = ["#2563eb", "#f8fafc", "#dc2626", "#16a34a", "#facc15"];
+    const gem = art === "vipdiamond" ? "#38bdf8"
+      : art === "vipgold" ? "#f59e0b" : "#cbd5e1";
+    body = `<path d="M${fdP(45, -155).join(" ")} A45 45 0 0 1 ${fdP(45, -25).join(" ")}" fill="none" stroke="rgba(250,204,21,.8)" stroke-width="1.6"/>` +
+      `<g class="fd-float">${[-140, -115, -90, -65, -40].map((ang, i) => {
+        const p = fdP(45, ang);
+        return `<rect x="-5" y="-3.8" width="10" height="7.6" rx="1.2" fill="${flagCols[i]}" stroke="rgba(0,0,0,.35)" transform="translate(${p[0]} ${p[1]}) rotate(${ang + 90})"/>`;
+      }).join("")}</g>` +
+      fdAround(8, (ang, i) => { const p = fdP(43.5, ang);
+        return i % 2 ? fdGem(p[0], p[1], 5, gem)
+          : fdStar(p[0], p[1], 5.5, "#facc15", -i * .3); }, -67.5) +
+      `<g class="fd-pulse"><circle cx="50" cy="92" r="9.5" fill="#1e1b4b" stroke="#facc15" stroke-width="2.6"/>` +
+      fdStar(50, 92, 6, "#fde68a") + `</g>`;
   } else if (art === "wreath") {
     // Winter Wreath: green leaves, red berries, bow at the bottom
     body = fdAround(16, (a, i) => { const p = fdP(43.5, a);
@@ -2149,11 +2571,22 @@ const staffBadge = (role, uid) => isRoomStaff(role, uid)
   ? `<span class="role-badge room-mod" title="Room moderator">🛡️ S</span>` : "";
 // Chatroom badge set: S replaces U for a normal room moderator
 // (the only case isRoomStaff is true). V only for the Owner.
+function vipBadge(user, large) {
+  const vip = vipOf(user);
+  return vip ? `<span class="vip-badge vip-${vip.tier}${large ? " large" : ""}" title="HeyChum Star VIP ${vip.label}">${vip.icon} VIP ${vip.label}</span>` : "";
+}
+function vipNameHTML(username, user) {
+  const vip = vipOf(user);
+  return vip && vip.rainbow
+    ? `<span class="vip-rainbow-name vip-name-${vip.tier}">${esc(username || "user")}</span>`
+    : esc(username || "user");
+}
+const vipMultNote = (user) => vipOf(user) ? "VIP 2×" : "";
 function roomBadgesHTML(user, uid) {
   const role = user && user.role;
   const staff = staffBadge(role, uid);
   const rolePart = staff && !ROLE_INFO[role] ? "" : roleBadge(role);
-  return staff + rolePart + verifiedBadge(user);
+  return staff + rolePart + verifiedBadge(user) + vipBadge(user);
 }
 function roomIdClass(role, uid, verified, cyclePoints) {
   // Seller role colour by renewal tier (300 🟣 / 600 🩷 /
@@ -2167,7 +2600,10 @@ function roomIdClass(role, uid, verified, cyclePoints) {
   if (isRoomStaff(role, uid)) return "room-id-name id-room-mod";
   return "room-id-name id-user";
 }
-function roomIdNameHTML(username, role, uid, verified, cyclePoints) {
+function roomIdNameHTML(username, role, uid, verified, cyclePoints, user) {
+  const vip = user ? vipOf(user) : null;
+  if (vip && vip.rainbow)
+    return `<span class="room-id-name vip-rainbow-name vip-name-${vip.tier}">${esc(username)}</span>`;
   return `<span class="${roomIdClass(role, uid, verified, cyclePoints)}">${esc(username)}</span>`;
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
@@ -2962,6 +3398,10 @@ async function openNotification(id) {
     showView("friends");
   } else if (type === "pm") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
+  } else if (type === "coin_order") {
+    if (isSeller()) { openMerchantPanel(); showMerchantTab("orders"); }
+    else if (canUseStaffPanel()) openStaffPanel();
+    else { sellersReturnView = "notifications"; showView("sellers"); }
   } else if (["gift", "credits", "merchant_buy", "referral"].includes(type)) {
     openCoinHistory();
   } else if (type === "role_application") {
@@ -3018,9 +3458,9 @@ const COIN_HISTORY_CATEGORIES = {
   reward: ["signup", "daily", "spin", "referral", "admin_add", "streak"],
   contest_funding: [],
   contest_refund: [],
-  daily_reward: ["spin", "daily", "streak"],
+  daily_reward: ["spin", "daily", "streak", "vip_daily"],
   level_bonus: [],
-  purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "merchant_buy", "merchant_sale", "merchant_stock",
+  purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent", "merchant_buy", "merchant_sale", "merchant_stock", "escrow_reserve",
     "role_fee", "stock_move", "stock_merge", "admin_remove"],
   trail: ["trail"],
   room: ["room_create", "house_fee"]
@@ -3030,8 +3470,8 @@ const COIN_HISTORY_ICONS = {
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
-  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪", frame_buy: "🖼️",
-  bubble_buy: "💬", emoji_pack_buy: "😀",
+  merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪", escrow_reserve: "🛡️", frame_buy: "🖼️",
+  bubble_buy: "💬", emoji_pack_buy: "😀", vip_buy: "⭐", vip_daily: "⭐", lucky_ticket: "🎟️", lucky_win: "🏆", lucky_refund: "↩️", red_envelope_sent: "🧧", red_envelope_grab: "🧧", red_envelope_refund: "↩️",
   role_fee: "🎖️", stock_move: "🔄", stock_merge: "🏪", trail: "🏷️"
 };
 // ROOM_PURE_START
@@ -3844,6 +4284,9 @@ function saveViewState(panelOverride) {
       : view === "coin-history" ? coinHistoryReturnView
       : (view === "buy-coins" || view === "store") ? walletReturnView
       : view === "leaderboard" ? leaderboardReturnView
+      : view === "vip" ? vipReturnView
+      : view === "lucky-draw" ? luckyReturnView
+      : view === "sellers" ? sellersReturnView
       : ["contests", "announcements", "settings"].includes(view) ? "menu"
       : null,
     ts: now()
@@ -3870,7 +4313,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard", "contests", "announcements", "settings"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "settings"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -3909,6 +4352,12 @@ async function restoreViewState() {
     if (s.view === "menu" && tabs.includes(s.returnView) &&
         s.returnView !== "menu")
       menuReturnView = s.returnView; // Back returns where they came from
+    if (s.view === "vip" && tabs.includes(s.returnView))
+      vipReturnView = s.returnView;
+    if (s.view === "lucky-draw" && tabs.includes(s.returnView))
+      luckyReturnView = s.returnView;
+    if (s.view === "sellers" && tabs.includes(s.returnView))
+      sellersReturnView = s.returnView;
     showView(tabs.includes(s.view) ? s.view : "feed");
   }
   if (userNavSeq !== navAtStart) return; // manual nav wins over restore
@@ -3931,7 +4380,10 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard", "contests", "announcements", "settings"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "settings"];
+let vipReturnView = "menu";
+let luckyReturnView = "menu";
+let sellersReturnView = "menu";
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -3971,6 +4423,9 @@ function showView(name) {
     if (name === "user-profile") renderUserProfile();
     if (name === "menu") renderMenuUser();
     if (name === "store") renderStore();
+    if (name === "vip") renderVip();
+    if (name === "lucky-draw") renderLuckyDraw();
+    if (name === "sellers") renderSellers();
     if (name === "leaderboard") renderLeaderboard();
     if (name === "contests") renderContests();
     if (name === "announcements") renderAnnouncements();
@@ -3982,7 +4437,7 @@ function renderMe() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
   setAvatarEl($("me-avatar"), me);
-  $("me-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
+  $("me-username").innerHTML = vipNameHTML(me.username, me) + roleBadge(me.role) + verifiedBadge(me) + vipBadge(me);
   $("me-level").textContent = "Lv " + lvl;
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
@@ -4006,7 +4461,13 @@ function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
   setAvatarEl($("menu-avatar"), me);
-  $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
+  $("menu-username").innerHTML = vipNameHTML(me.username, me) + roleBadge(me.role) + verifiedBadge(me) + vipBadge(me);
+  const myVip = vipOf(me);
+  if ($("menu-vip-label")) $("menu-vip-label").textContent =
+    myVip ? "VIP " + myVip.label : "Star VIP";
+  if ($("menu-vip-sub")) $("menu-vip-sub").textContent = myVip
+    ? myVip.daysLeft + " day(s) left · claim daily"
+    : "Silver · Gold · Diamond";
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
   const roleHide = (id, hide) => {
@@ -4098,6 +4559,12 @@ function menuAction(action) {
     walletReturnView = "menu"; openBuyCoins(true);
   } else if (action === "store") {
     walletReturnView = "menu"; openStore(true);
+  } else if (action === "vip") {
+    vipReturnView = "menu"; showView("vip"); window.scrollTo(0, 0);
+  } else if (action === "lucky-draw") {
+    luckyReturnView = "menu"; showView("lucky-draw"); window.scrollTo(0, 0);
+  } else if (action === "sellers") {
+    sellersReturnView = "menu"; showView("sellers"); window.scrollTo(0, 0);
   } else if (action === "leaderboard") {
     leaderboardReturnView = "menu";
     openLeaderboard(true);
@@ -4297,6 +4764,840 @@ function announcementCardHTML(n) {
     ${isStaff() ? `<button type="button" class="btn-soft hc-post-delete" data-delete-announcement="${esc(n.id)}">🗑️ Delete announcement</button>` : ""}
   </div>`;
 }
+
+/* ---------------- ⭐ HeyChum Star VIP (v20i) ----------------
+   Own prayer-flag/gold membership, bought with coins. Silver
+   7d, Gold/Diamond 30d; Owner edits prices + daily coins in
+   Coin Control. Renew/upgrade simply extends from the current
+   expiry and keeps the higher tier. Exclusive frame/bubble
+   show only while VIP is active. */
+let vipBusy = false;
+function openVip(returnView) {
+  if (returnView) vipReturnView = returnView;
+  showView("vip");
+  window.scrollTo(0, 0);
+}
+function closeVip() {
+  const back = VIEWS.includes(vipReturnView) && vipReturnView !== "vip"
+    ? vipReturnView : "menu";
+  if (back === "store") openStore(true);
+  else showView(back);
+}
+function vipBenefitsHTML() {
+  const rows = [
+    ["⭐", "Star VIP badge + prayer-flag name", "Gradient name you can turn on/off"],
+    ["🖼️", "Exclusive VIP frame + entry bubble", "Only while your VIP is active"],
+    ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
+    ["🪙", "Daily VIP coins", "Claim once every Nepal day"],
+    ["🚀", "Feed Star Boost", "VIP posts get a boost badge and reach first"],
+    ["💸", "2× seller transfer limits", "Daily/monthly/per-transfer seller limits double"],
+    ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"],
+    ["🚪", "Full-room priority", "Rooms have no capacity limit yet — priority is ready when capacity is added"]
+  ];
+  return `<div class="vip-benefits">${rows.map(r =>
+    `<div class="vip-benefit"><span>${r[0]}</span><span><b>${r[1]}</b><small>${r[2]}</small></span></div>`).join("")}</div>`;
+}
+function renderVip() {
+  const body = $("vip-body");
+  if (!body || !me) return;
+  const vip = vipOf(me);
+  const claim = vipDailyClaimPlan(me, coinControl, now());
+  const prefs = me.vipPrefs || {};
+  const tierCard = (key) => {
+    const plan = vipPurchasePlan(me, key, coinControl, now());
+    const tier = VIP_TIERS[key];
+    const current = vip && vip.tier === key;
+    const btnLabel = plan.action === "buy"
+      ? `⭐ Get ${tier.label} · 🪙 ${fmtCredits(plan.price)}`
+      : plan.action === "upgrade"
+        ? `⬆️ Upgrade +${tier.days} days · 🪙 ${fmtCredits(plan.price)}`
+        : `🔄 Renew +${tier.days} days · 🪙 ${fmtCredits(plan.price)}`;
+    return `<article class="vip-tier vip-tier-${key}${current ? " current" : ""}">
+      <div class="vip-tier-head"><span class="vip-tier-icon">${tier.icon}</span>
+        <span><b>Star ${tier.label}</b><small>${tier.days} days · 🪙 ${fmtCredits(plan.daily)} daily coins</small></span>
+        ${current ? `<span class="vip-current-pill">ACTIVE</span>` : ""}</div>
+      <div class="vip-tier-preview">${avatarHTML({ ...me, uid: myUid, online: undefined,
+        equippedFrame: tier.frameId }, "big")}
+        <span>${vipNameHTML(me.username, { vip: { tier: key,
+          expiresAt: now() + 86400000 } })}${vipBadge({ vip: { tier: key,
+          expiresAt: now() + 86400000 } })}</span></div>
+      <p class="vip-tier-note">${vip
+        ? "Extends to " + fmtDate(plan.expiresAt) + " · keeps " + plan.nextLabel
+        : "Exclusive frame + bubble included while active"}</p>
+      <button type="button" class="btn-primary vip-buy-btn" data-vip-buy="${key}" ${vipBusy ? "disabled" : ""}>${btnLabel}</button>
+    </article>`;
+  };
+  body.innerHTML = `
+    <div class="vip-hero">
+      <div class="vip-flags" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="vip-hero-star">⭐</div>
+      <h2>HeyChum Star VIP</h2>
+      <p>Prayer-flag shine, gold star power — HeyChum's own membership.</p>
+      <div class="vip-balance">🪙 ${fmtCredits(me.credits || 0)} coins</div>
+    </div>
+    ${vip ? `<div class="vip-status-card">
+      <b>${vip.icon} Star ${vip.label} active</b>
+      <span>${vip.daysLeft} day(s) left · until ${fmtDate(vip.expiresAt)}</span>
+      <button type="button" class="btn-primary vip-claim-btn" id="vip-claim-btn"
+        ${claim.ok && !vipBusy ? "" : "disabled"}>${claim.ok
+          ? `🪙 Claim today's ${fmtCredits(claim.amount)} VIP coins`
+          : `✓ Daily coins claimed · come back tomorrow`}</button>
+      <div class="vip-toggles">
+        <label><input type="checkbox" data-vip-pref="rainbowName" ${prefs.rainbowName !== false ? "checked" : ""}> 🌈 Gradient name</label>
+        <label><input type="checkbox" data-vip-pref="grandEntrance" ${prefs.grandEntrance !== false ? "checked" : ""}> 🚩 Grand entrance</label>
+        <label><input type="checkbox" data-vip-pref="quietEntry" ${prefs.quietEntry ? "checked" : ""}> 🤫 Quiet room entry</label>
+      </div>
+      <p class="auth-sub">Quiet entry hides your entry announcement. Grand entrance shows when quiet is off.</p>
+    </div>` : `<div class="vip-status-card"><b>Not VIP yet</b>
+      <span>Choose Silver, Gold or Diamond below. Pay with HeyChum coins.</span></div>`}
+    <div class="vip-tier-list">${["silver", "gold", "diamond"].map(tierCard).join("")}</div>
+    <h3 class="section-title">What Star VIP gets</h3>
+    ${vipBenefitsHTML()}
+    <p class="auth-sub vip-fine">Renew/upgrade adds days from your current expiry and keeps the higher tier — paid days are never lost. Daily coins reset at 00:00 Nepal time. VIP frame/bubble stop showing after expiry.</p>`;
+  body.querySelectorAll("[data-vip-buy]").forEach(btn =>
+    btn.addEventListener("click", () => buyVip(btn.dataset.vipBuy, btn)));
+  const claimBtn = $("vip-claim-btn");
+  if (claimBtn) claimBtn.addEventListener("click", claimVipDaily);
+  body.querySelectorAll("[data-vip-pref]").forEach(box =>
+    box.addEventListener("change", () =>
+      setVipPref(box.dataset.vipPref, box.checked)));
+}
+async function setVipPref(key, value) {
+  if (!me || !vipOf(me)) return;
+  me.vipPrefs = { ...(me.vipPrefs || {}), [key]: !!value };
+  await db.ref("users/" + myUid + "/vipPrefs/" + key).set(!!value)
+    .catch(() => {});
+  renderMe(); renderVip();
+  toast("⭐ VIP setting saved");
+}
+async function buyVip(tierKey, btn) {
+  if (!me || vipBusy || !ensureNotBanned()) return;
+  const plan = vipPurchasePlan(me, tierKey, coinControl, now());
+  if (!plan) return;
+  if ((me.credits || 0) < plan.price)
+    return toast("Not enough coins for Star " + plan.label +
+      " — need 🪙 " + fmtCredits(plan.price));
+  if (!window.confirm((plan.action === "buy" ? "Get" :
+      plan.action === "upgrade" ? "Upgrade" : "Renew") +
+      " Star " + plan.label + " for 🪙 " + fmtCredits(plan.price) +
+      " coins? VIP until " + fmtDate(plan.expiresAt) + ".")) return;
+  vipBusy = true; renderVip();
+  let result = null;
+  try {
+    const ts = now();
+    const tx = await db.ref("users/" + myUid).transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      const p = vipPurchasePlan(cur, tierKey, coinControl, ts);
+      if (!p || (Number(cur.credits) || 0) < p.price) return undefined;
+      const next = { ...cur };
+      next.credits = (Number(cur.credits) || 0) - p.price;
+      const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
+      next.vip = { tier: p.nextTier, expiresAt: p.expiresAt,
+        startedAt: oldVip.startedAt || ts, updatedAt: ts,
+        source: "coins", lastTierBought: tierKey };
+      next.vipPrefs = { rainbowName: true, grandEntrance: true,
+        quietEntry: false, ...(cur.vipPrefs || {}) };
+      // Auto-wear the exclusive set unless a bought frame/bubble
+      // is already worn (VIP items can be re-equipped in Store).
+      const frame = frameById(cur.equippedFrame);
+      if (!cur.equippedFrame || (frame && frame.vipTier))
+        next.equippedFrame = VIP_TIERS[p.nextTier].frameId;
+      const bubble = bubbleById(cur.equippedBubble);
+      if (!cur.equippedBubble || (bubble && bubble.vipTier))
+        next.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
+      result = { plan: p, after: next.credits, vip: next.vip,
+        equippedFrame: next.equippedFrame,
+        equippedBubble: next.equippedBubble, vipPrefs: next.vipPrefs };
+      return next;
+    });
+    if (!tx.committed || !result)
+      return toast("⭐ VIP buy failed — check your coin balance.");
+    me.credits = result.after;
+    me.vip = result.vip;
+    me.vipPrefs = result.vipPrefs;
+    me.equippedFrame = result.equippedFrame;
+    me.equippedBubble = result.equippedBubble;
+    recordCoinHistory(myUid, -result.plan.price, "vip_buy",
+      "⭐ Star VIP: " + result.plan.label + " " + result.plan.days +
+      " days (until " + fmtDate(result.plan.expiresAt) + ")",
+      { balanceAfter: result.after });
+    await applyStoreBurn(result.plan.price,
+      "Star VIP " + result.plan.label);
+    toast("⭐ Star " + VIP_TIERS[result.plan.nextTier].label +
+      " VIP active until " + fmtDate(result.plan.expiresAt) + " 🎉", 5000);
+    renderMe(); refreshFrameViews();
+  } catch (e) {
+    toast("⭐ VIP buy failed. Check connection and try again.");
+  } finally {
+    vipBusy = false; renderVip();
+  }
+}
+async function claimVipDaily() {
+  if (!me || vipBusy) return;
+  const plan = vipDailyClaimPlan(me, coinControl, now());
+  if (!plan.ok) {
+    toast(plan.reason === "claimed"
+      ? "✓ VIP daily coins already claimed today"
+      : "⭐ Star VIP needed for daily coins");
+    renderVip(); return;
+  }
+  vipBusy = true; renderVip();
+  let claimed = null;
+  try {
+    const ts = now();
+    const tx = await db.ref("users/" + myUid).transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      const p = vipDailyClaimPlan(cur, coinControl, ts);
+      if (!p.ok) return undefined;
+      const next = { ...cur };
+      next.credits = (Number(cur.credits) || 0) + p.amount;
+      next.vipDailyClaimDate = p.today;
+      next.vipDailyClaimTier = p.vip.tier;
+      claimed = { amount: p.amount, after: next.credits,
+        today: p.today, tier: p.vip.tier };
+      return next;
+    });
+    if (!tx.committed || !claimed)
+      return toast("✓ VIP daily coins already claimed today");
+    me.credits = claimed.after;
+    me.vipDailyClaimDate = claimed.today;
+    me.vipDailyClaimTier = claimed.tier;
+    recordCoinHistory(myUid, claimed.amount, "vip_daily",
+      "⭐ Star VIP daily coins (" + VIP_TIERS[claimed.tier].label + ")",
+      { balanceAfter: claimed.after });
+    toast("🪙 +" + fmtCredits(claimed.amount) + " VIP daily coins 🎉");
+    renderMe();
+  } catch (e) {
+    toast("Could not claim VIP coins. Try again.");
+  } finally {
+    vipBusy = false; renderVip();
+  }
+}
+function openLuckyDraw(returnView) {
+  if (returnView) luckyReturnView = returnView;
+  showView("lucky-draw");
+  window.scrollTo(0, 0);
+}
+function closeLuckyDraw() {
+  if (luckyTimer) { clearInterval(luckyTimer); luckyTimer = null; }
+  const back = VIEWS.includes(luckyReturnView) &&
+      luckyReturnView !== "lucky-draw" ? luckyReturnView : "menu";
+  if (back === "store") openStore(true);
+  else showView(back);
+}
+
+/* ---------------- 🎟️ Lucky Draw tickets (v20i) ----------------
+   Owner/Staff create; everyone buys tickets with coins.
+   Prize = guaranteed prize coins + ticket pot, minus Owner-
+   editable house fee % from the pot. Sealed seed fingerprint
+   is published at creation; winner is derived from that
+   fingerprint + final ticket IDs, so auto-draw after end time
+   is verifiable by anyone. */
+let luckyBusy = false;
+let luckyTimer = null;
+let luckyDrawsCache = [];
+const canCreateLuckyDraw = () => isFounder() || isStaffRole();
+function luckyTimeLeft(endsAt) {
+  const ms = (Number(endsAt) || 0) - now();
+  if (ms <= 0) return "Ended";
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60), min = m % 60;
+  return d ? d + "d " + h + "h left"
+    : h ? h + "h " + min + "m left" : Math.max(1, min) + "m left";
+}
+function luckyDrawCardHTML(d) {
+  const tickets = luckyDrawTickets(d);
+  const mine = tickets.filter(t => t.uid === myUid).length;
+  const pay = luckyDrawPayout(d, coinControl);
+  const open = d.status === "open" && (!d.endsAt || d.endsAt > now());
+  const ended = d.status === "open" && d.endsAt && d.endsAt <= now();
+  const drawn = d.status === "drawn";
+  const cancelled = d.status === "cancelled";
+  return `<article class="lucky-card${drawn ? " drawn" : ""}${cancelled ? " cancelled" : ""}">
+    <div class="lucky-card-head"><span class="lucky-ticket-icon">🎟️</span>
+      <span><b>${esc(d.title || "Lucky Draw")}</b>
+      <small>by ${esc(d.createdByName || "HeyChum")} · ${drawn ? "Winner drawn" :
+        cancelled ? "Cancelled · refunded" : ended ? "Drawing…" :
+        luckyTimeLeft(d.endsAt) + " · ends " + fmtDate(d.endsAt) + " " + fmtTime(d.endsAt)}</small></span>
+      <span class="lucky-status">${drawn ? "🏆" : cancelled ? "↩️" : open ? "LIVE" : "…"}</span></div>
+    <div class="lucky-stats">
+      <span><small>Prize pool</small><b>🪙 ${fmtCredits(pay.winnerCoins)}</b></span>
+      <span><small>Ticket pot</small><b>🪙 ${fmtCredits(pay.pot)}</b></span>
+      <span><small>Tickets</small><b>${fmtCredits(tickets.length)}</b></span>
+      <span><small>My tickets</small><b>${fmtCredits(mine)}</b></span>
+    </div>
+    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Guaranteed prize 🪙 ${fmtCredits(pay.prize)} · house fee ${pay.feePercent}% of pot${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""}</p>
+    <p class="lucky-hash">🔒 Sealed fingerprint <code>${esc(String(d.seedHash || "").slice(0, 18))}…</code>${d.seed ? " · seed revealed ✓" : ""}</p>
+    ${drawn && d.winnerName ? `<div class="lucky-winner">🏆 Winner <b>${esc(d.winnerName)}</b> won 🪙 ${fmtCredits(d.winnerCoins || pay.winnerCoins)}${d.winningTicketId ? `<small>Winning ticket ${esc(String(d.winningTicketId).slice(-8))}</small>` : ""}</div>` : ""}
+    ${open ? `<div class="lucky-buy-row">
+        <label>Tickets <input type="number" min="1" max="1000" step="1" value="1"
+          inputmode="numeric" data-lucky-qty="${esc(d.id)}" aria-label="Ticket quantity"></label>
+        <button type="button" class="btn-primary lucky-buy-btn" data-lucky-buy="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>🎟️ Buy tickets</button>
+      </div>
+      <div class="lucky-quick">${[1, 5, 10, 50].map(q =>
+        `<button type="button" data-lucky-quick="${esc(d.id)}:${q}">×${q}</button>`).join("")}</div>` : ""}
+    ${canCreateLuckyDraw() && d.status === "open" ? `<div class="lucky-admin-row">
+        <button type="button" class="btn-soft" data-lucky-draw-now="${esc(d.id)}" ${luckyBusy || !tickets.length ? "disabled" : ""}>🏆 Draw winner now</button>
+        <button type="button" class="btn-soft danger-soft" data-lucky-cancel="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>Cancel + refund</button>
+      </div>` : ""}
+  </article>`;
+}
+async function renderLuckyDraw() {
+  const body = $("lucky-body");
+  if (!body || !me) return;
+  if (!body.dataset.loaded)
+    body.innerHTML = `<p class="empty-note">Loading Lucky Draw… 🎟️</p>`;
+  try {
+    const snap = await db.ref("luckyDraws").limitToLast(100).once("value");
+    const items = [];
+    if (snap.exists()) snap.forEach(c =>
+      items.push({ id: c.key, ...(c.val() || {}) }));
+    luckyDrawsCache = items;
+    // Auto-draw ended draws (any client; transition is transactional).
+    for (const d of items) {
+      if (d.status === "open" && d.endsAt && d.endsAt <= now())
+        await settleLuckyDraw(d.id, true).catch(() => {});
+    }
+    const freshSnap = await db.ref("luckyDraws").limitToLast(100).once("value");
+    const fresh = [];
+    if (freshSnap.exists()) freshSnap.forEach(c =>
+      fresh.push({ id: c.key, ...(c.val() || {}) }));
+    luckyDrawsCache = fresh;
+    const open = fresh.filter(d => d.status === "open")
+      .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity));
+    const winners = fresh.filter(d => d.status === "drawn")
+      .sort((x, y) => (y.drawnAt || 0) - (x.drawnAt || 0)).slice(0, 10);
+    const cancelled = fresh.filter(d => d.status === "cancelled")
+      .sort((x, y) => (y.cancelledAt || 0) - (x.cancelledAt || 0)).slice(0, 3);
+    const defaultEnd = new Date(now() + 86400000);
+    const pad = n => String(n).padStart(2, "0");
+    const endVal = defaultEnd.getFullYear() + "-" +
+      pad(defaultEnd.getMonth() + 1) + "-" + pad(defaultEnd.getDate()) +
+      "T" + pad(defaultEnd.getHours()) + ":" + pad(defaultEnd.getMinutes());
+    body.dataset.loaded = "1";
+    body.innerHTML = `
+      <div class="lucky-hero">
+        <div class="vip-flags" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="lucky-hero-icon">🎟️🏆</div>
+        <h2>HeyChum Lucky Draw</h2>
+        <p>Buy tickets with coins. One lucky ticket wins the prize pool.</p>
+        <div class="vip-balance">🪙 ${fmtCredits(me.credits || 0)} coins</div>
+      </div>
+      <details class="lucky-how" open>
+        <summary>ⓘ How to play</summary>
+        <ol>
+          <li>Choose a live draw and buy 1 or more tickets.</li>
+          <li>More tickets = more chances. Max per user is shown on each draw.</li>
+          <li>At end time the winner is drawn automatically (Owner/Staff can draw early).</li>
+          <li>Winner gets guaranteed prize + ticket pot minus ${coinControl.luckyDrawHouseFeePercent}% house fee from the pot.</li>
+          <li>🔒 A sealed fingerprint is published before tickets sell; the winner is derived from it + final ticket IDs, so anyone can verify.</li>
+        </ol>
+      </details>
+      ${canCreateLuckyDraw() ? `<div class="hc-create-box lucky-create">
+        <h3>➕ Create Lucky Draw <small>(Owner / Staff only)</small></h3>
+        <label class="field-label" for="lucky-title">Title</label>
+        <input id="lucky-title" class="field" maxlength="80" placeholder="e.g. 🎉 Friday Mega Draw">
+        <div class="coin-control-grid">
+          <label>🎟️ Ticket price (coins)<input id="lucky-ticket-price" class="field" type="number" min="1" step="1" value="1000" inputmode="numeric"></label>
+          <label>🏆 Prize coins (guaranteed)<input id="lucky-prize" class="field" type="number" min="0" step="1" value="100000" inputmode="numeric"></label>
+          <label>👤 Max tickets / user (0 = no max)<input id="lucky-max" class="field" type="number" min="0" step="1" value="100" inputmode="numeric"></label>
+          <label>⏰ End time<input id="lucky-end" class="field" type="datetime-local" value="${endVal}"></label>
+        </div>
+        <p id="lucky-error" class="form-error hidden"></p>
+        <button type="button" id="lucky-create-btn" class="btn-primary" ${luckyBusy ? "disabled" : ""}>🎟️ Create draw</button>
+      </div>` : ""}
+      <h3 class="section-title">🔴 Live draws</h3>
+      <div class="lucky-list">${open.length ? open.map(luckyDrawCardHTML).join("")
+        : `<p class="empty-note">No live Lucky Draw right now 🎟️</p>`}</div>
+      <h3 class="section-title">🏆 Recent winners</h3>
+      <div class="lucky-list">${winners.length ? winners.map(luckyDrawCardHTML).join("")
+        : `<p class="empty-note">No winners yet — be the first! 🏆</p>`}</div>
+      ${cancelled.length ? `<h3 class="section-title">↩️ Cancelled</h3>
+        <div class="lucky-list">${cancelled.map(luckyDrawCardHTML).join("")}</div>` : ""}`;
+    const createBtn = $("lucky-create-btn");
+    if (createBtn) createBtn.addEventListener("click", createLuckyDraw);
+    body.querySelectorAll("[data-lucky-buy]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const input = body.querySelector(
+          `[data-lucky-qty="${btn.dataset.luckyBuy}"]`);
+        buyLuckyTickets(btn.dataset.luckyBuy,
+          input ? Number(input.value) : 1);
+      }));
+    body.querySelectorAll("[data-lucky-quick]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const [id, qty] = btn.dataset.luckyQuick.split(":");
+        const input = body.querySelector(`[data-lucky-qty="${id}"]`);
+        if (input) input.value = qty;
+      }));
+    body.querySelectorAll("[data-lucky-draw-now]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        if (window.confirm("Draw the winner now? Ticket sales will close."))
+          settleLuckyDraw(btn.dataset.luckyDrawNow, false)
+            .then(() => renderLuckyDraw());
+      }));
+    body.querySelectorAll("[data-lucky-cancel]").forEach(btn =>
+      btn.addEventListener("click", () => cancelLuckyDraw(btn, btn.dataset.luckyCancel)));
+    if (luckyTimer) clearInterval(luckyTimer);
+    luckyTimer = setInterval(() => {
+      if (currentViewName !== "lucky-draw") {
+        clearInterval(luckyTimer); luckyTimer = null; return;
+      }
+      renderLuckyDraw();
+    }, 30000);
+  } catch (e) {
+    body.innerHTML = `<p class="empty-note">Could not load Lucky Draw. Try again.</p>`;
+  }
+}
+async function createLuckyDraw() {
+  if (!canCreateLuckyDraw() || luckyBusy) return;
+  const err = $("lucky-error");
+  const fail = msg => { if (err) {
+    err.textContent = msg; err.classList.remove("hidden"); } };
+  const title = $("lucky-title").value.trim();
+  const ticketPrice = Math.floor(Number($("lucky-ticket-price").value));
+  const prizeCoins = Math.floor(Number($("lucky-prize").value) || 0);
+  const maxTicketsPerUser =
+    Math.max(0, Math.floor(Number($("lucky-max").value) || 0));
+  const endsAt = new Date($("lucky-end").value).getTime();
+  if (!title) return fail("Write a draw title.");
+  if (!Number.isFinite(ticketPrice) || ticketPrice < 1)
+    return fail("Ticket price must be at least 🪙 1.");
+  if (!Number.isFinite(prizeCoins) || prizeCoins < 0)
+    return fail("Prize coins cannot be negative.");
+  if (!endsAt || endsAt <= now()) return fail("End time must be in the future.");
+  luckyBusy = true;
+  try {
+    const ref = db.ref("luckyDraws").push();
+    const seed = "heychum-lucky-" + ref.key + "-" + now() + "-" +
+      Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    const seedHash = await sha256Hex(seed);
+    try { localStorage.setItem("heychum_lucky_seed_" + ref.key, seed); }
+    catch (e) { /* seed reveal is optional; fingerprint verifies draw */ }
+    await ref.set({ title, ticketPrice, prizeCoins, endsAt,
+      maxTicketsPerUser, status: "open", seedHash, tickets: {},
+      createdAt: now(), createdBy: myUid, createdByName: me.username });
+    toast("🎟️ Lucky Draw created: " + title);
+    writeAdminLog("lucky_draw_create",
+      { uid: myUid, username: title }, prizeCoins,
+      "Ticket " + ticketPrice + " · max " + maxTicketsPerUser).catch(() => {});
+  } catch (e) {
+    fail("Could not create draw. Check connection.");
+  } finally {
+    luckyBusy = false; renderLuckyDraw();
+  }
+}
+async function buyLuckyTickets(drawId, qtyRaw) {
+  if (!me || luckyBusy || !ensureNotBanned()) return;
+  luckyBusy = true;
+  let deducted = null;
+  try {
+    const snap = await db.ref("luckyDraws/" + drawId).once("value");
+    if (!snap.exists()) return toast("🎟️ Draw not found.");
+    const draw = { id: drawId, ...snap.val() };
+    const check = luckyBuyCheck(draw, myUid, qtyRaw, now());
+    if (!check.ok) {
+      return toast(check.reason === "max"
+        ? "🎟️ Max " + check.max + " tickets per user — you can buy " +
+          check.remaining + " more."
+        : check.reason === "ended" ? "⏰ This draw has ended."
+        : check.reason === "qty" ? "Enter 1–1,000 tickets."
+        : "🎟️ This draw is closed.");
+    }
+    if ((me.credits || 0) < check.cost)
+      return toast("Not enough coins — need 🪙 " + fmtCredits(check.cost));
+    deducted = await adjustUserCredits(myUid, -check.cost, true);
+    if (!deducted.committed)
+      return toast("Not enough coins — you have 🪙 " +
+        fmtCredits(deducted.after));
+    const ts = now();
+    const ticketIds = Array.from({ length: check.qty }, (_, i) =>
+      "t" + ts.toString(36) + "_" + myUid.slice(0, 6) + "_" + i + "_" +
+      Math.random().toString(36).slice(2, 9));
+    let reserved = false;
+    const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
+      if (!cur || typeof cur !== "object") return undefined;
+      const c = luckyBuyCheck(cur, myUid, check.qty, ts);
+      if (!c.ok) return undefined;
+      const next = { ...cur, tickets: { ...(cur.tickets || {}) } };
+      ticketIds.forEach(id => {
+        next.tickets[id] = { uid: myUid, username: me.username, ts };
+      });
+      reserved = true;
+      return next;
+    });
+    if (!tx.committed || !reserved) {
+      await adjustUserCredits(myUid, check.cost, false).catch(() => {});
+      return toast("🎟️ Ticket buy failed — coins refunded.");
+    }
+    me.credits = deducted.after;
+    recordCoinHistory(myUid, -check.cost, "lucky_ticket",
+      "🎟️ Lucky Draw tickets ×" + check.qty + ": " + draw.title,
+      { balanceAfter: deducted.after });
+    toast("🎟️ Bought " + check.qty + " ticket(s) for 🪙 " +
+      fmtCredits(check.cost) + " — good luck! 🍀", 4500);
+    renderMe();
+  } catch (e) {
+    if (deducted && deducted.committed) {
+      // Ticket transaction outcome unknown only if it threw after
+      // commit; re-check before refunding to avoid free tickets.
+      const snap = await db.ref("luckyDraws/" + drawId).once("value")
+        .catch(() => null);
+      const mine = snap && snap.exists()
+        ? luckyDrawTickets(snap.val()).filter(t => t.uid === myUid).length : 0;
+      if (!mine) await adjustUserCredits(myUid, check.cost, false).catch(() => {});
+    }
+    toast("🎟️ Ticket buy failed. Check connection.");
+  } finally {
+    luckyBusy = false; renderLuckyDraw();
+  }
+}
+async function settleLuckyDraw(drawId, auto) {
+  const snap = await db.ref("luckyDraws/" + drawId).once("value");
+  if (!snap.exists()) return false;
+  const before = snap.val();
+  if (!before || before.status !== "open") return false;
+  if (auto && before.endsAt && before.endsAt > now()) return false;
+  if (!auto && !canCreateLuckyDraw()) {
+    toast("🚫 Only Owner/Staff can draw early."); return false;
+  }
+  const tickets = luckyDrawTickets(before);
+  const ts = now();
+  if (!tickets.length) {
+    await db.ref("luckyDraws/" + drawId).transaction(cur => {
+      if (!cur || cur.status !== "open") return undefined;
+      return { ...cur, status: "cancelled", cancelledAt: ts,
+        cancelReason: "no_tickets" };
+    });
+    return true;
+  }
+  const winner = luckyDrawWinner(before);
+  const pay = luckyDrawPayout(before, coinControl);
+  let seed = "";
+  try { seed = localStorage.getItem("heychum_lucky_seed_" + drawId) || ""; }
+  catch (e) { seed = ""; }
+  let transitioned = false;
+  const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
+    if (!cur || cur.status !== "open") return undefined;
+    const w = luckyDrawWinner(cur);
+    const p = luckyDrawPayout(cur, coinControl);
+    if (!w) return undefined;
+    transitioned = true;
+    return { ...cur, status: "drawn", drawnAt: ts,
+      winnerUid: w.uid, winnerName: w.username || "user",
+      winningTicketId: w.id, winnerCoins: p.winnerCoins,
+      pot: p.pot, houseFee: p.houseFee, feePercent: p.feePercent,
+      seed: seed || null };
+  });
+  if (!tx.committed || !transitioned) return false;
+  const finalDraw = tx.snapshot.val();
+  const winnerUid = finalDraw.winnerUid;
+  const winnerCoins = Number(finalDraw.winnerCoins) || pay.winnerCoins;
+  if (winnerCoins > 0) {
+    await creditUserOnce(winnerUid, winnerCoins, 0,
+      "lucky_win_" + drawId,
+      { type: "lucky_win",
+        label: "🏆 Lucky Draw prize: " + before.title });
+    if (winnerUid === myUid && me) {
+      const fresh = await db.ref("users/" + myUid + "/credits")
+        .once("value").catch(() => null);
+      if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+      renderMe();
+    }
+  }
+  if (finalDraw.houseFee > 0) {
+    await creditHouseFee(finalDraw.houseFee, "lucky_fee_" + drawId, {
+      gameId: drawId, type: "lucky-draw", pot: finalDraw.pot || pay.pot,
+      ts, uid: winnerUid, username: finalDraw.winnerName || ""
+    }).catch(() => {});
+  }
+  notifyUser(winnerUid, "🏆", "You won Lucky Draw!",
+    "🎟️ " + before.title + " — you won 🪙 " +
+    fmtCredits(winnerCoins) + " coins!", "lucky_win").catch(() => {});
+  toast("🏆 Lucky Draw winner: " + (finalDraw.winnerName || "user") +
+    " won 🪙 " + fmtCredits(winnerCoins), 5000);
+  return true;
+}
+async function cancelLuckyDraw(btn, drawId) {
+  if (!canCreateLuckyDraw() || luckyBusy) return;
+  if (!twoTapConfirm(btn, "⚠️ Tap again: cancel + refund all tickets"))
+    return;
+  luckyBusy = true;
+  try {
+    let draw = null;
+    const tx = await db.ref("luckyDraws/" + drawId).transaction(cur => {
+      if (!cur || cur.status !== "open") return undefined;
+      draw = { id: drawId, ...cur };
+      return { ...cur, status: "cancelled", cancelledAt: now(),
+        cancelReason: "staff_cancel" };
+    });
+    if (!tx.committed || !draw) return toast("🎟️ Draw already closed.");
+    const byUser = {};
+    luckyDrawTickets(draw).forEach(t => {
+      byUser[t.uid] = (byUser[t.uid] || 0) + 1;
+    });
+    for (const uid of Object.keys(byUser)) {
+      const refund = byUser[uid] * (Number(draw.ticketPrice) || 0);
+      if (refund > 0) await creditUserOnce(uid, refund, 0,
+        "lucky_refund_" + drawId + "_" + uid,
+        { type: "lucky_refund",
+          label: "↩️ Lucky Draw refund: " + draw.title });
+      notifyUser(uid, "↩️", "Lucky Draw cancelled",
+        "🎟️ " + draw.title + " cancelled — 🪙 " + fmtCredits(refund) +
+        " refunded.", "lucky_refund").catch(() => {});
+    }
+    toast("↩️ Lucky Draw cancelled and tickets refunded.");
+  } catch (e) {
+    toast("Could not cancel draw. Try again.");
+  } finally {
+    luckyBusy = false; renderLuckyDraw();
+  }
+}
+
+
+
+/* ---------------- 🧧 Red Envelope room event (v20i) ----------------
+   Send in a chatroom or PM: total coins split random/equal
+   among N grabbers, one grab per user, sender cannot grab.
+   House fee % (Owner Coin Control) comes from the total;
+   unclaimed net coins refund to sender after expiry. */
+let redEnvelopeBusy = false;
+let redEnvelopeContext = null; // {kind:"room",roomId} | {kind:"pm",uid}
+function openRedEnvelope(context) {
+  if (!me || !ensureNotBanned()) return;
+  redEnvelopeContext = context;
+  $("red-envelope-context").textContent = context.kind === "room"
+    ? "🏠 " + (currentRoom ? currentRoom.name : "Chatroom") +
+      " event · everyone taps to grab once"
+    : "💬 Private envelope for " + (currentPM ? currentPM.username : "friend");
+  $("red-envelope-fee-note").textContent =
+    "House fee " + coinControl.redEnvelopeHouseFeePercent +
+    "% from total · unclaimed coins refund after expiry · balance 🪙 " +
+    fmtCredits(me.credits || 0);
+  $("red-envelope-error").classList.add("hidden");
+  renderRedEnvelopeHistory();
+  $("red-envelope-modal").classList.remove("hidden");
+}
+function renderRedEnvelopeHistory() {
+  const box = $("red-envelope-history");
+  if (!box || !me) return;
+  const rows = Object.values(me.coinHistory || {})
+    .filter(e => e && String(e.type || "").startsWith("red_envelope"))
+    .sort((x, y) => (y.ts || 0) - (x.ts || 0)).slice(0, 12);
+  box.innerHTML = rows.length ? rows.map(e =>
+    `<div class="admin-record"><b>🧧 ${esc(e.label || "Red Envelope")}</b>
+      <div class="card-sub">${(Number(e.amount) || 0) >= 0 ? "+" : ""}🪙 ${fmtCredits(e.amount)} · ${e.ts ? fmtDate(e.ts) + " " + fmtTime(e.ts) : ""}</div></div>`).join("")
+    : `<p class="empty-note">No envelopes yet 🧧</p>`;
+}
+function showRedEnvelopeAnimation(caption) {
+  const overlay = $("red-envelope-overlay");
+  if (!overlay) return;
+  $("red-envelope-caption").textContent = caption || "";
+  $("red-envelope-coins").innerHTML = Array.from({ length: 28 }, () =>
+    `<span style="left:${Math.random() * 94}%;animation-delay:${Math.random() * .5}s">🪙</span>`).join("");
+  overlay.classList.remove("hidden");
+  overlay.classList.remove("pop"); void overlay.offsetWidth;
+  overlay.classList.add("pop");
+  setTimeout(() => overlay.classList.add("hidden"), 2600);
+}
+async function sendRedEnvelope() {
+  if (!me || redEnvelopeBusy || !redEnvelopeContext) return;
+  const err = $("red-envelope-error");
+  const fail = msg => { err.textContent = msg;
+    err.classList.remove("hidden"); };
+  const plan = redEnvelopePlan($("red-total").value,
+    $("red-count").value, $("red-mode").value, coinControl);
+  if (!plan.ok) return fail(plan.reason === "total"
+    ? "Total must be at least 🪙 10 coins."
+    : plan.reason === "count" ? "Grabbers must be 1–100."
+    : "Total is too small for that many grabbers after house fee.");
+  if ((me.credits || 0) < plan.total)
+    return fail("Not enough coins — need 🪙 " + fmtCredits(plan.total));
+  const note = $("red-note").value.trim().slice(0, 80) ||
+    "Good luck everyone! 🍀";
+  const expiryHours = Math.max(1,
+    Math.floor(Number($("red-expiry").value) || 24));
+  redEnvelopeBusy = true;
+  $("red-envelope-send-btn").disabled = true;
+  let deducted = null, envId = "";
+  try {
+    deducted = await adjustUserCredits(myUid, -plan.total, true);
+    if (!deducted.committed)
+      return fail("Not enough coins — you have 🪙 " +
+        fmtCredits(deducted.after));
+    const ts = now();
+    const ref = db.ref("redEnvelopes").push();
+    envId = ref.key;
+    const env = { senderUid: myUid, senderName: me.username,
+      totalCoins: plan.total, fee: plan.fee,
+      feePercent: plan.feePercent, netTotal: plan.net,
+      count: plan.count, mode: plan.mode,
+      shares: redEnvelopeShares(plan.net, plan.count, plan.mode),
+      grabs: {}, status: "open", note,
+      context: redEnvelopeContext, createdAt: ts,
+      expiresAt: ts + expiryHours * 3600000 };
+    await ref.set(env);
+    me.credits = deducted.after;
+    recordCoinHistory(myUid, -plan.total, "red_envelope_sent",
+      "🧧 Red Envelope sent: 🪙 " + fmtCredits(plan.total) + " for " +
+      plan.count + " grabber(s) (" + plan.mode + ")",
+      { balanceAfter: deducted.after });
+    if (plan.fee > 0) {
+      await creditHouseFee(plan.fee, "red_fee_" + envId, {
+        gameId: envId, type: "red-envelope", pot: plan.total, ts,
+        uid: myUid, username: me.username }).catch(() => {});
+    }
+    const msg = { uid: myUid, username: me.username, avatar: me.avatar,
+      color: me.color, role: me.role || "",
+      level: levelFromXP(me.xp),
+      cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
+      equippedFrame: me.equippedFrame || "",
+      emailVerified: !!me.emailVerified, ...vipSnapshot(me),
+      type: "redEnvelope", envelopeId: envId,
+      envelopeTotal: plan.net, envelopeCount: plan.count,
+      envelopeMode: plan.mode, envelopeExpiresAt: env.expiresAt,
+      text: "🧧 " + note, ts };
+    if (redEnvelopeContext.kind === "room" && currentRoom) {
+      await db.ref("rooms/" + currentRoom.id + "/messages").push(msg);
+    } else if (redEnvelopeContext.kind === "pm" && currentPM) {
+      await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
+      notifyUser(currentPM.uid, "🧧", "Red Envelope for you!",
+        me.username + " sent a Red Envelope — tap to grab!",
+        "red_envelope").catch(() => {});
+    }
+    $("red-envelope-modal").classList.add("hidden");
+    showRedEnvelopeAnimation("🧧 Envelope sent! 🪙 " +
+      fmtCredits(plan.net) + " for " + plan.count + " grabber(s)");
+    toast("🧧 Red Envelope sent!");
+    renderMe();
+  } catch (e) {
+    if (deducted && deducted.committed && !envId)
+      await adjustUserCredits(myUid, plan.total, false).catch(() => {});
+    fail("Could not send envelope. Check connection.");
+  } finally {
+    redEnvelopeBusy = false;
+    $("red-envelope-send-btn").disabled = false;
+  }
+}
+function redEnvelopeCardHTML(m) {
+  const expired = m.envelopeExpiresAt && m.envelopeExpiresAt <= now();
+  return `<button type="button" class="red-envelope-card" data-red-grab="${esc(m.envelopeId || "")}">
+    <span class="red-envelope-card-icon">🧧</span>
+    <span class="red-envelope-card-info">
+      <b>${esc(m.text || "🧧 Red Envelope")}</b>
+      <small>🪙 ${fmtCredits(m.envelopeTotal)} · ${fmtCredits(m.envelopeCount)} grabber(s) · ${m.envelopeMode === "equal" ? "⚖️ equal" : "🎲 random luck"}</small>
+      <small data-red-status="${esc(m.envelopeId || "")}">${expired ? "⏰ Expired — tap to check refund" : "👆 Tap to grab once"}</small>
+    </span><span class="red-envelope-grab-label">GRAB</span></button>`;
+}
+async function refreshRedEnvelopeCard(envId) {
+  if (!envId) return;
+  const snap = await db.ref("redEnvelopes/" + envId).once("value")
+    .catch(() => null);
+  if (!snap || !snap.exists()) return;
+  const env = snap.val();
+  if (env.status === "open" && env.expiresAt <= now())
+    await settleExpiredRedEnvelope(envId).catch(() => {});
+  const claimed = Object.keys(env.grabs || {}).length;
+  const mine = env.grabs && env.grabs[myUid];
+  const label = env.status === "empty" || claimed >= env.count
+    ? "🧧 All grabbed (" + claimed + "/" + env.count + ")"
+    : env.status === "expired" ? "⏰ Expired · unclaimed refunded"
+    : mine ? "✓ You grabbed 🪙 " + fmtCredits(mine.amount)
+    : env.senderUid === myUid
+      ? "🧧 Your envelope · " + claimed + "/" + env.count + " grabbed"
+      : "👆 Tap to grab · " + claimed + "/" + env.count + " grabbed";
+  document.querySelectorAll(`[data-red-status="${envId}"]`)
+    .forEach(el => { el.textContent = label; });
+}
+async function grabRedEnvelope(envId) {
+  if (!me || !envId || redEnvelopeBusy) return;
+  redEnvelopeBusy = true;
+  try {
+    const snap = await db.ref("redEnvelopes/" + envId).once("value");
+    if (!snap.exists()) return toast("🧧 Envelope not found.");
+    const before = snap.val();
+    const check = redEnvelopeGrabCheck(before, myUid, now());
+    if (!check.ok) {
+      if (check.reason === "expired")
+        await settleExpiredRedEnvelope(envId).catch(() => {});
+      toast(check.reason === "grabbed"
+        ? "✓ You already grabbed 🪙 " + fmtCredits(check.amount)
+        : check.reason === "sender" ? "🧧 Your own envelope — others grab it!"
+        : check.reason === "empty" ? "🧧 All envelopes grabbed!"
+        : check.reason === "expired" ? "⏰ Envelope expired."
+        : "🧧 Envelope closed.");
+      refreshRedEnvelopeCard(envId);
+      return;
+    }
+    let grabbed = null;
+    const tx = await db.ref("redEnvelopes/" + envId).transaction(cur => {
+      if (!cur || typeof cur !== "object") return undefined;
+      const c = redEnvelopeGrabCheck(cur, myUid, now());
+      if (!c.ok) return undefined;
+      const next = { ...cur, grabs: { ...(cur.grabs || {}) } };
+      next.grabs[myUid] = { amount: c.amount, username: me.username,
+        ts: now() };
+      if (Object.keys(next.grabs).length >= cur.count)
+        next.status = "empty";
+      grabbed = { amount: c.amount, senderUid: cur.senderUid,
+        senderName: cur.senderName, note: cur.note || "" };
+      return next;
+    });
+    if (!tx.committed || !grabbed) {
+      toast("🧧 Someone grabbed faster — try again!");
+      refreshRedEnvelopeCard(envId);
+      return;
+    }
+    await creditUserOnce(myUid, grabbed.amount, 0,
+      "red_grab_" + envId + "_" + myUid,
+      { type: "red_envelope_grab",
+        label: "🧧 Red Envelope grabbed from " + grabbed.senderName });
+    const fresh = await db.ref("users/" + myUid + "/credits")
+      .once("value").catch(() => null);
+    if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+    showRedEnvelopeAnimation("🎉 You grabbed 🪙 " +
+      fmtCredits(grabbed.amount) + "!");
+    toast("🧧 You grabbed 🪙 " + fmtCredits(grabbed.amount) + " 🎉", 4500);
+    notifyUser(grabbed.senderUid, "🧧", "Envelope grabbed",
+      me.username + " grabbed 🪙 " + fmtCredits(grabbed.amount) +
+      " from your Red Envelope.", "red_envelope").catch(() => {});
+    renderMe();
+    refreshRedEnvelopeCard(envId);
+  } catch (e) {
+    toast("🧧 Grab failed. Try again.");
+  } finally {
+    redEnvelopeBusy = false;
+  }
+}
+async function settleExpiredRedEnvelope(envId) {
+  let env = null;
+  const tx = await db.ref("redEnvelopes/" + envId).transaction(cur => {
+    if (!cur || cur.status !== "open" || !cur.expiresAt ||
+        cur.expiresAt > now()) return undefined;
+    env = { id: envId, ...cur };
+    return { ...cur, status: "expired", expiredAt: now(),
+      refundedCoins: redEnvelopeUnclaimed(cur) };
+  });
+  if (!tx.committed || !env) return false;
+  const refund = redEnvelopeUnclaimed(env);
+  if (refund > 0) {
+    await creditUserOnce(env.senderUid, refund, 0,
+      "red_refund_" + envId,
+      { type: "red_envelope_refund",
+        label: "↩️ Red Envelope unclaimed refund" });
+    notifyUser(env.senderUid, "↩️", "Red Envelope refund",
+      "Unclaimed 🪙 " + fmtCredits(refund) +
+      " returned to your balance.", "red_envelope").catch(() => {});
+    if (env.senderUid === myUid && me) {
+      const fresh = await db.ref("users/" + myUid + "/credits")
+        .once("value").catch(() => null);
+      if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+      renderMe();
+    }
+  }
+  refreshRedEnvelopeCard(envId);
+  return true;
+}
+
 async function renderAnnouncements() {
   const box = $("announcement-create-box"), list = $("announcements-list");
   if (!list) return;
@@ -4540,7 +5841,8 @@ async function creditHouseFee(amount, ledgerKey, entry) {
     lowcard: "LowCard", cricket: "Cricket Bot", ludo: "Ludo",
     gurkha: "Gurkha Battle", patti: "Gurkha Patti",
     "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
-    "solo-lucky": "Lucky Number", "solo-slot": "Slot"
+    "solo-lucky": "Lucky Number", "solo-slot": "Slot",
+    "lucky-draw": "Lucky Draw", "red-envelope": "Red Envelope"
   }[entry.type] || entry.type || "game";
   const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey,
     { type: "house_fee", label: "🏦 House fee (" + feeSource + ")" });
@@ -5131,9 +6433,12 @@ async function setRoomTopic() {
 // Sellers (HMT/Mentor/Merchant) are normal users here: admin and
 // room owners may kick/mute them. Nobody moderates the Owner, and
 // a room owner never moderates staff.
-function canModTarget(targetRole) {
+function canModTarget(targetRole, targetUser) {
   if (targetRole === "founder") return false;
   if (isStaff()) return modRank(me.role) > modRank(targetRole);
+  // Star VIP: room owner/moderator cannot kick/mute VIP.
+  if (targetUser && vipKickProtection(me && me.role, targetUser).protected)
+    return false;
   return modRank(targetRole) === 0; // room owner in own room
 }
 function modTarget(uid) {
@@ -5144,8 +6449,12 @@ function modTarget(uid) {
     toast("👑 The owner cannot be kicked or muted.");
     return null;
   }
-  if (!canModTarget(target.role)) {
-    toast(roleName(target.role) + " cannot be kicked or muted by you.");
+  if (!canModTarget(target.role, target)) {
+    const vipProt = vipKickProtection(me.role, target);
+    toast(vipProt.protected
+      ? "⭐ Star VIP " + vipProt.vip.label +
+        " cannot be kicked or muted by a room owner/moderator."
+      : roleName(target.role) + " cannot be kicked or muted by you.");
     return null;
   }
   return target;
@@ -5257,7 +6566,7 @@ function joinRoomPresence(room) {
     cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
     equippedFrame: me.equippedFrame || "",
     equippedBubble: me.equippedBubble || "",
-    emailVerified: !!me.emailVerified, ts: now()
+    emailVerified: !!me.emailVerified, ...vipSnapshot(me), ts: now()
   });
 }
 function leaveRoom() {
@@ -5395,9 +6704,9 @@ function renderRoomUsers() {
   html += Object.keys(users).map(uid => {
     const u = users[uid];
     const chip = `<button class="user-chip" data-user="${uid}">
-        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
+        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints, u)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
-    if (!moderate || uid === myUid || !canModTarget(u.role)) return chip;
+    if (!moderate || uid === myUid || !canModTarget(u.role, u)) return chip;
     return `<span class="user-chip-wrap">${chip}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
@@ -5444,10 +6753,21 @@ function entryBubbleHTML(username, level, bubble) {
 function renderRoomEntryBubble(u) {
   const box = $("room-messages");
   if (!box || !u) return;
-  const bubble = u.equippedBubble ? bubbleById(u.equippedBubble) : null;
+  const vip = vipOf(u);
+  if (vip && vip.quietEntry) return; // quiet VIP entry
+  const bubble = u.equippedBubble &&
+      bubbleOwned(bubbleById(u.equippedBubble), u)
+    ? bubbleById(u.equippedBubble) : null;
   const div = document.createElement("div");
-  div.className = "system-msg entry-bubble-wrap";
-  div.innerHTML = entryBubbleHTML(u.username, u.level, bubble);
+  if (vip && vip.grandEntrance) {
+    div.className = "system-msg vip-grand-entry";
+    div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
+      `<span>⭐ ${vip.icon} Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `[${Number(u.level) || 1}] has entered 🚩</span>`;
+  } else {
+    div.className = "system-msg entry-bubble-wrap";
+    div.innerHTML = entryBubbleHTML(u.username, u.level, bubble);
+  }
   box.appendChild(div);
 }
 function renderRoomMessage(m, key) {
@@ -5466,11 +6786,18 @@ function renderRoomMessage(m, key) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
-      <div class="msg-text">${esc(m.text)}</div>
+      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
+      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
+        : `<div class="msg-text">${esc(m.text)}</div>`}
       <div class="msg-time">${fmtTime(m.ts)}</div>
     </div>`;
   bindUserRows(div);
+  const redBtn = div.querySelector("[data-red-grab]");
+  if (redBtn) {
+    redBtn.addEventListener("click", () =>
+      grabRedEnvelope(redBtn.dataset.redGrab));
+    refreshRedEnvelopeCard(redBtn.dataset.redGrab);
+  }
   box.appendChild(div);
 }
 
@@ -5493,7 +6820,7 @@ async function sendRoomMessage() {
     level: levelFromXP(me.xp), role: me.role || "",
     cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
     equippedFrame: me.equippedFrame || "",
-    emailVerified: !!me.emailVerified, text, ts: now()
+    emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now()
   });
   addXP(5, currentRoom.id);
 }
@@ -6126,7 +7453,7 @@ async function openPM(uid) {
   $("app-header").classList.add("hidden");
   if (currentRoom) leaveRoom();
   detachAll();
-  $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role) + verifiedBadge(u);
+  $("pm-title").innerHTML = vipNameHTML(u.username, u) + roleBadge(u.role) + verifiedBadge(u) + vipBadge(u);
   $("pm-sub").textContent = presenceLabel(u);
   $("pm-messages").innerHTML = "";
   closeChatPanels();
@@ -6142,10 +7469,16 @@ async function openPM(uid) {
     div.innerHTML = `
       ${avatarHTML(m)}
       <div class="msg-body">
-        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${esc(m.username || "")}${roleBadge(m.role)}${verifiedBadge(m)}</div>
-        <div class="msg-text">${esc(m.text)}</div>
+        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
+        ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}</div>`}
         <div class="msg-time">${fmtTime(m.ts)}</div>
       </div>`;
+    const redBtn = div.querySelector("[data-red-grab]");
+    if (redBtn) {
+      redBtn.addEventListener("click", () =>
+        grabRedEnvelope(redBtn.dataset.redGrab));
+      refreshRedEnvelopeCard(redBtn.dataset.redGrab);
+    }
     $("pm-messages").appendChild(div);
     scrollBottom($("pm-messages"));
   });
@@ -6160,7 +7493,7 @@ async function sendPM() {
   if (!text || !currentPM) return;
   input.value = "";
   $("pm-emoji-bar").classList.add("hidden");
-  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", equippedFrame: me.equippedFrame || "", emailVerified: !!me.emailVerified, text, ts: now() };
+  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", equippedFrame: me.equippedFrame || "", emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now() };
   await db.ref("pm/" + pmKey(myUid, currentPM.uid) + "/messages").push(msg);
   await db.ref("pmThreads/" + myUid + "/" + currentPM.uid).set({
     username: currentPM.username, avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "",
@@ -6186,7 +7519,11 @@ function renderFeed() {
   listen(ref, "value", (snap) => {
     const posts = [];
     snap.forEach(child => posts.push({ id: child.key, ...child.val() }));
-    posts.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    // Star VIP feed boost: active VIP posts reach first (24h),
+    // then newest first inside each group.
+    const boostOf = p => vipOf(p) && p.ts > now() - 86400000 ? 1 : 0;
+    posts.sort((a, b) => boostOf(b) - boostOf(a) ||
+      (b.ts || 0) - (a.ts || 0));
     $("feed-list").innerHTML = posts.length ? posts.map(p => {
       const likes = p.likes || {};
       const liked = !!likes[myUid];
@@ -6195,7 +7532,7 @@ function renderFeed() {
         <div class="post-head">
           <button data-user="${esc(p.uid)}">${avatarHTML(p)}</button>
           <span class="card-info">
-            <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)} <span class="level-badge">Lv ${p.level || 1}</span></span>
+            <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""} <span class="level-badge">Lv ${p.level || 1}</span></span>
             <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
           </span>
         </div>
@@ -6223,7 +7560,9 @@ async function createPost() {
   input.value = "";
   await db.ref("posts").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now(), likes: {}, comments: {}
+    level: levelFromXP(me.xp), role: me.role || "", emailVerified: !!me.emailVerified,
+    equippedFrame: me.equippedFrame || "", ...vipSnapshot(me),
+    vipBoost: !!vipOf(me), text, ts: now(), likes: {}, comments: {}
   });
   addXP(10);
   toast("Posted! 📰");
@@ -6296,6 +7635,8 @@ function profileAchievementsHTML(u) {
   if (u.role === "founder") chips.push("👑 Founder");
   else if (ROLE_INFO[u.role]) chips.push(ROLE_INFO[u.role].icon + " " + ROLE_INFO[u.role].label);
   if (u.emailVerified) chips.push("✓ Verified");
+  const vipChip = vipOf(u);
+  if (vipChip) chips.push(vipChip.icon + " Star VIP " + vipChip.label);
   const giftVal = Number(u.giftsReceivedValue) || 0;
   const sentVal = giftsSentValueOf(u.cycle && u.cycle.tasks);
   if (giftVal >= 50000 || sentVal >= 50000) chips.push("🎁 Top Gifter");
@@ -6329,11 +7670,12 @@ function profileHeroHTML(u, isOwn) {
         <div class="avatar-ring">${avatarHTML({ ...u, online: isOwn ? true : !!u.online }, "huge")}</div>
         ${isOwn ? `<button type="button" class="avatar-camera" data-photo="avatar" aria-label="Change profile photo">📷</button>` : ""}
       </div>
-      <div class="profile-name">${roomIdNameHTML(u.username || "—", u.role, u.uid, !!u.emailVerified, cyclePointsOf(u.cycle))}${roleBadge(u.role, true)}${verifiedBadge(u, true)}${tierBadgeHTML(u)}</div>
+      <div class="profile-name">${roomIdNameHTML(u.username || "—", u.role, u.uid, !!u.emailVerified, cyclePointsOf(u.cycle), u)}${roleBadge(u.role, true)}${verifiedBadge(u, true)}${vipBadge(u, true)}${tierBadgeHTML(u)}</div>
       <div class="profile-role-title">${esc(roleTitle)}${u.uplineName ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
       ${u.status ? `<div class="profile-status-line">${esc(u.status)}</div>` : ""}
       <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
       <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
+      ${vipOf(u) ? `<div class="profile-vip-status">⭐ Star ${vipOf(u).label} VIP · ${vipOf(u).daysLeft} day(s) left · until ${fmtDate(vipOf(u).expiresAt)}${isOwn ? ` · <button type="button" class="vip-profile-link" data-vip-open>Manage VIP ›</button>` : ""}</div>` : isOwn ? `<div class="profile-vip-status"><button type="button" class="vip-profile-link" data-vip-open>⭐ Get Star VIP ›</button></div>` : ""}
       ${profileAchievementsHTML(u)}
       <button type="button" class="profile-xp-wrap" data-level-guide="${esc(u.uid || "")}" title="How levels and XP work">
         <span class="profile-xp-label"><span>⭐ Level ${lvl}</span><span>${fmtCredits(Math.max(0, nextXp - xp))} XP to Level ${lvl + 1} ›</span></span>
@@ -7089,7 +8431,7 @@ function profilePostCardHTML(p, manage) {
   return `<article class="post-card">
     <div class="post-head">${avatarHTML(p)}
       <span class="card-info">
-        <span class="card-name">${esc(p.username)}${roleBadge(p.role)}${verifiedBadge(p)}</span>
+        <span class="card-name">${vipNameHTML(p.username, p)}${roleBadge(p.role)}${verifiedBadge(p)}${vipBadge(p)}${vipOf(p) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""}</span>
         <span class="card-sub">${fmtDate(p.ts)} · ${fmtTime(p.ts)}</span>
       </span>
       ${manage ? `<button type="button" class="post-delete-btn" data-delete-post="${esc(p.id)}" title="Delete post">🗑️ Delete</button>` : ""}
@@ -7204,6 +8546,8 @@ function renderProfilePosts(prefix) {
         uid: myUid, username: me.username, avatar: me.avatar,
         color: me.color, level: levelFromXP(me.xp),
         role: me.role || "", emailVerified: !!me.emailVerified,
+        equippedFrame: me.equippedFrame || "", ...vipSnapshot(me),
+        vipBoost: !!vipOf(me),
         text, photo: st.photoData || "", ts: now(),
         likes: {}, comments: {}
       });
@@ -7648,6 +8992,16 @@ function storeGiftCardHTML(g) {
 }
 function storeFrameCardHTML(f) {
   const own = frameOwnership(f, me);
+  if (f.vipTier && !own) {
+    const tier = VIP_TIERS[f.vipTier];
+    return `<div class="store-card frame-card vip-store-card">
+      <div class="store-frame-stage"><span class="store-season-badge">⭐ VIP</span>
+        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, vip: { tier: f.vipTier, expiresAt: now() + 86400000 } }, "big")}</div></div>
+      <div class="store-card-name">${esc(f.name)}</div>
+      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
+    </div>`;
+  }
   const equipped = !!(me && me.equippedFrame === f.id && own && !own.expired);
   const saleOpen = frameSaleOpen(f);
   let btn, priceLine;
@@ -7657,11 +9011,13 @@ function storeFrameCardHTML(f) {
       ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)} · Buy again</button>`
       : `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else if (equipped) {
-    priceLine = own.forever ? "Owned · Forever"
+    priceLine = f.vipTier ? "⭐ VIP · until " + fmtDate(own.expiresAt)
+      : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
     btn = `<button type="button" class="store-send-btn equipped" data-frame-equip="${esc(f.id)}">✓ Wearing · Take off</button>`;
   } else if (own) {
-    priceLine = own.forever ? "Owned · Forever"
+    priceLine = f.vipTier ? "⭐ VIP · until " + fmtDate(own.expiresAt)
+      : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
     btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}">Equip</button>`;
   } else if (!saleOpen) {
@@ -7680,11 +9036,20 @@ function storeFrameCardHTML(f) {
       <div class="store-card-name">${esc(f.name)}</div>
       <div class="store-card-sub">${esc(priceLine)}</div>
       ${btn}
-      ${storeRemoveBtnHTML("frame", f.id)}
+      ${f.vipTier ? "" : storeRemoveBtnHTML("frame", f.id)}
     </div>`;
 }
 function storeBubbleCardHTML(b) {
-  const owned = !!(me && me.ownedBubbles && me.ownedBubbles[b.id]);
+  const owned = bubbleOwned(b, me);
+  if (b.vipTier && !owned) {
+    const tier = VIP_TIERS[b.vipTier];
+    return `<div class="store-bubble-card vip-store-card">
+      <div class="store-bubble-stage">${entryBubbleHTML((me && me.username) || "you", levelFromXP(me && me.xp), b)}</div>
+      <div class="store-card-name">${esc(b.name)}</div>
+      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
+    </div>`;
+  }
   const equipped = !!(me && me.equippedBubble === b.id);
   const btn = equipped
     ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}">✓ Wearing · Take off</button>`
@@ -7695,10 +9060,11 @@ function storeBubbleCardHTML(b) {
       <div class="store-bubble-stage">${entryBubbleHTML((me && me.username) || "you",
         levelFromXP(me && me.xp), b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
-      <div class="store-card-sub">${owned ? "Owned · Forever"
+      <div class="store-card-sub">${b.vipTier && owned ? "⭐ VIP · while active"
+        : owned ? "Owned · Forever"
         : "🪙 " + fmtShortCredits(b.price) + " · Forever"}</div>
       ${btn}
-      ${storeRemoveBtnHTML("bubble", b.id)}
+      ${b.vipTier ? "" : storeRemoveBtnHTML("bubble", b.id)}
     </div>`;
 }
 function storeEmojiPackCardHTML(pack) {
@@ -7763,8 +9129,10 @@ function renderStore() {
     `<p class="empty-note">You own no frames yet 🖼️</p>`;
   // Bubbles
   const bubbles = storeBubbles();
-  const wearingBubble = me && me.equippedBubble
+  const wearingBubbleRaw = me && me.equippedBubble
     ? bubbleById(me.equippedBubble) : null;
+  const wearingBubble = wearingBubbleRaw &&
+      bubbleOwned(wearingBubbleRaw, me) ? wearingBubbleRaw : null;
   $("store-bubble-wearing").innerHTML = `<div class="store-wearing-card bubble">
       <span class="store-wearing-text"><small>ENTERING ROOMS AS</small>
       ${wearingBubble
@@ -7799,6 +9167,8 @@ function renderStore() {
     el.addEventListener("click", () => buyEmojiPack(el.dataset.packBuy)));
   document.querySelectorAll("[data-store-remove]").forEach(el =>
     el.addEventListener("click", () => removeStoreItem(el)));
+  document.querySelectorAll("[data-vip-open]").forEach(el =>
+    el.addEventListener("click", () => openVip("store")));
 }
 /* Frame equip must show at once on profile/feed/menu, not only
    Store (user reported "frames is not changed" in v19z8). */
@@ -7831,6 +9201,8 @@ async function applyStoreBurn(price, label) {
 async function buyFrame(frameId) {
   const frame = frameById(frameId);
   if (!frame || !me) return;
+  if (frame.vipTier && !frameOwnership(frame, me))
+    return openVip("store");
   const own = frameOwnership(frame, me);
   if (own && !own.expired) return toggleEquipFrame(frameId);
   if (!frameSaleOpen(frame))
@@ -7870,7 +9242,9 @@ async function toggleEquipFrame(frameId) {
 async function buyBubble(bubbleId) {
   const bubble = bubbleById(bubbleId);
   if (!bubble || !me) return;
-  if (me.ownedBubbles && me.ownedBubbles[bubbleId])
+  if (bubble.vipTier && !bubbleOwned(bubble, me))
+    return openVip("store");
+  if (bubbleOwned(bubble, me))
     return toggleEquipBubble(bubbleId);
   if ((me.credits || 0) < bubble.price)
     return toast("Not enough coins for " + bubble.name + " 🪙");
@@ -7886,7 +9260,7 @@ async function buyBubble(bubbleId) {
   renderStore(); renderMe();
 }
 async function toggleEquipBubble(bubbleId) {
-  if (!me || !(me.ownedBubbles && me.ownedBubbles[bubbleId])) return;
+  if (!me || !bubbleOwned(bubbleById(bubbleId), me)) return;
   const next = me.equippedBubble === bubbleId ? "" : bubbleId;
   me.equippedBubble = next;
   await db.ref("users/" + myUid + "/equippedBubble").set(next || null)
@@ -10671,13 +12045,17 @@ const COIN_BIZ_SOURCE_LABELS = { lowcard: "🃏 LowCard",
   cricket: "🏏 Cricket Bot", ludo: "🏁 Ludo", gurkha: "⚔️ Gurkha Battle",
   patti: "🗡️ Gurkha Patti (house net)", "solo-dice": "🎲 Dice",
   "solo-cricket": "🏏 Cricket Solo", "solo-lucky": "🍀 Lucky Number",
-  "solo-slot": "🎰 Slot", other: "🏦 Other house fee" };
+  "solo-slot": "🎰 Slot", "lucky-draw": "🎟️ Lucky Draw",
+  "red-envelope": "🧧 Red Envelope", other: "🏦 Other house fee" };
 const COIN_BIZ_TYPE_LABELS = {
   admin_add: "🔄 Created / reloaded", admin_remove: "➖ Owner removed",
   signup: "🎉 Welcome bonus", spin: "🎡 Daily Spin", streak: "🔥 Streak bonus",
   referral: "🎁 Referral bonus", daily: "🎁 Daily bonus", bonus: "🎁 Bonus",
   frame_buy: "🖼️ Frame", bubble_buy: "💬 Bubble",
-  emoji_pack_buy: "😀 Emoji pack", gift_sent: "🎁 Gift sent",
+  emoji_pack_buy: "😀 Emoji pack", vip_buy: "⭐ Star VIP",
+  vip_daily: "⭐ VIP daily coins", lucky_ticket: "🎟️ Lucky Draw ticket",
+  lucky_win: "🏆 Lucky Draw prize", lucky_refund: "↩️ Lucky Draw refund", red_envelope_sent: "🧧 Red Envelope sent",
+  red_envelope_grab: "🧧 Red Envelope grabbed", red_envelope_refund: "↩️ Red Envelope refund", gift_sent: "🎁 Gift sent",
   gift_received: "💝 Gift reward received", game_solo: "🎮 Solo game",
   game_bot: "🃏 Chatroom game", refund: "↩️ Refund",
   house_fee: "🏦 House fee", trail: "🏷️ Trail paid",
@@ -10688,8 +12066,8 @@ const COIN_BIZ_TYPE_LABELS = {
   other: "🪙 Other"
 };
 const COIN_BIZ_BONUS_TYPES = ["signup", "spin", "streak", "referral",
-  "daily", "bonus"];
-const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy", "emoji_pack_buy"];
+  "daily", "bonus", "vip_daily", "lucky_win", "lucky_refund", "red_envelope_grab", "red_envelope_refund"];
+const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent"];
 function coinBizGameName(label, type) {
   const text = String(label || "");
   const games = ["Gurkha Patti", "Gurkha Battle", "Cricket Solo",
@@ -10713,7 +12091,7 @@ function coinBizGiftName(label) {
 }
 function coinBizItemName(label, type) {
   const text = String(label || "").trim();
-  const m = text.match(/^(?:🖼️\s*Frame|💬\s*Bubble|😀\s*Emoji pack):\s*(.+)$/);
+  const m = text.match(/^(?:🖼️\s*Frame|💬\s*Bubble|😀\s*Emoji pack|⭐\s*Star VIP):\s*(.+)$/);
   if (m) return m[1].trim();
   return COIN_BIZ_TYPE_LABELS[type] || "Store item";
 }
@@ -10917,11 +12295,11 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
       if (type === "admin_add" && amt > 0) {
         pu.created += amt; totals.created += amt; totals.createdCount += 1;
       } else if (["signup", "spin", "streak", "referral", "daily",
-          "bonus"].includes(type) && amt > 0) {
+          "bonus", "vip_daily"].includes(type) && amt > 0) {
         pu.bonuses += amt; totals.bonuses += amt; totals.bonusCount += 1;
         totals.bonusBreakdown[type] =
           (totals.bonusBreakdown[type] || 0) + amt;
-      } else if (["frame_buy", "bubble_buy", "emoji_pack_buy"]
+      } else if (["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent"]
           .includes(type) && amt < 0) {
         pu.storeSpent += abs; totals.storeSpent += abs; totals.storeCount += 1;
       } else if (type === "gift_sent" && amt < 0) {
@@ -11905,7 +13283,13 @@ const COIN_CONTROL_LABELS = {
   multiAccountIpCheck: "IP check",
   multiAccountWarnIp: "Warn same IP",
   multiAccountBlockIpSignup: "Block signup same IP",
-  maxAccountsPerIp: "Max accounts/IP"
+  maxAccountsPerIp: "Max accounts/IP",
+  vipSilverPrice: "VIP Silver price", vipGoldPrice: "VIP Gold price",
+  vipDiamondPrice: "VIP Diamond price",
+  vipSilverDaily: "VIP Silver daily", vipGoldDaily: "VIP Gold daily",
+  vipDiamondDaily: "VIP Diamond daily",
+  luckyDrawHouseFeePercent: "Lucky Draw house fee %",
+  redEnvelopeHouseFeePercent: "Red Envelope house fee %"
 };
 function renderCoinControl() {
   const section = $("coin-control");
@@ -12415,7 +13799,7 @@ function renderAdminSelected() {
   panel.classList.remove("hidden");
   $("admin-selected-avatar").innerHTML = avatarHTML(target);
   $("admin-selected-name").innerHTML =
-    esc(target.username) + roleBadge(target.role) + verifiedBadge(target) +
+    vipNameHTML(target.username, target) + roleBadge(target.role) + verifiedBadge(target) + vipBadge(target) +
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
   const staffMode = adminEditMode === "staff" && !isFounder();
   $("admin-selected-meta").textContent =
@@ -12478,6 +13862,15 @@ function renderAdminSelected() {
     (target.role === "founder" ? " (Owner)" : "");
   verifiedBtn.disabled = adminBusy || !isFounder() || target.role === "founder";
   verifiedBtn.classList.toggle("selected", hasV);
+  const targetVip = vipOf(target);
+  if ($("admin-vip-status")) $("admin-vip-status").textContent = targetVip
+    ? "VIP: " + targetVip.icon + " Star " + targetVip.label + " · " +
+      targetVip.daysLeft + " day(s) left · until " + fmtDate(targetVip.expiresAt)
+    : "VIP: none / expired";
+  ["admin-vip-tier", "admin-vip-grant-btn", "admin-vip-revoke-btn"]
+    .forEach(id => { if ($(id)) $(id).disabled = adminBusy || !isFounder(); });
+  if ($("admin-vip-revoke-btn"))
+    $("admin-vip-revoke-btn").disabled = adminBusy || !isFounder() || !targetVip;
 }
 async function adminSaveSellerLimits(clearOverride) {
   if (!requireFounder() || adminBusy) return;
@@ -12841,6 +14234,78 @@ async function adminToggleVerified(btn) {
   } finally {
     setAdminBusy(false);
   }
+}
+
+async function adminGrantVip() {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const tierKey = $("admin-vip-tier").value;
+  const tier = VIP_TIERS[tierKey];
+  if (!tier) return adminError("Choose a VIP tier.");
+  if (!window.confirm("Grant Star " + tier.label + " VIP (" + tier.days +
+      " days) to " + target.username + "?")) return;
+  setAdminBusy(true); adminError("");
+  try {
+    const ts = now();
+    let granted = null;
+    const tx = await db.ref("users/" + target.uid).transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      const plan = vipPurchasePlan(cur, tierKey, coinControl, ts);
+      const next = { ...cur };
+      const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
+      next.vip = { tier: plan.nextTier, expiresAt: plan.expiresAt,
+        startedAt: oldVip.startedAt || ts, updatedAt: ts,
+        source: "owner", grantedBy: myUid,
+        grantedByName: me ? me.username : "" };
+      next.vipPrefs = { rainbowName: true, grandEntrance: true,
+        quietEntry: false, ...(cur.vipPrefs || {}) };
+      const frame = frameById(cur.equippedFrame);
+      if (!cur.equippedFrame || (frame && frame.vipTier))
+        next.equippedFrame = VIP_TIERS[plan.nextTier].frameId;
+      const bubble = bubbleById(cur.equippedBubble);
+      if (!cur.equippedBubble || (bubble && bubble.vipTier))
+        next.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
+      granted = { plan, vip: next.vip };
+      return next;
+    });
+    if (!tx.committed || !granted) throw new Error("grant failed");
+    if (adminUsers[target.uid]) adminUsers[target.uid].vip = granted.vip;
+    if (target.uid === myUid && me) { me.vip = granted.vip; renderMe(); }
+    await writeAdminLog("vip_grant", target, 0,
+      "Star " + tier.label + " " + tier.days + "d until " +
+      fmtDate(granted.plan.expiresAt)).catch(() => {});
+    notifyUser(target.uid, "⭐", "Star VIP granted!",
+      "Owner gave you Star " + VIP_TIERS[granted.plan.nextTier].label +
+      " VIP until " + fmtDate(granted.plan.expiresAt) + ".",
+      "vip").catch(() => {});
+    toast("⭐ Star VIP granted to " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("VIP grant failed. Please try again.");
+  } finally { setAdminBusy(false); }
+}
+async function adminRevokeVip(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  if (!vipOf(target)) return adminError("That user has no active VIP.");
+  if (!twoTapConfirm(btn, "⚠️ Tap again: revoke VIP from " + target.username))
+    return;
+  setAdminBusy(true); adminError("");
+  try {
+    await db.ref("users/" + target.uid + "/vip").remove();
+    if (adminUsers[target.uid]) delete adminUsers[target.uid].vip;
+    if (target.uid === myUid && me) { delete me.vip; renderMe(); }
+    await writeAdminLog("vip_revoke", target, 0, "Star VIP revoked")
+      .catch(() => {});
+    notifyUser(target.uid, "⭐", "Star VIP ended",
+      "Owner revoked your Star VIP.", "vip").catch(() => {});
+    toast("⭐ VIP revoked from " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("VIP revoke failed. Please try again.");
+  } finally { setAdminBusy(false); }
 }
 async function adminSetCountry() {
   if (!requireUserEditor() || adminBusy) return;
@@ -14538,6 +16003,7 @@ async function loadStaffData() {
     $("staff-stat-total-rooms").textContent = allRoomIds().length;
     staffReports = reports;
     renderReports("staff-reports-list", staffReports, "staff");
+    renderStaffDisputes();
     renderStaffList();
     renderStaffUsers();
     const logs = [];
@@ -14625,13 +16091,15 @@ const fmtNpr = (credits, rate) => rate
    Tags. Role applications + recent decisions stay above tabs. */
 let merchantTab = "coins";
 function showMerchantTab(tab) {
-  merchantTab = ["coins", "renewal"].includes(tab) ? tab : "coins";
+  merchantTab = ["coins", "renewal", "orders"].includes(tab) ? tab : "coins";
   document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
     btn.classList.toggle("active",
       btn.dataset.merchantTab === merchantTab));
-  ["coins", "renewal"].forEach(t =>
+  ["coins", "renewal", "orders"].forEach(t =>
     $("merchant-panel-" + t).classList.toggle("hidden",
       t !== merchantTab));
+  if (merchantTab === "orders" && typeof renderMerchantOrders === "function")
+    renderMerchantOrders();
 }
 /* Sell calculator: NPR <-> credits at the seller's own sell
    rate (HMT 350 · MT 200 · M 150 credits per 1 NPR). Private
@@ -15165,8 +16633,13 @@ async function loadMerchantData() {
    0 = off, so default behaviour is unchanged. */
 async function reserveSellerTransfer(amount) {
   if (!me || !SELLER_LIMIT_ROLES[me.role]) return { ok: true };
-  const limits = effectiveSellerLimits(me.role,
+  const baseLimits = effectiveSellerLimits(me.role,
     me.sellerTransferLimits, coinControl);
+  const vipMult = vipTransferMultiplier(me);
+  const limits = { ...baseLimits,
+    perTransferMax: baseLimits.perTransferMax * vipMult,
+    dailyMax: baseLimits.dailyMax * vipMult,
+    monthlyMax: baseLimits.monthlyMax * vipMult };
   if (!Object.values(limits).some(v => Number(v) > 0))
     return { ok: true, limits };
   const today = nepalDateStr(now());
@@ -15222,8 +16695,11 @@ async function merchantSell() {
   const buyerName = $("merchant-buyer-input").value.trim().toLowerCase();
   const amount = Math.floor(Number($("merchant-sell-amount").value));
   if (!buyerName) return merchantError("Enter the buyer's username.");
-  if (!Number.isFinite(amount) || amount < 1 || amount > 100000)
-    return merchantError("Enter an amount between 1 and 100,000 coins.");
+  const sellCap = 100000 * vipTransferMultiplier(me);
+  if (!Number.isFinite(amount) || amount < 1 || amount > sellCap)
+    return merchantError("Enter an amount between 1 and " +
+      fmtCredits(sellCap) + " coins" +
+      (vipMultNote(me) ? " (VIP 2×)" : "") + ".");
   if (buyerName === (me.username || "").toLowerCase())
     return merchantError("You cannot sell coins to yourself.");
   merchantError("");
@@ -15317,6 +16793,808 @@ async function merchantSell() {
     setMerchantBusy(false);
   }
 }
+/* ---------------- 🏪 Merchant Network + Coin Orders (v20j) ----
+   Seller directory (HMT/Mentor/Merchant) + escrow coin orders.
+   Buyer creates order -> seller accepts (coins reserved in
+   escrow from seller balance, seller limits reserved) -> buyer
+   pays OUTSIDE the app and marks paid -> seller confirms with
+   MPIN and escrow coins move to buyer (tag + trail chain as a
+   normal sale). Cancel/timeout/dispute-refund returns escrow
+   to the seller; dispute-release pays the buyer. Owner/Staff
+   resolve disputes. Coin amounts only — no cash prices here. */
+let sellersCache = [];
+let coinOrdersCache = [];
+let selectedSellerUid = "";
+let orderAmountPrefill = 0;
+let sellersFilter = { q: "", role: "all", onlineOnly: false,
+  favOnly: false };
+let coinOrderBusy = false;
+
+function openSellers(sellerUid, returnView) {
+  if (sellerUid) selectedSellerUid = sellerUid;
+  if (returnView) sellersReturnView = returnView;
+  showView("sellers");
+  window.scrollTo(0, 0);
+}
+function closeSellers() {
+  const back = VIEWS.includes(sellersReturnView) &&
+      sellersReturnView !== "sellers" ? sellersReturnView : "menu";
+  if (back === "buy-coins") openBuyCoins(true);
+  else if (back === "user-profile" && modalUser) showView("user-profile");
+  else showView(back);
+}
+const coinOrderStatusLabel = (o) => ({
+  requested: "⏳ Waiting seller", accepted: "🛡️ Escrow reserved · pay seller",
+  paid: "💸 Buyer marked paid", settling: "⏳ Processing…",
+  completed: "✅ Completed", rejected: "❌ Rejected",
+  cancelled: "↩️ Cancelled", expired: "⌛ Expired",
+  disputed: "⚠️ Disputed", resolved_release: "✅ Released by Staff",
+  resolved_refund: "↩️ Refunded by Staff" })[o.status] || o.status;
+async function loadCoinOrders() {
+  const snap = await db.ref("coinOrders").orderByChild("createdAt")
+    .limitToLast(300).once("value");
+  const items = [];
+  if (snap.exists()) snap.forEach(c =>
+    items.push({ id: c.key, ...(c.val() || {}) }));
+  coinOrdersCache = items.sort((a, b) =>
+    (b.createdAt || 0) - (a.createdAt || 0));
+  // Timeout sweep: requested orders expire for anyone; accepted
+  // (escrow) orders expire via a party or Owner/Staff client.
+  for (const o of coinOrdersCache) {
+    const check = coinOrderTransition(o, "expire", myUid,
+      me && me.role, now());
+    if (!check.ok) continue;
+    if (o.status === "accepted" && o.buyerUid !== myUid &&
+        o.sellerUid !== myUid && !canResolveReports()) continue;
+    await settleCoinOrder(o.id, "expire").catch(() => {});
+  }
+  return coinOrdersCache;
+}
+async function loadSellersData() {
+  const [usersSnap] = await Promise.all([
+    db.ref("users").limitToLast(500).once("value"),
+    loadCoinOrders().catch(() => [])
+  ]);
+  const users = [];
+  if (usersSnap.exists()) usersSnap.forEach(c =>
+    users.push({ uid: c.key, ...(c.val() || {}) }));
+  sellersCache = users.filter(u => u.username && isSellerRole(u.role) &&
+    !u.banned);
+  return sellersCache;
+}
+function sellerSalesCount(u) {
+  const stats = sellerRatingOf(u);
+  if (stats.salesCount) return stats.salesCount;
+  return coinOrdersCache.filter(o => o.sellerUid === u.uid &&
+    ["completed", "resolved_release"].includes(o.status)).length;
+}
+function sellerAvailability(u) {
+  const profile = normalizeSellerProfile(u.sellerProfile);
+  if (!profile.openForOrders) return { label: "🔴 Closed", open: false };
+  if ((Number(u.credits) || 0) < 10000)
+    return { label: "🟡 Low coins", open: true };
+  return { label: "🟢 Available", open: true };
+}
+function sellerCardHTML(u) {
+  const profile = normalizeSellerProfile(u.sellerProfile);
+  const rating = sellerRatingOf(u);
+  const avail = sellerAvailability(u);
+  const fav = !!(me && me.favSellers && me.favSellers[u.uid]);
+  const selected = selectedSellerUid === u.uid;
+  return `<article class="seller-card${selected ? " selected" : ""}">
+    <div class="seller-card-head">${avatarHTML(u)}
+      <span class="card-info">
+        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}${sellerTrusted(u) ? ' <span class="seller-trusted">🛡️ Trusted</span>' : ""}</span>
+        <span class="card-sub">${roleName(u.role)} · ${esc(u.country || "—")} · ${presenceLabel(u)}</span>
+        <span class="card-sub">${rating.count ? "⭐ " + rating.avg.toFixed(1) + " (" + rating.count + ")" : "⭐ No ratings yet"} · 🧾 ${fmtCredits(sellerSalesCount(u))} sales · ${avail.label}</span>
+      </span>
+      <button type="button" class="seller-fav-btn${fav ? " fav" : ""}" data-fav-seller="${esc(u.uid)}" aria-label="Favourite seller">${fav ? "⭐" : "☆"}</button>
+    </div>
+    <p class="seller-methods">${profile.paymentMethods.length
+      ? profile.paymentMethods.map(m =>
+          `<span class="seller-method-chip">${esc(m)}</span>`).join("")
+      : `<span class="seller-method-chip">💬 Ask seller in PM</span>`}</p>
+    ${profile.promoText || profile.promoBonusPercent ? `<p class="seller-promo">🎁 ${esc(profile.promoText || "Promo")}${profile.promoBonusPercent ? " · +" + profile.promoBonusPercent + "% bonus coins" : ""}</p>` : ""}
+    <div class="seller-card-actions">
+      <button type="button" class="btn-primary" data-order-seller="${esc(u.uid)}" ${!avail.open || u.uid === myUid ? "disabled" : ""}>${u.uid === myUid ? "Your shop" : "🛒 Order coins"}</button>
+      <button type="button" class="btn-soft" data-seller-pm="${esc(u.uid)}" ${u.uid === myUid ? "disabled" : ""}>💬 PM</button>
+      <button type="button" class="btn-soft" data-seller-profile="${esc(u.uid)}">👤 Profile</button>
+    </div>
+  </article>`;
+}
+function coinOrderActionsHTML(o) {
+  const btns = [];
+  const dis = coinOrderBusy ? "disabled" : "";
+  const act = (action, label, cls) =>
+    `<button type="button" class="${cls || "btn-soft"}" data-order-action="${action}:${esc(o.id)}" ${dis}>${label}</button>`;
+  const check = a => coinOrderTransition(o, a, myUid, me && me.role,
+    now()).ok;
+  if (check("accept")) btns.push(act("accept", "✅ Accept + reserve escrow", "btn-primary"));
+  if (check("reject")) btns.push(act("reject", "❌ Reject"));
+  if (check("paid")) btns.push(act("paid", "💸 I paid outside app", "btn-primary"));
+  if (check("confirm")) btns.push(act("confirm", "🔐 Confirm + release coins", "btn-primary"));
+  if (check("cancel")) btns.push(act("cancel", "↩️ Cancel order"));
+  if (check("dispute")) btns.push(act("dispute", "⚠️ Dispute"));
+  if (canResolveReports() && o.status === "disputed") {
+    btns.push(act("resolve_release", "✅ Release to buyer", "btn-primary"));
+    btns.push(act("resolve_refund", "↩️ Refund seller"));
+  }
+  let extra = "";
+  if (o.status === "disputed" && canResolveReports())
+    extra = `<input class="field order-note-input" data-order-note="${esc(o.id)}" maxlength="160" placeholder="Resolution note (shown to both)">`;
+  if (check("rate"))
+    extra += `<div class="order-rate-row"><span>Rate seller:</span>${[1, 2, 3, 4, 5].map(n =>
+      `<button type="button" class="order-star-btn" data-order-rate="${esc(o.id)}:${n}" ${dis} aria-label="${n} stars">⭐${n}</button>`).join("")}</div>`;
+  if (o.rating) extra += `<p class="card-sub">⭐ Buyer rated ${Number(o.rating.stars) || 0}/5</p>`;
+  return (btns.length ? `<div class="order-actions">${btns.join("")}</div>` : "") + extra;
+}
+function coinOrderCardHTML(o) {
+  const mine = o.buyerUid === myUid ? "Buying from " + esc(o.sellerName)
+    : o.sellerUid === myUid ? "Selling to " + esc(o.buyerName)
+    : esc(o.buyerName) + " → " + esc(o.sellerName);
+  return `<article class="coin-order-card status-${esc(o.status)}">
+    <div class="coin-order-head"><b>🧾 ${mine}</b>
+      <span class="coin-order-status">${coinOrderStatusLabel(o)}</span></div>
+    <p class="card-sub">🪙 <b>${fmtCredits(o.amount)}</b> coins${o.bonusCoins ? " + 🎁 " + fmtCredits(o.bonusCoins) + " bonus = <b>" + fmtCredits(o.totalCoins) + "</b>" : ""} · ${esc(o.paymentMethod || "Pay outside app")} · ${fmtDate(o.createdAt)} ${fmtTime(o.createdAt)}</p>
+    ${o.note ? `<p class="card-sub">📝 ${esc(o.note)}</p>` : ""}
+    ${["accepted", "paid", "disputed"].includes(o.status) ? `<p class="order-escrow-note">🛡️ 🪙 ${fmtCredits(o.totalCoins)} reserved in escrow — coins move only on confirm / Staff release.</p>` : ""}
+    ${o.dispute ? `<p class="card-sub">⚠️ Dispute by ${esc(o.dispute.byName || "")}: ${esc(o.dispute.reason || "")}</p>` : ""}
+    ${o.resolutionNote ? `<p class="card-sub">🛡️ Staff note: ${esc(o.resolutionNote)}</p>` : ""}
+    ${coinOrderActionsHTML(o)}
+  </article>`;
+}
+function bindCoinOrderButtons(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-order-action]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const [action, id] = btn.dataset.orderAction.split(":");
+      const noteEl = root.querySelector(`[data-order-note="${id}"]`);
+      transitionCoinOrder(id, action, btn,
+        noteEl ? noteEl.value.trim() : "");
+    }));
+  root.querySelectorAll("[data-order-rate]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const [id, stars] = btn.dataset.orderRate.split(":");
+      rateCoinOrder(id, Number(stars));
+    }));
+}
+async function renderSellers() {
+  const body = $("sellers-body");
+  if (!body || !me) return;
+  if (!body.dataset.loaded)
+    body.innerHTML = `<p class="empty-note">Loading sellers… 🏪</p>`;
+  try {
+    await loadSellersData();
+  } catch (e) {
+    body.innerHTML = `<p class="empty-note">Could not load sellers. Try again.</p>`;
+    return;
+  }
+  body.dataset.loaded = "1";
+  const favs = (me && me.favSellers) || {};
+  const q = sellersFilter.q.toLowerCase();
+  let sellers = sellersCache.filter(u =>
+    (sellersFilter.role === "all" || u.role === sellersFilter.role) &&
+    (!sellersFilter.onlineOnly || presenceOf(u) !== "offline") &&
+    (!sellersFilter.favOnly || favs[u.uid]) &&
+    (!q || u.username.toLowerCase().includes(q) ||
+      String(u.country || "").toLowerCase().includes(q)));
+  sellers = sellerDirectorySort(sellers, favs);
+  const selected = sellersCache.find(u => u.uid === selectedSellerUid);
+  const myOrders = coinOrdersCache.filter(o =>
+    o.buyerUid === myUid || o.sellerUid === myUid).slice(0, 20);
+  const lastDone = coinOrdersCache.find(o => o.buyerUid === myUid &&
+    ["completed", "resolved_release"].includes(o.status));
+  const disputes = canResolveReports()
+    ? coinOrdersCache.filter(o => o.status === "disputed") : [];
+  const selProfile = selected
+    ? normalizeSellerProfile(selected.sellerProfile) : null;
+  body.innerHTML = `
+    <div class="sellers-hero">
+      <div class="vip-flags" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="sellers-hero-icon">🏪🛡️</div>
+      <h2>Buy Coins from Sellers</h2>
+      <p>Order → seller reserves coins in escrow → pay outside app → seller confirms, coins release.</p>
+      <div class="vip-balance">🪙 ${fmtCredits(me.credits || 0)} coins</div>
+    </div>
+    ${lastDone ? `<div class="seller-repeat-card"><span>🔁 Repeat buy: 🪙 ${fmtCredits(lastDone.amount)} from <b>${esc(lastDone.sellerName)}</b></span>
+      <button type="button" class="btn-primary" id="seller-repeat-btn">Order again</button></div>` : ""}
+    <input id="seller-search" class="field" type="search" placeholder="🔍 Search seller or country" value="${esc(sellersFilter.q)}">
+    <div class="seller-filter-row">
+      ${[["all", "All"], ["head_mentor", "🎓 HMT"], ["mentor", "🧭 Mentor"], ["merchant", "🏪 Merchant"]].map(([v, l]) =>
+        `<button type="button" class="store-filter-chip${sellersFilter.role === v ? " active" : ""}" data-seller-role="${v}">${l}</button>`).join("")}
+      <button type="button" class="store-filter-chip${sellersFilter.onlineOnly ? " active" : ""}" id="seller-online-toggle">🟢 Online</button>
+      <button type="button" class="store-filter-chip${sellersFilter.favOnly ? " active" : ""}" id="seller-fav-toggle">⭐ Favourites</button>
+    </div>
+    ${selected && selected.uid !== myUid ? `<div class="hc-create-box seller-order-box" id="seller-order-box">
+      <h3>🛒 Order from ${esc(selected.username)} ${roleBadge(selected.role)}</h3>
+      <p class="auth-sub">Pay the seller outside HeyChum (${selProfile.paymentMethods.length ? esc(selProfile.paymentMethods.join(" / ")) : "ask in PM"}). Coins are escrow-reserved when the seller accepts.</p>
+      <div class="seller-amount-chips">${[10000, 50000, 100000, 500000].map(a =>
+        `<button type="button" data-order-amount-chip="${a}">🪙 ${fmtCredits(a)}</button>`).join("")}</div>
+      <label class="field-label" for="order-amount">Coin amount</label>
+      <input id="order-amount" class="field" type="number" min="100" max="1000000" step="1" inputmode="numeric" value="${orderAmountPrefill || 50000}">
+      <p class="card-sub" id="order-bonus-note"></p>
+      <label class="field-label" for="order-payment">Payment method</label>
+      <select id="order-payment" class="field">${(selProfile.paymentMethods.length ? selProfile.paymentMethods : ["Ask seller in PM"]).map(m =>
+        `<option>${esc(m)}</option>`).join("")}</select>
+      <label class="field-label" for="order-note">Note (optional)</label>
+      <input id="order-note" class="field" maxlength="120" placeholder="e.g. I will pay by eSewa today">
+      <p id="order-error" class="form-error hidden"></p>
+      <button type="button" id="order-create-btn" class="btn-primary" ${coinOrderBusy ? "disabled" : ""}>🧾 Create coin order</button>
+    </div>` : ""}
+    <h3 class="section-title">🏪 Sellers (${sellers.length})</h3>
+    <div class="seller-list">${sellers.length
+      ? sellers.map(sellerCardHTML).join("")
+      : `<p class="empty-note">No sellers found. Try another search.</p>`}</div>
+    ${disputes.length ? `<h3 class="section-title">⚠️ Disputes to solve (${disputes.length})</h3>
+      <div class="coin-order-list">${disputes.map(coinOrderCardHTML).join("")}</div>` : ""}
+    <h3 class="section-title">🧾 My coin orders</h3>
+    <div class="coin-order-list">${myOrders.length
+      ? myOrders.map(coinOrderCardHTML).join("")
+      : `<p class="empty-note">No orders yet. Pick a seller above 🛒</p>`}</div>`;
+  const search = $("seller-search");
+  search.addEventListener("input", () => {
+    sellersFilter.q = search.value;
+    clearTimeout(search._t);
+    search._t = setTimeout(() => {
+      renderSellers().then(() => {
+        const el = $("seller-search");
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      });
+    }, 350);
+  });
+  body.querySelectorAll("[data-seller-role]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      sellersFilter.role = btn.dataset.sellerRole; renderSellers();
+    }));
+  $("seller-online-toggle").addEventListener("click", () => {
+    sellersFilter.onlineOnly = !sellersFilter.onlineOnly; renderSellers();
+  });
+  $("seller-fav-toggle").addEventListener("click", () => {
+    sellersFilter.favOnly = !sellersFilter.favOnly; renderSellers();
+  });
+  body.querySelectorAll("[data-fav-seller]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      toggleFavSeller(btn.dataset.favSeller)));
+  body.querySelectorAll("[data-order-seller]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      selectedSellerUid = btn.dataset.orderSeller;
+      orderAmountPrefill = 0;
+      renderSellers().then(() => {
+        const box = $("seller-order-box");
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }));
+  body.querySelectorAll("[data-seller-pm]").forEach(btn =>
+    btn.addEventListener("click", () => openPM(btn.dataset.sellerPm)));
+  body.querySelectorAll("[data-seller-profile]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      openUserModal(btn.dataset.sellerProfile,
+        { view: "sellers", roomId: null, pmUid: null })));
+  const repeat = $("seller-repeat-btn");
+  if (repeat && lastDone) repeat.addEventListener("click", () => {
+    selectedSellerUid = lastDone.sellerUid;
+    orderAmountPrefill = Number(lastDone.amount) || 0;
+    renderSellers().then(() => {
+      const box = $("seller-order-box");
+      if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  const amountEl = $("order-amount");
+  if (amountEl && selected) {
+    const updateBonus = () => {
+      const plan = coinOrderPlan(amountEl.value, selected.sellerProfile);
+      $("order-bonus-note").textContent = plan.ok
+        ? (plan.bonusCoins
+            ? "🎁 Bonus +" + fmtCredits(plan.bonusCoins) +
+              " = you receive 🪙 " + fmtCredits(plan.totalCoins)
+            : "You receive 🪙 " + fmtCredits(plan.totalCoins))
+        : "Amount must be 🪙 100 – 1,000,000.";
+    };
+    amountEl.addEventListener("input", updateBonus); updateBonus();
+    body.querySelectorAll("[data-order-amount-chip]").forEach(chip =>
+      chip.addEventListener("click", () => {
+        amountEl.value = chip.dataset.orderAmountChip; updateBonus();
+      }));
+    $("order-create-btn").addEventListener("click", createCoinOrder);
+  }
+  bindCoinOrderButtons(body);
+}
+async function toggleFavSeller(uid) {
+  if (!uid || uid === myUid) return;
+  const favs = { ...((me && me.favSellers) || {}) };
+  const on = !favs[uid];
+  if (on) favs[uid] = true; else delete favs[uid];
+  if (me) me.favSellers = favs;
+  try {
+    await db.ref("users/" + myUid + "/favSellers/" + uid)
+      .set(on ? true : null);
+    toast(on ? "⭐ Seller added to favourites" : "☆ Removed from favourites");
+  } catch (e) { toast("Could not save favourite."); }
+  if (currentViewName === "sellers") renderSellers();
+}
+async function pmOrderUser(uid, text) {
+  if (!uid || uid === myUid) return;
+  try {
+    const snap = await db.ref("users/" + uid).once("value");
+    const u = snap.exists() ? snap.val() : {};
+    await db.ref("pm/" + pmKey(myUid, uid) + "/messages").push({
+      uid: myUid, username: me.username, avatar: me.avatar,
+      color: me.color, role: me.role || "",
+      emailVerified: !!me.emailVerified, text, ts: now() });
+    await db.ref("pmThreads/" + myUid + "/" + uid).set({
+      username: u.username || "", avatar: u.avatar || "😀",
+      color: u.color || "#2a3460", role: u.role || "",
+      last: "You: " + text, ts: now() });
+    await db.ref("pmThreads/" + uid + "/" + myUid).set({
+      username: me.username, avatar: me.avatar, color: me.color,
+      role: me.role || "", emailVerified: !!me.emailVerified,
+      last: text, ts: now() });
+  } catch (e) { /* notification still sent */ }
+}
+async function notifyOrderParties(order, icon, title, body) {
+  const text = icon + " " + title + " — " + body;
+  [order.buyerUid, order.sellerUid].forEach(uid =>
+    notifyEither(uid, icon, title, body, "coin_order"));
+  if (order.buyerUid !== myUid) await pmOrderUser(order.buyerUid, text);
+  if (order.sellerUid !== myUid) await pmOrderUser(order.sellerUid, text);
+}
+async function createCoinOrder() {
+  if (!me || coinOrderBusy || !ensureNotBanned()) return;
+  const err = $("order-error");
+  const fail = msg => { if (err) {
+    err.textContent = msg; err.classList.remove("hidden"); } toast(msg); };
+  const seller = sellersCache.find(u => u.uid === selectedSellerUid);
+  if (!seller) return fail("Pick a seller first.");
+  if (seller.uid === myUid) return fail("You cannot order from yourself.");
+  const plan = coinOrderPlan($("order-amount").value, seller.sellerProfile);
+  if (!plan.ok) return fail("Amount must be 🪙 100 – 1,000,000 coins.");
+  if (!plan.profile.openForOrders)
+    return fail("This seller is closed for orders right now.");
+  const block = sellBlockReason(seller.role, seller.uplineUid,
+    { uid: myUid, role: me.role || "" });
+  if (block) return fail(block);
+  const active = coinOrdersCache.filter(o =>
+    o.buyerUid === myUid && o.sellerUid === seller.uid &&
+    ["requested", "accepted", "paid", "disputed"].includes(o.status));
+  if (active.length >= 3)
+    return fail("You already have 3 active orders with this seller.");
+  coinOrderBusy = true;
+  try {
+    const ref = db.ref("coinOrders").push();
+    const order = { buyerUid: myUid, buyerName: me.username,
+      buyerRole: me.role || "", sellerUid: seller.uid,
+      sellerName: seller.username, sellerRole: seller.role,
+      amount: plan.amount, bonusCoins: plan.bonusCoins,
+      totalCoins: plan.totalCoins,
+      promoBonusPercent: plan.profile.promoBonusPercent,
+      paymentMethod: $("order-payment").value,
+      note: $("order-note").value.trim().slice(0, 120),
+      status: "requested", createdAt: now(),
+      expiresAt: now() + COIN_ORDER_TIMEOUT_MS };
+    await ref.set(order);
+    toast("🧾 Order sent to " + seller.username +
+      " — seller will accept and reserve escrow.");
+    await notifyOrderParties({ ...order, id: ref.key }, "🧾",
+      "New coin order",
+      me.username + " ordered 🪙 " + fmtCredits(plan.totalCoins) +
+      " coins from " + seller.username + ".");
+    selectedSellerUid = "";
+    orderAmountPrefill = 0;
+  } catch (e) {
+    fail("Could not create order. Check connection.");
+  } finally {
+    coinOrderBusy = false;
+    if (currentViewName === "sellers") renderSellers();
+  }
+}
+/* Escrow primitives. Guard map escrowOrders/{orderId} makes
+   reserve/release/refund idempotent across retries/clients. */
+async function escrowReserve(order) {
+  let balanceAfter = null;
+  const result = await db.ref("users/" + order.sellerUid)
+    .transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      const guards = cur.escrowOrders || {};
+      if (guards[order.id]) {
+        balanceAfter = Number(cur.credits) || 0; return cur;
+      }
+      const credits = Number(cur.credits) || 0;
+      if (credits < order.totalCoins) return undefined;
+      balanceAfter = credits - order.totalCoins;
+      return { ...cur, credits: balanceAfter,
+        escrowCoins: (Number(cur.escrowCoins) || 0) + order.totalCoins,
+        escrowOrders: { ...guards, [order.id]: order.totalCoins } };
+    });
+  return { ok: result.committed, balanceAfter };
+}
+async function escrowTake(order) {
+  // Remove escrow guard; returns true only for the client that
+  // actually took it (prevents double release/refund).
+  let took = false;
+  await db.ref("users/" + order.sellerUid).transaction(cur => {
+    if (!cur || typeof cur !== "object") return cur;
+    const guards = { ...(cur.escrowOrders || {}) };
+    if (!guards[order.id]) { took = false; return cur; }
+    delete guards[order.id];
+    took = true;
+    return { ...cur, escrowOrders: guards,
+      escrowCoins: Math.max(0,
+        (Number(cur.escrowCoins) || 0) - order.totalCoins) };
+  });
+  return took;
+}
+async function escrowRefundToSeller(order) {
+  const took = await escrowTake(order);
+  if (!took) return false;
+  const result = await adjustUserCredits(order.sellerUid,
+    order.totalCoins, false);
+  recordCoinHistory(order.sellerUid, order.totalCoins, "refund",
+    "↩️ Escrow refunded (coin order with " + order.buyerName + ")",
+    { balanceAfter: result.after });
+  if (order.sellerUid === myUid && me) {
+    me.credits = result.after; renderMe();
+  }
+  await rollbackOrderSellerLimits(order);
+  return true;
+}
+async function rollbackOrderSellerLimits(order) {
+  if (!order.limitDate) return;
+  const ref = db.ref("users/" + order.sellerUid + "/sellerTransferUsage");
+  await ref.transaction(cur => {
+    if (!cur || typeof cur !== "object") return cur;
+    const next = { ...cur };
+    if (next.daily && next.daily.date === order.limitDate)
+      next.daily = { date: order.limitDate, total: Math.max(0,
+        (Number(next.daily.total) || 0) - order.totalCoins) };
+    if (next.monthly && next.monthly.month === order.limitMonth)
+      next.monthly = { month: order.limitMonth, total: Math.max(0,
+        (Number(next.monthly.total) || 0) - order.totalCoins) };
+    return next;
+  }).catch(() => {});
+}
+async function escrowReleaseToBuyer(order, resolverName) {
+  const took = await escrowTake(order);
+  if (!took) return false;
+  let buyerAfter;
+  try {
+    const credit = await db.ref("users/" + order.buyerUid + "/credits")
+      .transaction(cur => (Number(cur) || 0) + order.totalCoins);
+    buyerAfter = Number(credit.snapshot.val()) || 0;
+  } catch (e) {
+    // Put escrow back so the order can be retried.
+    await db.ref("users/" + order.sellerUid).transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      return { ...cur,
+        escrowCoins: (Number(cur.escrowCoins) || 0) + order.totalCoins,
+        escrowOrders: { ...(cur.escrowOrders || {}),
+          [order.id]: order.totalCoins } };
+    }).catch(() => {});
+    throw e;
+  }
+  await db.ref("sales").push({
+    merchantUid: order.sellerUid, merchantName: order.sellerName,
+    sellerUid: order.sellerUid, sellerName: order.sellerName,
+    sellerRole: order.sellerRole || "", buyerUid: order.buyerUid,
+    buyerName: order.buyerName, amount: order.totalCoins,
+    orderId: order.id, ts: now() }).catch(() => {});
+  recordCoinHistory(order.sellerUid, -order.totalCoins, "merchant_sale",
+    "🏪 Sold coins to " + order.buyerName + " (escrow order)");
+  recordCoinHistory(order.buyerUid, order.totalCoins, "merchant_buy",
+    "🏪 Bought coins from merchant " + order.sellerName +
+    " (escrow order)", { balanceAfter: buyerAfter });
+  await tagBuyerUnderSeller(order.buyerUid, order.buyerName,
+    order.sellerUid, order.sellerName, order.buyerRole || "",
+    order.sellerRole || "");
+  // Seller stats (sales count / coins sold) for directory.
+  await db.ref("users/" + order.sellerUid + "/sellerStats")
+    .transaction(cur => {
+      const s = cur && typeof cur === "object" ? cur : {};
+      return { ...s,
+        salesCount: (Number(s.salesCount) || 0) + 1,
+        coinsSold: (Number(s.coinsSold) || 0) + order.totalCoins };
+    }).catch(() => {});
+  if (order.buyerUid === myUid && me) {
+    me.credits = buyerAfter; renderMe();
+  }
+  return true;
+}
+async function claimCoinOrder(orderId, fromStatuses, settleAction) {
+  let claimed = null;
+  const result = await db.ref("coinOrders/" + orderId)
+    .transaction(cur => {
+      if (!cur || typeof cur !== "object") return cur;
+      const staleSettling = cur.status === "settling" &&
+        cur.settleFrom && fromStatuses.includes(cur.settleFrom) &&
+        (Number(cur.settlingAt) || 0) < now() - 120000;
+      if (!fromStatuses.includes(cur.status) && !staleSettling)
+        return undefined;
+      claimed = { id: orderId, ...cur,
+        settleFrom: staleSettling ? cur.settleFrom : cur.status };
+      return { ...cur, status: "settling",
+        settleFrom: claimed.settleFrom, settleAction,
+        settlingAt: now(), settlingBy: myUid };
+    });
+  return result.committed ? claimed : null;
+}
+async function settleCoinOrder(orderId, action, note) {
+  // Timeout path used by sweep + transitionCoinOrder.
+  const snap = await db.ref("coinOrders/" + orderId).once("value");
+  if (!snap.exists()) return false;
+  const order = { id: orderId, ...snap.val() };
+  const check = coinOrderTransition(order, action, myUid,
+    me && me.role, now());
+  if (!check.ok) return false;
+  const claimed = await claimCoinOrder(orderId, [order.status], action);
+  if (!claimed) return false;
+  try {
+    if (check.escrow === "refund") await escrowRefundToSeller(claimed);
+    if (check.escrow === "release")
+      await escrowReleaseToBuyer(claimed, me.username);
+    const patch = { status: check.status, settleFrom: null,
+      settleAction: null, settlingAt: null };
+    if (check.status === "completed") patch.completedAt = now();
+    if (["resolved_release", "resolved_refund"].includes(check.status)) {
+      patch.resolvedAt = now(); patch.resolvedBy = myUid;
+      patch.resolvedByName = me.username;
+      patch.resolutionNote = String(note || "").slice(0, 160);
+      if (check.status === "resolved_release")
+        patch.completedAt = now();
+    }
+    await db.ref("coinOrders/" + orderId).update(patch);
+    return { ...claimed, ...patch };
+  } catch (e) {
+    await db.ref("coinOrders/" + orderId).update({
+      status: claimed.settleFrom, settleFrom: null,
+      settleAction: null, settlingAt: null }).catch(() => {});
+    throw e;
+  }
+}
+async function transitionCoinOrder(orderId, action, btn, note) {
+  if (!me || coinOrderBusy || !ensureNotBanned()) return;
+  const cached = coinOrdersCache.find(o => o.id === orderId);
+  if (action === "confirm" && cached &&
+      !(await requireMpin("release 🪙 " +
+        fmtCredits(cached.totalCoins) + " escrow coins to " +
+        cached.buyerName))) return;
+  if (action === "dispute") {
+    const reason = window.prompt(
+      "Dispute reason (Owner/Staff will solve):", "");
+    if (reason == null) return;
+    note = reason.trim().slice(0, 200);
+    if (!note) return toast("⚠️ Write a dispute reason.");
+  }
+  if (["cancel", "reject"].includes(action) && btn &&
+      !twoTapConfirm(btn, "⚠️ Tap again to " + action)) return;
+  coinOrderBusy = true;
+  try {
+    const snap = await db.ref("coinOrders/" + orderId).once("value");
+    if (!snap.exists()) return toast("🧾 Order not found.");
+    const order = { id: orderId, ...snap.val() };
+    const check = coinOrderTransition(order, action, myUid, me.role,
+      now());
+    if (!check.ok)
+      return toast("🧾 This order cannot do that now (" +
+        coinOrderStatusLabel(order) + ").");
+    let finalOrder = null;
+    if (action === "accept") {
+      const claimed = await claimCoinOrder(orderId, ["requested"],
+        action);
+      if (!claimed) return toast("🧾 Order already changed.");
+      let reserve = null;
+      try {
+        await mergeStockIntoCoins(myUid, me).catch(() => {});
+        reserve = await reserveSellerTransfer(order.totalCoins);
+        if (!reserve.ok) throw new Error(reserve.error);
+        const escrow = await escrowReserve(order);
+        if (!escrow.ok) throw new Error(
+          "Not enough coins to reserve escrow 🪙 " +
+          fmtCredits(order.totalCoins) + ". Top up first.");
+        if (me) { me.credits = escrow.balanceAfter; renderMe(); }
+        const today = nepalDateStr(now());
+        const patch = { status: "accepted", acceptedAt: now(),
+          expiresAt: now() + COIN_ORDER_TIMEOUT_MS,
+          escrowReserved: true, limitDate: today,
+          limitMonth: today.slice(0, 7), settleFrom: null,
+          settleAction: null, settlingAt: null };
+        await db.ref("coinOrders/" + orderId).update(patch);
+        recordCoinHistory(myUid, -order.totalCoins, "escrow_reserve",
+          "🛡️ Escrow reserved for " + order.buyerName + " order",
+          { balanceAfter: escrow.balanceAfter });
+        finalOrder = { ...order, ...patch };
+      } catch (e) {
+        if (reserve && reserve.rollback) await reserve.rollback();
+        await db.ref("coinOrders/" + orderId).update({
+          status: "requested", settleFrom: null,
+          settleAction: null, settlingAt: null }).catch(() => {});
+        throw e;
+      }
+    } else if (["paid", "reject"].includes(action) ||
+        (action === "cancel" && order.status === "requested")) {
+      const patch = { status: check.status };
+      if (action === "paid") patch.paidAt = now();
+      const result = await db.ref("coinOrders/" + orderId)
+        .transaction(cur => {
+          if (!cur || cur.status !== order.status) return undefined;
+          return { ...cur, ...patch };
+        });
+      if (!result.committed) return toast("🧾 Order already changed.");
+      finalOrder = { ...order, ...patch };
+    } else if (action === "dispute") {
+      const patch = { status: "disputed",
+        dispute: { byUid: myUid, byName: me.username,
+          reason: note, ts: now() } };
+      const result = await db.ref("coinOrders/" + orderId)
+        .transaction(cur => {
+          if (!cur || !["accepted", "paid"].includes(cur.status))
+            return undefined;
+          return { ...cur, ...patch };
+        });
+      if (!result.committed) return toast("🧾 Order already changed.");
+      finalOrder = { ...order, ...patch };
+      notifyApprovers(role => ["founder", "staff"].includes(role),
+        "⚠️", "Coin order dispute",
+        me.username + " disputed a 🪙 " +
+        fmtCredits(order.totalCoins) + " order (" +
+        order.buyerName + " / " + order.sellerName + ").",
+        "coin_order").catch(() => {});
+    } else {
+      finalOrder = await settleCoinOrder(orderId, action, note);
+      if (!finalOrder) return toast("🧾 Order already changed.");
+    }
+    const labels = { accept: ["🛡️", "Order accepted",
+        "Escrow reserved. Buyer: pay " + order.sellerName +
+        " outside the app, then mark paid."],
+      reject: ["❌", "Order rejected", order.sellerName +
+        " rejected the coin order."],
+      cancel: ["↩️", "Order cancelled",
+        "Escrow (if reserved) returned to the seller."],
+      paid: ["💸", "Buyer marked paid", order.buyerName +
+        " says payment is done — seller please confirm."],
+      confirm: ["✅", "Coins released", "🪙 " +
+        fmtCredits(order.totalCoins) + " coins released to " +
+        order.buyerName + "."],
+      dispute: ["⚠️", "Order disputed",
+        "Owner/Staff will solve. Escrow stays locked."],
+      resolve_release: ["✅", "Dispute solved: released",
+        "🪙 " + fmtCredits(order.totalCoins) +
+        " coins released to " + order.buyerName + "."],
+      resolve_refund: ["↩️", "Dispute solved: refunded",
+        "Escrow returned to " + order.sellerName + "."] };
+    const [icon, title, bodyText] = labels[action] ||
+      ["🧾", "Coin order", coinOrderStatusLabel(finalOrder)];
+    toast(icon + " " + title);
+    await notifyOrderParties(finalOrder, icon, title, bodyText);
+    if (["resolve_release", "resolve_refund"].includes(action))
+      writeAdminLog("coin_order_" + action,
+        { uid: order.buyerUid, username: order.buyerName },
+        order.totalCoins, note || "").catch(() => {});
+  } catch (e) {
+    toast("🧾 " + (e && e.message ? e.message :
+      "Order action failed. Try again."));
+  } finally {
+    coinOrderBusy = false;
+    if (currentViewName === "sellers") renderSellers();
+    if (!$("merchant-modal").classList.contains("hidden") &&
+        merchantTab === "orders") renderMerchantOrders();
+    if (!$("staff-modal").classList.contains("hidden"))
+      renderStaffDisputes();
+  }
+}
+async function rateCoinOrder(orderId, stars) {
+  if (!me || coinOrderBusy || stars < 1 || stars > 5) return;
+  coinOrderBusy = true;
+  try {
+    const snap = await db.ref("coinOrders/" + orderId).once("value");
+    if (!snap.exists()) return;
+    const order = { id: orderId, ...snap.val() };
+    const check = coinOrderTransition(order, "rate", myUid, me.role,
+      now());
+    if (!check.ok) return toast("⭐ Rating not allowed now.");
+    const result = await db.ref("coinOrders/" + orderId)
+      .transaction(cur => {
+        if (!cur || cur.rating || cur.buyerUid !== myUid ||
+            !["completed", "resolved_release"].includes(cur.status))
+          return undefined;
+        return { ...cur, rating: { stars, ts: now(), byUid: myUid } };
+      });
+    if (!result.committed) return toast("⭐ Already rated.");
+    await db.ref("users/" + order.sellerUid + "/sellerStats")
+      .transaction(cur => {
+        const s = cur && typeof cur === "object" ? cur : {};
+        return { ...s,
+          ratingSum: (Number(s.ratingSum) || 0) + stars,
+          ratingCount: (Number(s.ratingCount) || 0) + 1 };
+      });
+    toast("⭐ Thanks! Rated " + order.sellerName + " " + stars + "/5");
+    notifyUser(order.sellerUid, "⭐", "New seller rating",
+      me.username + " rated you " + stars + "/5 for a coin order.",
+      "coin_order");
+  } catch (e) {
+    toast("⭐ Could not save rating.");
+  } finally {
+    coinOrderBusy = false;
+    if (currentViewName === "sellers") renderSellers();
+    if (!$("merchant-modal").classList.contains("hidden") &&
+        merchantTab === "orders") renderMerchantOrders();
+  }
+}
+/* Seller dashboard inside Merchant Panel → 🧾 Orders tab. */
+async function renderMerchantOrders() {
+  const body = $("merchant-orders-body");
+  if (!body || !me || !isSeller()) return;
+  body.innerHTML = `<p class="empty-note">Loading orders… 🧾</p>`;
+  try { await loadCoinOrders(); } catch (e) { /* show cached */ }
+  const profile = normalizeSellerProfile(me.sellerProfile);
+  const rating = sellerRatingOf(me);
+  const summary = coinOrderSalesSummary(coinOrdersCache, myUid, now());
+  const mySellerOrders = coinOrdersCache.filter(o =>
+    o.sellerUid === myUid).slice(0, 30);
+  const pendingTotal = mySellerOrders
+    .filter(o => ["requested"].includes(o.status))
+    .reduce((s, o) => s + (Number(o.totalCoins) || 0), 0);
+  const lowBalance = (Number(me.credits) || 0) < 100000 ||
+    (Number(me.credits) || 0) < pendingTotal;
+  body.innerHTML = `
+    <div class="admin-stats seller-dash-stats">
+      <div class="admin-stat"><b>${summary.pending}</b><span>Pending orders</span></div>
+      <div class="admin-stat"><b>🪙 ${fmtCredits(summary.todayCoins)}</b><span>Sold today (${summary.todayCount})</span></div>
+      <div class="admin-stat"><b>🪙 ${fmtCredits(summary.monthCoins)}</b><span>Sold this month (${summary.monthCount})</span></div>
+      <div class="admin-stat"><b>${rating.count ? "⭐ " + rating.avg.toFixed(1) : "⭐ —"}</b><span>Rating (${rating.count}) · ${fmtCredits(sellerSalesCount(me))} sales</span></div>
+    </div>
+    ${lowBalance ? `<p class="seller-low-warning">⚠️ Low coin balance (🪙 ${fmtCredits(me.credits || 0)}). Top up so you can accept escrow orders${pendingTotal ? " — waiting orders need 🪙 " + fmtCredits(pendingTotal) : ""}.</p>` : ""}
+    <h4 class="admin-heading">🏪 My shop settings</h4>
+    <p class="auth-sub">Buyers see these in the seller directory. Coin amounts only — never write cash prices.</p>
+    <label class="field-label">Payment methods</label>
+    <div class="seller-method-checks">${PAYMENT_METHODS.map(m =>
+      `<label><input type="checkbox" data-pay-method="${esc(m)}" ${profile.paymentMethods.includes(m) ? "checked" : ""}> ${esc(m)}</label>`).join("")}</div>
+    <label class="field-label" for="seller-promo-text">Promo offer text</label>
+    <input id="seller-promo-text" class="field" maxlength="120" placeholder="e.g. Weekend offer!" value="${esc(profile.promoText)}">
+    <label class="field-label" for="seller-promo-bonus">Promo bonus coins % (0–100)</label>
+    <input id="seller-promo-bonus" class="field" type="number" min="0" max="100" step="1" inputmode="numeric" value="${profile.promoBonusPercent}">
+    <label class="settings-row"><span>🟢 Open for orders<small>Off = directory shows Closed</small></span>
+      <input type="checkbox" id="seller-open-toggle" class="settings-toggle" ${profile.openForOrders ? "checked" : ""}></label>
+    <p id="seller-profile-error" class="form-error hidden"></p>
+    <button type="button" id="seller-profile-save-btn" class="btn-primary">💾 Save shop settings</button>
+    <h4 class="admin-heading">🧾 My coin orders</h4>
+    <div class="coin-order-list">${mySellerOrders.length
+      ? mySellerOrders.map(coinOrderCardHTML).join("")
+      : `<p class="empty-note">No orders yet. Buyers find you in 🏪 Buy from Seller.</p>`}</div>`;
+  $("seller-profile-save-btn").addEventListener("click", saveSellerProfile);
+  bindCoinOrderButtons(body);
+}
+async function saveSellerProfile() {
+  if (!me || !isSeller()) return;
+  const methods = [...document.querySelectorAll("[data-pay-method]:checked")]
+    .map(el => el.dataset.payMethod);
+  const profile = normalizeSellerProfile({
+    paymentMethods: methods,
+    promoText: $("seller-promo-text").value,
+    promoBonusPercent: $("seller-promo-bonus").value,
+    openForOrders: $("seller-open-toggle").checked,
+    updatedAt: now() });
+  try {
+    await db.ref("users/" + myUid + "/sellerProfile").set(profile);
+    me.sellerProfile = profile;
+    toast("🏪 Shop settings saved ✓");
+    renderMerchantOrders();
+  } catch (e) {
+    const err = $("seller-profile-error");
+    if (err) { err.textContent = "Could not save. Check connection.";
+      err.classList.remove("hidden"); }
+  }
+}
+/* Owner/Staff dispute queue inside Staff Panel. */
+async function renderStaffDisputes() {
+  const list = $("staff-disputes-list");
+  if (!list || !canResolveReports()) return;
+  try { await loadCoinOrders(); } catch (e) { /* cached */ }
+  const disputes = coinOrdersCache.filter(o => o.status === "disputed");
+  list.innerHTML = disputes.length
+    ? disputes.map(coinOrderCardHTML).join("")
+    : `<p class="empty-note">No coin order disputes 🎉</p>`;
+  bindCoinOrderButtons(list);
+}
+
 /* ---------------- MPIN security ----------------
    Coin transfers (sell coins, send credits) require an MPIN. First time the user creates a
    4-6 digit MPIN + security question/answer. ONLY SHA-256
@@ -16317,14 +18595,28 @@ function init() {
     () => closeWalletPage("buy-coins"));
   $("buy-coins-close-btn").addEventListener("click",
     () => closeWalletPage("buy-coins"));
-  $("buy-coins-peoples-btn").addEventListener("click",
-    () => showView("peoples"));
+  $("buy-coins-peoples-btn").addEventListener("click", () => {
+    sellersReturnView = "buy-coins"; showView("sellers");
+    window.scrollTo(0, 0);
+  });
+  $("sellers-back-btn").addEventListener("click", closeSellers);
+  $("sellers-close-btn").addEventListener("click", closeSellers);
+  $("vip-back-btn").addEventListener("click", closeVip);
+  $("vip-close-btn").addEventListener("click", closeVip);
+  $("lucky-back-btn").addEventListener("click", closeLuckyDraw);
+  $("lucky-close-btn").addEventListener("click", closeLuckyDraw);
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-vip-open]") &&
+        currentViewName !== "store") openVip(currentViewName || "menu");
+  });
   $("store-back-btn").addEventListener("click",
     () => closeWalletPage("store"));
   $("store-close-btn").addEventListener("click",
     () => closeWalletPage("store"));
   document.querySelectorAll("[data-store-tab]").forEach(t =>
     t.addEventListener("click", () => {
+      if (t.dataset.storeTab === "vip") return openVip("store");
+      if (t.dataset.storeTab === "lucky") return openLuckyDraw("store");
       storeTab = t.dataset.storeTab;
       renderStore();
     }));
@@ -16365,6 +18657,13 @@ function init() {
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
   $("room-emoji-btn").addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
   $("room-gift-btn").addEventListener("click", () => openGiftPicker(null));
+  $("room-envelope-btn").addEventListener("click", () =>
+    openRedEnvelope({ kind: "room", roomId: currentRoom && currentRoom.id }));
+  $("pm-envelope-btn").addEventListener("click", () =>
+    openRedEnvelope({ kind: "pm", uid: currentPM && currentPM.uid }));
+  $("red-envelope-send-btn").addEventListener("click", sendRedEnvelope);
+  $("red-envelope-overlay").addEventListener("click", () =>
+    $("red-envelope-overlay").classList.add("hidden"));
   $("room-games-btn").addEventListener("click", openGames);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.addEventListener("click", () => { if (!gameBusy) selectGameTab(tab.dataset.gameTab); }));
@@ -16479,7 +18778,7 @@ function init() {
   });
   $("up-transfer-btn").addEventListener("click", openTransfer);
   $("up-buy-btn").addEventListener("click", () => {
-    if (modalUser) openPM(modalUser.uid);
+    if (modalUser) openSellers(modalUser.uid, "user-profile");
   });
   $("up-report-btn").addEventListener("click", () => {
     if (modalUser) openHelp({ category: "User",
@@ -16615,6 +18914,8 @@ function init() {
   $("admin-set-level-btn").addEventListener("click", () => adminSetLevelXP("level"));
   $("admin-set-xp-btn").addEventListener("click", () => adminSetLevelXP("xp"));
   $("admin-verified-btn").addEventListener("click", (e) => adminToggleVerified(e.currentTarget));
+  $("admin-vip-grant-btn").addEventListener("click", adminGrantVip);
+  $("admin-vip-revoke-btn").addEventListener("click", (e) => adminRevokeVip(e.currentTarget));
   $("admin-seller-limits-save").addEventListener("click", () => adminSaveSellerLimits(false));
   $("admin-seller-limits-clear").addEventListener("click", () => adminSaveSellerLimits(true));
   $("admin-set-country-btn").addEventListener("click", adminSetCountry);
