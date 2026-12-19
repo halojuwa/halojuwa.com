@@ -725,7 +725,17 @@ textarea.field { font-family: inherit; resize: none; }
 .store-gift-row { display: flex; align-items: center; gap: 13px; background: var(--card); border: 1px solid rgba(255,255,255,.06); border-radius: 16px; padding: 14px 16px; }
 .store-gift-emoji { font-size: 30px; flex: none; width: 40px; text-align: center; }
 .store-gift-price { font-weight: 900; color: #ffd54d; white-space: nowrap; }
-.buy-pm-btn { flex: none; }
+/* Buy Coins packages (App Store / Google Play, coming in app) */
+.coin-package-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.coin-package-card { background: var(--card); border: 1px solid rgba(255,213,77,.3); border-radius: 18px; padding: 16px; }
+.coin-package-head { display: flex; align-items: center; gap: 13px; margin-bottom: 13px; }
+.coin-package-icon { font-size: 36px; line-height: 1; flex: none; }
+.coin-package-head .card-info { display: flex; flex-direction: column; gap: 2px; }
+.coin-package-head .card-name { font-size: 21px; font-weight: 900; }
+.coin-package-stores { display: flex; gap: 10px; }
+.coin-store-btn { flex: 1; min-height: 52px; border-radius: 14px; font-size: 15.5px; font-weight: 900; background: var(--field); color: var(--muted); border: 1px solid rgba(255,255,255,.12); cursor: not-allowed; opacity: .75; touch-action: manipulation; }
+.coin-package-soon { color: #ff7eb0; font-size: 13px; font-weight: 800; text-align: center; margin-top: 10px; }
+.buy-coins-peoples-btn { width: 100%; min-height: 52px; margin-bottom: 18px; }
 /* Transfer Coins sheet — HeyChum pink/navy bottom sheet */
 .tc-modal { z-index: 120; }
 /* MPIN prompt above transfer sheet + panels, below header/tabs */
