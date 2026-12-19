@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219n">
+<link rel="stylesheet" href="styles.css?v=20261219o">
 </head>
 <body>
 
@@ -97,7 +97,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19n</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19o</span></button>
     <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
   </header>
 
@@ -248,25 +248,49 @@
 
   <!-- PROFILE (mine) -->
   <section id="view-profile" class="view hidden">
-    <h2 class="page-title">My Profile</h2>
-    <div class="profile-card">
-      <div id="profile-avatar" class="avatar huge">😀</div>
-      <div id="profile-username" class="profile-name">—</div>
-      <div id="profile-badge"></div>
-      <div id="profile-meta" class="profile-meta"></div>
-      <div class="xp-bar wide"><div id="profile-xp-fill"></div></div>
-      <div id="profile-stats" class="profile-stats"></div>
-      <div id="profile-house-fees" class="profile-house-fees hidden"></div>
+    <div class="menu-page-head">
+      <span class="menu-page-title">👤 My Profile</span>
     </div>
-    <label class="field-label">Avatar</label>
-    <div id="avatar-picker" class="picker-row"></div>
-    <label class="field-label">Color</label>
-    <div id="color-picker" class="picker-row"></div>
-    <label class="field-label" for="profile-bio">Bio</label>
-    <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
-    <button id="profile-save-btn" class="btn-primary">Save profile</button>
-    <button id="coin-history-open-btn" class="btn-history">🪙 Coins</button>
-    <button id="mpin-open-btn" class="btn-history">🔐 MPIN Security</button>
+    <div id="profile-hero"></div>
+    <div id="profile-stats" class="profile-stats-row"></div>
+    <div id="my-wall"></div>
+    <div id="profile-house-fees" class="profile-house-fees hidden"></div>
+    <div class="profile-actions">
+      <button type="button" id="profile-edit-btn" class="btn-soft">✏️ Edit Profile</button>
+      <button type="button" id="coin-history-open-btn" class="btn-soft">🪙 Coin Wallet</button>
+      <button type="button" id="mpin-open-btn" class="btn-soft">🔐 MPIN</button>
+      <button type="button" id="profile-invite-btn" class="btn-soft">🎁 Invite Friends</button>
+    </div>
+    <div id="profile-edit-box" class="profile-edit-box hidden">
+      <label class="field-label">Photos</label>
+      <div class="photo-edit-row">
+        <button type="button" id="cover-photo-btn" class="btn-soft">📷 Cover photo</button>
+        <button type="button" id="avatar-photo-btn" class="btn-soft">📷 Profile photo</button>
+      </div>
+      <div class="photo-edit-row">
+        <button type="button" id="cover-remove-btn" class="btn-soft photo-remove hidden">🗑️ Remove cover</button>
+        <button type="button" id="avatar-remove-btn" class="btn-soft photo-remove hidden">🗑️ Remove profile photo</button>
+      </div>
+      <input id="cover-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose cover photo">
+      <input id="avatar-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose profile photo">
+      <label class="field-label" for="profile-status">Status</label>
+      <input id="profile-status" class="field" type="text" maxlength="60" placeholder="Your status… e.g. 🎮 Playing LowCard">
+      <label class="field-label">Avatar</label>
+      <div id="avatar-picker" class="picker-row"></div>
+      <label class="field-label">Color</label>
+      <div id="color-picker" class="picker-row"></div>
+      <label class="field-label" for="profile-bio">Bio</label>
+      <textarea id="profile-bio" class="field" rows="2" maxlength="160" placeholder="Tell people about yourself…"></textarea>
+      <button id="profile-save-btn" class="btn-primary">Save profile</button>
+    </div>
+    <div class="profile-tabs" role="tablist">
+      <button type="button" class="profile-tab active" data-my-tab="about">About</button>
+      <button type="button" class="profile-tab" data-my-tab="gifts">🎁 Gifts</button>
+      <button type="button" class="profile-tab" data-my-tab="posts">📰 Posts</button>
+    </div>
+    <div id="my-tab-about" class="profile-tab-panel"></div>
+    <div id="my-tab-gifts" class="profile-tab-panel hidden"></div>
+    <div id="my-tab-posts" class="profile-tab-panel hidden"></div>
     <button id="admin-open-btn" class="btn-admin hidden">👑 Owner Panel</button>
     <button id="admin-panel-open-btn" class="btn-admin-panel hidden">⭐ Admin Panel</button>
     <button id="staff-open-btn" class="btn-staff hidden">🛡️ Staff Panel</button>
@@ -274,6 +298,34 @@
     <button id="become-merchant-open-btn" class="btn-merchant hidden">🎖️ Apply Merchant / Mentor</button>
     <button id="help-open-btn" class="btn-help">🆘 Help / Report Problem</button>
     <button id="logout-btn" class="btn-danger">Log out</button>
+  </section>
+
+  <!-- USER PROFILE (other user / owner, full page) -->
+  <section id="view-user-profile" class="view hidden">
+    <div class="menu-page-head">
+      <button type="button" id="up-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
+      <span class="menu-page-title">👤 Profile</span>
+      <button type="button" id="up-close-btn" class="menu-close" aria-label="Close profile">✕</button>
+    </div>
+    <div id="up-hero"></div>
+    <div id="up-stats" class="profile-stats-row"></div>
+    <div id="up-wall"></div>
+    <div class="profile-actions">
+      <button type="button" id="up-pm-btn" class="btn-soft">💬 PM</button>
+      <button type="button" id="up-friend-btn" class="btn-soft">➕ Add Friend</button>
+      <button type="button" id="up-gift-btn" class="btn-soft">🎁 Send Gift</button>
+      <button type="button" id="up-transfer-btn" class="btn-soft">💸 Transfer Coins</button>
+      <button type="button" id="up-buy-btn" class="btn-soft hidden">🏪 Buy Coins</button>
+      <button type="button" id="up-report-btn" class="btn-soft btn-report">🚩 Report</button>
+    </div>
+    <div class="profile-tabs" role="tablist">
+      <button type="button" class="profile-tab active" data-up-tab="about">About</button>
+      <button type="button" class="profile-tab" data-up-tab="gifts">🎁 Gifts</button>
+      <button type="button" class="profile-tab" data-up-tab="posts">📰 Posts</button>
+    </div>
+    <div id="up-tab-about" class="profile-tab-panel"></div>
+    <div id="up-tab-gifts" class="profile-tab-panel hidden"></div>
+    <div id="up-tab-posts" class="profile-tab-panel hidden"></div>
   </section>
 
 
@@ -414,26 +466,6 @@
     <button class="tab" data-tab="chatrooms"><span>💬</span>Chatrooms</button>
     <button class="tab" data-tab="friends"><span>🤝</span>Friends<i id="friends-badge" class="tab-badge hidden">0</i></button>
   </nav>
-</div>
-
-<!-- User profile modal -->
-<div id="user-modal" class="modal hidden">
-  <div class="modal-card">
-    <button class="modal-close" data-close="user-modal">✕</button>
-    <div id="um-avatar" class="avatar huge">😀</div>
-    <div id="um-username" class="profile-name">—</div>
-    <div id="um-meta" class="profile-meta"></div>
-    <p id="um-bio" class="profile-bio"></p>
-    <div id="um-merchant" class="um-merchant hidden"></div>
-    <div id="um-stats" class="profile-stats"></div>
-    <div class="modal-actions">
-      <button id="um-friend-btn" class="btn-soft">➕ Add Friend</button>
-      <button id="um-pm-btn" class="btn-soft">💬 Private Chat</button>
-      <button id="um-gift-btn" class="btn-soft">🎁 Send Gift</button>
-      <button id="um-send-credits-btn" class="btn-soft">💸 Send Credits</button>
-      <button id="um-buy-btn" class="btn-soft hidden">🏪 Buy Coins</button>
-    </div>
-  </div>
 </div>
 
 <!-- Gift modal -->
@@ -912,6 +944,7 @@
       </div>
     </div>
   </div>
+</div>
 
 <!-- Apply Merchant / Mentor (normal users) -->
 <div id="become-merchant-modal" class="modal hidden">
@@ -1024,7 +1057,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19n</b></p>
+    <p class="about-line">Version <b>2026.12.19o</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1087,7 +1120,7 @@
    all fire for one tap without toggling the page shut. */
 (function () {
   var VIEWS = ["feed","chatrooms","room","peoples","friends",
-               "notifications","pm","profile","menu","coin-history","buy-coins","store"];
+               "notifications","pm","profile","user-profile","menu","coin-history","buy-coins","store"];
   var prevView = "feed";
   function viewEl(name) { return document.getElementById("view-" + name); }
   function menuVisible() {
@@ -1154,6 +1187,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219n"></script>
+<script src="app.js?v=20261219o"></script>
 </body>
 </html>
