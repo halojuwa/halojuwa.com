@@ -434,6 +434,7 @@ let coinHistoryReturnView = "feed";
 let coinHistoryLoadError = "";
 let coinHistoryCategory = "all";
 let walletReturnView = "menu"; // buy-coins / store Back target
+let leaderboardReturnView = "menu"; // leaderboard Back target
 let pmFriendRequestSentUid = null;
 let staffUsers = {};       // uid -> profile, loaded in staff panel
 let staffBusy = false;
@@ -2223,6 +2224,7 @@ function saveViewState(panelOverride) {
     returnView: view === "menu" ? menuReturnView
       : view === "coin-history" ? coinHistoryReturnView
       : (view === "buy-coins" || view === "store") ? walletReturnView
+      : view === "leaderboard" ? leaderboardReturnView
       : null,
     ts: now()
   };
@@ -2248,7 +2250,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2274,6 +2276,10 @@ async function restoreViewState() {
     if (currentViewName !== "user-profile") showView("feed");
   } else if (s.view === "coin-history") {
     await openCoinHistory(s.returnView);
+  } else if (s.view === "leaderboard") {
+    if (tabs.includes(s.returnView) && s.returnView !== "leaderboard")
+      leaderboardReturnView = s.returnView;
+    showView("leaderboard");
   } else if (s.view === "buy-coins" || s.view === "store") {
     if (tabs.includes(s.returnView) && s.returnView !== s.view)
       walletReturnView = s.returnView;
@@ -2298,15 +2304,14 @@ async function restoreViewState() {
     case "spin": openSpin(); break;
     case "invite": openReferral(); break;
     case "about": $("about-modal").classList.remove("hidden"); break;
-    case "leaderboard":
-      if (currentViewName !== "feed") showView("feed");
-      setTimeout(() => $("leaderboard").scrollIntoView({ block: "start" }), 150);
+    case "leaderboard": // legacy saved state (pre-v19w panel)
+      if (currentViewName !== "leaderboard") showView("leaderboard");
       break;
   }
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard"];
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -2346,6 +2351,7 @@ function showView(name) {
     if (name === "user-profile") renderUserProfile();
     if (name === "menu") renderMenuUser();
     if (name === "store") renderStore();
+    if (name === "leaderboard") renderLeaderboard();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
 
@@ -2440,9 +2446,8 @@ function menuAction(action) {
   } else if (action === "store") {
     walletReturnView = "menu"; openStore(true);
   } else if (action === "leaderboard") {
-    showView("feed");
-    saveViewState("leaderboard");
-    setTimeout(() => $("leaderboard").scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    leaderboardReturnView = "menu";
+    openLeaderboard(true);
   } else if (action === "spin") {
     openSpin();
   } else if (action === "invite-friends") {
@@ -2905,28 +2910,11 @@ function renderChatrooms() {
   renderRoomList();
 }
 // Home content merged into the top of Feed: welcome/me card and
-// daily buttons render via renderMe(); this loads the compact
-// leaderboard preview (top 5) above the feed posts.
+// daily buttons render via renderMe(). (v19w: 🏆 Top members
+// removed from Feed — the leaderboard lives in the ☰ menu as
+// the HeyChum Stars page, no duplicates.)
 function renderFeedHeader() {
   renderMe();
-  const ref = db.ref("users").orderByChild("xp").limitToLast(5);
-  listen(ref, "value", (snap) => {
-    const users = [];
-    snap.forEach(child => users.push({ uid: child.key, ...child.val() }));
-    users.sort((a, b) => (b.xp || 0) - (a.xp || 0));
-    $("leaderboard").innerHTML = users.length ? users.map((u, i) => `
-      <button class="card-row" data-user="${u.uid}">
-        <span style="font-weight:900;width:26px;text-align:center">${["🥇","🥈","🥉"][i] || (i + 1)}</span>
-        ${avatarHTML(u)}
-        <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.xp || 0} XP</span>
-        </span>
-        <span class="room-online">${u.online ? "● online" : ""}</span>
-      </button>`).join("")
-      : `<p class="empty-note">No members yet — be the first!</p>`;
-    bindUserRows($("leaderboard"));
-  });
 }
 
 /* ---------------- Create room + room admin powers ----------------
@@ -4134,7 +4122,8 @@ function profileHeroHTML(u, isOwn) {
   </div>`;
 }
 /* Profile stats (v19q owner order + v19u streak +
-   v19v tappable Friends/Following/Followers lists): Friends,
+   v19v tappable Friends/Following/Followers lists +
+   v19w Footprints list sheet, own profile only): Friends,
    Following, Followers, Footprints (profile visitors),
    Gift sent, Gift received, Games played, 🔥 Streak.
    No Level/XP cells — hero
@@ -4145,12 +4134,17 @@ function giftSentTotalOf(u) {
   return Math.max(Number(u.giftsSentValue) || 0,
     giftsSentValueOf(u.cycle && u.cycle.tasks));
 }
+function giftReceivedTotalOf(u) {
+  return Math.max(Number(u.giftsReceivedValue) || 0,
+    Number(u.cycle && u.cycle.tasks &&
+      u.cycle.tasks.giftReceivedValue) || 0);
+}
 function gamesPlayedTotalOf(u) {
   return Math.max(Number(u.gamesPlayedTotal) || 0,
     gamesCountOf(u.cycle && u.cycle.tasks));
 }
 function profileStatsHTML(u, isOwn) {
-  const giftReceived = Number(u.giftsReceivedValue) || 0;
+  const giftReceived = giftReceivedTotalOf(u);
   const footprints = countOf(u.footprints);
   const cell = (icon, value, label) =>
     `<div class="profile-stat"><b>${icon} ${value}</b>${label}</div>`;
@@ -4162,7 +4156,7 @@ function profileStatsHTML(u, isOwn) {
     socialCell("➡️", fmtCredits(countOf(u.following)), "Following", "following"),
     socialCell("👥", fmtCredits(countOf(u.followers)), "Followers", "followers"),
     isOwn
-      ? `<button type="button" class="profile-stat" id="footprints-stat" title="Who visited your profile"><b>👣 ${fmtCredits(footprints)}</b>Footprints ›</button>`
+      ? socialCell("👣", fmtCredits(footprints), "Footprints", "footprints")
       : cell("👣", fmtCredits(footprints), "Footprints"),
     `<button type="button" class="profile-stat" data-stat-detail="sent" data-stat-uid="${esc(u.uid || "")}" title="Gifts sent details"><b>🎁 🪙 ${fmtShortCoins(giftSentTotalOf(u))}</b>Gift sent ›</button>`,
     `<button type="button" class="profile-stat" data-stat-detail="received" data-stat-uid="${esc(u.uid || "")}" title="Gifts received details"><b>💝 🪙 ${fmtShortCoins(giftReceived)}</b>Gift received ›</button>`,
@@ -4333,27 +4327,10 @@ function recordFootprint(uid) {
     role: me.role || "", emailVerified: !!me.emailVerified, ts: now()
   }).catch(() => {});
 }
-let footprintsOpen = false;
-function renderFootprints() {
-  const box = $("my-footprints");
-  if (!box || !me) return;
-  if (!footprintsOpen) { box.classList.add("hidden"); box.innerHTML = ""; return; }
-  const visits = Object.entries(me.footprints || {})
-    .map(([uid, v]) => ({ uid, ...v }))
-    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
-  box.classList.remove("hidden");
-  box.innerHTML = `<div class="profile-extra-title">👣 Footprints — who visited your profile</div>` +
-    (visits.length ? visits.map(v => `
-      <button type="button" class="footprint-row" data-user="${esc(v.uid)}">
-        ${avatarHTML(v)}
-        <span class="card-info">
-          <span class="card-name">${esc(v.username || "user")}${roleBadge(v.role)}${verifiedBadge(v)}</span>
-          <span class="card-sub">${v.ts ? fmtDate(v.ts) + " · " + fmtTime(v.ts) : ""}</span>
-        </span><span>›</span>
-      </button>`).join("")
-      : `<p class="empty-note">No profile visits yet 👣</p>`);
-  bindUserRows(box);
-}
+/* v19w: Footprints open as a list sheet (same style as
+   Friends/Following/Followers) from the profile stat — the
+   old profile-bottom section was removed as a duplicate.
+   Own profile only: visitors are private. */
 /* You may know (Facebook style, mutual friends only):
    friends of my friends who are not me / not already my
    friend, ranked by mutual-friend count. v19t: placed
@@ -4547,21 +4524,26 @@ document.addEventListener("click", (e) => {
   if (el) openStatDetail(el.dataset.statDetail, el.dataset.statUid);
 });
 
-/* Social lists (v19v): Friends / Following / Followers stats
-   are tappable on own + other profiles and open a list sheet
-   (avatar, name + badge, level, online, PM, tap = profile).
-   Own Following list has Unfollow, own Followers list has
-   Follow back, Friends list has PM. */
+/* Social lists (v19v + v19w Footprints): Friends / Following /
+   Followers stats are tappable on own + other profiles and
+   open a list sheet (avatar, name + badge, level, online, PM,
+   tap = profile). Own Following list has Unfollow, own
+   Followers list has Follow back, Friends list has PM.
+   Footprints (who visited) is own-profile only, newest first,
+   with visited time — other profiles show the count only. */
 let socialListState = null;
 const SOCIAL_LIST_TITLES = { friends: "🤝 Friends",
-  following: "➡️ Following", followers: "👥 Followers" };
+  following: "➡️ Following", followers: "👥 Followers",
+  footprints: "👣 Footprints" };
 const SOCIAL_LIST_EMPTY = {
   friends: "No friends yet 🤝",
   following: "Not following anyone yet ➡️",
-  followers: "No followers yet 👥" };
+  followers: "No followers yet 👥",
+  footprints: "No profile visits yet 👣" };
 async function openSocialList(kind, ownerUid) {
   if (!SOCIAL_LIST_TITLES[kind]) return;
   ownerUid = ownerUid || myUid;
+  if (kind === "footprints" && ownerUid !== myUid) return; // private
   const body = $("social-list-body");
   body.innerHTML = `<h3>${SOCIAL_LIST_TITLES[kind]}</h3>
     <p class="empty-note">Loading…</p>`;
@@ -4582,9 +4564,17 @@ async function openSocialList(kind, ownerUid) {
     me.friends = owner.friends || me.friends;
     me.following = owner.following || me.following;
     me.followers = owner.followers || me.followers;
+    me.footprints = owner.footprints || me.footprints;
   }
-  const ids = Object.keys(owner[kind] || {});
-  const users = await Promise.all(ids.map(async (uid) => {
+  // Footprints records carry the visit time; newest visit first.
+  const visits = kind === "footprints"
+    ? Object.entries(owner.footprints || {})
+        .map(([uid, v]) => ({ uid, ts: (v && v.ts) || 0, snap: v || {} }))
+        .sort((a, b) => b.ts - a.ts)
+    : null;
+  const ids = visits ? visits.map(v => v.uid)
+    : Object.keys(owner[kind] || {});
+  const users = await Promise.all(ids.map(async (uid, i) => {
     let u = uid === myUid ? me : allUsers[uid];
     if (!u) {
       try {
@@ -4592,9 +4582,18 @@ async function openSocialList(kind, ownerUid) {
         if (snap.exists()) u = snap.val();
       } catch (e) { /* row falls back to placeholder */ }
     }
-    return { uid, ...(u || { username: "user", avatar: "😀" }) };
+    const snap = visits ? visits[i].snap : {};
+    const row = { uid, ...(u || {}),
+      username: (u && u.username) || snap.username || "user",
+      avatar: (u && u.avatar) || snap.avatar || "😀",
+      color: (u && u.color) || snap.color,
+      role: (u && u.role) || snap.role || "",
+      emailVerified: u ? u.emailVerified : snap.emailVerified };
+    if (visits) row.visitedTs = visits[i].ts;
+    return row;
   }));
-  users.sort((x, y) => ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
+  if (!visits) users.sort((x, y) =>
+    ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
     ((y.xp || 0) - (x.xp || 0)) ||
     String(x.username || "").localeCompare(String(y.username || "")));
   socialListState = { kind, ownerUid,
@@ -4621,7 +4620,7 @@ function renderSocialList() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}${st.kind === "footprints" && u.visitedTs ? " · 👣 " + fmtDate(u.visitedTs) + " " + fmtTime(u.visitedTs) : ""}</span>
         </span>
       </button>
       <span class="card-actions">
@@ -4670,6 +4669,181 @@ function renderSocialList() {
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-social-list]");
   if (el) openSocialList(el.dataset.socialList, el.dataset.socialUid);
+});
+
+/* Leaderboard (v19w): ☰ menu 🏆 Leaderboard opens the full
+   "🏆 HeyChum Stars" page — HeyChum's own pink/navy design
+   (podium top 3, ranked list, sticky your-rank bar). Tabs:
+   ⭐ Level (XP) · 🎁 Top gift sender · 💝 Top gift receiver ·
+   🎮 Top games · 👥 Top followers · 🔥 Top streak (current
+   valid streak). More categories can be added later; Contests
+   and Announcements are separate future work. The old Feed
+   "🏆 Top members" preview was removed (duplicate). */
+const LB_CATEGORIES = {
+  level: { score: (u) => Number(u.xp) || 0,
+    scoreText: (u) => "Lv " + levelFromXP(u.xp) + " · " +
+      fmtCredits(Number(u.xp) || 0) + " XP",
+    empty: "No stars yet ⭐ Chat, post and play to earn XP!",
+    hint: "⭐ You are not ranked yet — earn XP to join the stars!" },
+  giftSent: { score: (u) => giftSentTotalOf(u),
+    scoreText: (u) => "🪙 " + fmtCredits(giftSentTotalOf(u)) + " sent",
+    empty: "No gift senders yet 🎁 Send a gift to shine!",
+    hint: "🎁 You are not ranked yet — send a gift to join!" },
+  giftReceived: { score: (u) => giftReceivedTotalOf(u),
+    scoreText: (u) => "🪙 " + fmtCredits(giftReceivedTotalOf(u)) +
+      " received",
+    empty: "No gift receivers yet 💝",
+    hint: "💝 You are not ranked yet — receive a gift to join!" },
+  games: { score: (u) => gamesPlayedTotalOf(u),
+    scoreText: (u) => "🎮 " + fmtCredits(gamesPlayedTotalOf(u)) +
+      " games",
+    empty: "No gamers yet 🎮 Play a game in a chatroom!",
+    hint: "🎮 You are not ranked yet — play a game to join!" },
+  followers: { score: (u) => countOf(u.followers),
+    scoreText: (u) => "👥 " + fmtCredits(countOf(u.followers)) +
+      " followers",
+    empty: "No followers yet 👥",
+    hint: "👥 You are not ranked yet — get your first follower!" },
+  streak: { score: (u) => streakCountOf(u),
+    scoreText: (u) => "🔥 " + fmtCredits(streakCountOf(u)) + " days",
+    empty: "No streaks yet 🔥 Open HeyChum every day!",
+    hint: "🔥 You are not ranked yet — start your daily streak!" }
+};
+let lbTab = "level";
+let lbUsers = null;      // cached user list (null = not loaded)
+let lbLoading = false;
+let lbError = false;
+let lbToken = 0;
+function openLeaderboard(keepReturn) {
+  if (!keepReturn && currentViewName !== "leaderboard")
+    leaderboardReturnView = ["room", "pm"].includes(currentViewName)
+      ? "menu" : currentViewName;
+  showView("leaderboard");
+  window.scrollTo(0, 0);
+}
+function closeLeaderboard() {
+  if (currentViewName !== "leaderboard") return;
+  const back = VIEWS.includes(leaderboardReturnView) &&
+      leaderboardReturnView !== "leaderboard"
+    ? leaderboardReturnView : "menu";
+  if (back === "coin-history") openCoinHistory("menu");
+  else showView(back);
+}
+async function loadLeaderboard(force) {
+  if (lbLoading || (lbUsers && !force)) return;
+  lbLoading = true;
+  const token = ++lbToken;
+  if (!lbUsers) renderLeaderboardBody();
+  try {
+    const snap = await db.ref("users").limitToLast(500).once("value");
+    if (token !== lbToken) return;
+    const map = snap.exists() ? snap.val() : {};
+    // My live profile wins over the snapshot copy (fresh XP etc.).
+    if (me && myUid) map[myUid] = { ...(map[myUid] || {}), ...me };
+    allUsers = { ...allUsers, ...map };
+    lbUsers = Object.entries(map)
+      .map(([uid, u]) => ({ uid, ...(u || {}) }))
+      .filter(u => u.username && !u.banned);
+    lbError = false;
+  } catch (e) {
+    if (token !== lbToken) return;
+    if (!lbUsers) lbError = true;
+  } finally {
+    if (token === lbToken) {
+      lbLoading = false;
+      if (currentViewName === "leaderboard") renderLeaderboardBody();
+    }
+  }
+}
+function lbRankedUsers() {
+  const cat = LB_CATEGORIES[lbTab] || LB_CATEGORIES.level;
+  return (lbUsers || [])
+    .map(u => ({ ...u, lbScore: cat.score(u) }))
+    .filter(u => u.lbScore > 0)
+    .sort((a, b) => (b.lbScore - a.lbScore) ||
+      ((Number(b.xp) || 0) - (Number(a.xp) || 0)) ||
+      String(a.username).localeCompare(String(b.username)));
+}
+function renderLeaderboard() {
+  document.querySelectorAll("[data-lb-tab]").forEach(t =>
+    t.classList.toggle("active", t.dataset.lbTab === lbTab));
+  if (!lbUsers && !lbLoading) loadLeaderboard();
+  renderLeaderboardBody();
+}
+function renderLeaderboardBody() {
+  const body = $("lb-body");
+  const myRank = $("lb-my-rank");
+  if (!body || !myRank) return;
+  const cat = LB_CATEGORIES[lbTab] || LB_CATEGORIES.level;
+  if (!lbUsers) {
+    body.innerHTML = lbError
+      ? `<p class="empty-note">Could not load the leaderboard.</p>
+         <button type="button" class="btn-soft lb-retry" data-lb-retry>↻ Try again</button>`
+      : `<p class="empty-note">Loading stars… ⭐</p>`;
+    myRank.classList.add("hidden");
+    return;
+  }
+  const ranked = lbRankedUsers();
+  const myIndex = ranked.findIndex(u => u.uid === myUid);
+  if (!ranked.length) {
+    body.innerHTML = `<p class="empty-note">${cat.empty}</p>`;
+  } else {
+    const medals = ["🥇", "🥈", "🥉"];
+    const podiumOrder = [1, 0, 2].filter(i => ranked[i]);
+    const podium = `<div class="lb-podium">` + podiumOrder.map(i => {
+      const u = ranked[i];
+      return `<button type="button" class="lb-pod lb-pod-${i + 1}${u.uid === myUid ? " lb-me" : ""}" data-lb-user="${esc(u.uid)}">
+        ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
+        <span class="lb-pod-avatar">${avatarHTML(u, i === 0 ? "big" : "")}</span>
+        <span class="lb-pod-name">${medals[i]} ${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
+        <span class="lb-pod-score">${cat.scoreText(u)}</span>
+      </button>`;
+    }).join("") + `</div>`;
+    const rows = ranked.slice(3, 50).map((u, j) => {
+      const rank = j + 4;
+      return `<button type="button" class="card-row lb-row${u.uid === myUid ? " lb-me" : ""}" data-lb-user="${esc(u.uid)}">
+        <span class="lb-rank">${rank}</span>
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}</span>
+        </span>
+        <span class="lb-score">${cat.scoreText(u)}</span>
+      </button>`;
+    }).join("");
+    body.innerHTML = podium + rows;
+  }
+  myRank.classList.remove("hidden");
+  myRank.innerHTML = myIndex >= 0
+    ? `<span>⭐ Your rank <b>#${myIndex + 1}</b> · ${cat.scoreText(ranked[myIndex])}</span><span>Keep going 🔥</span>`
+    : `<span>${cat.hint}</span>`;
+}
+document.addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-lb-tab]");
+  if (tab) {
+    lbTab = tab.dataset.lbTab;
+    renderLeaderboard();
+    return;
+  }
+  if (e.target.closest("[data-lb-retry]")) {
+    lbError = false;
+    loadLeaderboard(true);
+    return;
+  }
+  if (e.target.closest("#lb-refresh-btn")) {
+    loadLeaderboard(true);
+    return;
+  }
+  if (e.target.closest("#lb-my-rank")) {
+    openOwnProfile();
+    return;
+  }
+  const userBtn = e.target.closest("[data-lb-user]");
+  if (userBtn) {
+    const uid = userBtn.dataset.lbUser;
+    if (uid === myUid) openOwnProfile();
+    else openUserModal(uid);
+  }
 });
 
 /* Profile Posts (v19s), Facebook-style in English:
@@ -4973,13 +5147,6 @@ function renderProfile() {
       $(btn.dataset.photo + "-photo-input").click()));
   $("cover-remove-btn").classList.toggle("hidden", !validPhoto(me.coverPhoto));
   $("avatar-remove-btn").classList.toggle("hidden", !validPhoto(me.avatarPhoto));
-  const fpStat = $("footprints-stat");
-  if (fpStat) fpStat.addEventListener("click", () => {
-    footprintsOpen = !footprintsOpen;
-    renderFootprints();
-    if (footprintsOpen) $("my-footprints").scrollIntoView({ behavior: "smooth" });
-  });
-  renderFootprints();
   renderYouMayKnow();
   loadProfileSections("my", myUid);
 }
@@ -9991,6 +10158,8 @@ function init() {
     () => closeWalletPage("store"));
   $("store-close-btn").addEventListener("click",
     () => closeWalletPage("store"));
+  $("leaderboard-back-btn").addEventListener("click", closeLeaderboard);
+  $("leaderboard-close-btn").addEventListener("click", closeLeaderboard);
   $("spin-open-btn").addEventListener("click", openSpin);
   $("spin-btn").addEventListener("click", doSpin);
 
