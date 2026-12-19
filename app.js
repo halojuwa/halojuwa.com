@@ -1468,7 +1468,10 @@ async function openNotification(id) {
       .update({ read: true }).catch(() => {});
   }
   const type = n.type || "";
-  if (type === "follow") {
+  if (type === "streak") {
+    showView("profile");
+    openStreakSheet(me, true);
+  } else if (type === "follow") {
     if (n.fromUid) openUserModal(n.fromUid); else showView("profile");
   } else if (type === "friend_request" || type === "friend_accepted") {
     showView("friends");
@@ -1527,10 +1530,10 @@ const COIN_HISTORY_CATEGORIES = {
   transfer: ["transfer_in", "transfer_out"],
   gift: ["gift_sent", "gift_received"],
   game: ["game_solo", "game_bot", "refund"],
-  reward: ["signup", "daily", "spin", "referral", "admin_add"],
+  reward: ["signup", "daily", "spin", "referral", "admin_add", "streak"],
   contest_funding: [],
   contest_refund: [],
-  daily_reward: ["spin", "daily"],
+  daily_reward: ["spin", "daily", "streak"],
   level_bonus: [],
   purchase: ["merchant_buy", "merchant_sale", "merchant_stock",
     "role_fee", "stock_move", "stock_merge", "admin_remove"],
@@ -1538,7 +1541,7 @@ const COIN_HISTORY_CATEGORIES = {
   room: ["room_create", "house_fee"]
 };
 const COIN_HISTORY_ICONS = {
-  signup: "🎉", daily: "🎁", spin: "🎡", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
+  signup: "🎉", daily: "🎁", spin: "🎡", streak: "🔥", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
@@ -1575,6 +1578,67 @@ function fmtShortCoins(n) {
   if (v >= 1e6) return trim(v / 1e6) + "M";
   if (v >= 1e3) return trim(v / 1e3) + "K";
   return fmtCredits(v);
+}
+
+/* Daily streak (v19u): open app daily (LOCAL date) counts,
+   miss a day resets to 1. Milestone bonuses ONLY, per
+   30-day cycle: day 7=5,000, 14=10,000, 21=15,000,
+   30=30,000. After day 30 a new cycle starts while the
+   total streak keeps counting (31, 32, ...). Daily Spin
+   is separate and unchanged. */
+const STREAK_BONUSES = { 7: 5000, 14: 10000, 21: 15000, 30: 30000 };
+function localDateStr(d) {
+  d = d || new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+function dateStrToMs(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
+  if (!m) return null;
+  const ms = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(ms);
+  return (d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+    d.getUTCDate() === +m[3]) ? ms : null;
+}
+function dateDiffDays(fromStr, toStr) {
+  const a = dateStrToMs(fromStr), b = dateStrToMs(toStr);
+  return (a == null || b == null) ? null : Math.round((b - a) / 86400000);
+}
+const streakCycleDay = (count) =>
+  count > 0 ? ((count - 1) % 30) + 1 : 0;
+function nextStreakBonus(count) {
+  const cycle = streakCycleDay(count);
+  for (const day of [7, 14, 21, 30])
+    if (cycle < day) return { cycleDay: day,
+      amount: STREAK_BONUSES[day], daysUntil: day - cycle };
+  // cycle day 30 (or a milestone just claimed handled by
+  // cycle<day above for 7/14/21): next is day 7 of new cycle.
+  return { cycleDay: 7, amount: STREAK_BONUSES[7],
+    daysUntil: 30 - cycle + 7 };
+}
+function planStreak(streak, today) {
+  const s = streak || {};
+  const prev = Math.max(0, Math.floor(Number(s.count) || 0));
+  const diff = dateDiffDays(s.lastDate, today);
+  if (diff === 0 || (diff != null && diff < 0))
+    return { changed: false, count: prev,
+      cycleDay: streakCycleDay(prev), bonus: 0, claimKey: "" };
+  const count = diff === 1 ? Math.max(1, prev) + 1 : 1;
+  const cycleDay = streakCycleDay(count);
+  const bonus = STREAK_BONUSES[cycleDay] || 0;
+  return { changed: true, count, cycleDay, bonus,
+    reset: diff !== 1 && prev > 0,
+    claimKey: bonus ? "streak_" + today.replace(/-/g, "") +
+      "_" + cycleDay : "" };
+}
+/* Displayed streak: a streak whose last login was before
+   yesterday is already broken (next login resets to 1). */
+function streakCountOf(u, today) {
+  const s = (u && u.streak) || {};
+  const count = Math.max(0, Math.floor(Number(s.count) || 0));
+  if (!count) return 0;
+  const diff = dateDiffDays(s.lastDate, today || localDateStr());
+  return (diff == null || diff > 1) ? 0 : count;
 }
 // ROOM_PURE_END
 function requireFounder() {
@@ -1838,6 +1902,7 @@ async function doSignup() {
       bio: "", xp: 0, level: 1, credits: WELCOME_CREDITS,
       giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: false,
+      streak: { count: 0, lastDate: "" },
       createdAt: now(), lastSeen: now(), online: true,
       lastSpin: ""
     };
@@ -1937,6 +2002,7 @@ async function enterApp(user) {
       credits: WELCOME_CREDITS,
       giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: !!user.emailVerified,
+      streak: { count: 0, lastDate: "" },
       createdAt: now(), lastSeen: now(), online: true,
       lastSpin: ""
     };
@@ -2057,6 +2123,10 @@ async function enterApp(user) {
     hideSplash();
     if (restoreOk) saveViewState();
   }
+  // Daily streak: counts today's open (local date); milestone
+  // bonus auto-claims with popup. After restore so showView's
+  // closeAllModals cannot hide the popup.
+  checkDailyStreak().catch(() => {});
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
   expireOldApplications();
@@ -2064,6 +2134,7 @@ async function enterApp(user) {
   expirySweepTimer = setInterval(() => {
     expireOldApplications();
     checkMyRenewal().catch(() => {});
+    checkDailyStreak().catch(() => {}); // app left open past midnight
   }, 60 * 60 * 1000);
 }
 
@@ -4060,9 +4131,10 @@ function profileHeroHTML(u, isOwn) {
     </div>
   </div>`;
 }
-/* Profile stats (v19q, owner order): Friends, Following,
-   Followers, Footprints (profile visitors), Gift sent,
-   Gift received, Games played. No Level/XP cells — hero
+/* Profile stats (v19q owner order + v19u streak): Friends,
+   Following, Followers, Footprints (profile visitors),
+   Gift sent, Gift received, Games played, 🔥 Streak.
+   No Level/XP cells — hero
    already shows level + XP bar. Gift/game totals fall back
    to seller cycle counters for pre-v19q activity. */
 const countOf = (obj) => obj ? Object.keys(obj).length : 0;
@@ -4088,9 +4160,125 @@ function profileStatsHTML(u, isOwn) {
       : cell("👣", fmtCredits(footprints), "Footprints"),
     `<button type="button" class="profile-stat" data-stat-detail="sent" data-stat-uid="${esc(u.uid || "")}" title="Gifts sent details"><b>🎁 🪙 ${fmtShortCoins(giftSentTotalOf(u))}</b>Gift sent ›</button>`,
     `<button type="button" class="profile-stat" data-stat-detail="received" data-stat-uid="${esc(u.uid || "")}" title="Gifts received details"><b>💝 🪙 ${fmtShortCoins(giftReceived)}</b>Gift received ›</button>`,
-    `<button type="button" class="profile-stat" data-stat-detail="games" data-stat-uid="${esc(u.uid || "")}" title="Games played details"><b>🎮 ${fmtCredits(gamesPlayedTotalOf(u))}</b>Games played ›</button>`
+    `<button type="button" class="profile-stat" data-stat-detail="games" data-stat-uid="${esc(u.uid || "")}" title="Games played details"><b>🎮 ${fmtCredits(gamesPlayedTotalOf(u))}</b>Games played ›</button>`,
+    `<button type="button" class="profile-stat streak-stat" data-streak-stat="${esc(u.uid || "")}" title="Daily streak"><b>🔥 ${fmtCredits(streakCountOf(u))}</b>Streak ›</button>`
   ].join("");
 }
+
+/* Daily streak sheet + auto-claim (v19u). The whole profile
+   node is transacted so streak count, bonus credits, the
+   deterministic coinHistory entry and notification all land
+   in ONE write: refresh / multi-device races re-run the
+   transaction, see lastDate already today (or the claim key
+   already in coinHistory) and credit nothing twice. */
+let streakCheckInFlight = false;
+let streakCheckedDate = "";
+async function checkDailyStreak() {
+  if (!myUid || !me || me.banned || loggingOut ||
+      streakCheckInFlight) return;
+  const today = localDateStr();
+  if (streakCheckedDate === today &&
+      me.streak && me.streak.lastDate === today) return;
+  streakCheckInFlight = true;
+  const uid = myUid;
+  try {
+    await db.ref("users/" + uid).once("value").catch(() => null);
+    let claim = null;
+    const result = await db.ref("users/" + uid).transaction(cur => {
+      claim = null;
+      if (!cur || typeof cur !== "object") return cur;
+      const plan = planStreak(cur.streak, today);
+      if (!plan.changed) return cur;
+      const prevStreak = cur.streak || {};
+      const next = { ...cur, streak: { ...prevStreak,
+        count: plan.count, lastDate: today,
+        best: Math.max(Number(prevStreak.best) || 0, plan.count),
+        updatedAt: now() } };
+      if (plan.bonus && !(cur.coinHistory &&
+          cur.coinHistory[plan.claimKey])) {
+        const balanceAfter = (Number(cur.credits) || 0) + plan.bonus;
+        const ts = now();
+        next.credits = balanceAfter;
+        next.coinHistory = { ...(cur.coinHistory || {}),
+          [plan.claimKey]: { amount: plan.bonus, type: "streak",
+            label: "🔥 " + plan.cycleDay + "-day streak bonus",
+            balanceAfter, ts } };
+        next.notifications = { ...(cur.notifications || {}),
+          [plan.claimKey]: { icon: "🔥",
+            title: plan.cycleDay + "-day streak bonus!",
+            body: "You received 🪙 " + fmtCredits(plan.bonus) +
+              " coins for logging in " + plan.count +
+              " days in a row 🔥",
+            ts, read: false, type: "streak",
+            fromUid: "", fromName: "HeyChum" } };
+        next.streak.lastBonusDate = today;
+        next.streak.lastBonusCycleDay = plan.cycleDay;
+        next.streak.totalBonusEarned =
+          (Number(prevStreak.totalBonusEarned) || 0) + plan.bonus;
+        claim = { cycleDay: plan.cycleDay, count: plan.count,
+          amount: plan.bonus, balanceAfter };
+      }
+      return next;
+    });
+    if (!result.committed || uid !== myUid) return;
+    const fresh = result.snapshot.val();
+    if (fresh) {
+      me.streak = fresh.streak || me.streak;
+      if (claim) me.credits = claim.balanceAfter;
+      streakCheckedDate = today;
+      renderMe();
+      if (currentViewName === "profile") renderProfile();
+    }
+    if (claim) openStreakSheet(me, true, claim);
+  } catch (e) { /* next open / visibility change retries */ }
+  finally { streakCheckInFlight = false; }
+}
+function openStreakSheet(u, isOwn, claim) {
+  u = u || me; if (!u) return;
+  const count = streakCountOf(u);
+  const cycle = streakCycleDay(count);
+  const next = nextStreakBonus(count);
+  const cells = [];
+  for (let d = 1; d <= 30; d++) {
+    const milestone = !!STREAK_BONUSES[d];
+    cells.push(`<div class="streak-day${d <= cycle ? " done" : ""}` +
+      `${d === cycle ? " today" : ""}${milestone ? " milestone" : ""}">` +
+      `<span>${d}${milestone ? "🎉" : ""}</span>` +
+      (milestone ? `<small>🪙${fmtShortCoins(STREAK_BONUSES[d])}</small>` : "") +
+      `</div>`);
+  }
+  const who = isOwn ? "Your" : "@" + esc(u.username || "user") + "’s";
+  $("streak-body").innerHTML = `
+    <div class="streak-head"><div class="streak-fire">🔥</div>
+      <h2>${count} day${count === 1 ? "" : "s"} streak</h2>
+      <p>${who} daily login streak · cycle day ${cycle || 0} / 30</p></div>
+    ${claim ? `<div class="streak-reward">🎉 ${claim.cycleDay}-day bonus claimed<br>` +
+      `🪙 +${fmtCredits(claim.amount)} coins</div>` : ""}
+    <div class="streak-progress"><div style="width:${Math.round(cycle / 30 * 100)}%"></div></div>
+    <p class="streak-next">Next bonus: <b>🪙 ${fmtCredits(next.amount)}</b> at cycle day ${next.cycleDay}` +
+      ` · in <b>${next.daysUntil} day${next.daysUntil === 1 ? "" : "s"}</b></p>
+    <div class="streak-calendar">${cells.join("")}</div>
+    <h3>Milestone bonuses</h3>
+    ${[7, 14, 21, 30].map(d =>
+      `<div class="xp-source-row"><span>🔥 ${d} days in a row</span>` +
+      `<b>🪙 ${fmtCredits(STREAK_BONUSES[d])}</b></div>`).join("")}
+    <h3>How it works</h3>
+    <p class="level-guide-text">Open HeyChum every day to keep the streak alive. ` +
+      `Miss one day and it resets to Day 1. Bonuses are paid automatically at ` +
+      `7, 14, 21 and 30 days. After Day 30 a new 30-day bonus cycle starts, ` +
+      `while your total streak keeps counting (31, 32, …). Daily Spin is separate.</p>`;
+  $("streak-modal").classList.remove("hidden");
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-streak-stat]");
+  if (!el) return;
+  const uid = el.dataset.streakStat;
+  if (!uid || uid === myUid) openStreakSheet(me, true);
+  else if (modalUser && modalUser.uid === uid)
+    openStreakSheet(modalUser, false);
+  else if (allUsers[uid]) openStreakSheet({ uid, ...allUsers[uid] }, false);
+  else openStreakSheet(me, true);
+});
 /* Follow system: users/{me}/following/{uid} + mirrored
    users/{uid}/followers/{me}, both timestamps. */
 async function toggleFollow() {
@@ -9621,6 +9809,8 @@ function init() {
   // Last-chance save when tab is hidden/closed (refresh included).
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveViewState();
+    else if (me && myUid && !loggingOut)
+      checkDailyStreak().catch(() => {}); // reopened on a new day
   });
   window.addEventListener("beforeunload", () => saveViewState());
 
