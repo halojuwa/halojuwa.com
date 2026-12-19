@@ -952,7 +952,6 @@ textarea.field { font-family: inherit; resize: none; }
   color: #ffd54d; border-radius: 14px; padding: 12px 14px;
   font-size: 14.5px; line-height: 1.5; margin: 10px 0;
 }
-#become-merchant-message, #merchant-promotion-message { font-family: inherit; resize: vertical; }
 #become-merchant-error { text-align: left; }
 #become-merchant-apply-btn:disabled, #become-mentor-apply-btn:disabled, #merchant-promotion-btn:disabled { opacity: .55; }
 
@@ -1677,3 +1676,13 @@ html[data-theme="light"] .menu-status-pill.active {
 .trail-card .card-info{flex:1;min-width:0}
 .trail-kind{font-size:11px;color:#fda4af;background:rgba(255,46,126,.16);border-radius:999px;padding:2px 8px;vertical-align:middle}
 .trail-amount{flex:none;font-weight:950;color:#4ade80;text-align:right;overflow-wrap:anywhere}
+
+/* v19z5 trail pending banner + row overflow fix */
+.trail-pending-banner{background:linear-gradient(90deg,#ff2e7e,#ff7a00);border-radius:18px;padding:14px 16px;font-weight:950;margin:0 0 12px;overflow-wrap:anywhere}
+.trail-pending-banner small{display:block;font-weight:750;opacity:.92;margin-top:3px}
+.trail-card{align-items:flex-start;max-width:100%;box-sizing:border-box}
+.trail-card .card-info{min-width:0;flex:1 1 auto}
+.trail-card .card-name,.trail-card .card-sub{display:block;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.45}
+.trail-amount{flex:0 1 auto;max-width:96px;min-width:0;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+@media (max-width:380px){.trail-card{gap:9px;padding:11px}.trail-avatar{width:40px;height:40px;font-size:16px}.trail-amount{max-width:78px;font-size:13px}}
+.trail-amount{flex:none;white-space:nowrap;max-width:none;font-size:13.5px}
