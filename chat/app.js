@@ -3934,7 +3934,7 @@ async function toggleLike(postId) {
   const ref = db.ref("posts/" + postId + "/likes/" + myUid);
   const snap = await ref.once("value");
   if (snap.exists()) await ref.remove();
-  else await ref.set(true);
+  else { await ref.set(true); addXP(1); }
 }
 
 function openComments(postId) {
@@ -4034,10 +4034,11 @@ function profileHeroHTML(u, isOwn) {
       <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
       <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
       ${profileAchievementsHTML(u)}
-      <div class="profile-xp-wrap">
-        <div class="profile-xp-label"><span>⭐ Level ${lvl}</span><span>${fmtCredits(Math.max(0, nextXp - xp))} XP to Level ${lvl + 1}</span></div>
-        <div class="xp-bar"><div style="width:${xpProgress(u.xp)}%"></div></div>
-      </div>
+      <button type="button" class="profile-xp-wrap" data-level-guide="${esc(u.uid || "")}" title="How levels and XP work">
+        <span class="profile-xp-label"><span>⭐ Level ${lvl}</span><span>${fmtCredits(Math.max(0, nextXp - xp))} XP to Level ${lvl + 1} ›</span></span>
+        <span class="xp-bar"><span style="width:${xpProgress(u.xp)}%"></span></span>
+        <span class="profile-xp-hint">Tap to see how to level up</span>
+      </button>
     </div>
   </div>`;
 }
@@ -4207,22 +4208,53 @@ async function renderYouMayKnow() {
     }));
 }
 function profileAboutHTML(u, isOwn) {
-  const rows = [
-    ["Username", "@" + (u.username || "—")],
-    ["Role", ROLE_INFO[u.role] ? roleName(u.role) : "Member (U)"],
-    u.gender ? ["Gender", u.gender] : null,
-    u.country ? ["Country", flagOf(u.country) + " " + u.country] : null,
-    u.uplineName ? ["Upline", u.uplineName] : null,
-    ["Member since", fmtDate(u.createdAt || now())],
-    isSellerRole(u.role) ? ["Seller points", "🔄 " + cyclePointsOf(u.cycle) + " pts"] : null
-  ].filter(Boolean);
   return `<div class="profile-about-card">
-    ${u.bio ? `<p class="profile-bio" style="margin:0 0 10px">${esc(u.bio)}</p>`
-      : `<p class="empty-note" style="margin:0 0 10px">${isOwn ? "No bio yet — tap Edit Profile ✏️" : "No bio yet."}</p>`}
-    ${isSellerRole(u.role) ? `<p style="margin:0 0 10px">🏪 <b>Coin seller</b> ${tierBadgeHTML(u)}<br><span class="card-sub">Buy coins: private-chat this seller to arrange payment.</span></p>` : ""}
-    ${rows.map(([k, v]) => `<div class="about-row"><span class="about-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}
+    <div class="profile-about-title">About me</div>
+    ${u.bio ? `<p class="profile-bio">${esc(u.bio)}</p>`
+      : `<p class="empty-note">${isOwn ? "No bio yet — tap Edit Profile ✏️" : "No bio yet."}</p>`}
+    ${isSellerRole(u.role) ? `<p class="profile-seller-note">🏪 <b>Coin seller</b> ${tierBadgeHTML(u)}<br><span class="card-sub">Buy coins: private-chat this seller to arrange payment.</span></p>` : ""}
   </div>`;
 }
+/* Level & XP guide (v19r): tap Level/XP bar on any profile.
+   XP sources below match real addXP grants in this file. */
+const XP_SOURCES = [
+  ["💬", "Chatroom message", "+5 XP"],
+  ["✉️", "Private message (PM)", "+2 XP"],
+  ["📰", "Feed post", "+10 XP"],
+  ["💬", "Comment on a post", "+3 XP"],
+  ["❤️", "Like a post", "+1 XP"],
+  ["🎁", "Send a gift", "+10 XP"],
+  ["🎮", "Play a solo game", "+5 XP"],
+  ["🏆", "Win a bot game (LowCard/Cricket/Ludo)", "+20 XP"],
+  ["🎡", "Daily Spin (once a day)", "+10 XP"]
+];
+function openLevelGuide(u) {
+  u = u || me; if (!u) return;
+  const xp = Number(u.xp) || 0, lvl = levelFromXP(xp);
+  const cur = xpForLevel(lvl), next = xpForLevel(lvl + 1);
+  const rows = [];
+  for (let l = Math.max(1, lvl - 1); l <= lvl + 5; l++)
+    rows.push(`<div class="level-row${l === lvl ? " current" : ""}"><span>⭐ Level ${l}${l === lvl ? " · you" : ""}</span><b>${fmtCredits(xpForLevel(l))} XP</b><span>${l === 1 ? "start" : "+" + fmtCredits(xpForLevel(l) - xpForLevel(l - 1)) + " XP"}</span></div>`);
+  $("level-guide-body").innerHTML = `
+    <div class="level-guide-head"><div class="level-guide-star">⭐</div>
+      <h2>Level ${lvl}</h2><p>@${esc(u.username || "")} · ${fmtCredits(xp)} XP total</p></div>
+    <div class="xp-bar big"><div style="width:${xpProgress(xp)}%"></div></div>
+    <p class="level-guide-progress">${fmtCredits(xp - cur)} / ${fmtCredits(next - cur)} XP in this level · <b>${fmtCredits(next - xp)} XP to Level ${lvl + 1}</b></p>
+    <h3>How XP works</h3>
+    <p class="level-guide-text">XP never goes down and never expires. Every level needs more XP than the last: Level 2 at 100 XP, Level 3 at 400, Level 4 at 900, Level 5 at 1,600 — each level adds 100 XP more than the previous jump. Level up is announced in your chatroom 🎉</p>
+    <h3>How to earn XP</h3>
+    ${XP_SOURCES.map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
+    <h3>Level table</h3>${rows.join("")}
+    <h3>💡 Tips</h3>
+    <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Winning bot games gives the biggest XP (+20). Higher level shows in Peoples Top 20 and on your profile.</p>`;
+  $("level-guide-modal").classList.remove("hidden");
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-level-guide]");
+  if (!el) return;
+  const uid = el.dataset.levelGuide;
+  openLevelGuide(uid && uid === myUid ? me : (allUsers[uid] ? { uid, ...allUsers[uid] } : me));
+});
 async function loadProfileSections(prefix, uid) {
   const token = ++profileLoadToken;
   const giftsEl = $(prefix + "-tab-gifts");
@@ -9126,6 +9158,7 @@ async function doSpin() {
       me.credits = newBal;
       me.lastSpin = todayStr();
       me.lastSpinPrize = prize;
+      addXP(10);
       recordCoinHistory(myUid, prize, "spin",
         prize === 100000 ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
         { balanceAfter: newBal });
