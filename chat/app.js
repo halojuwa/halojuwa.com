@@ -652,14 +652,14 @@ const trailEarnedOf = (t) => t && t.trailAccrued != null
    pre-v20g economy, so a missing/partial node changes nothing:
    unlimited daily Owner creation/reload + bet max, spin max
    100,000, streak 5k/10k/15k/30k, referral 20,000, bot house
-   fee 5%, gift receiver 5%, store burn 100% (store coins left
-   circulation), no circulation target, bonuses/spin on. */
+   fee 5%, gift receiver 5% (House Bank 95%), store/VIP/gift spend to House Bank
+   (no burn), no circulation target, bonuses/spin on. */
 // COIN_CONTROL_PURE_START
 const COIN_CONTROL_DEFAULTS = {
   dailyCreationLimit: 0, spinMax: 100000,
   streak7: 5000, streak14: 10000, streak21: 15000, streak30: 30000,
   referralBonus: 20000, houseFeePercent: 5, giftReceiverPercent: 5,
-  storeBurnPercent: 100, betMax: 0, circulationTarget: 0,
+  storeBurnPercent: 0, betMax: 0, circulationTarget: 0,
   pauseBonuses: false, pauseSpin: false,
   bigTransferThreshold: 100000, bonusFarmingThreshold: 150000,
   hmtPerTransferMax: 0, hmtDailyMax: 0, hmtMonthlyMax: 0, hmtMin: 0,
@@ -698,7 +698,7 @@ function normalizeCoinControl(raw) {
     referralBonus: amount("referralBonus"),
     houseFeePercent: percent("houseFeePercent"),
     giftReceiverPercent: percent("giftReceiverPercent"),
-    storeBurnPercent: percent("storeBurnPercent"),
+    storeBurnPercent: 0, // removed: store spend goes 100% to House Bank
     betMax: amount("betMax"),
     circulationTarget: amount("circulationTarget"),
     pauseBonuses: src.pauseBonuses === true,
@@ -752,10 +752,24 @@ function coinControlGiftCoins(price, settings) {
   return Math.max(1, Math.round(p * s.giftReceiverPercent / 100));
 }
 function coinControlStoreSplit(price, settings) {
-  const s = normalizeCoinControl(settings);
   const p = Math.max(0, Math.floor(Number(price) || 0));
-  const burned = Math.round(p * s.storeBurnPercent / 100);
-  return { burned, owner: Math.max(0, p - burned) };
+  // No burn: 100% of store/VIP/frame/bubble/emoji spend is
+  // House Bank income (owner direction v20v).
+  return { burned: 0, owner: p, houseBank: p };
+}
+function giftHouseBankSplit(price, settings, hasReceiver) {
+  const p = Math.max(0, Math.floor(Number(price) || 0));
+  const receiver = hasReceiver === false ? 0
+    : Math.min(p, coinControlGiftCoins(p, settings));
+  return { price: p, receiver, houseBank: Math.max(0, p - receiver) };
+}
+function giftHouseBankPercent(settings) {
+  const s = normalizeCoinControl(settings);
+  return Math.round((100 - s.giftReceiverPercent) * 100) / 100;
+}
+function formatCoinPercent(value) {
+  const v = Math.round((Number(value) || 0) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : String(v).replace(/0+$/, "").replace(/\.$/, "");
 }
 function coinControlPrizePool(pot, settings) {
   const s = normalizeCoinControl(settings);
@@ -1109,7 +1123,24 @@ function luckyBreakEvenTickets(prizeCoins) {
 // live legacy draw never changes under its ticket buyers.
 function luckyIsHouseIncome(draw) {
   return !!(draw && (draw.economics === "house_income" ||
+    draw.economics === "house_bank" ||
     draw.ticketIncomeToHouse === true));
+}
+// Real house bank (v20v): new draws reserve the prize from the
+// Owner balance at create time; winner is paid from that reserve
+// (no new coins). Existing open draws have no reserve, so the
+// prize is deducted from Owner at settle instead.
+function luckyPrizeReserved(draw) {
+  return Math.max(0, Math.floor(Number(draw && draw.prizeReserved) || 0));
+}
+function luckySettleOwnerDebit(draw) {
+  const prize = Math.max(0, Math.floor(Number(draw && draw.prizeCoins) || 0));
+  return luckyPrizeReserved(draw) >= prize && prize > 0 ? 0 : prize;
+}
+// Solo house bank: Owner delta = bet - payout. Net loss credits
+// Owner, net profit (payout > bet) deducts Owner, bet-back = 0.
+function soloHouseBankDelta(bet, payout) {
+  return Math.floor(Number(bet) || 0) - Math.floor(Number(payout) || 0);
 }
 function luckyDrawPayout(draw, settings) {
   const pot = luckyDrawPot(draw);
@@ -1612,6 +1643,22 @@ let coinControlAudit = [];
 function applyCoinControl(raw) {
   coinControl = normalizeCoinControl(raw);
   coinControlLoaded = true;
+  const giftPct = formatCoinPercent(coinControl.giftReceiverPercent);
+  const housePct = formatCoinPercent(giftHouseBankPercent(coinControl));
+  const storeGiftNote = document.getElementById("store-gift-note");
+  if (storeGiftNote) storeGiftNote.textContent =
+    "Tap a gift to send it. Receiver gets " + giftPct +
+    "% coins back · House Bank gets " + housePct + "% 💝";
+  const giftRewardNote = document.getElementById("gift-reward-note");
+  if (giftRewardNote) giftRewardNote.innerHTML =
+    "💝 Receiver gets <b>" + giftPct +
+    "% of the gift price in coins</b> + 20% XP · House Bank gets " +
+    housePct + "% · You get 80% XP";
+  const coinBizIntro = document.getElementById("coin-biz-intro");
+  if (coinBizIntro) coinBizIntro.innerHTML =
+    "🪙 <b>Coins in circulation</b> = every user's balance (Owner personal + Staff + Admin + sellers + users) <b>+ House Bank</b>. Gift " +
+    housePct + "% (receiver " + giftPct +
+    "%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank — no burn. House Bank recharge mints new coins into House Bank (unlimited, Owner only).";
   if (typeof renderCoinControl === "function") renderCoinControl();
   if (typeof renderVip === "function" &&
       document.getElementById("view-vip") &&
@@ -4531,6 +4578,8 @@ async function enterApp(user) {
   // bonus auto-claims with popup. After restore so showView's
   // closeAllModals cannot hide the popup.
   checkDailyStreak().catch(() => {});
+  fetchHouseBank().catch(() => {});
+  processHouseBankQueue().catch(() => {});
   settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
@@ -4540,6 +4589,7 @@ async function enterApp(user) {
     expireOldApplications();
     checkMyRenewal().catch(() => {});
     checkDailyStreak().catch(() => {}); // app left open past midnight
+    processHouseBankQueue().catch(() => {});
     settleTrailPending(myUid).catch(() => {});
   }, 60 * 60 * 1000);
 }
@@ -6093,7 +6143,7 @@ async function buyVip(tierKey, btn) {
       "⭐ Star VIP: " + result.plan.label + " " + result.plan.days +
       " days (until " + fmtDate(result.plan.expiresAt) + ")",
       { balanceAfter: result.after });
-    await applyStoreBurn(result.plan.price,
+    await applyStoreToHouseBank(result.plan.price,
       "Star VIP " + result.plan.label);
     toast("⭐ Star " + VIP_TIERS[result.plan.nextTier].label +
       " VIP active until " + fmtDate(result.plan.expiresAt) + " 🎉", 5000);
@@ -6251,7 +6301,7 @@ function luckyDrawCardHTML(d) {
       <span><small>Tickets</small><b>${fmtCredits(tickets.length)}</b></span>
       <span><small>My tickets</small><b>${fmtCredits(mine)}</b></span>
     </div>
-    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Prize pool 🪙 ${fmtCredits(pay.prize)} · ${pay.houseIncome ? "ticket coins go to Owner house income" : "house fee " + pay.feePercent + "% of pot"}${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""} · every users can buy</p>
+    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Prize pool 🪙 ${fmtCredits(pay.prize)} · ${pay.houseIncome ? "ticket coins go to House Bank · prize reserved in House Bank" : "house fee " + pay.feePercent + "% of pot"}${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""} · every users can buy</p>
     <p class="lucky-hash">🔒 Sealed fingerprint <code>${esc(String(d.seedHash || "").slice(0, 18))}…</code>${d.seed ? " · seed revealed ✓" : ""}</p>
     ${drawn && d.winnerName ? `<div class="lucky-winner">🏆 Winner <b>${esc(d.winnerName)}</b> won 🪙 ${fmtCredits(d.winnerCoins || pay.winnerCoins)}${d.winningTicketId ? `<small>Winning ticket ${esc(String(d.winningTicketId).slice(-8))}</small>` : ""}</div>` : ""}
     ${open && !canBuyLuckyTickets() ? `<p class="lucky-no-buy">🚫 Owner and Staff cannot buy tickets.</p>` : ""}
@@ -6341,7 +6391,7 @@ async function renderLuckyDraw(providedItems) {
           <li>Choose a live draw and buy 1 or more tickets. Every users can buy. Owner and Staff cannot buy because they create the Lucky Draw.</li>
           <li>More tickets = more chances. Max per user is shown on each draw.</li>
           <li>At end time the winner is drawn automatically (Owner/Staff can draw early).</li>
-          <li>Winner gets the full prize pool shown on the draw (default 🪙 100,000). Ticket price is auto 0.1% of the prize (🪙 100); ticket coins go to Owner house income and do not increase the prize.</li>
+          <li>Winner gets the full prize pool shown on the draw (default 🪙 100,000), paid from the prize reserve held in House Bank since the draw was created — no new coins are created. Ticket price is auto 0.1% of the prize (🪙 100); ticket coins go to Owner house income and do not increase the prize.</li>
           <li>Draws created before this rule keep their old ticket-pot prize, shown on their card.</li>
           <li>🔒 A sealed fingerprint is published before tickets sell; the winner is derived from it + final ticket IDs, so anyone can verify.</li>
         </ol>
@@ -6507,8 +6557,30 @@ async function createLuckyDraw() {
     preCheck.max + " active draws (" + preCheck.active + "/" +
     preCheck.max + "). Cancel, draw or delete one first, or raise the limit.");
   luckyBusy = true;
+  let reserveRefKey = "";
+  let reserveDone = false;
   try {
     const ref = db.ref("luckyDraws").push();
+    reserveRefKey = ref.key;
+    // Real house bank: reserve the full prize from House Bank
+    // now (Staff creating also uses House Bank). Must have
+    // enough — create is blocked when balance is short.
+    const reserved = await debitHouseBank(prizeCoins,
+      "lucky_reserve_" + ref.key, {
+        type: "lucky_reserve", source: "lucky_reserve",
+        gameId: ref.key, pot: prizeCoins, ts: now(),
+        uid: myUid, username: me ? me.username : "",
+        label: "🎟️ Lucky prize reserve: " + title
+      }, { noQueue: true });
+    if (!reserved) {
+      await fetchHouseBank();
+      return fail("🏦 House Bank must have enough: prize 🪙 " +
+        fmtCredits(prizeCoins) + ", House Bank 🪙 " +
+        fmtCredits(houseBankBalance()) +
+        ". Owner: transfer coins to House Bank first " +
+        "(Owner Panel → Coin Business).");
+    }
+    reserveDone = true;
     const seed = "heychum-lucky-" + ref.key + "-" + now() + "-" +
       Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
     const seedHash = await sha256Hex(seed);
@@ -6516,7 +6588,9 @@ async function createLuckyDraw() {
     catch (e) { /* seed reveal is optional; fingerprint verifies draw */ }
     const newDraw = { title, ticketPrice, prizeCoins, endsAt,
       maxTicketsPerUser, status: "open", seedHash, tickets: {},
-      economics: "house_income", ticketIncomeToHouse: true,
+      economics: "house_bank", ticketIncomeToHouse: true,
+      prizeReserved: prizeCoins, prizeReservedAt: now(),
+      prizeReserveOwnerUid: founderUidCache || "",
       houseFeePercent: 0,
       createdAt: now(), createdBy: myUid, createdByName: me.username };
     // Max 10 active draws, enforced inside one transaction on
@@ -6538,6 +6612,15 @@ async function createLuckyDraw() {
     const saved = tx.committed && tx.snapshot && tx.snapshot.exists()
       ? tx.snapshot.val() : null;
     if (!saved || !saved[ref.key]) {
+      // Create failed after reserving: refund the reserve to Owner.
+      await moveHouseBank(prizeCoins,
+        "lucky_reserve_refund_" + ref.key, {
+          type: "lucky_reserve_refund", source: "lucky_reserve_refund",
+          gameId: ref.key, pot: prizeCoins, ts: now(),
+          uid: myUid, username: me ? me.username : "",
+          label: "↩️ Lucky prize reserve returned: " + title
+        }).catch(() => {});
+      reserveDone = false;
       try { localStorage.removeItem("heychum_lucky_seed_" + ref.key); }
       catch (e) { /* ignore */ }
       return fail(abortReason === "limit"
@@ -6548,15 +6631,38 @@ async function createLuckyDraw() {
     }
     luckyDrawsCache = [...luckyDrawsCache.filter(d => d.id !== ref.key),
       { id: ref.key, ...newDraw }];
-    toast("🎟️ Lucky Draw created: " + title);
+    toast("🎟️ Lucky Draw created: " + title + " · 🪙 " +
+      fmtCredits(prizeCoins) + " prize reserved from House Bank");
     writeAdminLog("lucky_draw_create",
       { uid: myUid, username: title }, prizeCoins,
       "Ticket " + ticketPrice + " · max " + maxTicketsPerUser).catch(() => {});
   } catch (e) {
+    if (reserveDone && reserveRefKey)
+      await moveHouseBank(prizeCoins,
+        "lucky_reserve_refund_" + reserveRefKey, {
+          type: "lucky_reserve_refund", source: "lucky_reserve_refund",
+          gameId: reserveRefKey, pot: prizeCoins, ts: now(),
+          uid: myUid, username: me ? me.username : "",
+          label: "↩️ Lucky prize reserve returned: " + title
+        }).catch(() => {});
     fail("Could not create draw. Check connection.");
   } finally {
     luckyBusy = false; renderLuckyDraw(luckyDrawsCache);
   }
+}
+// Refund a held prize reserve to Owner (cancel / no tickets /
+// delete-open). Idempotent key: safe to call more than once.
+async function refundLuckyPrizeReserve(draw, drawId) {
+  const reserved = luckyPrizeReserved(draw);
+  if (!reserved || !drawId) return false;
+  if (draw && draw.status === "drawn") return false;
+  return moveHouseBank(reserved, "lucky_reserve_refund_" + drawId, {
+    type: "lucky_reserve_refund", source: "lucky_reserve_refund",
+    gameId: drawId, pot: reserved, ts: now(),
+    uid: myUid, username: me ? me.username : "",
+    label: "↩️ Lucky prize reserve returned: " +
+      ((draw && draw.title) || "Lucky Draw")
+  });
 }
 /* RTDB transaction helper (v20o): applyLocally=false so the
    update fn receives the real server value. With the default
@@ -6712,9 +6818,12 @@ async function settleLuckyDraw(drawId, auto) {
       return { ...cur, status: "cancelled", cancelledAt: ts,
         cancelReason: "no_tickets" };
     });
-    if (tx0.committed && tx0.snapshot.exists())
+    if (tx0.committed && tx0.snapshot.exists()) {
       luckyDrawsCache = luckyDrawsCache.map(d => d.id === drawId
         ? { id: drawId, ...tx0.snapshot.val() } : d);
+      await refundLuckyPrizeReserve(tx0.snapshot.val(), drawId)
+        .catch(() => {});
+    }
     return true;
   }
   const winner = luckyDrawWinner(before);
@@ -6732,6 +6841,8 @@ async function settleLuckyDraw(drawId, auto) {
       winningTicketId: w.id, winnerCoins: p.winnerCoins,
       pot: p.pot, ticketIncome: p.ticketIncome || 0,
       houseFee: p.houseFee, feePercent: p.feePercent,
+      prizePaidFromReserve: luckyPrizeReserved(cur) > 0,
+      prizeReserveReleasedAt: ts,
       seed: seed || null };
   });
   if (!tx.committed || !tx.snapshot.exists() ||
@@ -6741,6 +6852,17 @@ async function settleLuckyDraw(drawId, auto) {
     ? { id: drawId, ...finalDraw } : d);
   const winnerUid = finalDraw.winnerUid;
   const winnerCoins = Number(finalDraw.winnerCoins) || pay.winnerCoins;
+  // Existing open draw with no reserve: deduct the prize from
+  // Owner now, so the winner is never paid with new coins.
+  // (Reserved draws already deducted at create; debit = 0.)
+  const ownerDebit = luckySettleOwnerDebit(finalDraw);
+  if (ownerDebit > 0)
+    await debitHouseBank(ownerDebit, "lucky_prize_" + drawId, {
+      type: "lucky_prize", source: "lucky_prize",
+      gameId: drawId, pot: ownerDebit, ts,
+      uid: winnerUid, username: finalDraw.winnerName || "",
+      label: "🏆 Lucky prize paid by Owner: " + before.title
+    }).catch(() => {});
   if (winnerCoins > 0) {
     await creditUserOnce(winnerUid, winnerCoins, 0,
       "lucky_win_" + drawId,
@@ -6802,30 +6924,22 @@ async function cancelLuckyDraw(btn, drawId) {
         "🎟️ " + draw.title + " cancelled — 🪙 " + fmtCredits(refund) +
         " refunded.", "lucky_refund").catch(() => {});
     }
+    // Prize reserve goes back to Owner on cancel.
+    await refundLuckyPrizeReserve(draw, drawId).catch(() => {});
     // House-income draws already paid ticket coins to the
     // Owner on each buy; refunding buyers must claw that income
-    // back (negative house-fee entry, idempotent) so a cancel
+    // back (negative house-bank entry, idempotent) so a cancel
     // never mints coins.
     if (luckyIsHouseIncome(draw)) {
       const income = luckyDrawPot(draw);
-      const founderUid = income > 0
-        ? await resolveFounderUid().catch(() => null) : null;
-      if (founderUid && income > 0) {
-        const clawKey = "lucky_ticket_clawback_" + drawId;
-        await creditUserOnce(founderUid, -income, 0, clawKey,
-          { type: "house_fee",
-            label: "↩️ Lucky ticket income returned: " + draw.title })
-          .catch(() => {});
-        await recordHouseFee(clawKey, {
-          type: "lucky_ticket", source: "lucky_ticket",
-          gameId: drawId, pot: income, fee: -income, ts: now(),
-          uid: myUid, username: me ? me.username : ""
-        }).catch(() => {});
-        if (founderUid === myUid && me) {
-          me.credits = (me.credits || 0) - income;
-          renderMe();
-        }
-      }
+      if (income > 0)
+        await moveHouseBank(-income,
+          "lucky_ticket_clawback_" + drawId, {
+            type: "lucky_ticket", source: "lucky_ticket",
+            gameId: drawId, pot: income, ts: now(),
+            uid: myUid, username: me ? me.username : "",
+            label: "↩️ Lucky ticket income returned: " + draw.title
+          }).catch(() => {});
     }
     toast("↩️ Lucky Draw cancelled and tickets refunded.");
   } catch (e) {
@@ -6863,6 +6977,10 @@ async function deleteLuckyDraw(btn, drawId) {
       toast("🎟️ Tickets were sold — Cancel + refund first, then Delete.");
       return;
     }
+    // Deleting an open/cancelled draw returns any held prize
+    // reserve to Owner (idempotent; drawn draws keep it paid).
+    if (cached && cached.status !== "drawn")
+      await refundLuckyPrizeReserve(cached, drawId).catch(() => {});
     // Committed delete, or it was already gone: either way it
     // must vanish from the list immediately.
     luckyDrawsCache = luckyDrawsCache.filter(d => d.id !== drawId);
@@ -7457,80 +7575,293 @@ async function changeCredits(delta, type, label) {
   return newBal;
 }
 
-/* ---------------- House fees (paid to the founder) ----------------
-   Bot-game 5% fees and solo-game lost bets go to the founder account
-   (username "chum") instead of disappearing. Credits use the same
-   per-user ledger as bot payouts (creditUserOnce), and each fee is
-   recorded under houseFees/{ledgerKey} — a deterministic child key
-   rather than push(), so a retried settlement can never double-pay
-   or double-record. */
+/* ---------------- 🏦 House Bank wallet (v20v) ----------------
+   Separate wallet from Owner balance: houseBank/{balance,
+   totalIn,totalOut,appliedKeys}. Owner transfers coins in/out;
+   house income (bot fees, solo losses, Lucky tickets, Red
+   Envelope fee, Patti profit, Bot Warrior prize) goes INTO
+   House Bank; payouts/prizes (solo net profit, Patti gap,
+   Lucky prize reserve, Bot Warrior bet) come OUT of it.
+   Every move is idempotent (appliedKeys + houseFees ledger).
+   Payouts that exceed the balance are queued in
+   houseBankQueue pending Owner top-up (never silently lost,
+   never negative by default) and the Owner is alerted.
+   Historical houseFeesTotal on Owner profile is separate. */
 let founderUidCache = null;
+let houseBankState = { balance: 0, totalIn: 0, totalOut: 0 };
+let houseBankKnown = false;
+let houseBankQueueCount = 0;
+let houseBankQueueBusy = false;
+const HOUSE_BANK_LOW = 100000; // low-balance warning level
 async function resolveFounderUid() {
   if (founderUidCache) return founderUidCache;
-  const snap = await db.ref("usernames/chum").once("value");
-  const val = snap.exists() ? snap.val() : null;
-  founderUidCache = (val && val.uid) || null; // only cache a hit
-  return founderUidCache;
+  if (me && me.role === "founder" && myUid) {
+    founderUidCache = myUid; return founderUidCache;
+  }
+  // By founder ROLE, not username (Owner may rename ID).
+  try {
+    const snap = await db.ref("users").orderByChild("role")
+      .equalTo("founder").limitToFirst(1).once("value");
+    if (snap.exists()) {
+      const uid = Object.keys(snap.val() || {})[0];
+      if (uid) { founderUidCache = uid; return uid; }
+    }
+  } catch (e) { /* fall through */ }
+  const known = Object.keys(allUsers || {})
+    .find(uid => allUsers[uid] && allUsers[uid].role === "founder");
+  if (known) { founderUidCache = known; return known; }
+  try {
+    const snap = await db.ref("usernames/chum").once("value");
+    const val = snap.exists() ? snap.val() : null;
+    if (val && val.uid) {
+      const prof = await db.ref("users/" + val.uid).once("value");
+      if (prof.exists() && prof.val().role === "founder") {
+        founderUidCache = val.uid; return val.uid;
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return null;
 }
+async function fetchHouseBank() {
+  try {
+    const snap = await db.ref("houseBank").once("value");
+    const v = snap.exists() ? snap.val() : {};
+    houseBankState = { balance: Number(v.balance) || 0,
+      totalIn: Number(v.totalIn) || 0,
+      totalOut: Number(v.totalOut) || 0 };
+    houseBankKnown = true;
+  } catch (e) { /* keep last known */ }
+  return houseBankState;
+}
+function houseBankBalance() { return Number(houseBankState.balance) || 0; }
 async function recordHouseFee(key, entry) {
   let created = false;
-  const result = await db.ref("houseFees/" + key)
-    .transaction((cur) => { if (cur) return cur; created = true; return entry; });
-  // Keep the Owner profile total in step with the ledger. Guarded by
-  // appliedHouseFees/{key} inside the same profile transaction, so a
-  // retried settlement can never count one fee twice.
-  const fee = Number(entry && entry.fee) || 0;
-  if (result.committed && fee) {
-    const founderUid = await resolveFounderUid().catch(() => null);
-    if (founderUid) {
-      await db.ref("users/" + founderUid).transaction((cur) => {
-        if (!cur || typeof cur !== "object") return cur;
-        const next = botClone(cur);
-        next.appliedHouseFees = next.appliedHouseFees || {};
-        if (next.appliedHouseFees[key]) return next;
-        next.appliedHouseFees[key] = fee;
-        next.houseFeesTotal = (Number(next.houseFeesTotal) || 0) + fee;
-        return next;
-      }).catch(() => {});
-    }
-  }
+  const clean = JSON.parse(JSON.stringify(entry || {}));
+  await db.ref("houseFees/" + key)
+    .transaction((cur) => { if (cur) return cur; created = true; return clean; });
   return created;
 }
-// Credit a house fee to the founder + record it. Returns false when
-// there is no founder account (fee skipped) or crediting failed.
+async function alertOwnerHouseBank(title, detail) {
+  try {
+    const founderUid = await resolveFounderUid();
+    if (founderUid && founderUid !== myUid)
+      await notifyUser(founderUid, "🏦", title, detail, "house_bank");
+    else if (founderUid === myUid) toast("🏦 " + title + " — " + detail, 6000);
+  } catch (e) { /* alert best-effort */ }
+}
+async function enqueueHouseBank(amount, key, entry, reason) {
+  try {
+    const clean = JSON.parse(JSON.stringify(
+      { amount, entry: entry || {}, reason: reason || "failed",
+        ts: now(), attempts: 0 }));
+    await db.ref("houseBankQueue/" + key).transaction(cur => cur || clean);
+    houseBankQueueCount += 1;
+    return true;
+  } catch (e) { return false; }
+}
+/* Signed House Bank move. amount>0 income in, amount<0 payout out.
+   opts.requireEnough: abort if balance would go negative.
+   opts.noQueue: do not queue on failure/insufficient. */
+async function moveHouseBank(amount, key, entry, opts) {
+  amount = Math.floor(Number(amount) || 0);
+  if (!amount || !key) return amount === 0;
+  const options = opts || {};
+  let applied = false, insufficient = false, balanceAfter = null;
+  try {
+    const result = await db.ref("houseBank").transaction(cur => {
+      applied = false; insufficient = false;
+      const next = cur && typeof cur === "object" ? { ...cur } : {};
+      next.balance = Number(next.balance) || 0;
+      next.totalIn = Number(next.totalIn) || 0;
+      next.totalOut = Number(next.totalOut) || 0;
+      next.appliedKeys = next.appliedKeys || {};
+      if (next.appliedKeys[key]) { balanceAfter = next.balance; return next; }
+      if (amount < 0 && options.requireEnough &&
+          next.balance + amount < 0) {
+        insufficient = true; balanceAfter = next.balance;
+        return undefined;
+      }
+      next.balance += amount;
+      if (amount > 0) next.totalIn += amount;
+      else next.totalOut += -amount;
+      next.appliedKeys[key] = amount;
+      const keys = Object.keys(next.appliedKeys);
+      if (keys.length > 500)
+        keys.slice(0, keys.length - 500)
+          .forEach(k => delete next.appliedKeys[k]);
+      next.updatedAt = now();
+      applied = true; balanceAfter = next.balance;
+      return next;
+    }, null, false);
+    if (!result.committed) {
+      if (!options.noQueue)
+        await enqueueHouseBank(amount, key, entry,
+          insufficient ? "insufficient" : "failed");
+      if (insufficient)
+        alertOwnerHouseBank("House Bank low — payout pending",
+          "Need 🪙 " + fmtCredits(-amount) + ", House Bank has 🪙 " +
+          fmtCredits(balanceAfter || 0) +
+          ". Top up House Bank in Owner Panel → Coin Business.");
+      return false;
+    }
+    const v = result.snapshot && result.snapshot.exists()
+      ? result.snapshot.val() : {};
+    houseBankState = { balance: Number(v.balance) || 0,
+      totalIn: Number(v.totalIn) || 0, totalOut: Number(v.totalOut) || 0 };
+    houseBankKnown = true;
+    await recordHouseFee(key, { ...(entry || {}), fee: amount,
+      ts: (entry && entry.ts) || now() }).catch(() => {});
+    if (applied && amount < 0 && houseBankState.balance < HOUSE_BANK_LOW)
+      alertOwnerHouseBank("House Bank low",
+        "Balance 🪙 " + fmtCredits(houseBankState.balance) +
+        ". Top up in Owner Panel → Coin Business.");
+    return true;
+  } catch (e) {
+    if (!options.noQueue)
+      await enqueueHouseBank(amount, key, entry, "failed");
+    return false;
+  }
+}
+function debitHouseBank(amount, key, entry, opts) {
+  // Payouts/reserves must be covered by House Bank balance.
+  return moveHouseBank(-Math.abs(Math.floor(Number(amount) || 0)),
+    key, entry, { requireEnough: true, ...(opts || {}) });
+}
 async function creditHouseFee(amount, ledgerKey, entry) {
   if (!amount || amount <= 0) return false;
-  const founderUid = await resolveFounderUid();
-  if (!founderUid) return false;
-  const feeSource = {
-    lowcard: "LowCard", cricket: "Cricket Bot", ludo: "Ludo",
-    gurkha: "Gurkha Battle", patti: "Gurkha Patti",
-    "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
-    "solo-lucky": "Lucky Number", "solo-slot": "Slot",
-    "lucky-draw": "Lucky Draw", "lucky_ticket": "Lucky Draw tickets",
-    "red-envelope": "Red Envelope"
-  }[entry.type] || entry.type || "game";
-  const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey,
-    { type: "house_fee", label: "🏦 House fee (" + feeSource + ")" });
-  if (!paid) return false;
-  await recordHouseFee(ledgerKey, { ...entry, fee: amount, ts: entry.ts || now() });
-  return true;
+  return moveHouseBank(amount, ledgerKey, entry || {});
 }
-// Solo games: a lost bet is house income. Best-effort — a fee failure
-// must never break the game itself. Founder losing solo = no transfer.
-async function paySoloHouseFee(game, lost, bet, roomId) {
+async function processHouseBankQueue() {
+  if (houseBankQueueBusy || !myUid) return;
+  houseBankQueueBusy = true;
   try {
-    if (!me || me.role === "founder") return;
-    const founderUid = await resolveFounderUid();
-    if (!founderUid || founderUid === myUid) return;
-    const ts = now();
-    const key = "solo_" + myUid + "_" + ts + "_" +
-      Math.random().toString(36).slice(2, 8);
-    await creditHouseFee(lost, key, {
-      gameId: key, type: "solo-" + game, pot: bet, ts, roomId,
-      uid: myUid, username: me.username
-    });
-  } catch (e) { /* ignore: game result already stands */ }
+    const snap = await db.ref("houseBankQueue").once("value");
+    if (!snap.exists()) { houseBankQueueCount = 0; return; }
+    const items = [];
+    snap.forEach(child => items.push({ key: child.key, ...child.val() }));
+    houseBankQueueCount = items.length;
+    for (const item of items.slice(0, 50)) {
+      const ok = await moveHouseBank(item.amount, item.key,
+        item.entry || {}, { requireEnough: item.amount < 0,
+          noQueue: true });
+      if (ok) {
+        await db.ref("houseBankQueue/" + item.key).remove()
+          .catch(() => {});
+        houseBankQueueCount = Math.max(0, houseBankQueueCount - 1);
+      }
+    }
+  } catch (e) { /* retry next tick/login */ }
+  finally { houseBankQueueBusy = false; }
+}
+/* Owner-only transfers Owner balance <-> House Bank. */
+async function transferOwnerToHouseBank(amountRaw) {
+  if (!isFounder()) return toast("🚫 Owner only.");
+  const amount = Math.floor(Number(amountRaw) || 0);
+  if (amount < 1) return toast("Enter coins to transfer.");
+  if ((me.credits || 0) < amount)
+    return toast("Not enough Owner coins — you have 🪙 " +
+      fmtCredits(me.credits || 0));
+  const key = "hb_transfer_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8);
+  const debited = await creditUserOnce(myUid, -amount, 0, key + "_owner",
+    { type: "house_fee", label: "🏦 Transfer to House Bank" });
+  if (!debited) return toast("Transfer failed. Try again.");
+  me.credits = (me.credits || 0) - amount; renderMe();
+  const ok = await moveHouseBank(amount, key + "_bank", {
+    type: "house_transfer_in", source: "house_transfer_in",
+    pot: amount, ts: now(), uid: myUid, username: me.username,
+    label: "🏦 Owner transfer to House Bank" });
+  toast(ok ? "🏦 Transferred 🪙 " + fmtCredits(amount) +
+    " to House Bank. Balance 🪙 " + fmtCredits(houseBankBalance())
+    : "🏦 Transfer queued — will complete on retry.");
+  processHouseBankQueue().catch(() => {});
+  renderCoinBusiness();
+}
+async function withdrawHouseBankToOwner(amountRaw) {
+  if (!isFounder()) return toast("🚫 Owner only.");
+  const amount = Math.floor(Number(amountRaw) || 0);
+  if (amount < 1) return toast("Enter coins to withdraw.");
+  await fetchHouseBank();
+  if (houseBankBalance() < amount)
+    return toast("🏦 House Bank has only 🪙 " +
+      fmtCredits(houseBankBalance()));
+  const key = "hb_withdraw_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8);
+  const ok = await debitHouseBank(amount, key + "_bank", {
+    type: "house_transfer_out", source: "house_transfer_out",
+    pot: amount, ts: now(), uid: myUid, username: me.username,
+    label: "🏦 House Bank withdraw to Owner" }, { noQueue: true });
+  if (!ok) return toast("🏦 Withdraw failed — House Bank balance changed.");
+  const credited = await creditUserOnce(myUid, amount, 0, key + "_owner",
+    { type: "house_fee", label: "🏦 Withdraw from House Bank" });
+  if (!credited) {
+    await moveHouseBank(amount, key + "_refund", {
+      type: "house_transfer_in", source: "house_transfer_in",
+      pot: amount, ts: now(), uid: myUid, username: me.username,
+      label: "↩️ House Bank withdraw returned" });
+    return toast("Withdraw failed — coins returned to House Bank.");
+  }
+  me.credits = (me.credits || 0) + amount; renderMe();
+  toast("🏦 Withdrew 🪙 " + fmtCredits(amount) +
+    " to Owner. House Bank 🪙 " + fmtCredits(houseBankBalance()));
+  renderCoinBusiness();
+}
+/* Owner-only unlimited House Bank recharge: mints NEW coins
+   directly into House Bank (not personal Owner balance),
+   audit-logged, and recorded as created circulation in
+   Coin Business via the house_recharge ledger entry. */
+async function rechargeHouseBank(amountRaw) {
+  if (!isFounder()) return toast("🚫 Owner only.");
+  const amount = Math.floor(Number(amountRaw) || 0);
+  if (!Number.isFinite(amount) || amount < 1)
+    return toast("Enter House Bank recharge coins.");
+  const key = "hb_recharge_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8);
+  const ok = await moveHouseBank(amount, key, {
+    type: "house_recharge", source: "house_recharge",
+    pot: amount, created: true, ts: now(), uid: myUid,
+    username: me.username,
+    label: "🏦 House Bank recharge (new coins created)" });
+  await db.ref("adminLogs").push({
+    action: "house_bank_recharge", adminUid: myUid,
+    adminName: me ? me.username : "", targetUid: "",
+    targetName: "House Bank", amount,
+    detail: "House Bank recharge +" + amount +
+      " new coins created (unlimited, Owner only)",
+    ts: now() }).catch(() => {});
+  toast(ok ? "🏦 House Bank recharged +🪙 " + fmtCredits(amount) +
+    ". Balance 🪙 " + fmtCredits(houseBankBalance())
+    : "🏦 Recharge queued — will complete on retry.");
+  processHouseBankQueue().catch(() => {});
+  renderCoinBusiness();
+}
+/* Solo: net loss -> House Bank in; net profit -> House Bank out
+   (queued pending top-up if balance is short; player already paid).
+   Bet-back = no move. */
+async function settleSoloHouseBank(game, bet, payout, roomId) {
+  const delta = soloHouseBankDelta(bet, payout);
+  if (!delta || !me) return true;
+  const ts = now();
+  const key = "solo_" + myUid + "_" + ts + "_" +
+    Math.random().toString(36).slice(2, 8);
+  return moveHouseBank(delta, key, {
+    gameId: key, type: "solo-" + game, pot: bet, payout, ts, roomId,
+    uid: myUid, username: me.username,
+    label: delta > 0 ? "🏦 Solo loss to House Bank"
+      : "🏦 Solo winnings paid by House Bank"
+  }, { requireEnough: delta < 0 });
+}
+async function paySoloHouseFee(game, lost, bet, roomId) {
+  return settleSoloHouseBank(game, bet, bet - lost, roomId);
+}
+const SOLO_MAX_MULT = { dice: 2, cricket: 3, lucky: 8, slot: 50 };
+function soloLabelForHouseBank(game) {
+  return { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
+    lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
+}
+function soloMaxBetForHouseBank(game, balance) {
+  const mult = SOLO_MAX_MULT[game] || 2;
+  return Math.floor(Math.max(0, Number(balance) || 0) / (mult - 1));
 }
 
 /* ---------------- Invite Friends (referral) ----------------
@@ -8750,24 +9081,29 @@ function renderGiftRecipients(query) {
       sendGift(gift);
     }));
 }
-/* Gift receiver reward (owner direction 2026-12-19): sender
-   pays the full price; the receiver gets 5% of the price back
-   in coins (rounded, at least 1 coin) to attract users. XP is
-   split sender 80% / receiver 20% of a total pool:
-   floor(price/1000)*10, at least 10, capped at 500 — so a
-   100,000 gift = 500 XP pool (sender 400, receiver 100) and
-   the receiver also gets 5,000 coins. This is separate from
-   the 5% trail pending paid to the sender's tagger. */
-function giftReward(price) {
+/* Gift receiver reward (final owner direction 2026-12-20):
+   sender pays the full price; by default the receiver gets 5%
+   of the price back in coins and the remaining 95% goes to
+   House Bank (room gift with no receiver: 100% to House Bank).
+   The Owner can change the receiver % in Coin Control; House
+   Bank always gets the rest. XP is unchanged: split sender 80%
+   / receiver 20% of a total pool floor(price/1000)*10, at least
+   10, capped at 500 — so a 100,000 gift = 500 XP pool (sender
+   400, receiver 100) and, at the default 5%, the receiver also
+   gets 5,000 coins while House Bank gets 95,000. This is
+   separate from the 5% trail pending paid to the sender's
+   tagger. */
+function giftReward(price, hasReceiver) {
   const p = Math.max(0, Math.floor(Number(price) || 0));
   const totalXP = Math.min(500, Math.max(10, Math.floor(p / 1000) * 10));
   const receiverXP = Math.round(totalXP * 0.2);
+  const split = giftHouseBankSplit(p, coinControl, hasReceiver);
   return {
-    coins: coinControlGiftCoins(p, coinControl),
+    coins: split.receiver, houseCoins: split.houseBank,
     totalXP, receiverXP, senderXP: totalXP - receiverXP
   };
 }
-// Credit the receiver's 5% coins + 20% XP in one profile
+// Credit the receiver's gift coins (default 5%) + 20% XP in one profile
 // transaction (level recomputed from the new XP), then record
 // coin history. Best-effort like the other gift side-effects:
 // a failure here must not undo the gift itself.
@@ -8784,7 +9120,7 @@ async function creditGiftReceiver(target, gift, reward) {
       });
     if (!result.committed) return false;
     recordCoinHistory(target.uid, reward.coins, "gift_received",
-      "🎁 Gift reward (" + coinControl.giftReceiverPercent + "%): " + gift.emoji + " " + gift.name +
+      "🎁 Gift reward (" + formatCoinPercent(coinControl.giftReceiverPercent) + "%): " + gift.emoji + " " + gift.name +
       " from " + me.username,
       balanceAfter != null ? { balanceAfter } : {});
     return true;
@@ -8804,10 +9140,21 @@ async function sendGift(gift) {
   giftBusy = true;
   try {
     const target = giftTarget;
-    const reward = giftReward(gift.price);
+    const reward = giftReward(gift.price, !!target);
     const toName = target ? target.username : "the room";
     await changeCredits(-gift.price, "gift_sent",
       "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + toName);
+    if (reward.houseCoins > 0) {
+      const hbKey = "gift_house_" + myUid + "_" + now() + "_" +
+        Math.random().toString(36).slice(2, 8);
+      await moveHouseBank(reward.houseCoins, hbKey, {
+        type: "gift_house", source: "gift_house", pot: gift.price,
+        receiverCoins: reward.coins, ts: now(), uid: myUid,
+        username: me.username,
+        toUid: target ? target.uid : "", toName,
+        label: "🎁 Gift to House Bank: " + gift.emoji + " " + gift.name +
+          " to " + toName });
+    }
     const premiumMsg = gift.premium ? {
       type: "premiumGift",
       premiumGift: { id: gift.id, emoji: gift.emoji, name: gift.name,
@@ -8829,7 +9176,7 @@ async function sendGift(gift) {
       notifyUser(target.uid, gift.premium ? "💎" : "🎁",
         gift.premium ? "Premium gift received" : "Gift received",
         me.username + " sent you a " + gift.emoji + " " + gift.name +
-        "! You got 🪙 " + fmtCredits(reward.coins) + " (" + coinControl.giftReceiverPercent + "%) + " +
+        "! You got 🪙 " + fmtCredits(reward.coins) + " (" + formatCoinPercent(coinControl.giftReceiverPercent) + "%) + " +
         reward.receiverXP + " XP 🎉",
         "gift");
       awardCycleTask(target.uid, "giftReceivedValue", gift.price);
@@ -10124,18 +10471,18 @@ function profileAboutHTML(u, isOwn) {
 }
 /* Level & XP guide (v19r): tap Level/XP bar on any profile.
    XP sources below match real addXP grants in this file. */
-const XP_SOURCES = [
+function xpSources() { return [
   ["💬", "Chatroom message", "+5 XP"],
   ["✉️", "Private message (PM)", "+2 XP"],
   ["📰", "Feed post", "+10 XP"],
   ["💬", "Comment on a post", "+3 XP"],
   ["❤️", "Like a post", "+1 XP"],
   ["🎁", "Send a gift", "80% of gift XP"],
-  ["💝", "Receive a gift", "20% XP + " + coinControl.giftReceiverPercent + "% coins"],
+  ["💝", "Receive a gift", "20% XP + " + formatCoinPercent(coinControl.giftReceiverPercent) + "% coins"],
   ["🎮", "Play a solo game", "+5 XP"],
   ["🏆", "Win a bot game (LowCard/Cricket/Ludo/Gurkha Battle/Gurkha Patti)", "+20 XP"],
   ["🎡", "Daily Spin (once a day)", "+10 XP"]
-];
+]; }
 function openLevelGuide(u) {
   u = u || me; if (!u) return;
   const xp = Number(u.xp) || 0, lvl = levelFromXP(xp);
@@ -10151,8 +10498,8 @@ function openLevelGuide(u) {
     <h3>How XP works</h3>
     <p class="level-guide-text">XP never goes down and never expires. Every level needs more XP than the last: Level 2 at 100 XP, Level 3 at 400, Level 4 at 900, Level 5 at 1,600 — each level adds 100 XP more than the previous jump. Level up is announced in your chatroom 🎉</p>
     <h3>How to earn XP</h3>
-    ${XP_SOURCES.map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
-    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>${coinControl.giftReceiverPercent}% of the gift price in coins</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 ${fmtCredits(coinControlGiftCoins(100000, coinControl))}.</p>
+    ${xpSources().map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
+    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>${formatCoinPercent(coinControl.giftReceiverPercent)}% of the gift price in coins (House Bank gets ${formatCoinPercent(giftHouseBankPercent(coinControl))}%)</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 ${fmtCredits(coinControlGiftCoins(100000, coinControl))}.</p>
     <h3>Level table</h3>${rows.join("")}
     <h3>💡 Tips</h3>
     <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Big premium gifts give the biggest XP (up to 400 for the sender). Higher level shows in Peoples Top 20 and on your profile.</p>`;
@@ -10883,7 +11230,7 @@ function renderProfile() {
   loadProfileSections("my", myUid);
 }
 
-// Founder only: total house fees earned (full houseFees ledger).
+// Founder only: House Bank net (full houseFees ledger).
 // Shown ONLY on the Owner's own profile, never to other users.
 async function renderHouseFeesTotal() {
   const el = $("profile-house-fees");
@@ -10894,15 +11241,15 @@ async function renderHouseFeesTotal() {
     return;
   }
   el.classList.remove("hidden");
-  el.textContent = "🏦 House fees earned: …";
+  el.textContent = "🏦 House Bank net (all time): …";
   try {
     const snap = await db.ref("houseFees").once("value");
     let total = 0;
     snap.forEach(child => { total += (child.val() && child.val().fee) || 0; });
     if (me && me.role === "founder")
-      el.textContent = "🏦 House fees earned: 🪙 " + fmtCredits(total);
+      el.textContent = "🏦 House Bank net (all time): 🪙 " + fmtCredits(total);
   } catch (e) {
-    el.textContent = "🏦 House fees earned: —";
+    el.textContent = "🏦 House Bank net (all time): —";
   }
 }
 
@@ -11328,21 +11675,18 @@ function refreshFrameViews() {
     if (currentViewName === "menu") renderMenuUser();
   } catch (e) { /* view re-renders on next open anyway */ }
 }
-async function applyStoreBurn(price, label) {
+async function applyStoreToHouseBank(price, label) {
   const split = coinControlStoreSplit(price, coinControl);
-  if (split.owner <= 0) return split;
+  if (split.houseBank <= 0) return split;
   try {
-    const founderUid = await resolveFounderUid();
-    if (!founderUid) return split;
-    const credited = await adjustUserCredits(founderUid, split.owner, false);
-    recordCoinHistory(founderUid, split.owner, "store_income",
-      "🏪 Store income (" + (100 - coinControl.storeBurnPercent) +
-      "% kept, " + coinControl.storeBurnPercent + "% burned): " + label,
-      { balanceAfter: credited.after });
-    if (founderUid === myUid && me) {
-      me.credits = credited.after; renderMe();
-    }
-  } catch (e) { /* purchase already stands */ }
+    // 100% of store/VIP spend -> House Bank wallet (no burn).
+    const key = "store_income_" + myUid + "_" + now() + "_" +
+      Math.random().toString(36).slice(2, 8);
+    await moveHouseBank(split.houseBank, key, {
+      type: "store_income", source: "store_income", pot: price,
+      ts: now(), uid: myUid, username: me ? me.username : "",
+      label: "🏪 Store income to House Bank: " + label });
+  } catch (e) { /* purchase already stands; queue retries */ }
   return split;
 }
 async function buyFrame(frameId) {
@@ -11358,7 +11702,7 @@ async function buyFrame(frameId) {
     return toast("Not enough coins for " + frame.name + " 🪙");
   await changeCredits(-frame.price, "frame_buy",
     "🖼️ Frame: " + frame.name);
-  await applyStoreBurn(frame.price, "Frame: " + frame.name);
+  await applyStoreToHouseBank(frame.price, "Frame: " + frame.name);
   const record = frame.seasonal
     ? { boughtAt: now(), expiresAt: now() + (frame.days || 30) * 86400000 }
     : true;
@@ -11397,7 +11741,7 @@ async function buyBubble(bubbleId) {
     return toast("Not enough coins for " + bubble.name + " 🪙");
   await changeCredits(-bubble.price, "bubble_buy",
     "💬 Bubble: " + bubble.name);
-  await applyStoreBurn(bubble.price, "Bubble: " + bubble.name);
+  await applyStoreToHouseBank(bubble.price, "Bubble: " + bubble.name);
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
   me.equippedBubble = bubbleId;
   await db.ref("users/" + myUid).update({
@@ -11426,7 +11770,7 @@ async function buyEmojiPack(packId) {
     return toast("Not enough coins for " + pack.name + " 🪙");
   await changeCredits(-pack.price, "emoji_pack_buy",
     "😀 Emoji pack: " + pack.name);
-  await applyStoreBurn(pack.price, "Emoji pack: " + pack.name);
+  await applyStoreToHouseBank(pack.price, "Emoji pack: " + pack.name);
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
   await db.ref("users/" + myUid + "/ownedEmojiPacks/" + packId)
     .set(true).catch(() => {});
@@ -11747,6 +12091,20 @@ async function playGame(game, animate, outcomeFn) {
       ". Lower your custom bet, invite friends or spin!");
     return;
   }
+  // House Bank must cover the max net profit, else block the
+  // big bet with a clear max (Owner tops up House Bank).
+  await fetchHouseBank();
+  const maxBet = soloMaxBetForHouseBank(game, houseBankBalance());
+  if (bet > maxBet) {
+    alertOwnerHouseBank("House Bank low — solo bet blocked",
+      soloLabelForHouseBank(game) + " bet 🪙 " + fmtCredits(bet) +
+      " needs House Bank cover. Balance 🪙 " +
+      fmtCredits(houseBankBalance()) + ".");
+    return gameError("🏦 House Bank low: max bet now 🪙 " +
+      fmtCredits(maxBet) + " (House Bank 🪙 " +
+      fmtCredits(houseBankBalance()) +
+      "). Lower your bet — Owner must top up House Bank.");
+  }
   const roomId = currentRoom.id;
   setGameBusy(true);
   gameError("");
@@ -11763,9 +12121,9 @@ async function playGame(game, animate, outcomeFn) {
     const outcome = outcomeFn(bet);
     if (outcome.payout > 0)
       await changeCredits(outcome.payout, "game_solo", soloLabel + " winnings");
-    // Whatever part of the bet was lost is house income for the founder.
-    if (outcome.payout < bet)
-      await paySoloHouseFee(game, bet - outcome.payout, bet, roomId);
+    // Real house bank: net loss in, net profit out (queued
+    // pending top-up if short), bet-back no move.
+    await settleSoloHouseBank(game, bet, outcome.payout, roomId);
     updateBalanceDisplays();
     recordGameLog({ game, name: soloLabel.replace(/^\S+\s/, ""),
       icon: soloLabel.split(" ")[0], bet, won: outcome.payout > bet,
@@ -12065,12 +12423,15 @@ function addBotPayout(state, uid, amount, xp, reason, ts, extra) {
   // House-fee payouts have no uid yet: the founder is resolved from
   // usernames/chum at settlement time. Their id is deterministic per
   // game, so the fee can only ever be queued (and paid) once.
-  if (!uid && reason !== "housefee" && reason !== "housebank") return;
+  if (!uid && !["housefee", "housebank", "botwarrior_refund"]
+      .includes(reason)) return;
   state.pendingPayouts = state.pendingPayouts || {};
   const id = reason === "housefee"
     ? state.gameId + "_housefee"
     : reason === "housebank"
     ? state.gameId + "_housebank"
+    : reason === "botwarrior_refund"
+    ? state.gameId + "_botwarrior_refund"
     : state.gameId + "_" + reason + "_" + uid;
   if (!state.pendingPayouts[id]) {
     state.pendingPayouts[id] = {
@@ -12218,6 +12579,10 @@ function cancelBotGameState(state, ts, reason) {
   state.winner = null;
   state.winners = [];
   state.pendingWinners = null;
+  if (state.botWarriorHouseFunded &&
+      state.players && state.players[BOT_WARRIOR_UID])
+    addBotPayout(state, "", state.bet, 0, "botwarrior_refund", ts,
+      { pot: state.pot || 0, gameType: state.type });
   botPlayerEntries(state).filter(p => p.uid !== BOT_WARRIOR_UID).forEach(p =>
     // Refund what was actually deducted (betPaid). Games created
     // before 2026-12-18l may have betPaid 0 for the founder, who
@@ -13168,7 +13533,29 @@ async function addBotWarrior() {
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
   const roomId = currentRoom.id;
   botBusy = true; botError(""); renderBotGames();
+  let botBetKey = "", botBetAmount = 0, botBetDone = false;
   try {
+    const beforeSnap = await botGameRef(roomId).once("value");
+    const before = beforeSnap.exists() ? beforeSnap.val() : null;
+    if (!before || before.type !== "gurkha" ||
+        before.phase !== "joining" || before.hostUid !== myUid ||
+        (before.players && before.players[BOT_WARRIOR_UID]))
+      return botError("Bot Warrior can be added by the host while joining is open.");
+    botBetAmount = Math.floor(Number(before.bet) || 0);
+    botBetKey = "botwarrior_bet_" + before.gameId;
+    const funded = await debitHouseBank(botBetAmount, botBetKey, {
+      type: "gurkha-botwarrior", source: "gurkha-botwarrior",
+      gameId: before.gameId, pot: botBetAmount, ts: now(), roomId,
+      uid: myUid, username: me.username,
+      label: "🤖 Bot Warrior bet paid by House Bank"
+    }, { noQueue: true });
+    if (!funded) {
+      await fetchHouseBank();
+      return botError("🏦 House Bank low: Bot Warrior bet 🪙 " +
+        fmtCredits(botBetAmount) + ", House Bank 🪙 " +
+        fmtCredits(houseBankBalance()) + ". Owner must top up.");
+    }
+    botBetDone = true;
     const result = await botGameRef(roomId).transaction((current) => {
       if (!current || current.type !== "gurkha" ||
           current.phase !== "joining" || current.hostUid !== myUid ||
@@ -13176,6 +13563,7 @@ async function addBotWarrior() {
           Object.keys(current.players).length >= BOT_GURKHA_MAX_PLAYERS)
         return;
       const state = botClone(current);
+      state.botWarriorHouseFunded = true;
       state.players[BOT_WARRIOR_UID] = {
         name: "🤖 Bot Warrior", avatar: "🤖", color: "#7f1d2d",
         role: "", level: 1, alive: true, card: null, runs: 0,
@@ -13190,9 +13578,17 @@ async function addBotWarrior() {
         now(), "join");
       return state;
     });
-    if (!result.committed)
+    if (!result.committed) {
+      if (botBetDone)
+        await moveHouseBank(botBetAmount,
+          "botwarrior_refund_" + before.gameId, {
+            type: "gurkha-botwarrior", source: "gurkha-botwarrior",
+            gameId: before.gameId, pot: botBetAmount, ts: now(), roomId,
+            uid: myUid, username: me.username,
+            label: "↩️ Bot Warrior bet returned to House Bank" });
       return botError("Bot Warrior can be added by the host while joining is open.");
-    toast("🤖 Bot Warrior added! Tap ▶️ Start Battle Now");
+    }
+    toast("🤖 Bot Warrior added! Bet paid by House Bank 🏦");
     await processBotGameQueues(roomId);
   } catch (e) {
     botError("Could not add Bot Warrior. Please try again.");
@@ -13563,37 +13959,39 @@ async function processBotGameQueues(roomId) {
       try {
         let paid;
         if (payout.reason === "housebank") {
-          // Gurkha Patti house settlement: positive = house profit
-          // (losing bets), negative = house pays the winnings gap.
-          const founderUid = await resolveFounderUid();
-          if (!founderUid) paid = true;
-          else if (payout.amount > 0) paid = await creditHouseFee(
-            payout.amount, "bank_" + payout.gameId, {
-              gameId: payout.gameId, type: "patti",
+          // Gurkha Patti: profit into House Bank; winnings gap out
+          // of House Bank, queued pending top-up if short.
+          paid = await moveHouseBank(payout.amount,
+            "bank_" + payout.gameId, {
+              gameId: payout.gameId, type: "patti", source: "patti",
               pot: payout.pot != null ? payout.pot : (game.pot || 0),
-              ts: payout.createdAt || now(), roomId
-            });
-          else paid = await creditUserOnce(founderUid, payout.amount, 0,
-            "bank_" + payout.gameId,
-            { type: "house_fee",
-              label: "🏦 Gurkha Patti house payout" });
-          if (paid && payout.amount < 0)
-            await recordHouseFee("bank_" + payout.gameId, {
-              gameId: payout.gameId, type: "patti",
+              ts: payout.createdAt || now(), roomId,
+              label: payout.amount >= 0
+                ? "🏦 Gurkha Patti profit to House Bank"
+                : "🏦 Gurkha Patti winnings paid by House Bank"
+            }, { requireEnough: payout.amount < 0 });
+          // Queued pending top-up counts as handled here; the
+          // houseBankQueue retries it after Owner funds the bank.
+          if (!paid) paid = true;
+        } else if (payout.reason === "botwarrior_refund") {
+          paid = await moveHouseBank(payout.amount,
+            "botwarrior_refund_" + payout.gameId, {
+              gameId: payout.gameId, type: "gurkha-botwarrior",
+              source: "gurkha-botwarrior",
               pot: payout.pot != null ? payout.pot : (game.pot || 0),
-              fee: payout.amount, ts: payout.createdAt || now(), roomId
-            });
+              ts: payout.createdAt || now(), roomId,
+              label: "↩️ Bot Warrior bet returned to House Bank" });
+          if (!paid) paid = true; // queued for retry
         } else if (payout.reason === "housefee") {
-          // Resolve the founder now; no founder account = fee skipped.
-          // Ledger key fee_{gameId} makes retries idempotent.
-          const founderUid = await resolveFounderUid();
-          paid = !founderUid || await creditHouseFee(
+          paid = await creditHouseFee(
             payout.amount, "fee_" + payout.gameId, {
               gameId: payout.gameId,
               type: payout.gameType || game.type,
+              source: payout.gameType || game.type,
               pot: payout.pot != null ? payout.pot : (game.pot || 0),
               ts: payout.createdAt || now(), roomId
             });
+          if (!paid) paid = true; // queued for retry
         } else {
           const gameLabel = botGameIcon(game.type) + " " + botGameTitle(game.type);
           paid = await creditUserOnce(
@@ -14213,7 +14611,23 @@ const COIN_BIZ_SOURCE_LABELS = { lowcard: "🃏 LowCard",
   "solo-cricket": "🏏 Cricket Solo", "solo-lucky": "🍀 Lucky Number",
   "solo-slot": "🎰 Slot", "lucky-draw": "🎟️ Lucky Draw",
   lucky_ticket: "🎟️ Lucky Draw tickets",
-  "red-envelope": "🧧 Red Envelope", other: "🏦 Other house fee" };
+  lucky_reserve: "🎟️ Lucky prize reserve",
+  lucky_reserve_refund: "↩️ Lucky reserve returned",
+  lucky_prize: "🏆 Lucky prize (House Bank)",
+  "gurkha-botwarrior": "🤖 Bot Warrior (House Bank)",
+  house_transfer_in: "🏦 Owner → House Bank",
+  house_transfer_out: "🏦 House Bank → Owner",
+  store_income: "🏪 Store / VIP to House Bank",
+  gift_house: "🎁 Gift to House Bank",
+  house_recharge: "🏦 House Bank recharge (created)",
+  "red-envelope": "🧧 Red Envelope", other: "🏦 Other House Bank" };
+function coinBizSourceLabel(source) {
+  if (source === "gift_house")
+    return "🎁 Gift (" +
+      formatCoinPercent(giftHouseBankPercent(coinControl)) +
+      "%) to House Bank";
+  return COIN_BIZ_SOURCE_LABELS[source] || source;
+}
 const COIN_BIZ_TYPE_LABELS = {
   admin_add: "🔄 Created / reloaded", admin_remove: "➖ Owner removed",
   signup: "🎉 Welcome bonus", spin: "🎡 Daily Spin", streak: "🔥 Streak bonus",
@@ -14227,7 +14641,7 @@ const COIN_BIZ_TYPE_LABELS = {
   red_envelope_grab: "🧧 Red Envelope grabbed", red_envelope_refund: "↩️ Red Envelope refund", gift_sent: "🎁 Gift sent",
   gift_received: "💝 Gift reward received", game_solo: "🎮 Solo game",
   game_bot: "🃏 Chatroom game", refund: "↩️ Refund",
-  house_fee: "🏦 House fee", trail: "🏷️ Trail paid",
+  house_fee: "🏦 House Bank", trail: "🏷️ Trail paid",
   transfer_out: "💸 Transfer out", transfer_in: "📥 Transfer in",
   merchant_sale: "🏪 Seller sale out", merchant_buy: "🏪 Seller buy in",
   role_fee: "🎖️ Role coins", room_create: "🏠 Room created",
@@ -14254,7 +14668,7 @@ function coinBizGiftName(label) {
   const text = String(label || "").trim();
   let m = text.match(/Gift:\s*(.+?)\s+to\s+.+$/i);
   if (m) return m[1].trim();
-  m = text.match(/Gift reward \(5%\):\s*(.+?)\s+from\s+.+$/i);
+  m = text.match(/Gift reward \([\d.]+%\):\s*(.+?)\s+from\s+.+$/i);
   if (m) return m[1].trim();
   return "";
 }
@@ -14343,7 +14757,8 @@ function coinBizFilterRows(rows, query, group) {
     (!g || row.filterGroup === g) &&
     (!q || coinBizRowSearchText(row).includes(q)));
 }
-function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
+function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
+    luckyDrawsArr, houseBankBalanceRaw) {
   const cutoff = coinBizCutoffDate(period, atTs);
   const roleKeys = ["founder", "staff", "admin", "head_mentor",
     "mentor", "merchant", ""];
@@ -14353,7 +14768,12 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
     created: 0, bonuses: 0, bonusBreakdown: {}, storeSpent: 0,
     giftSpent: 0, giftCount: 0, giftReceivedCoins: 0, gameBet: 0,
     gameWon: 0, gameCount: 0, refunds: 0, houseFees: 0,
-    houseBySource: {}, houseAllTime: 0, trailPaid: 0,
+    houseBySource: {}, houseAllTime: 0, houseIn: 0, houseOut: 0,
+    houseNet: 0, houseInAllTime: 0, houseOutAllTime: 0,
+    houseCreated: 0, houseCreatedCount: 0, usersCirculation: 0,
+    houseBankBalance: Math.max(0,
+      Math.floor(Number(houseBankBalanceRaw) || 0)),
+    prizeReserve: 0, prizeReserveCount: 0, trailPaid: 0,
     trailPending: 0, trailDue: 0, transfersTotal: 0, transfersCount: 0,
     sellerSales: 0, sellerSalesCount: 0, roleFees: 0,
     adminRemoved: 0, totalIn: 0, totalOut: 0, usersCount: 0,
@@ -14513,11 +14933,28 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
     });
     pu.entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   });
+  totals.usersCirculation = totals.circulation;
+  totals.circulation += totals.houseBankBalance;
+  (luckyDrawsArr || []).forEach(d => {
+    if (d && d.status === "open" && luckyPrizeReserved(d) > 0) {
+      totals.prizeReserve += luckyPrizeReserved(d);
+      totals.prizeReserveCount += 1;
+    }
+  });
   (feesArr || []).forEach((f, i) => {
     const fee = Number(f && f.fee) || 0;
     totals.houseAllTime += fee;
+    if (fee > 0) totals.houseInAllTime += fee;
+    if (fee < 0) totals.houseOutAllTime += -fee;
     if (!coinBizInPeriod(Number(f && f.ts) || 0, cutoff)) return;
     totals.houseFees += fee; totals.houseCount += 1;
+    if (f && f.type === "house_recharge" && fee > 0) {
+      totals.houseCreated += fee; totals.houseCreatedCount += 1;
+      totals.created += fee; totals.createdCount += 1;
+    }
+    if (fee > 0) totals.houseIn += fee;
+    if (fee < 0) totals.houseOut += -fee;
+    totals.houseNet = totals.houseIn - totals.houseOut;
     const src = (f && f.type) || "other";
     totals.houseBySource[src] = (totals.houseBySource[src] || 0) + fee;
     const feeUid = (f && f.uid) || "";
@@ -14529,14 +14966,14 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
       roleLabel: feeUser ? COIN_BIZ_ROLE_LABELS[feeUser.role] : "🏦 House",
       amount: fee, ts: Number(f && f.ts) || 0,
       date: f && f.ts ? nepalDateStr(f.ts) : "",
-      type: "house_fee", typeLabel: "🏦 House fee",
-      label: (COIN_BIZ_SOURCE_LABELS[src] || src) +
-        (fee < 0 ? " house payout" : " house fee"),
+      type: "house_fee", typeLabel: "🏦 House Bank",
+      label: coinBizSourceLabel(src) +
+        (fee < 0 ? " House Bank payout" : " House Bank in"),
       note: [f && f.pot != null ? "pot 🪙 " + (Number(f.pot) || 0) : "",
         f && f.roomId ? "room " + f.roomId : "",
         f && f.gameId ? "game " + f.gameId : ""].filter(Boolean).join(" · "),
-      source: src, sourceLabel: COIN_BIZ_SOURCE_LABELS[src] || src,
-      game: coinBizGameName(COIN_BIZ_SOURCE_LABELS[src] || src, "house_fee"),
+      source: src, sourceLabel: coinBizSourceLabel(src),
+      game: coinBizGameName(coinBizSourceLabel(src), "house_fee"),
       roomId: (f && f.roomId) || "", gameId: (f && f.gameId) || "",
       categories: ["houseFees"] });
   });
@@ -14559,7 +14996,19 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
       u.monthlyPercent) }))
     .sort((a, b) => (b.nearPercent - a.nearPercent) ||
       (b.sellerUsageMonth - a.sellerUsageMonth));
+  const prizeReserveRows = (luckyDrawsArr || [])
+    .filter(d => d && d.status === "open" && luckyPrizeReserved(d) > 0)
+    .map(d => ({ id: "reserve:" + d.id, uid: d.createdBy || "",
+      username: d.title || "Lucky Draw", role: "",
+      roleLabel: "🎟️ Lucky Draw", amount: luckyPrizeReserved(d),
+      ts: Number(d.prizeReservedAt || d.createdAt) || 0,
+      date: d.createdAt ? nepalDateStr(d.createdAt) : "",
+      type: "lucky_reserve", typeLabel: "🎟️ Prize reserve held",
+      label: "Prize reserve held in House Bank · ends " +
+        (d.endsAt ? nepalDateStr(d.endsAt) : ""),
+      categories: ["prizeReserve"] }));
   return { period, cutoff, totals, byRole, perUser, transactions,
+    prizeReserveRows,
     sellerUsage,
     houseTransactions, trailPendingRows,
     topTransferSenders: top("transferOut"),
@@ -14571,19 +15020,20 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
 function coinBizBurnReport(agg, settingsRaw) {
   const settings = normalizeCoinControl(settingsRaw);
   const t = agg.totals;
-  const storeBurned = Math.round(t.storeSpent *
-    settings.storeBurnPercent / 100);
+  const storeBurned = 0; // no burn: store spend -> House Bank
+  const storeToHouse = t.storeSpent;
   const createdParts = {
     ownerCreated: t.created, bonuses: t.bonuses,
     giftRewards: t.giftReceivedCoins, trailPaid: t.trailPaid,
     gameWinnings: t.gameWon, refunds: t.refunds
   };
   const burnedParts = {
-    storeBurned, giftSpent: t.giftSpent, gameBets: t.gameBet,
-    ownerRemoved: t.adminRemoved
+    storeBurned, storeToHouse, giftSpent: t.giftSpent,
+    gameBets: t.gameBet, ownerRemoved: t.adminRemoved
   };
   const created = Object.values(createdParts).reduce((s, v) => s + v, 0);
-  const burned = Object.values(burnedParts).reduce((s, v) => s + v, 0);
+  const burned = storeToHouse + t.giftSpent + t.gameBet +
+    t.adminRemoved;
   const ratio = created > 0 ? burned / created : (burned > 0 ? Infinity : 0);
   const health = created <= 0 ? "healthy"
     : ratio >= 0.8 ? "healthy" : ratio >= 0.5 ? "watch" : "warning";
@@ -14607,8 +15057,7 @@ function coinBizBurnReport(agg, settingsRaw) {
       day.created += abs; day.gameWinnings += abs;
     }
     if (r.categories.includes("store")) {
-      const b = Math.round(abs * settings.storeBurnPercent / 100);
-      day.burned += b; day.storeBurned += b;
+      day.burned += abs; day.storeBurned += 0;
     } else if (r.categories.includes("gift")) {
       day.burned += abs; day.giftSpent += abs;
     } else if (r.categories.includes("gameBets")) {
@@ -14616,6 +15065,15 @@ function coinBizBurnReport(agg, settingsRaw) {
     } else if (r.categories.includes("removed")) {
       day.burned += abs;
     }
+  });
+  (agg.houseTransactions || []).forEach(r => {
+    if (r.source !== "house_recharge" || !(r.amount > 0)) return;
+    const date = r.date || (r.ts ? nepalDateStr(r.ts) : "");
+    if (!date) return;
+    const day = byDate[date] = byDate[date] || { date, created: 0,
+      burned: 0, ownerCreated: 0, bonuses: 0, storeBurned: 0,
+      giftSpent: 0, gameBets: 0, gameWinnings: 0 };
+    day.created += r.amount; day.ownerCreated += r.amount;
   });
   const daily = Object.values(byDate).sort((a, b) =>
     b.date.localeCompare(a.date)).map(day => ({
@@ -14625,8 +15083,8 @@ function coinBizBurnReport(agg, settingsRaw) {
     }));
   return { created, burned, net: created - burned, ratio, health,
     createdParts, burnedParts,
-    storeOwnerIncome: Math.max(0, t.storeSpent - storeBurned),
-    storeBurnPercent: settings.storeBurnPercent, daily };
+    storeOwnerIncome: 0, storeToHouse,
+    storeBurnPercent: 0, daily };
 }
 function coinBizAlerts(agg, settingsRaw) {
   const settings = normalizeCoinControl(settingsRaw);
@@ -14654,6 +15112,24 @@ function coinBizAlerts(agg, settingsRaw) {
   const circulation = coinControlCirculationStatus(
     agg.totals.circulation, settings);
   const alerts = [];
+  const hb = agg.totals.houseBankBalance != null
+    ? agg.totals.houseBankBalance : houseBankBalance();
+  if (hb != null && hb < 0) alerts.push({
+    type: "houseBank", severity: "danger",
+    title: "🚨 House Bank negative",
+    detail: "Balance " + hb + " coins — top up now",
+    amount: Math.abs(hb) });
+  else if (hb != null && hb < HOUSE_BANK_LOW) alerts.push({
+    type: "houseBank", severity: "warning",
+    title: "🏦 House Bank low",
+    detail: "Balance " + hb + " coins · prize reserve held " +
+      (agg.totals.prizeReserve || 0),
+    amount: hb });
+  if (agg.totals.houseBankQueue > 0) alerts.push({
+    type: "houseBankQueue", severity: "danger",
+    title: "⏳ House Bank payouts pending top-up",
+    detail: agg.totals.houseBankQueue + " queued payout(s)",
+    amount: agg.totals.houseBankQueue });
   if (circulation.level === "exceeded") alerts.push({
     type: "circulation", severity: "danger",
     title: "🌍 Circulation target exceeded",
@@ -14720,7 +15196,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
   const counterKey = r => ({ key: "counter:" + (r.counterparty || "—"),
     label: r.counterparty || "—" });
   const sourceKey = r => ({ key: "source:" + r.source,
-    label: r.sourceLabel || COIN_BIZ_SOURCE_LABELS[r.source] || r.source });
+    label: r.sourceLabel || coinBizSourceLabel(r.source) });
   const dateKey = r => ({ key: "date:" + (r.date || nepalDateStr(r.ts)),
     label: "📅 " + (r.date || nepalDateStr(r.ts)) + " Nepal" });
   const spenderKey = r => ({ key: "spender:" + (r.spenderUid || r.spenderName || "—"),
@@ -14805,19 +15281,40 @@ function coinBizDetailData(agg, key, settingsRaw) {
           ["Store spent", u.storeSpent], ["Trail paid", u.trailPaid],
           ["Trail pending now", u.trailPending || 0]] });
   }
+  if (key === "houseBank" || key === "prizeReserve") {
+    if (key === "prizeReserve") return txnDef("🎟️ Prize reserve held",
+      agg.prizeReserveRows || [],
+      [[ "By draw", userKey ]],
+      { note: "Open Lucky Draws with prize reserved in House Bank. Winner paid from reserve; cancel returns it.",
+        summary: [["Reserve held now", t.prizeReserve],
+          ["Open reserved draws", t.prizeReserveCount],
+          ["House Bank balance", t.houseBankBalance || 0]] });
+    return txnDef("🏦 House Bank in / out / net",
+      agg.houseTransactions || [],
+      [[ "By source", sourceKey ], [ "By user", userKey ],
+       [ "By Nepal date", dateKey ]],
+      { valueFn: signedVal, total: t.houseNet,
+        note: "House income in, payouts/prizes out. Historical houseFeesTotal is separate.",
+        summary: [["House Bank balance now", t.houseBankBalance || 0],
+          ["In (period)", t.houseIn], ["Out (period)", t.houseOut],
+          ["Net (period)", t.houseNet],
+          ["Prize reserve held", t.prizeReserve],
+          ["Pending top-up queue", t.houseBankQueue || 0]] });
+  }
   if (key === "houseFees" || key.startsWith("house:")) {
     const source = key.startsWith("house:") ? key.slice(6) : "";
     const rows = (agg.houseTransactions || [])
       .filter(r => !source || r.source === source);
     return txnDef(source
-      ? "🏦 House fees · " + (COIN_BIZ_SOURCE_LABELS[source] || source)
-      : "🏦 House fees by game / source", rows,
+      ? "🏦 House Bank · " + coinBizSourceLabel(source)
+      : "🏦 House Bank by source", rows,
       [["By game / source", sourceKey], ["By user", userKey],
        ["By Nepal date", dateKey]],
       { valueFn: signedVal,
-        note: "Ledger total for the selected period. Negative Gurkha Patti rows are house payouts.",
-        summary: [["All-time house fees", t.houseAllTime],
-          ["Period house fees", t.houseFees]] });
+        note: "House Bank ledger for the selected period. Negative rows are House Bank payouts.",
+        summary: [["House Bank net (all time)", t.houseAllTime],
+          ["House Bank net (period)", t.houseFees],
+          ["House Bank recharge created (period)", t.houseCreated]] });
   }
   if (key === "trailPending") {
     return txnDef("⏳ Trail pending (now)", agg.trailPendingRows || [],
@@ -14830,19 +15327,22 @@ function coinBizDetailData(agg, key, settingsRaw) {
   }
   if (key === "burnReport") {
     const burn = coinBizBurnReport(agg, settingsRaw);
-    const rows = txns.filter(r => r.categories.some(c =>
+    const rows = [...txns.filter(r => r.categories.some(c =>
       ["created", "bonuses", "giftReceived", "trailPaid", "gameWon",
-       "refunds", "store", "gift", "gameBets", "removed"].includes(c)));
-    return txnDef("🔥 Burn report · created vs burned", rows,
+       "refunds", "store", "gift", "gameBets", "removed"].includes(c))),
+      ...(agg.houseTransactions || [])
+        .filter(r => r.source === "house_recharge")];
+    return txnDef("🏦 Created vs House Bank sink", rows,
       [["By Nepal date", dateKey], ["By type", typeKey], ["By user", userKey]],
       { valueFn: signedVal, total: burn.net,
         note: "Health: " + burn.health + " · burn ratio " +
           (burn.ratio === Infinity ? "∞" : Math.round(burn.ratio * 100) + "%") +
-          " · store burn uses current " + burn.storeBurnPercent + "% setting",
+          " · store/gift/game spend goes to House Bank (no burn)",
         summary: [["Coins created", burn.created],
-          ["Coins burned / spent sink", burn.burned], ["Net created", burn.net],
-          ["Store burned", burn.burnedParts.storeBurned],
-          ["Store income to Owner", burn.storeOwnerIncome]] });
+          ["Coins to House Bank / sink", burn.burned],
+          ["Net created", burn.net],
+          ["Store to House Bank", burn.storeToHouse],
+          ["House Bank recharge created", t.houseCreated]] });
   }
   if (key === "alerts" || key === "bigTransfers" ||
       key === "bonusFarming") {
@@ -14881,7 +15381,10 @@ function coinBizDetailData(agg, key, settingsRaw) {
             .filter(u => u.nearPercent >= 80).length]] });
   }
   const defs = {
-    created: ["🔄 Created / reloaded", byCat("created"),
+    created: ["🔄 Created / reloaded",
+      [...byCat("created"),
+        ...(agg.houseTransactions || [])
+          .filter(r => r.source === "house_recharge")],
       [["By user", userKey], ["By Nepal date", dateKey]]],
     bonuses: ["🎁 Bonuses given", byCat("bonuses"),
       [["By bonus type", typeKey], ["By user", userKey]]],
@@ -14964,6 +15467,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
 // COINBIZ_PURE_END
 let coinBizPeriod = "today";
 let coinBizFees = [];
+let coinBizLuckyDraws = [];
 let coinBizAgg = null;
 let coinBizDetailStack = [];
 let coinBizDetailQuery = "";
@@ -15057,7 +15561,10 @@ function renderCoinBusiness() {
     search.addEventListener("input", renderCoinBusiness);
   }
   const agg = aggregateCoinBusiness(adminUsers, coinBizFees,
-    coinBizPeriod, now(), coinControl);
+    coinBizPeriod, now(), coinControl, coinBizLuckyDraws,
+    houseBankBalance());
+  agg.totals.houseBankBalance = houseBankBalance();
+  agg.totals.houseBankQueue = houseBankQueueCount;
   coinBizAgg = agg;
   const t = agg.totals;
   const periodLabel = COIN_BIZ_PERIOD_LABELS[coinBizPeriod];
@@ -15068,7 +15575,7 @@ function renderCoinBusiness() {
     .map(([k, v]) =>
       `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
       `data-coinbiz-detail="house:${esc(k)}"><span>` +
-      `${COIN_BIZ_SOURCE_LABELS[k] || esc(k)}</span>` +
+      `${esc(coinBizSourceLabel(k))}</span>` +
       `<b>🪙 ${fmtCredits(v)} ›</b></button>`).join("");
   const roleRows = Object.values(agg.byRole).map(r =>
     `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
@@ -15109,14 +15616,27 @@ function renderCoinBusiness() {
     .filter(u => u.username.toLowerCase().includes(q))
     .sort((a, b) => b.balance - a.balance).slice(0, 20) : null;
   body.innerHTML =
-    `<p class="auth-sub">Showing: <b>${periodLabel}</b> · live from coin history + house-fee ledger · tap any card for details</p>` +
+    `<p class="auth-sub">Showing: <b>${periodLabel}</b> · live from coin history + House Bank ledger · tap any card for details</p>` +
     `<div class="coin-biz-grid">` +
     coinBizCard("🌍 Coins in circulation (now)", t.circulation,
-      t.usersCount + " users", "circulation") +
-    coinBizCard("👑 Owner balance", t.ownerBalance, "", "ownerBalance") +
+      t.usersCount + " users + House Bank", "circulation") +
+    coinBizCard("👑 Owner personal balance", t.ownerBalance,
+      "testing / gifting", "ownerBalance") +
     coinBizCard("👥 All users balance", t.usersBalance, "", "usersBalance") +
-    coinBizCard("🏦 House fees (period)", t.houseFees,
-      "all time " + fmtCredits(t.houseAllTime), "houseFees") +
+    coinBizCard("🏦 House Bank balance", houseBankBalance(),
+      houseBankBalance() < HOUSE_BANK_LOW ? "⚠️ LOW — top up" : "separate wallet",
+      "houseBank") +
+    coinBizCard("⬇️ House Bank in (period)", t.houseIn,
+      "gift " + formatCoinPercent(giftHouseBankPercent(coinControl)) + "% · store/VIP · fees · tickets · losses", "houseBank") +
+    coinBizCard("⬆️ House Bank out (period)", t.houseOut,
+      "payouts · prizes · reserves", "houseBank") +
+    coinBizCard("🏦 House Bank net (period)", t.houseNet,
+      "all-time net " + fmtCredits(t.houseAllTime), "houseBank") +
+    coinBizCard("🎟️ Prize reserve held", t.prizeReserve,
+      t.prizeReserveCount + " open draw(s)", "prizeReserve") +
+    coinBizCard("🏦 House Bank recharge created", t.houseCreated,
+      t.houseCreatedCount + " recharge(s) · unlimited Owner mint",
+      "house:house_recharge") +
     coinBizCard("🔄 Created / reloaded", t.created,
       t.createdCount + " entries", "created") +
     coinBizCard("🎁 Bonuses given", t.bonuses, bonusSub, "bonuses") +
@@ -15143,30 +15663,44 @@ function renderCoinBusiness() {
     coinBizCard("⬇️ Total in / ⬆️ Total out", t.totalIn,
       "out " + fmtCredits(t.totalOut), "inOut") +
     `</div>` +
+    `<div class="house-bank-box">` +
+    `<h5 class="coin-biz-heading">🏦 House Bank wallet (Owner only)</h5>` +
+    (houseBankBalance() < HOUSE_BANK_LOW
+      ? `<div class="coin-biz-alert warning">⚠️ House Bank low: 🪙 ${fmtCredits(houseBankBalance())} — top up so prizes/payouts can pay. Prize reserve held 🪙 ${fmtCredits(t.prizeReserve)}.</div>` : "") +
+    (houseBankQueueCount > 0
+      ? `<div class="coin-biz-alert danger">⏳ ${houseBankQueueCount} House Bank payout(s) pending top-up.</div>` : "") +
+    `<p class="auth-sub">👑 Owner personal 🪙 ${fmtCredits(t.ownerBalance)} (testing/gifting) · 🏦 House Bank 🪙 ${fmtCredits(houseBankBalance())} · in 🪙 ${fmtCredits(t.houseIn)} · out 🪙 ${fmtCredits(t.houseOut)} · net 🪙 ${fmtCredits(t.houseNet)} (${periodLabel})</p>` +
+    `<p class="auth-sub">All user spend/loss goes to House Bank: gift ${formatCoinPercent(giftHouseBankPercent(coinControl))}% (receiver ${formatCoinPercent(coinControl.giftReceiverPercent)}%), store/VIP/frames/bubbles/emoji 100%, game fees/losses, Lucky tickets, Red Envelope fee. No burn.</p>` +
+    `<div class="house-bank-row"><input id="house-bank-amount" class="field" type="number" min="1" step="1" inputmode="numeric" placeholder="Coins e.g. 1000000" aria-label="House Bank transfer amount">` +
+    `<button type="button" class="btn-primary" id="house-bank-deposit-btn">⬇️ Transfer to House Bank</button>` +
+    `<button type="button" class="btn-soft" id="house-bank-withdraw-btn">⬆️ Withdraw to Owner personal</button>` +
+    `<button type="button" class="btn-primary" id="house-bank-recharge-btn">♾️ Recharge House Bank (new coins)</button></div>` +
+    `<p class="auth-sub">Transfer = Owner personal → House Bank · Withdraw = House Bank → Owner personal · Recharge = mint new coins straight into House Bank, unlimited, Owner only, audit-logged.</p>` +
+    `<div class="house-bank-chips">${[100000,500000,1000000,5000000].map(v =>
+      `<button type="button" class="btn-soft" data-house-bank-chip="${v}">🪙 ${fmtShortCoins(v)}</button>`).join("")}</div></div>` +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
     `data-coinbiz-detail="circulation">💰 Balance now by role <span>›</span></button>` +
     `<div class="coin-biz-roles">${roleRows}</div>` +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
-    `data-coinbiz-detail="houseFees">🏦 House fees by game / source (period) <span>›</span></button>` +
+    `data-coinbiz-detail="houseFees">🏦 House Bank by source (period) <span>›</span></button>` +
     `<div class="coin-biz-roles">${houseRows ||
-      '<p class="empty-note">No house fees in this period.</p>'}</div>` +
+      '<p class="empty-note">No House Bank moves in this period.</p>'}</div>` +
     circulationWarning +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
-    `data-coinbiz-detail="burnReport">🔥 Burn report · created vs burned <span>›</span></button>` +
+    `data-coinbiz-detail="burnReport">🏦 Created vs House Bank sink <span>›</span></button>` +
     `<div class="coin-biz-grid">` +
     coinBizCard("🪙 Coins created", burn.created,
       "reload + bonuses + rewards", "burnReport") +
-    coinBizCard("🔥 Burned / spent sink", burn.burned,
+    coinBizCard("🏦 To House Bank / sink", burn.burned,
       burnHealth + " · ratio " + burnRatioText, "burnReport") +
     coinBizCard("📈 Net created", burn.net,
       burn.net > 0 ? "circulation pressure up" : "sink covering creation",
       "burnReport") +
-    coinBizCard("🏪 Store burned", burn.burnedParts.storeBurned,
-      coinControl.storeBurnPercent + "% burn · Owner 🪙 " +
-      fmtCredits(burn.storeOwnerIncome), "store") +
+    coinBizCard("🏪 Store to House Bank", burn.storeToHouse,
+      "100% · no burn", "store") +
     `</div>` +
     `<div class="coin-biz-roles">${burnDailyRows ||
-      '<p class="empty-note">No daily burn data in this period.</p>'}</div>` +
+      '<p class="empty-note">No daily created/House Bank data in this period.</p>'}</div>` +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
     `data-coinbiz-detail="alerts">🚨 Owner alerts (${alertReport.alerts.length}) <span>›</span></button>` +
     `<div class="coin-biz-list">${alertRows}</div>` +
@@ -15212,6 +15746,21 @@ function renderCoinBusiness() {
         coinBizTopHTML("💰 Top 10 balances", agg.topBalances, "balance",
             null, "topBalances"));
   bindCoinBizOpeners(body);
+  const hbAmt = () => Number(($("house-bank-amount") || {}).value) || 0;
+  const hbDep = $("house-bank-deposit-btn");
+  if (hbDep) hbDep.addEventListener("click", () =>
+    transferOwnerToHouseBank(hbAmt()));
+  const hbWd = $("house-bank-withdraw-btn");
+  if (hbWd) hbWd.addEventListener("click", () =>
+    withdrawHouseBankToOwner(hbAmt()));
+  const hbRe = $("house-bank-recharge-btn");
+  if (hbRe) hbRe.addEventListener("click", () =>
+    rechargeHouseBank(hbAmt()));
+  body.querySelectorAll("[data-house-bank-chip]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const input = $("house-bank-amount");
+      if (input) input.value = btn.dataset.houseBankChip;
+    }));
   bindCoinBizOpeners(document.querySelector(".admin-stats"));
   const modal = $("coin-biz-detail-modal");
   if (modal && !modal.classList.contains("hidden") &&
@@ -15222,7 +15771,8 @@ function openCoinBizDetail(key) {
   if (!isFounder() || !key) return;
   if (!coinBizAgg)
     coinBizAgg = aggregateCoinBusiness(adminUsers, coinBizFees,
-      coinBizPeriod, now(), coinControl);
+      coinBizPeriod, now(), coinControl, coinBizLuckyDraws,
+      houseBankBalance());
   if (coinBizDetailStack[coinBizDetailStack.length - 1] !== key)
     coinBizDetailStack.push(key);
   coinBizDetailQuery = "";
@@ -15284,7 +15834,8 @@ function renderCoinBizDetailSheet(keepTools) {
   if (!key || !modal) return;
   if (!coinBizAgg || coinBizAgg.period !== coinBizPeriod)
     coinBizAgg = aggregateCoinBusiness(adminUsers, coinBizFees,
-      coinBizPeriod, now(), coinControl);
+      coinBizPeriod, now(), coinControl, coinBizLuckyDraws,
+      houseBankBalance());
   const agg = coinBizAgg;
   const detail = coinBizDetailData(agg, key, coinControl);
   $("coin-biz-detail-title").textContent = detail.title;
@@ -15430,13 +15981,14 @@ function renderCoinBizDetailSheet(keepTools) {
 // luckyDrawHouseFeePercent is legacy-only (pre-v20r draws);
  // new draws have no house-fee %, so it is not an editable field.
 const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS)
-  .filter(k => k !== "luckyDrawHouseFeePercent");
+  .filter(k => k !== "luckyDrawHouseFeePercent" &&
+    k !== "storeBurnPercent");
 const COIN_CONTROL_LABELS = {
   dailyCreationLimit: "Daily creation/reload limit", spinMax: "Spin max",
   streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
   streak30: "Streak 30d", referralBonus: "Referral bonus",
-  houseFeePercent: "House fee %", giftReceiverPercent: "Gift receiver %",
-  storeBurnPercent: "Store burn %", betMax: "Bet max",
+  houseFeePercent: "Bot-game House Bank %", giftReceiverPercent: "Gift receiver % (House Bank gets the rest)",
+  betMax: "Bet max",
   circulationTarget: "Circulation target", pauseBonuses: "Pause bonuses",
   pauseSpin: "Pause spin", bigTransferThreshold: "Big-transfer alert",
   bonusFarmingThreshold: "Bonus-farming alert",
@@ -15462,7 +16014,7 @@ const COIN_CONTROL_LABELS = {
   vipDiamondDaily: "VIP Diamond daily",
   luckyDrawHouseFeePercent: "Lucky Draw house fee %",
   luckyMaxActiveDraws: "Lucky max active draws",
-  redEnvelopeHouseFeePercent: "Red Envelope house fee %"
+  redEnvelopeHouseFeePercent: "Red Envelope House Bank %"
 };
 function renderCoinControl() {
   const section = $("coin-control");
@@ -15520,6 +16072,7 @@ async function saveCoinControl(resetDefaults) {
       : el ? Number(el.value) : COIN_CONTROL_DEFAULTS[key];
   });
   raw.luckyDrawHouseFeePercent = coinControl.luckyDrawHouseFeePercent;
+  raw.storeBurnPercent = 0; // removed: store spend -> House Bank
   const next = normalizeCoinControl(raw);
   const diff = coinControlDiff(coinControl, next);
   const msg = $("coin-control-msg");
@@ -15693,8 +16246,8 @@ async function deleteOwnerRevenue(id) {
   renderOwnerRevenue();
 }
 
-// Live house-fee + balance updates while the Owner Panel is open, so
-// "House fees earned" never sits stale after a game settles.
+// Live House Bank + balance updates while the Owner Panel is open, so
+// House Bank net never sits stale after a game settles.
 function ensureCoinBizLive() {
   if (coinBizLiveStarted || !isFounder()) return;
   coinBizLiveStarted = true;
@@ -15711,13 +16264,35 @@ function ensureCoinBizLive() {
     if (!$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
+  db.ref("houseBank").on("value", (snap) => {
+    const v = snap.exists() ? snap.val() : {};
+    houseBankState = { balance: Number(v.balance) || 0,
+      totalIn: Number(v.totalIn) || 0, totalOut: Number(v.totalOut) || 0 };
+    houseBankKnown = true;
+    if (isFounder() && !$("admin-modal").classList.contains("hidden"))
+      renderCoinBusiness();
+  });
+  db.ref("houseBankQueue").on("value", (snap) => {
+    houseBankQueueCount = snap.exists()
+      ? Object.keys(snap.val() || {}).length : 0;
+    if (houseBankQueueCount > 0) processHouseBankQueue().catch(() => {});
+    if (isFounder() && !$("admin-modal").classList.contains("hidden"))
+      renderCoinBusiness();
+  });
+  db.ref("luckyDraws").on("value", (snap) => {
+    const draws = [];
+    snap.forEach(child => draws.push({ id: child.key, ...child.val() }));
+    coinBizLuckyDraws = draws;
+    if (isFounder() && !$("admin-modal").classList.contains("hidden"))
+      renderCoinBusiness();
+  });
   db.ref("users").on("value", (snap) => {
     if (!isFounder() || $("admin-modal").classList.contains("hidden"))
       return;
     adminUsers = snap.exists() ? snap.val() : {};
     const users = Object.values(adminUsers).filter(u => u && u.username);
     const circulation = users.reduce((s, u) =>
-      s + (Number(u.credits) || 0), 0);
+      s + (Number(u.credits) || 0), 0) + houseBankBalance();
     $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
     $("admin-stat-coins-sub").textContent =
       fmtCredits(circulation) + " coins";
@@ -15836,26 +16411,28 @@ async function loadAdminData() {
     $("admin-stat-users").textContent = users.length;
     $("admin-stat-online").textContent = users.filter(u => u.online).length;
     const circulation = users.reduce((sum, u) =>
-      sum + (Number(u.credits) || 0), 0);
+      sum + (Number(u.credits) || 0), 0) + houseBankBalance();
     const feesTotal = fees.reduce((sum, f) => sum + (Number(f.fee) || 0), 0);
     $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
     $("admin-stat-coins-sub").textContent = fmtCredits(circulation) + " coins";
     $("admin-stat-fees").textContent = "🪙 " + fmtShortCoins(feesTotal);
     $("admin-stat-fees-sub").textContent = fmtCredits(feesTotal) + " coins";
     coinBizFees = fees;
+    fetchHouseBank().then(() => renderCoinBusiness()).catch(() => {});
+    db.ref("luckyDraws").once("value").then(snap => {
+      const draws = [];
+      snap.forEach(child => draws.push({ id: child.key, ...child.val() }));
+      coinBizLuckyDraws = draws; renderCoinBusiness();
+    }).catch(() => {});
+    processHouseBankQueue().catch(() => {});
     renderCoinBusiness();
     renderCoinControl();
     ensureMultiAccountWarningsLive();
     renderMultiAccountWarnings();
     loadCoinControlAudit();
     loadOwnerRevenue();
-    // Self-heal the Owner profile total from the ledger (legacy fees
-    // recorded before houseFeesTotal existed).
-    if (me && (Number(me.houseFeesTotal) || 0) !== feesTotal) {
-      me.houseFeesTotal = feesTotal;
-      db.ref("users/" + myUid + "/houseFeesTotal").set(feesTotal)
-        .catch(() => {});
-    }
+    // Historical houseFeesTotal stays separate from House Bank
+    // wallet; do not overwrite it from the new ledger.
     $("admin-stat-rooms").textContent =
       allRoomIds().reduce((sum, id) => sum + (roomCounts[id] || 0), 0);
 
@@ -16156,8 +16733,12 @@ async function adminChangeCoins(direction, reloadAmount) {
       const existing = await creationReserveRef.once("value")
         .catch(() => null);
       if (!existing || !existing.exists()) {
-        const usedFromHistory = aggregateCoinBusiness(
-          adminUsers, coinBizFees, "today", now(), coinControl).totals.created;
+        const aggToday = aggregateCoinBusiness(
+          adminUsers, coinBizFees, "today", now(), coinControl);
+        // House Bank recharge is unlimited: exclude from the
+        // personal daily creation/reload limit.
+        const usedFromHistory = Math.max(0,
+          aggToday.totals.created - aggToday.totals.houseCreated);
         await creationReserveRef.set(usedFromHistory).catch(() => {});
       }
       let check = null;
@@ -16733,17 +17314,18 @@ function renderAdminRooms() {
 function renderAdminFees(fees) {
   $("admin-fees-list").innerHTML = fees.length ? fees.map(f => `
     <div class="admin-record">
-      <b>🪙 ${fmtCredits(f.fee)}</b> · ${esc(f.type || "house fee")}
+      <b>🪙 ${fmtCredits(f.fee)}</b> · ${esc(coinBizSourceLabel(f.type || "House Bank"))}
       ${f.username ? " · from " + esc(f.username) : ""}
       ${f.pot ? " · pot 🪙 " + fmtCredits(f.pot) : ""}
       <div class="card-sub">${f.ts ? fmtDate(f.ts) + " · " + fmtTime(f.ts) : ""}${f.roomId ? " · " + esc(f.roomId) : ""}</div>
     </div>`).join("")
-    : `<p class="empty-note">No house fees yet.</p>`;
+    : `<p class="empty-note">No House Bank moves yet.</p>`;
 }
 function adminActionLabel(action) {
   return {
     add_coins: "➕ Added coins",
     reload_coins: "🔄 Reloaded coins",
+    house_bank_recharge: "🏦 House Bank recharge",
     remove_coins: "➖ Removed coins",
     make_admin: "⭐ Made admin",
     remove_admin: "⭐ Removed admin",
@@ -20800,6 +21382,7 @@ function init() {
     if (document.visibilityState === "hidden") saveViewState();
     else if (me && myUid && !loggingOut) {
       checkDailyStreak().catch(() => {}); // reopened on a new day
+      processHouseBankQueue().catch(() => {});
       settleTrailPending(myUid).catch(() => {});
     }
   });

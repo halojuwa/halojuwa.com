@@ -2555,3 +2555,10 @@ body[data-chat-bg="midnight"] #pm-messages {
 .share-main-btn { width: 100%; margin-top: 12px; padding: 13px; border-radius: 14px; font-size: 15.5px; font-weight: 900; color: #fff; background: linear-gradient(90deg, var(--pink), #ff7a3d); }
 .share-row { display: flex; gap: 10px; margin-top: 10px; }
 .share-row button { flex: 1; padding: 12px; border-radius: 14px; font-size: 14.5px; font-weight: 800; color: var(--text); background: rgba(255,255,255,.07); }
+
+/* House Bank wallet (v20v) */
+.house-bank-box{border:1px solid rgba(255,193,7,.45);background:linear-gradient(135deg,rgba(255,193,7,.12),rgba(236,72,153,.10));border-radius:16px;padding:12px;margin:10px 0}
+.house-bank-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.house-bank-row .field{flex:1 1 140px;min-width:0}
+.house-bank-row button{flex:1 1 150px}
+.house-bank-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

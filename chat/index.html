@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261220v20u">
+<link rel="stylesheet" href="styles.css?v=20261220v20v">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20u</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20v</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -578,7 +578,7 @@
         <button type="button" class="store-filter-chip" data-gift-filter="special">⭐ Special</button>
         <button type="button" id="store-gift-sort-btn" class="store-filter-chip sort">↕ Sort</button>
       </div>
-      <p class="store-note">Tap a gift to send it. Receiver gets 5% coins back 💝</p>
+      <p class="store-note" id="store-gift-note">Tap a gift to send it. Receiver gets 5% coins back · House Bank gets 95% 💝</p>
       <div id="store-gift-list" class="store-gift-grid"></div>
     </div>
     <div id="store-panel-frames" class="store-panel hidden">
@@ -828,7 +828,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20u</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20v</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -840,7 +840,7 @@
     <button class="modal-close" data-close="gift-modal">✕</button>
     <h3 id="gift-title">Send a gift</h3>
     <p class="auth-sub">Your balance: <span id="gift-balance">🪙 0</span></p>
-    <p class="gift-reward-note">💝 Receiver gets <b>5% of the gift price in coins</b> + 20% XP · You get 80% XP</p>
+    <p class="gift-reward-note" id="gift-reward-note">💝 Receiver gets <b>5% of the gift price in coins</b> + 20% XP · House Bank gets 95% · You get 80% XP</p>
     <div id="gift-recipient" class="hidden">
       <input id="gift-recipient-search" class="field" placeholder="🔍 Search receiver username…">
       <div id="gift-recipient-list" class="gift-recipient-list"></div>
@@ -1271,11 +1271,11 @@
       <div class="admin-stat"><b id="admin-stat-users">—</b><span>Total users</span></div>
       <div class="admin-stat"><b id="admin-stat-online">—</b><span>Online now</span></div>
       <div class="admin-stat coin-biz-stat-tap" data-coinbiz-detail="circulation" role="button" tabindex="0" title="Tap for circulation details"><b id="admin-stat-coins">—</b><span>Coins in circulation</span><small id="admin-stat-coins-sub" class="admin-stat-sub"></small></div>
-      <div class="admin-stat coin-biz-stat-tap" data-coinbiz-detail="houseFees" role="button" tabindex="0" title="Tap for house fee details"><b id="admin-stat-fees">—</b><span>House fees earned (all time)</span><small id="admin-stat-fees-sub" class="admin-stat-sub"></small></div>
+      <div class="admin-stat coin-biz-stat-tap" data-coinbiz-detail="houseFees" role="button" tabindex="0" title="Tap for House Bank details"><b id="admin-stat-fees">—</b><span>House Bank net (all time)</span><small id="admin-stat-fees-sub" class="admin-stat-sub"></small></div>
       <div class="admin-stat"><b id="admin-stat-rooms">—</b><span>In rooms now</span></div>
     </div>
     <div class="admin-reload owner-only">
-      <span class="admin-reload-label">🔄 Reload my coins</span>
+      <span class="admin-reload-label">🔄 Reload my personal coins (testing / gifting)</span>
       <div class="bet-row admin-quick">
         <button type="button" class="bet-chip" data-admin-reload="10000">+10,000</button>
         <button type="button" class="bet-chip" data-admin-reload="100000">+100,000</button>
@@ -1287,7 +1287,7 @@
     </div>
     <section id="coin-biz" class="coin-biz owner-only">
       <h4 class="admin-heading">📊 Coin Business <span class="auth-sub">(Owner only)</span></h4>
-      <p class="auth-sub">🪙 <b>Coins in circulation</b> = sum of every user's coin balance right now (Owner + Staff + Admin + sellers + users). It goes up when coins are created/reloaded or bonuses are given, and down when coins are spent in store/games or removed.</p>
+      <p class="auth-sub" id="coin-biz-intro">🪙 <b>Coins in circulation</b> = every user's balance (Owner personal + Staff + Admin + sellers + users) <b>+ House Bank</b>. Gift 95% (receiver 5%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank — no burn. House Bank recharge mints new coins into House Bank (unlimited, Owner only).</p>
       <div class="coin-biz-tabs" role="tablist">
         <button type="button" class="coin-biz-tab active" data-coinbiz-period="today">Today</button>
         <button type="button" class="coin-biz-tab" data-coinbiz-period="7d">7 days</button>
@@ -1296,12 +1296,12 @@
       </div>
       <input id="coin-biz-search" class="field" type="text" placeholder="🔍 Search user circulation…">
       <div id="coin-biz-body"><p class="empty-note">Loading coin business…</p></div>
-      <p class="auth-sub coin-biz-tap-hint">👆 Tap any card, role, house-fee source, Top 10 heading or user for full details.</p>
-      <p class="auth-sub">Periods use Nepal date (Asia/Kathmandu). Totals come from each user's coin history + gift/game logs + the house-fee ledger. Note: coin history keeps the latest entries per user (older entries may be pruned), so very old period totals can be lower than reality.</p>
+      <p class="auth-sub coin-biz-tap-hint">👆 Tap any card, role, House Bank source, Top 10 heading or user for full details.</p>
+      <p class="auth-sub">Periods use Nepal date (Asia/Kathmandu). Totals come from each user's coin history + gift/game logs + the House Bank ledger. Note: coin history keeps the latest entries per user (older entries may be pruned), so very old period totals can be lower than reality.</p>
     </section>
     <section id="coin-control" class="coin-control owner-only">
       <h4 class="admin-heading">🎛️ Owner Coin Control <span class="auth-sub">(Owner only)</span></h4>
-      <p class="auth-sub">Control coin creation, bonuses, fees, burn and risk limits. <b>0 = unlimited / no target</b> where shown. Changes apply live and are audit-logged.</p>
+      <p class="auth-sub">Control coin creation, bonuses, House Bank % and risk limits. Store/gift spend goes to House Bank (no burn). <b>0 = unlimited / no target</b> where shown. Changes apply live and are audit-logged.</p>
       <div id="coin-control-status" class="coin-control-status"></div>
       <div class="coin-control-grid">
         <label>🔄 Daily creation / reload limit (0 = unlimited)<input id="cc-dailyCreationLimit" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
@@ -1311,9 +1311,8 @@
         <label>🔥 Streak 21-day bonus<input id="cc-streak21" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🔥 Streak 30-day bonus<input id="cc-streak30" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🎁 Referral bonus (each side)<input id="cc-referralBonus" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
-        <label>🏦 Bot-game house fee %<input id="cc-houseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
-        <label>💝 Gift receiver %<input id="cc-giftReceiverPercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
-        <label>🔥 Store burn % <small>(rest goes to Owner)</small><input id="cc-storeBurnPercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>🏦 Bot-game House Bank %<input id="cc-houseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>💝 Gift receiver % (House Bank gets the rest)<input id="cc-giftReceiverPercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
         <label>🎮 Bet max per bet (0 = unlimited)<input id="cc-betMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🌍 Circulation target / warning (0 = none)<input id="cc-circulationTarget" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🚨 Big-transfer alert threshold<input id="cc-bigTransferThreshold" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
@@ -1328,7 +1327,7 @@
         <label>🥈 Silver daily coins<input id="cc-vipSilverDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>🥇 Gold daily coins<input id="cc-vipGoldDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
         <label>💎 Diamond daily coins<input id="cc-vipDiamondDaily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
-        <label>🧧 Red Envelope house fee % <small>(from total)</small><input id="cc-redEnvelopeHouseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>🧧 Red Envelope House Bank % <small>(from total)</small><input id="cc-redEnvelopeHouseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
         <label>🎟️ Lucky max active draws <small>(0 = unlimited · Owner/Staff can edit in Lucky page too)</small><input id="cc-luckyMaxActiveDraws" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
       </div>
       <h5 class="coin-biz-heading">🏪 Merchant credit transfer limits</h5>
@@ -1530,7 +1529,7 @@
     <textarea id="admin-broadcast-input" class="field owner-only" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
     <button id="admin-broadcast-btn" class="btn-primary owner-only">📢 Send to all rooms</button>
 
-    <h4 class="admin-heading owner-only">Recent house fees</h4>
+    <h4 class="admin-heading owner-only">Recent House Bank moves</h4>
     <div id="admin-fees-list" class="admin-list compact owner-only"></div>
 
     <h4 class="admin-heading owner-only">Recent admin logs</h4>
@@ -1849,7 +1848,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v20u</b></p>
+    <p class="about-line">Version <b>2026.12.20v20v</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1985,6 +1984,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v20u"></script>
+<script src="app.js?v=20261220v20v"></script>
 </body>
 </html>
