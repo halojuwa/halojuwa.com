@@ -447,6 +447,7 @@ let notificationsRef = null; // live badge/list listener (survives view changes)
 let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle)
 let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
+let userNavSeq = 0;           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
 let verifyResendTimer = null; // resend cooldown interval
@@ -1941,7 +1942,7 @@ async function enterApp(user) {
   // restoringView stops the intermediate navigation overwriting it.
   restoringView = true;
   try { await restoreViewState(); }
-  catch (e) { try { showView("feed"); } catch (e2) { /* ignore */ } }
+  catch (e) { try { if (currentViewName !== "menu") showView("feed"); } catch (e2) { /* ignore */ } }
   finally { restoringView = false; saveViewState(); }
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
@@ -2050,6 +2051,7 @@ function hideSplash() {
   if (el) el.classList.add("hidden");
 }
 async function restoreViewState() {
+  const navAtStart = userNavSeq;
   const s = readSavedViewState();
   const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "menu", "coin-history"];
   if (!s) { showView("feed"); return; }
@@ -2063,15 +2065,18 @@ async function restoreViewState() {
       } catch (e) { /* fall through to feed */ }
     }
     if (room) await openRoom(room);
+    if (userNavSeq !== navAtStart) return; // user tapped menu/home meanwhile
     if (!currentRoom) showView("feed"); // deleted room / kicked: fall back
   } else if (s.view === "pm" && s.pmUid && s.pmUid !== myUid) {
     await openPM(s.pmUid);
+    if (userNavSeq !== navAtStart) return;
     if (!currentPM) showView("feed"); // PM user gone: fall back
   } else if (s.view === "coin-history") {
     await openCoinHistory();
   } else {
     showView(tabs.includes(s.view) ? s.view : "feed");
   }
+  if (userNavSeq !== navAtStart) return; // manual nav wins over restore
   // Reopen panel/modal on top, permission-checked (no toast on loss).
   switch (s.panel) {
     case "owner": if (isFounder()) openAdminPanel(); break;
@@ -2110,7 +2115,7 @@ function showView(name) {
   if (name === "friends") renderFriends();
   if (name === "notifications") renderNotifications();
   if (name === "profile") renderProfile();
-  if (name === "menu") renderMenuUser();
+  if (name === "menu") { try { renderMenuUser(); } catch (e) { /* page stays open */ } }
   saveViewState();
 }
 
@@ -2168,7 +2173,13 @@ function renderMenuUser() {
    tap can never toggle it shut. Back/✕ returns to the view the
    user came from. */
 let menuReturnView = "feed";
+function goHome() {
+  userNavSeq++;
+  showView("feed");
+  window.scrollTo(0, 0);
+}
 function openMenu() {
+  userNavSeq++;
   if (currentViewName !== "menu") {
     menuReturnView = ["room", "pm"].includes(currentViewName)
       ? "feed" : currentViewName;
@@ -8424,12 +8435,16 @@ function pmChatAction(action, btn) {
 function init() {
   // Menu + DOB bind FIRST: if anything later in init throws, the
   // ☰ button and signup dropdowns must still work for every role.
-  fillDobSelects();
-  // Header ☰ opens the full menu page. An inline fallback in
-  // index.html toggles the same view sections if app.js fails.
+  // Header ☰ Menu pill opens the full menu page; ★ HeyChum title
+  // goes to Feed home. Bound FIRST, then __hcAppReady disables the
+  // inline fallback in index.html so one tap = exactly one handler
+  // (no triple-fire / state desync that could close the menu).
   $("menu-btn").addEventListener("click", openMenu);
+  $("home-logo-btn").addEventListener("click", goHome);
   $("menu-back-btn").addEventListener("click", closeMenu);
   $("menu-close-btn").addEventListener("click", closeMenu);
+  window.__hcAppReady = true;
+  fillDobSelects();
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
   $("header-credits").addEventListener("click", openCoinHistory);
   $("menu-user-coins").addEventListener("click", (e) => {

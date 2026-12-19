@@ -687,17 +687,24 @@ textarea.field { font-family: inherit; resize: none; }
 }
 #app-header button { pointer-events: auto; }
 .menu-btn {
-  width: 48px; height: 48px; min-width: 48px; min-height: 48px;
-  border-radius: 12px; flex: none;
+  min-width: 96px; min-height: 52px; padding: 10px 16px;
+  border-radius: 999px; flex: none; white-space: nowrap;
+  border: 2px solid rgba(255,255,255,.85);
   position: relative; z-index: 161; cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   background: var(--grad); color: #fff;
-  font-size: 20px; font-weight: 900; line-height: 1;
-  box-shadow: 0 6px 16px rgba(255,46,126,.35);
+  font-size: 17px; font-weight: 900; line-height: 1;
+  box-shadow: 0 6px 16px rgba(255,46,126,.45);
 }
 .menu-btn:active { transform: scale(.95); }
-.app-header-title { font-size: 19px; font-weight: 900; letter-spacing: .3px; flex: 1; }
+.app-header-title {
+  font-size: 18px; font-weight: 900; letter-spacing: .3px; flex: 1;
+  background: none; color: #fff; font-family: inherit; text-align: left;
+  min-height: 52px; padding: 6px 2px; cursor: pointer; white-space: nowrap;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.header-version { font-size: 10px; font-weight: 700; color: #ffd54d; vertical-align: super; }
 .header-credits {
   font-weight: 800; font-size: 14px; color: #ffd54d;
   background: rgba(255,213,77,.12); border: 1px solid rgba(255,213,77,.35);
