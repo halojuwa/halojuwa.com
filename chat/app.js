@@ -29,6 +29,7 @@ const GAME_DEFS = {
   lowcard:    { label: "🃏 LowCard" },
   cricketbot: { label: "🏏 Cricket Bot" },
   ludo:       { label: "🏁 Ludo" },
+  gurkha:     { label: "⚔️ Gurkha Battle" },
   dice:       { label: "🎲 Dice" },
   cricket:    { label: "🏏 Cricket Solo" },
   lucky:      { label: "🍀 Lucky Number" },
@@ -39,7 +40,7 @@ const ALL_GAME_KEYS = Object.keys(GAME_DEFS);
 // (Ludo and the solo games are opt-in per room).
 const DEFAULT_ROOM_GAMES = {
   lowcard: true, cricketbot: true, dice: false,
-  cricket: false, lucky: false, slot: false, ludo: false
+  cricket: false, lucky: false, slot: false, ludo: false, gurkha: false
 };
 const COUNTRY_ROOMS = [
   { id: "nepal",     name: "Nepal",     icon: "🇳🇵", color: "#5b2333", kind: "country", desc: "Namaste! Nepali friends here" },
@@ -57,6 +58,7 @@ const GAME_ROOMS = [
   { id: "game-lowcard",        name: "Official LowCard",        icon: "🃏", color: "#57451a", kind: "game", game: "lowcard",    official: true, desc: "👑 Official · LowCard only" },
   { id: "game-cricket",        name: "Official Cricket",        icon: "🏏", color: "#14532d", kind: "game", game: "cricketbot", official: true, desc: "👑 Official · Cricket Bot only" },
   { id: "game-ludo",           name: "Official Ludo",           icon: "🏁", color: "#1e3a5f", kind: "game", game: "ludo",       official: true, desc: "👑 Official · Ludo only" },
+  { id: "game-gurkha",           name: "Official Gurkha Battle",  icon: "⚔️", color: "#7f1d2d", kind: "game", game: "gurkha",     official: true, desc: "👑 Official · 🏔️🇳🇵 Gurkha Battle only" },
   { id: "game-dice",           name: "Official Dice",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "👑 Official · Dice only" },
   { id: "game-single-cricket", name: "Official Single Cricket", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "👑 Official · Cricket Solo only" },
   { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" }
@@ -5789,7 +5791,7 @@ const XP_SOURCES = [
   ["🎁", "Send a gift", "80% of gift XP"],
   ["💝", "Receive a gift", "20% XP + 5% coins"],
   ["🎮", "Play a solo game", "+5 XP"],
-  ["🏆", "Win a bot game (LowCard/Cricket/Ludo)", "+20 XP"],
+  ["🏆", "Win a bot game (LowCard/Cricket/Ludo/Gurkha Battle)", "+20 XP"],
   ["🎡", "Daily Spin (once a day)", "+10 XP"]
 ];
 function openLevelGuide(u) {
@@ -7183,6 +7185,7 @@ const gameState = {
   lowcard:    { bet: 50 },
   cricketbot: { bet: 50 },
   ludo:       { bet: 50 },
+  gurkha:     { bet: 1000 },
   dice:    { bet: 25, guess: "high" },
   cricket: { bet: 25 },
   lucky:   { bet: 25, number: 7 },
@@ -7196,6 +7199,7 @@ const GAME_PLAY_BUTTONS = {
   lowcard: ["lowcard-start-btn", "🃏 Start LowCard"],
   cricketbot: ["cricketbot-start-btn", "🏏 Start Cricket Bot"],
   ludo: ["ludo-start-btn", "🏁 Start Ludo"],
+  gurkha: ["gurkha-start-btn", "⚔️ Start Gurkha Battle"],
   dice: ["dice-play-btn", "🎲 Roll Dice"],
   cricket: ["cricket-play-btn", "🏏 Bat!"],
   lucky: ["lucky-play-btn", "🍀 Draw Number"],
@@ -7596,16 +7600,21 @@ const BOT_CRICKET_MAX_ROUNDS = 30;
 const BOT_LUDO_TRACK = 52;      // token steps from start (0) to finish (52)
 const BOT_LUDO_MAX_ROLLS = 200; // then the furthest token wins
 const BOT_LUDO_ROLL_MS = 2500;  // auto-roll pace, one roll per tick
+const BOT_GURKHA_MAX_PLAYERS = 20;
+const BOT_GURKHA_HP = 100;
+const BOT_GURKHA_TURN_MS = 8000; // ATTACK button window, then auto-attack
 
 function botClone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 function botGameTitle(type) {
   return type === "cricket" ? "Cricket Bot"
-    : type === "ludo" ? "Ludo" : "LowCard";
+    : type === "ludo" ? "Ludo"
+    : type === "gurkha" ? "Gurkha Battle" : "LowCard";
 }
 function botGameIcon(type) {
-  return type === "cricket" ? "🏏" : type === "ludo" ? "🏁" : "🃏";
+  return type === "cricket" ? "🏏" : type === "ludo" ? "🏁"
+    : type === "gurkha" ? "⚔️" : "🃏";
 }
 // Bot state type <-> games-panel tab key (only cricket differs).
 function botUiType(type) {
@@ -7642,7 +7651,7 @@ function addBotEvent(state, text, ts, kind) {
   return id;
 }
 function addBotPayout(state, uid, amount, xp, reason, ts, extra) {
-  if (amount <= 0) return;
+  if (amount <= 0 && !(xp > 0)) return;
   // House-fee payouts have no uid yet: the founder is resolved from
   // usernames/chum at settlement time. Their id is deterministic per
   // game, so the fee can only ever be queued (and paid) once.
@@ -7695,10 +7704,10 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
   const state = {
     gameId, type, hostUid, hostName: hostPlayer.name,
     bet, pot: bet, phase: "joining", round: 1,
-    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, pos: 0, joinedAt: ts, betPaid: bet } },
+    players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, pos: 0, hp: BOT_GURKHA_HP, shield: false, joinedAt: ts, betPaid: bet } },
     phaseEndsAt: ts + BOT_JOIN_MS, createdAt: ts, lastActionAt: ts,
     winner: null, winners: [], pendingWinners: null, cancelled: false,
-    turnUid: null, rolls: 0, lastRoll: null,
+    turnUid: null, rolls: 0, lastRoll: null, battleLog: [], attacks: 0,
     eventSeq: (carry && carry.eventSeq) || 0,
     events: botClone((carry && carry.events) || {}),
     pendingPayouts: botClone((carry && carry.pendingPayouts) || {})
@@ -7711,8 +7720,10 @@ function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
 }
 function joinBotGameState(input, uid, player, ts) {
   if (!input || input.phase !== "joining" || input.players[uid]) return null;
+  if (input.type === "gurkha" &&
+      Object.keys(input.players).length >= BOT_GURKHA_MAX_PLAYERS) return null;
   const state = botClone(input);
-  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, pos: 0, joinedAt: ts, betPaid: state.bet };
+  state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, pos: 0, hp: BOT_GURKHA_HP, shield: false, joinedAt: ts, betPaid: state.bet };
   state.pot = (state.pot || 0) + state.bet;
   state.lastActionAt = ts;
   const count = Object.keys(state.players).length;
@@ -7753,6 +7764,13 @@ function finishBotGameState(state, winnerUids, ts) {
   const fee = pot - share * winners.length;
   state.houseFee = fee;
   winners.forEach(uid => addBotPayout(state, uid, share, 20, "winner", ts));
+  if (state.type === "gurkha") {
+    // Every other warrior earns +5 XP for fighting (winner gets +20).
+    botPlayerEntries(state).forEach(p => {
+      if (!winners.includes(p.uid))
+        addBotPayout(state, p.uid, 0, 5, "xp", ts);
+    });
+  }
   if (fee > 0) addBotPayout(state, "", fee, 0, "housefee", ts,
     { pot, gameType: state.type });
   const names = botNames(winners.map(uid => ({ name: state.players[uid].name })));
@@ -7918,7 +7936,110 @@ function applyLudoRoll(state, uid, roll, ts) {
   state.phaseEndsAt = ts + BOT_LUDO_ROLL_MS;
   return state;
 }
+/* ---- Gurkha Battle (Nepali vibes, HeyChum own design) ----
+   2-20 warriors, HP 100 each. In turn order a warrior attacks a
+   random alive rival (ATTACK button / !attack, auto-attack after
+   BOT_GURKHA_TURN_MS): damage 10-30, 15% critical = double,
+   defender shield blocks half once, attacker may gain a shield
+   (15%) or a heal card (12%, +15 HP). HP 0 = eliminated; last
+   warrior standing wins the pot minus the 5% house fee. */
+function gurkhaLog(state, text) {
+  state.battleLog = state.battleLog || [];
+  state.battleLog.push(text);
+  if (state.battleLog.length > 30)
+    state.battleLog = state.battleLog.slice(-30);
+}
+function applyGurkhaAttack(state, uid, ts, rng, auto) {
+  const random = rng || Math.random;
+  const attacker = state.players[uid];
+  if (!attacker || !attacker.alive) return state;
+  const rivals = botAlivePlayers(state).filter(p => p.uid !== uid);
+  if (!rivals.length) return finishBotGameState(state, [uid], ts);
+  const targetEntry = rivals[Math.floor(random() * rivals.length)];
+  const target = state.players[targetEntry.uid];
+  let damage = 10 + Math.floor(random() * 21); // 10..30
+  const critical = random() < 0.15;
+  if (critical) damage *= 2;
+  let shielded = false;
+  if (target.shield) {
+    target.shield = false;
+    damage = Math.floor(damage / 2);
+    shielded = true;
+  }
+  target.hp = Math.max(0, (target.hp != null ? target.hp : BOT_GURKHA_HP) - damage);
+  state.attacks = (state.attacks || 0) + 1;
+  let text = "⚔️ " + attacker.name + " strikes " + target.name +
+    " with khukuri for " + damage + " damage" +
+    (critical ? " 💥 CRITICAL!" : "") +
+    (shielded ? " 🛡️ shield blocked half!" : "") +
+    (auto ? " (auto-attack)" : "") +
+    " — " + target.name + " HP " + target.hp + "/" + BOT_GURKHA_HP + ".";
+  if (target.hp <= 0) {
+    target.alive = false;
+    text += " 💀 " + target.name + " is eliminated!";
+  }
+  // Attacker bonuses: shield for the next hit, or a heal card.
+  if (random() < 0.15 && !attacker.shield) {
+    attacker.shield = true;
+    text += " 🛡️ " + attacker.name + " gains a shield!";
+  } else if (random() < 0.12 && attacker.hp < BOT_GURKHA_HP) {
+    const healed = Math.min(15, BOT_GURKHA_HP - attacker.hp);
+    attacker.hp += healed;
+    text += " 💚 Heal card! " + attacker.name + " +" + healed +
+      " HP (" + attacker.hp + "/" + BOT_GURKHA_HP + ").";
+  }
+  gurkhaLog(state, text);
+  addBotEvent(state, text, ts, "attack");
+  state.lastActionAt = ts;
+  const remaining = botAlivePlayers(state);
+  if (remaining.length === 1) {
+    gurkhaLog(state, "🏆 " + remaining[0].name +
+      " is the last Gurkha warrior standing!");
+    return finishBotGameState(state, [remaining[0].uid], ts);
+  }
+  // Next alive warrior in join order; wrap = new round.
+  const order = botPlayerEntries(state).map(p => p.uid);
+  let idx = order.indexOf(uid);
+  for (let step = 0; step < order.length; step++) {
+    idx = (idx + 1) % order.length;
+    if (idx === 0) state.round = (state.round || 1) + 1;
+    if (state.players[order[idx]].alive) break;
+  }
+  state.turnUid = order[idx];
+  state.phase = "battle";
+  state.phaseEndsAt = ts + BOT_GURKHA_TURN_MS;
+  return state;
+}
+function attackBotGameState(input, uid, ts, rng) {
+  if (!input || input.type !== "gurkha" || input.phase !== "battle") return null;
+  if (input.turnUid !== uid) return null;
+  const player = input.players && input.players[uid];
+  if (!player || !player.alive) return null;
+  return applyGurkhaAttack(botClone(input), uid, ts, rng, false);
+}
 function beginBotDrawingRound(state, ts) {
+  if (state.type === "gurkha") {
+    const order = botPlayerEntries(state);
+    order.forEach(p => {
+      state.players[p.uid].hp = BOT_GURKHA_HP;
+      state.players[p.uid].shield = false;
+      state.players[p.uid].alive = true;
+    });
+    state.phase = "battle";
+    state.round = 1;
+    state.attacks = 0;
+    state.battleLog = [];
+    state.turnUid = order.length ? order[0].uid : null;
+    state.phaseEndsAt = ts + BOT_GURKHA_TURN_MS;
+    state.lastActionAt = ts;
+    const text = "🏔️🇳🇵 Gurkha Battle started! " + order.length +
+      " warriors, HP " + BOT_GURKHA_HP + " each. Tap ⚔️ ATTACK or type " +
+      "!attack on your turn — last warrior wins the pot! " +
+      (order.length ? order[0].name + " attacks first…" : "");
+    gurkhaLog(state, text);
+    addBotEvent(state, text, ts, "round");
+    return state;
+  }
   if (state.type === "ludo") {
     const order = botPlayerEntries(state);
     order.forEach(p => { state.players[p.uid].pos = 0; });
@@ -7955,7 +8076,7 @@ function advanceBotGameState(input, ts, rng) {
   const players = botPlayerEntries(state);
   const alive = botAlivePlayers(state);
 
-  if (!state.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing"].includes(state.phase)) {
+  if (!state.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing", "battle"].includes(state.phase)) {
     if (ts - (state.createdAt || 0) > BOT_STUCK_MS)
       return cancelBotGameState(state, ts, "The game got stuck");
     return null;
@@ -7999,6 +8120,18 @@ function advanceBotGameState(input, ts, rng) {
     const random = rng || Math.random;
     const roll = 1 + Math.floor(random() * 6);
     return applyLudoRoll(state, turnUid, roll, ts);
+  }
+
+  if (state.phase === "battle") {
+    // Gurkha Battle: auto-attack when the turn timer runs out.
+    const warriors = botAlivePlayers(state);
+    if (warriors.length === 1)
+      return finishBotGameState(state, [warriors[0].uid], ts);
+    if (!warriors.length) return cancelBotGameState(state, ts, "No warriors remained");
+    if (ts < state.phaseEndsAt) return null;
+    const turnUid = state.players[state.turnUid] &&
+      state.players[state.turnUid].alive ? state.turnUid : warriors[0].uid;
+    return applyGurkhaAttack(state, turnUid, ts, rng, true);
   }
 
   if (state.phase === "roundEnd") {
@@ -8187,6 +8320,9 @@ async function joinBotGame() {
       return botError(gamesBlockedMessage(currentRoom));
     if (game.players && game.players[myUid])
       return botError("You already joined this game.");
+    if (game.type === "gurkha" &&
+        Object.keys(game.players || {}).length >= BOT_GURKHA_MAX_PLAYERS)
+      return botError("⚔️ Gurkha Battle is full (20 warriors).");
     bet = game.bet;
     if ((me.credits || 0) < bet)
       return botError("Not enough credits — joining needs 🪙 " + bet + ".");
@@ -8265,6 +8401,41 @@ async function drawBotCard() {
   }
 }
 
+async function attackBotGame() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  botBusy = true;
+  botError("");
+  renderBotGames();
+  try {
+    const snap = await botGameRef(roomId).once("value");
+    const game = snap.exists() ? snap.val() : null;
+    if (!game || game.type !== "gurkha" || game.phase !== "battle")
+      return botError("No Gurkha Battle is fighting right now.");
+    const player = game.players && game.players[myUid];
+    if (!player || !player.alive)
+      return botError("You are not an alive warrior in this battle.");
+    if (game.turnUid !== myUid) {
+      const turn = game.players[game.turnUid];
+      return botError("⏳ Wait for your turn" +
+        (turn ? " — " + turn.name + " attacks now." : "."));
+    }
+    const result = await botGameRef(roomId).transaction((current) =>
+      attackBotGameState(current, myUid, now()));
+    if (!result.committed)
+      return botError("Your attack did not go through — turn may have moved.");
+    toast("⚔️ Khukuri strike!");
+    await processBotGameQueues(roomId);
+    await botGameTick(roomId, true);
+  } catch (e) {
+    botError("Could not attack. Please try again.");
+  } finally {
+    botBusy = false;
+    renderBotGames();
+  }
+}
+
 async function handleBotCommand(text) {
   const clean = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (clean === "!j" || clean === "!join") {
@@ -8277,7 +8448,8 @@ async function handleBotCommand(text) {
     joinBotGame(); return true;
   }
   if (clean === "!d" || clean === "!draw") { drawBotCard(); return true; }
-  const start = clean.match(/^!start (lowcard|cricket|ludo)(?: (\d+))?$/);
+  if (clean === "!attack") { attackBotGame(); return true; }
+  const start = clean.match(/^!start (lowcard|cricket|ludo|gurkha)(?: (\d+))?$/);
   if (start) {
     const uiType = start[1] === "cricket" ? "cricketbot" : start[1];
     if (!isGameEnabledInRoom(currentRoom, uiType)) {
@@ -8298,7 +8470,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !start lowcard 50, !start cricket 50 or !start ludo 50");
+    toast("Use !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
     return true;
   }
   return false;
@@ -8387,6 +8559,8 @@ async function processBotGameQueues(roomId) {
             payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id,
             payout.reason === "refund"
               ? { type: "refund", label: "↩️ Refund: " + gameLabel + " bet" }
+              : payout.reason === "xp"
+              ? { type: "game_bot", label: gameLabel + " warrior XP ⚔️" }
               : { type: "game_bot", label: gameLabel + " winnings 🏆" });
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
@@ -8422,11 +8596,11 @@ async function botGameTick(roomId, force) {
     (alive.length <= 1 || alive.every(p => p.card));
   const due = game.phase !== "finished" && now() >= (game.phaseEndsAt || 0);
   const stuck = game.phase !== "finished" &&
-    (!game.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing"].includes(game.phase)) &&
+    (!game.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing", "battle"].includes(game.phase)) &&
     now() - (game.createdAt || 0) > BOT_STUCK_MS;
 
   if ((due || allDrawn || stuck) && !botTransitionBusy) {
-    const key = [game.gameId, game.phase, game.round, game.phaseEndsAt, allDrawn].join("|");
+    const key = [game.gameId, game.phase, game.round, game.phaseEndsAt, allDrawn, game.turnUid || "", game.attacks || 0].join("|");
     if (force || key !== botTransitionAttemptKey || now() - botTransitionAttemptAt > 2000) {
       botTransitionAttemptKey = key;
       botTransitionAttemptAt = now();
@@ -8460,6 +8634,12 @@ function botPhaseLabel(game) {
   if (game.phase === "joining") return "Joining open";
   if (game.phase === "drawing") return "Round " + game.round + " · draw your card";
   if (game.phase === "roundEnd") return "Round " + game.round + " result";
+  if (game.phase === "battle") {
+    const turn = game.players && game.players[game.turnUid];
+    return "Round " + game.round + " · " +
+      botAlivePlayers(game).length + " warriors alive" +
+      (turn ? " · ⚔️ " + turn.name + "'s turn" : "");
+  }
   if (game.phase === "playing") {
     const turn = game.players && game.players[game.turnUid];
     return "Roll " + ((game.rolls || 0) + 1) + "/" + BOT_LUDO_MAX_ROLLS +
@@ -8469,6 +8649,10 @@ function botPhaseLabel(game) {
   return "Finished";
 }
 function botCardHTML(game, player) {
+  if (game.type === "gurkha") {
+    const hp = player.hp != null ? player.hp : BOT_GURKHA_HP;
+    return `<span class="bot-card${player.alive ? "" : " out"}">${player.alive ? "❤️ " + hp : "💀"}${player.shield ? " 🛡️" : ""}</span>`;
+  }
   if (game.type === "ludo") {
     const pos = player.pos || 0;
     const last = game.lastRoll;
@@ -8486,6 +8670,47 @@ function botCardHTML(game, player) {
   if (game.type === "cricket" && card.kind === "umpire") cls = " umpire";
   return `<span class="bot-card${cls}">${esc(card.label)}</span>`;
 }
+function gurkhaStatusHTML(game) {
+  const seconds = game.phase === "finished" ? 0
+    : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
+  const players = botPlayerEntries(game)
+    .sort((a, b) => ((b.hp != null ? b.hp : BOT_GURKHA_HP) -
+      (a.hp != null ? a.hp : BOT_GURKHA_HP)) ||
+      ((a.joinedAt || 0) - (b.joinedAt || 0)));
+  const winnerNames = (game.winners || [])
+    .map(uid => game.players[uid] && game.players[uid].name).filter(Boolean);
+  const log = (game.battleLog || []).slice(-8);
+  return `
+    <div class="gurkha-banner">
+      <div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="gurkha-banner-title">🏔️🇳🇵 Gurkha Battle ⚔️</div>
+      <div class="gurkha-banner-sub">${esc(botPhaseLabel(game))} · Host ${esc(game.hostName)} · Bet 🪙 ${fmtCredits(game.bet)}</div>
+      <div class="gurkha-pot">🏆 Pot 🪙 ${fmtCredits(game.pot)}${game.phase === "finished" ? "" : " · ⏳ " + seconds + "s"}</div>
+      ${winnerNames.length && game.phase === "finished"
+        ? `<div class="gurkha-winner">👑🏆 ${esc(winnerNames.join(", "))} wins the battle!</div>` : ""}
+      ${game.cancelled ? `<div class="gurkha-winner">↩️ Battle cancelled — bets refunded</div>` : ""}
+    </div>
+    <div class="bot-players">
+      ${players.map(p => {
+        const hp = p.hp != null ? p.hp : BOT_GURKHA_HP;
+        const pct = Math.max(0, Math.min(100, hp));
+        return `
+        <div class="bot-player${p.alive ? "" : " eliminated"}${game.phase === "battle" && game.turnUid === p.uid ? " gurkha-turn" : ""}">
+          ${avatarHTML(p)}
+          <div class="bot-player-info">
+            <div class="bot-player-name">${p.alive ? "⚔️" : "💀"} ${esc(p.name)}${roleBadge(p.role)}${p.uid === game.hostUid ? " · host" : ""}${p.uid === myUid ? " · you" : ""}${p.shield ? " 🛡️" : ""}</div>
+            <div class="bot-player-sub">${game.phase === "joining" ? "joined the battle" :
+              p.alive ? (game.phase === "battle" && game.turnUid === p.uid
+                ? "⚔️ attacking now…" : "still fighting")
+              : "💀 eliminated"}</div>
+            <div class="gurkha-hp"><div class="gurkha-hp-fill${pct <= 25 ? " low" : pct <= 55 ? " mid" : ""}" style="width:${pct}%"></div><span>HP ${hp}/${BOT_GURKHA_HP}</span></div>
+          </div>
+          ${botCardHTML(game, p)}
+        </div>`;
+      }).join("")}
+    </div>
+    ${log.length ? `<div class="gurkha-log"><div class="gurkha-log-title">⚔️ Battle log</div>${log.map(line => `<div class="gurkha-log-line">${esc(line)}</div>`).join("")}</div>` : ""}`;
+}
 function botStatusHTML(uiType) {
   const type = botTypeFromUi(uiType);
   const game = botGame;
@@ -8495,6 +8720,7 @@ function botStatusHTML(uiType) {
   if (game.type !== type) {
     return `<p class="bot-empty">${game.phase === "finished" ? "The last game was" : "A"} <b>${botGameIcon(game.type)} ${botGameTitle(game.type)}</b> game ${game.phase === "finished" ? "in this room." : "is running in this room. Open its tab to join."}</p>`;
   }
+  if (game.type === "gurkha") return gurkhaStatusHTML(game);
   const seconds = game.phase === "finished" ? 0
     : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
   const players = botPlayerEntries(game);
@@ -8537,15 +8763,18 @@ function renderBotGames() {
   const lowStatus = $("lowcard-status");
   const cricketStatus = $("cricketbot-status");
   const ludoStatus = $("ludo-status");
-  if (!lowStatus || !cricketStatus || !ludoStatus) return;
+  const gurkhaStatus = $("gurkha-status");
+  if (!lowStatus || !cricketStatus || !ludoStatus || !gurkhaStatus) return;
   lowStatus.innerHTML = botStatusHTML("lowcard");
   cricketStatus.innerHTML = botStatusHTML("cricketbot");
   ludoStatus.innerHTML = botStatusHTML("ludo");
+  gurkhaStatus.innerHTML = botStatusHTML("gurkha");
 
   const active = !!(botGame && botGame.phase !== "finished");
   const myPlayer = botGame && myUid && botGame.players ? botGame.players[myUid] : null;
   const controls = [
-    ["lowcard", "lowcard"], ["cricketbot", "cricket"], ["ludo", "ludo"]
+    ["lowcard", "lowcard"], ["cricketbot", "cricket"], ["ludo", "ludo"],
+    ["gurkha", "gurkha"]
   ];
   controls.forEach(([uiType, type]) => {
     const isThisGame = active && botGame.type === type;
@@ -8567,6 +8796,18 @@ function renderBotGames() {
         ? "✅ Drew " + myPlayer.card.label
         : type === "cricket" ? "🏏 Draw Card" : "🃏 Draw Card";
       // Ludo has no draw button (auto-rolls); drawBtn is null there.
+    }
+    if (uiType === "gurkha") {
+      const attackBtn = $("gurkha-attack-btn");
+      if (attackBtn) {
+        const myTurn = isThisGame && botGame.phase === "battle" &&
+          botGame.turnUid === myUid && myPlayer && myPlayer.alive;
+        attackBtn.disabled = botBusy || gameBusy || !myTurn;
+        attackBtn.textContent = myTurn ? "⚔️ ATTACK!"
+          : isThisGame && botGame.phase === "battle"
+            ? "⏳ Wait your turn" : "⚔️ ATTACK";
+        attackBtn.classList.toggle("gurkha-attack-ready", !!myTurn);
+      }
     }
     document.querySelectorAll('[data-game-bet="' + uiType + '"]').forEach(chip => {
       chip.disabled = botBusy || gameBusy || active;
@@ -12618,9 +12859,12 @@ function init() {
   $("lowcard-start-btn").addEventListener("click", () => startBotGame("lowcard"));
   $("cricketbot-start-btn").addEventListener("click", () => startBotGame("cricketbot"));
   $("ludo-start-btn").addEventListener("click", () => startBotGame("ludo"));
+  $("gurkha-start-btn").addEventListener("click", () => startBotGame("gurkha"));
   $("lowcard-join-btn").addEventListener("click", joinBotGame);
   $("cricketbot-join-btn").addEventListener("click", joinBotGame);
   $("ludo-join-btn").addEventListener("click", joinBotGame);
+  $("gurkha-join-btn").addEventListener("click", joinBotGame);
+  $("gurkha-attack-btn").addEventListener("click", attackBotGame);
   $("lowcard-draw-btn").addEventListener("click", drawBotCard);
   $("cricketbot-draw-btn").addEventListener("click", drawBotCard);
   $("dice-play-btn").addEventListener("click", playDice);
