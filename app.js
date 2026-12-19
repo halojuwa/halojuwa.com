@@ -4157,7 +4157,10 @@ function renderFootprints() {
 }
 /* You may know (Facebook style, mutual friends only):
    friends of my friends who are not me / not already my
-   friend, ranked by mutual-friend count. Last section. */
+   friend, ranked by mutual-friend count. v19t: placed
+   between the About/Posts tabs and the All posts section
+   on own profile, outside the tab panels so it stays
+   visible on either tab. */
 let youMayKnowToken = 0;
 async function renderYouMayKnow() {
   const box = $("you-may-know");
