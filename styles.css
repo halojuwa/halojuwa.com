@@ -2080,3 +2080,85 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .game-help-item>b{color:#fff}
 .game-winners.in-help{margin-top:14px}
 .game-help-gotit{width:100%;margin-top:16px}
+
+/* 📊 Coin Business dashboard + drill-down (Owner only, v20g) */
+.admin-stat-sub{display:block;font-size:11px;opacity:.75;margin-top:2px}
+.coin-biz{margin:14px 0}
+.coin-biz-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.coin-biz-tab{border:1px solid var(--border,#2a3460);background:var(--card,#171e45);color:inherit;border-radius:99px;padding:7px 13px;font-weight:800;cursor:pointer}
+.coin-biz-tab.active{background:linear-gradient(90deg,#ff2e7e,#ff7a00);color:#fff;border-color:transparent}
+.coin-biz-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
+.coin-biz-card{background:var(--card,#171e45);border:1px solid var(--border,#2a3460);border-radius:16px;padding:11px}
+.coin-biz-card span{display:block;font-size:12px;opacity:.85}
+.coin-biz-card b{display:block;font-size:19px;color:#ffd166;margin:3px 0}
+.coin-biz-card small{font-size:11px;opacity:.75;word-break:break-word}
+.coin-biz-heading{margin:16px 0 8px;font-size:15px}
+.coin-biz-roles{background:var(--card,#171e45);border:1px solid var(--border,#2a3460);border-radius:16px;padding:6px 12px}
+.coin-biz-role-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.coin-biz-role-row:last-child{border-bottom:0}
+.coin-biz-list{display:flex;flex-direction:column;gap:6px}
+.coin-biz-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card,#171e45);border:1px solid var(--border,#2a3460);color:inherit;border-radius:14px;padding:9px 11px;cursor:pointer}
+.coin-biz-rank{font-weight:1000;color:#ffd166;min-width:22px;text-align:center}
+.coin-biz-row .card-info{flex:1;min-width:0}
+.coin-biz-amt{white-space:nowrap;color:#2ee66b}
+.coin-biz-card{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.coin-biz-card span i{float:right;color:#ffd166;font-style:normal;font-size:18px}
+.coin-biz-card:active,.coin-biz-row-btn:active,.coin-biz-heading-btn:active{transform:scale(.99)}
+.coin-biz-heading-btn{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:transparent;color:inherit;font:inherit;font-weight:900;cursor:pointer;padding:0;text-align:left}
+.coin-biz-heading-btn span{color:#ffd166;font-size:20px}
+.coin-biz-row-btn{width:100%;border:0;border-bottom:1px solid rgba(255,255,255,.06);background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.coin-biz-row-btn:last-child{border-bottom:0}
+.coin-biz-stat-tap{cursor:pointer}
+.coin-biz-detail-modal{z-index:180;align-items:stretch}
+.coin-biz-detail-card{text-align:left;max-height:100dvh;overflow-y:auto;width:min(680px,100%)}
+.coin-biz-detail-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.coin-biz-back{width:auto;padding:9px 14px}
+.coin-biz-detail-close{position:static;flex:none}
+.coin-biz-detail-card h3{text-align:center;margin:8px 0 4px}
+.coin-biz-detail-card>.auth-sub{text-align:center}
+.coin-biz-detail-tabs{justify-content:center}
+.coin-biz-detail-tools{display:grid;grid-template-columns:1fr;gap:8px;margin:10px 0}
+@media(min-width:560px){.coin-biz-detail-tools{grid-template-columns:1.4fr 1fr}}
+.coin-biz-detail-total{background:linear-gradient(135deg,rgba(255,46,126,.28),rgba(255,122,0,.2));border:1px solid rgba(255,209,102,.35);border-radius:18px;padding:14px;text-align:center}
+.coin-biz-detail-total span,.coin-biz-detail-total small{display:block;opacity:.85}
+.coin-biz-detail-total b{display:block;font-size:28px;color:#ffd166;margin:4px 0;word-break:break-word}
+.coin-biz-detail-summary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.coin-biz-detail-summary div{background:var(--card,#171e45);border:1px solid var(--border,#2a3460);border-radius:14px;padding:10px}
+.coin-biz-detail-summary span{display:block;font-size:12px;opacity:.8}
+.coin-biz-detail-summary b{color:#ffd166;word-break:break-word}
+.coin-biz-detail-row{align-items:flex-start}
+.coin-biz-detail-row .card-sub{display:block;white-space:normal;word-break:break-word;line-height:1.45}
+.coin-biz-detail-amt{white-space:nowrap;padding-top:2px}
+.coin-biz-detail-amt.in{color:#2ee66b}.coin-biz-detail-amt.out{color:#ff7aa8}
+.coin-biz-more{width:100%;margin-top:10px}
+.coin-biz-tap-hint{text-align:center}
+.coin-biz-alert{border-radius:16px;padding:12px 14px;margin:12px 0;font-weight:850}
+.coin-biz-alert.danger{background:rgba(255,46,126,.2);border:1px solid rgba(255,46,126,.55)}
+.coin-biz-alert.warning{background:rgba(255,183,3,.16);border:1px solid rgba(255,209,102,.5)}
+.coin-control,.owner-revenue{margin:18px 0}
+.coin-control-grid{display:grid;grid-template-columns:1fr;gap:10px;margin:12px 0}
+@media(min-width:560px){.coin-control-grid{grid-template-columns:1fr 1fr}}
+.coin-control-grid label{display:grid;gap:6px;font-size:13px;font-weight:800;color:var(--muted,#aab3d6)}
+.coin-control-grid .field{width:100%}
+.coin-control-status{background:var(--card,#171e45);border:1px solid var(--border,#2a3460);border-radius:16px;padding:12px 14px;margin:10px 0}
+.coin-control-status.warning{border-color:rgba(255,209,102,.65)}
+.coin-control-status.exceeded{border-color:rgba(255,46,126,.75);background:rgba(255,46,126,.16)}
+.coin-control-toggles{display:grid;gap:10px;margin:12px 0;font-weight:850}
+.coin-control-toggles label{display:flex;gap:9px;align-items:center;background:var(--card,#171e45);border:1px solid var(--border,#2a3460);border-radius:14px;padding:11px 12px}
+.coin-control-toggles input{width:20px;height:20px;accent-color:#ff2e7e}
+.coin-control-actions{display:grid;grid-template-columns:1fr;gap:9px}
+@media(min-width:560px){.coin-control-actions{grid-template-columns:1.4fr 1fr}}
+.coin-control-save-wide{width:100%}
+.owner-revenue-row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.owner-revenue-row .btn-soft{flex:none}
+.coin-biz-card-static{cursor:default}
+.coin-biz-row .card-name,.coin-biz-row .card-sub{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.coin-biz-row .coin-biz-amt{flex:none}
+.multi-account{margin:18px 0}
+.multi-account-group{background:var(--card,#171e45);border:1px solid rgba(255,209,102,.45);border-radius:16px;padding:12px;margin:10px 0}
+.multi-account-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+.multi-account-head b{color:#ffd166;overflow-wrap:anywhere}
+.multi-account-head span{color:var(--muted,#aab3d6);font-size:12px;font-weight:800}
+.multi-account-accounts{display:flex;flex-wrap:wrap;gap:7px}
+.multi-account-user{border:1px solid var(--border,#2a3460);background:rgba(255,46,126,.12);color:inherit;border-radius:99px;padding:8px 11px;font:inherit;font-size:13px;font-weight:850;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.multi-account-user:active{transform:scale(.98)}

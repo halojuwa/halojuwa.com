@@ -345,7 +345,8 @@ function referralTotals(records) {
   const list = Array.isArray(records) ? records : [];
   const rewarded = list.filter(r => r && r.rewarded).length;
   return { joined: list.length, rewarded,
-    earned: rewarded * REFERRAL_REWARD_CREDITS };
+    earned: rewarded * normalizeCoinControl(
+      typeof coinControl !== "undefined" ? coinControl : null).referralBonus };
 }
 // REFERRAL_PURE_END
 
@@ -620,6 +621,796 @@ const trailEarnedOf = (t) => t && t.trailAccrued != null
   ? Math.max(0, Math.floor(Number(t.trailAccrued) || 0))
   : Math.floor((Number(t && t.spending) || 0) * 0.02);
 // RENEWAL_PURE_END
+
+/* ---------------- Owner Coin Control (v20g) + multi-account guard (v20h) ----------------
+   Stored at appSettings/coinControl. Defaults exactly match the
+   pre-v20g economy, so a missing/partial node changes nothing:
+   unlimited daily Owner creation/reload + bet max, spin max
+   100,000, streak 5k/10k/15k/30k, referral 20,000, bot house
+   fee 5%, gift receiver 5%, store burn 100% (store coins left
+   circulation), no circulation target, bonuses/spin on. */
+// COIN_CONTROL_PURE_START
+const COIN_CONTROL_DEFAULTS = {
+  dailyCreationLimit: 0, spinMax: 100000,
+  streak7: 5000, streak14: 10000, streak21: 15000, streak30: 30000,
+  referralBonus: 20000, houseFeePercent: 5, giftReceiverPercent: 5,
+  storeBurnPercent: 100, betMax: 0, circulationTarget: 0,
+  pauseBonuses: false, pauseSpin: false,
+  bigTransferThreshold: 100000, bonusFarmingThreshold: 150000,
+  hmtPerTransferMax: 0, hmtDailyMax: 0, hmtMonthlyMax: 0, hmtMin: 0,
+  mentorPerTransferMax: 0, mentorDailyMax: 0, mentorMonthlyMax: 0,
+  mentorMin: 0, merchantPerTransferMax: 0, merchantDailyMax: 0,
+  merchantMonthlyMax: 0, merchantMin: 0,
+  multiAccountWarnDevice: true,
+  multiAccountBlockDeviceSignup: false, maxAccountsPerDevice: 1,
+  multiAccountIpCheck: false, multiAccountWarnIp: true,
+  multiAccountBlockIpSignup: false, maxAccountsPerIp: 1
+};
+function normalizeCoinControl(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const amount = (key, max) => {
+    const v = Number(src[key]);
+    return Number.isFinite(v)
+      ? Math.min(max || 1000000000000, Math.max(0, Math.floor(v)))
+      : COIN_CONTROL_DEFAULTS[key];
+  };
+  const percent = (key) => {
+    const v = Number(src[key]);
+    return Number.isFinite(v)
+      ? Math.min(100, Math.max(0, Math.round(v * 100) / 100))
+      : COIN_CONTROL_DEFAULTS[key];
+  };
+  return {
+    dailyCreationLimit: amount("dailyCreationLimit"),
+    spinMax: amount("spinMax"),
+    streak7: amount("streak7"), streak14: amount("streak14"),
+    streak21: amount("streak21"), streak30: amount("streak30"),
+    referralBonus: amount("referralBonus"),
+    houseFeePercent: percent("houseFeePercent"),
+    giftReceiverPercent: percent("giftReceiverPercent"),
+    storeBurnPercent: percent("storeBurnPercent"),
+    betMax: amount("betMax"),
+    circulationTarget: amount("circulationTarget"),
+    pauseBonuses: src.pauseBonuses === true,
+    pauseSpin: src.pauseSpin === true,
+    bigTransferThreshold: amount("bigTransferThreshold"),
+    bonusFarmingThreshold: amount("bonusFarmingThreshold"),
+    hmtPerTransferMax: amount("hmtPerTransferMax"),
+    hmtDailyMax: amount("hmtDailyMax"),
+    hmtMonthlyMax: amount("hmtMonthlyMax"), hmtMin: amount("hmtMin"),
+    mentorPerTransferMax: amount("mentorPerTransferMax"),
+    mentorDailyMax: amount("mentorDailyMax"),
+    mentorMonthlyMax: amount("mentorMonthlyMax"),
+    mentorMin: amount("mentorMin"),
+    merchantPerTransferMax: amount("merchantPerTransferMax"),
+    merchantDailyMax: amount("merchantDailyMax"),
+    merchantMonthlyMax: amount("merchantMonthlyMax"),
+    merchantMin: amount("merchantMin"),
+    multiAccountWarnDevice: src.multiAccountWarnDevice !== false,
+    multiAccountBlockDeviceSignup:
+      src.multiAccountBlockDeviceSignup === true,
+    maxAccountsPerDevice: Math.max(1, amount("maxAccountsPerDevice", 100)),
+    multiAccountIpCheck: src.multiAccountIpCheck === true,
+    multiAccountWarnIp: src.multiAccountWarnIp !== false,
+    multiAccountBlockIpSignup: src.multiAccountBlockIpSignup === true,
+    maxAccountsPerIp: Math.max(1, amount("maxAccountsPerIp", 100))
+  };
+}
+const coinControlStreakBonuses = (settings) => {
+  const s = normalizeCoinControl(settings);
+  return { 7: s.streak7, 14: s.streak14, 21: s.streak21, 30: s.streak30 };
+};
+function coinControlSpinPrize(amount, settings) {
+  const s = normalizeCoinControl(settings);
+  if (s.pauseSpin) return 0;
+  return Math.min(Math.max(0, Math.floor(Number(amount) || 0)), s.spinMax);
+}
+function coinControlGiftCoins(price, settings) {
+  const s = normalizeCoinControl(settings);
+  const p = Math.max(0, Math.floor(Number(price) || 0));
+  if (!p || !s.giftReceiverPercent) return 0;
+  return Math.max(1, Math.round(p * s.giftReceiverPercent / 100));
+}
+function coinControlStoreSplit(price, settings) {
+  const s = normalizeCoinControl(settings);
+  const p = Math.max(0, Math.floor(Number(price) || 0));
+  const burned = Math.round(p * s.storeBurnPercent / 100);
+  return { burned, owner: Math.max(0, p - burned) };
+}
+function coinControlPrizePool(pot, settings) {
+  const s = normalizeCoinControl(settings);
+  const p = Math.max(0, Math.floor(Number(pot) || 0));
+  return Math.floor(p * (100 - s.houseFeePercent) / 100);
+}
+function coinControlBetMax(settings, gameMax) {
+  const s = normalizeCoinControl(settings);
+  const caps = [s.betMax, gameMax].filter(v => Number(v) > 0);
+  return caps.length ? Math.min(...caps) : 0;
+}
+function coinControlBetAllowed(amount, settings, gameMax) {
+  const max = coinControlBetMax(settings, gameMax);
+  return Number.isInteger(amount) && amount > 0 && (!max || amount <= max);
+}
+function coinControlCreationCheck(amount, usedToday, settings) {
+  const s = normalizeCoinControl(settings);
+  const amt = Math.max(0, Math.floor(Number(amount) || 0));
+  const used = Math.max(0, Math.floor(Number(usedToday) || 0));
+  if (!s.dailyCreationLimit)
+    return { ok: true, limit: 0, used, remaining: Infinity };
+  const remaining = Math.max(0, s.dailyCreationLimit - used);
+  return { ok: amt <= remaining, limit: s.dailyCreationLimit,
+    used, remaining };
+}
+function coinControlCirculationStatus(circulation, settings) {
+  const s = normalizeCoinControl(settings);
+  const total = Math.max(0, Number(circulation) || 0);
+  if (!s.circulationTarget)
+    return { target: 0, circulation: total, percent: 0,
+      level: "none", exceeded: false };
+  const percent = total / s.circulationTarget * 100;
+  return { target: s.circulationTarget, circulation: total, percent,
+    level: percent >= 100 ? "exceeded" : percent >= 90 ? "warning" : "ok",
+    exceeded: percent >= 100 };
+}
+function coinControlDiff(beforeRaw, afterRaw) {
+  const before = normalizeCoinControl(beforeRaw);
+  const after = normalizeCoinControl(afterRaw);
+  return Object.keys(COIN_CONTROL_DEFAULTS)
+    .filter(k => before[k] !== after[k])
+    .map(k => ({ key: k, before: before[k], after: after[k] }));
+}
+
+
+/* Multi-account guard pure logic (v20h). Device/IP index entries
+   are keyed by uid; a short-lived pending_* entry reserves a
+   signup slot so two simultaneous signups cannot both slip past
+   a block limit. Founder entries never count toward a limit. */
+function multiAccountLimit(value, fallback) {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 1 ? Math.min(100, n)
+    : Math.max(1, Math.min(100, Math.floor(Number(fallback) || 1)));
+}
+function multiAccountIndexStats(index, currentKey, at) {
+  const src = index && typeof index === "object" ? index : {};
+  const ts = Number(at) || 0;
+  let linkedCount = 0, pendingCount = 0, alreadyLinked = false;
+  const expiredKeys = [];
+  Object.keys(src).forEach(key => {
+    const entry = src[key];
+    if (!entry || typeof entry !== "object") return;
+    if (entry.pending || key.startsWith("pending_")) {
+      if ((Number(entry.expiresAt) || 0) <= ts) expiredKeys.push(key);
+      else if (key !== currentKey) pendingCount++;
+      return;
+    }
+    if (key === currentKey) { alreadyLinked = true; return; }
+    if (entry.role !== "founder") linkedCount++;
+  });
+  return { linkedCount, pendingCount, alreadyLinked, expiredKeys,
+    countBefore: linkedCount + pendingCount };
+}
+function multiAccountDecision(input) {
+  const o = input || {};
+  const kind = o.kind === "ip" ? "ip" : "device";
+  const action = o.action === "signup" ? "signup" : "login";
+  const maxAccounts = multiAccountLimit(o.maxAccounts, 1);
+  const existingCount = Math.max(0,
+    Math.floor(Number(o.existingCount) || 0));
+  const pendingCount = Math.max(0,
+    Math.floor(Number(o.pendingCount) || 0));
+  const alreadyLinked = !!o.alreadyLinked;
+  const isOwner = !!o.isOwner;
+  const countBefore = existingCount + pendingCount;
+  const countAfter = alreadyLinked ? existingCount + 1 : countBefore + 1;
+  const overLimit = countAfter > maxAccounts;
+  const block = !isOwner && action === "signup" && !alreadyLinked &&
+    !!o.blockEnabled && countBefore >= maxAccounts;
+  const warn = !isOwner && !block && !!o.warnEnabled && overLimit;
+  return { kind, action, maxAccounts, existingCount, pendingCount,
+    countBefore, countAfter, alreadyLinked, isOwner,
+    grandfathered: action === "login" || alreadyLinked,
+    overLimit, block, warn,
+    alert: !isOwner && overLimit && (!!o.warnEnabled || block) };
+}
+function multiAccountSettingsFor(kind, settingsRaw) {
+  const s = normalizeCoinControl(settingsRaw);
+  return kind === "ip"
+    ? { kind: "ip", warnEnabled: s.multiAccountWarnIp,
+        blockEnabled: s.multiAccountBlockIpSignup,
+        maxAccounts: s.maxAccountsPerIp, enabled: s.multiAccountIpCheck }
+    : { kind: "device", warnEnabled: s.multiAccountWarnDevice,
+        blockEnabled: s.multiAccountBlockDeviceSignup,
+        maxAccounts: s.maxAccountsPerDevice, enabled: true };
+}
+function multiAccountGroups(index, usersByUid, maxAccounts, at) {
+  const src = index && typeof index === "object" ? index : {};
+  const users = usersByUid && typeof usersByUid === "object"
+    ? usersByUid : {};
+  const limit = multiAccountLimit(maxAccounts, 1);
+  const ts = Number(at) || 0;
+  return Object.keys(src).map(hash => {
+    const entries = src[hash] && typeof src[hash] === "object"
+      ? src[hash] : {};
+    const accounts = Object.keys(entries).filter(uid => {
+      const entry = entries[uid];
+      if (!entry || typeof entry !== "object" || entry.pending ||
+          uid.startsWith("pending_")) return false;
+      const role = (users[uid] && users[uid].role) || entry.role || "";
+      return role !== "founder";
+    }).map(uid => {
+      const entry = entries[uid];
+      const user = users[uid] || {};
+      return { uid, username: user.username || entry.username || uid,
+        role: user.role || entry.role || "",
+        firstSeen: Number(entry.firstSeen) || 0,
+        lastSeen: Number(entry.lastSeen) || 0,
+        grandfathered: !!entry.grandfathered };
+    }).sort((a, b) => (b.lastSeen - a.lastSeen) ||
+      a.username.localeCompare(b.username));
+    return { hash, shortHash: String(hash).slice(0, 10),
+      count: accounts.length, limit,
+      overBy: Math.max(0, accounts.length - limit), accounts,
+      lastSeen: accounts.reduce((m, a) => Math.max(m, a.lastSeen), 0) };
+  }).filter(g => g.count > limit)
+    .sort((a, b) => (b.count - a.count) || (b.lastSeen - a.lastSeen));
+}
+function deviceSignalString(signals) {
+  const o = signals || {};
+  return [o.platform, o.language, o.screen, o.colorDepth,
+    o.timezone, o.hardwareConcurrency, o.touchPoints, o.userAgent]
+    .map(v => String(v == null ? "" : v).trim().slice(0, 180))
+    .join("|");
+}
+function isPublicIpString(value) {
+  const ip = String(value || "").trim();
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip))
+    return ip.split(".").every(part => Number(part) <= 255);
+  return ip.length >= 3 && ip.length <= 45 && ip.includes(":") &&
+    /^[0-9a-fA-F:]+$/.test(ip);
+}
+
+const SELLER_LIMIT_ROLES = { head_mentor: "hmt", mentor: "mentor",
+  merchant: "merchant" };
+function normalizeSellerLimits(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const n = k => Math.max(0, Math.floor(Number(src[k]) || 0));
+  return { perTransferMax: n("perTransferMax"), dailyMax: n("dailyMax"),
+    monthlyMax: n("monthlyMax"), min: n("min") };
+}
+function effectiveSellerLimits(role, override, settingsRaw) {
+  const prefix = SELLER_LIMIT_ROLES[role];
+  if (!prefix) return normalizeSellerLimits(null);
+  const s = normalizeCoinControl(settingsRaw);
+  const o = normalizeSellerLimits(override);
+  const roleLimits = { perTransferMax: s[prefix + "PerTransferMax"],
+    dailyMax: s[prefix + "DailyMax"],
+    monthlyMax: s[prefix + "MonthlyMax"], min: s[prefix + "Min"] };
+  return { perTransferMax: o.perTransferMax || roleLimits.perTransferMax,
+    dailyMax: o.dailyMax || roleLimits.dailyMax,
+    monthlyMax: o.monthlyMax || roleLimits.monthlyMax,
+    min: o.min || roleLimits.min,
+    hasOverride: Object.values(o).some(v => v > 0) };
+}
+function sellerLimitCheck(amount, usedDaily, usedMonthly, limitsRaw) {
+  const limits = normalizeSellerLimits(limitsRaw);
+  const amt = Math.floor(Number(amount) || 0);
+  const dailyUsed = Math.max(0, Number(usedDaily) || 0);
+  const monthlyUsed = Math.max(0, Number(usedMonthly) || 0);
+  const dailyRemaining = limits.dailyMax
+    ? Math.max(0, limits.dailyMax - dailyUsed) : Infinity;
+  const monthlyRemaining = limits.monthlyMax
+    ? Math.max(0, limits.monthlyMax - monthlyUsed) : Infinity;
+  let reason = "";
+  if (limits.min && amt < limits.min) reason = "below_min";
+  else if (limits.perTransferMax && amt > limits.perTransferMax)
+    reason = "per_transfer";
+  else if (amt > dailyRemaining) reason = "daily";
+  else if (amt > monthlyRemaining) reason = "monthly";
+  return { ok: !reason, reason, limits, amount: amt,
+    usedDaily: dailyUsed, usedMonthly: monthlyUsed,
+    dailyRemaining, monthlyRemaining,
+    remaining: Math.min(
+      limits.perTransferMax || Infinity, dailyRemaining,
+      monthlyRemaining) };
+}
+function sellerLimitMessage(check) {
+  const fmt = v => v === Infinity ? "unlimited" :
+    Math.floor(v).toLocaleString("en-US");
+  if (!check || check.ok) return "";
+  if (check.reason === "below_min")
+    return "Seller transfer minimum is 🪙 " + fmt(check.limits.min) + ".";
+  if (check.reason === "per_transfer")
+    return "Per-transfer seller limit is 🪙 " +
+      fmt(check.limits.perTransferMax) + ". Remaining limit 🪙 " +
+      fmt(check.remaining) + ".";
+  if (check.reason === "daily")
+    return "Daily seller transfer limit reached. Used 🪙 " +
+      fmt(check.usedDaily) + " / " + fmt(check.limits.dailyMax) +
+      " today (Nepal). Remaining limit 🪙 " +
+      fmt(check.dailyRemaining) + ".";
+  return "Monthly seller transfer limit reached. Used 🪙 " +
+    fmt(check.usedMonthly) + " / " + fmt(check.limits.monthlyMax) +
+    " this month (Nepal). Remaining limit 🪙 " +
+    fmt(check.monthlyRemaining) + ".";
+}
+// COIN_CONTROL_PURE_END
+let coinControl = normalizeCoinControl(null);
+let coinControlLoaded = false;
+let coinControlRef = null;
+let coinControlAudit = [];
+function applyCoinControl(raw) {
+  coinControl = normalizeCoinControl(raw);
+  coinControlLoaded = true;
+  if (typeof renderCoinControl === "function") renderCoinControl();
+  if (typeof renderMultiAccountWarnings === "function")
+    renderMultiAccountWarnings();
+  if (typeof renderCoinBusiness === "function" &&
+      typeof isFounder === "function" && isFounder() &&
+      document.getElementById("coin-biz-body"))
+    renderCoinBusiness();
+  return coinControl;
+}
+async function loadCoinControl() {
+  try {
+    const snap = await db.ref("appSettings/coinControl").once("value");
+    applyCoinControl(snap.exists() ? snap.val() : null);
+  } catch (e) { applyCoinControl(null); }
+  if (!coinControlRef) {
+    coinControlRef = db.ref("appSettings/coinControl");
+    coinControlRef.on("value", snap =>
+      applyCoinControl(snap.exists() ? snap.val() : null));
+  }
+  return coinControl;
+}
+
+
+/* ---------------- Multi-account device/IP guard (v20h) ----------------
+   Default is WARN only: device warnings on, signup block off,
+   IP check off. The browser keeps a stable random device id in
+   localStorage; only hashes of that id and of coarse browser
+   signals are stored. IP lookup runs only when Owner enables
+   it, and only a salted hash of the public IP is stored/displayed
+   (never the raw IP). Existing accounts are grandfathered:
+   login is never blocked. Owner/founder is exempt and does not
+   count toward limits. Client-side guard only until RTDB rules
+   are hardened; clearing browser data/private mode can reset
+   the device id, and shared WiFi/carrier NAT/VPN can share an IP. */
+const MULTI_DEVICE_ID_KEY = "heychum_device_id_v1";
+const MULTI_WARN_KEY = "heychum_multi_warn_v1";
+const MULTI_PENDING_MS = 10 * 60 * 1000;
+let multiSessionDeviceId = "";
+let multiDeviceIdentityPromise = null;
+let multiIpHashCache = { hash: "", at: 0 };
+let multiRecordedKey = "";
+let multiDeviceAccounts = {};
+let multiIpAccounts = {};
+let multiDeviceAccountsRef = null;
+let multiIpAccountsRef = null;
+let multiWarningsLoaded = false;
+
+function multiRandomToken() {
+  try {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    if (window.crypto && crypto.getRandomValues) {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, b => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+  } catch (e) { /* fall through */ }
+  return Date.now().toString(36) + Math.random().toString(36).slice(2) +
+    Math.random().toString(36).slice(2);
+}
+async function multiHashHex(text) {
+  const value = String(text || "");
+  try {
+    if (window.crypto && crypto.subtle && window.TextEncoder) {
+      const digest = await crypto.subtle.digest("SHA-256",
+        new TextEncoder().encode(value));
+      return Array.from(new Uint8Array(digest),
+        b => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch (e) { /* fallback below */ }
+  // Non-cryptographic fallback for very old/insecure contexts;
+  // still avoids storing the raw device id, signals or IP.
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, "0") +
+    (h1 >>> 0).toString(16).padStart(8, "0") +
+    multiHashFallbackTail(value);
+}
+function multiHashFallbackTail(value) {
+  let out = "";
+  for (let seed = 0; seed < 6; seed++) {
+    let h = 2166136261 ^ Math.imul(seed + 1, 16777619);
+    for (let i = 0; i < value.length; i++) {
+      h ^= value.charCodeAt(i) + seed;
+      h = Math.imul(h, 16777619);
+      h ^= h >>> 13;
+    }
+    out += (h >>> 0).toString(16).padStart(8, "0");
+  }
+  return out;
+}
+function getLocalDeviceId() {
+  if (multiSessionDeviceId) return multiSessionDeviceId;
+  try {
+    let id = localStorage.getItem(MULTI_DEVICE_ID_KEY);
+    if (!id || id.length < 16) {
+      id = multiRandomToken();
+      localStorage.setItem(MULTI_DEVICE_ID_KEY, id);
+    }
+    multiSessionDeviceId = id;
+  } catch (e) {
+    // Private mode / storage blocked: stable for this session only.
+    multiSessionDeviceId = multiRandomToken();
+  }
+  return multiSessionDeviceId;
+}
+function browserSignalSnapshot() {
+  let timezone = "";
+  try {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch (e) { /* optional signal */ }
+  return {
+    platform: navigator.platform || "",
+    language: navigator.language || "",
+    screen: (window.screen ? screen.width + "x" + screen.height : ""),
+    colorDepth: window.screen ? screen.colorDepth : "",
+    timezone,
+    hardwareConcurrency: navigator.hardwareConcurrency || "",
+    touchPoints: navigator.maxTouchPoints || 0,
+    userAgent: navigator.userAgent || ""
+  };
+}
+function getDeviceIdentity() {
+  if (!multiDeviceIdentityPromise) {
+    multiDeviceIdentityPromise = (async () => {
+      const [deviceHash, signalHash] = await Promise.all([
+        multiHashHex("heychum-device-v1:" + getLocalDeviceId()),
+        multiHashHex("heychum-signals-v1:" +
+          deviceSignalString(browserSignalSnapshot()))
+      ]);
+      return { deviceHash, signalHash };
+    })();
+  }
+  return multiDeviceIdentityPromise;
+}
+async function getPublicIpHash(settings) {
+  const s = normalizeCoinControl(settings || coinControl);
+  if (!s.multiAccountIpCheck) return "";
+  if (multiIpHashCache.hash && Date.now() - multiIpHashCache.at < 300000)
+    return multiIpHashCache.hash;
+  let controller = null, timer = null;
+  try {
+    if (window.AbortController) {
+      controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), 3500);
+    }
+    const response = await fetch("https://api64.ipify.org?format=json",
+      controller ? { signal: controller.signal } : undefined);
+    if (!response.ok) return "";
+    const data = await response.json();
+    const ip = data && data.ip;
+    if (!isPublicIpString(ip)) return "";
+    const hash = await multiHashHex("heychum-ip-v1:" + String(ip).trim());
+    multiIpHashCache = { hash, at: Date.now() };
+    return hash;
+  } catch (e) {
+    return "";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+async function prepareMultiAccountContext(settings) {
+  const s = normalizeCoinControl(settings || coinControl);
+  const [device, ipHash] = await Promise.all([
+    getDeviceIdentity(),
+    s.multiAccountIpCheck ? getPublicIpHash(s) : Promise.resolve("")
+  ]);
+  return { ...device, ipHash, settings: s };
+}
+const multiIndexPath = (kind, hash) =>
+  (kind === "ip" ? "ipAccounts/" : "deviceAccounts/") + hash;
+function multiAccountMessage(decision, blocked) {
+  const where = decision.kind === "ip"
+    ? "this internet connection (IP)" : "this device";
+  const shared = decision.kind === "ip"
+    ? " Shared home/shop WiFi can affect other people." : "";
+  if (blocked)
+    return "👥 This " + (decision.kind === "ip" ? "internet connection" :
+      "device") + " already has " + decision.countBefore +
+      " HeyChum account(s). Owner limit is " + decision.maxAccounts +
+      ". Please sign in with the existing account or contact Owner." +
+      shared;
+  return "👥 Multi-account warning: " + decision.countAfter +
+    " HeyChum accounts are linked to " + where + " (Owner limit " +
+    decision.maxAccounts + "). Owner can see this warning." + shared;
+}
+async function claimMultiAccountSlot(kind, hash, context) {
+  const cfg = multiAccountSettingsFor(kind, context.settings);
+  const token = "pending_" + multiRandomToken().replace(/[^a-zA-Z0-9_-]/g, "");
+  let decision = null;
+  const result = await db.ref(multiIndexPath(kind, hash))
+    .transaction(current => {
+      const index = current && typeof current === "object"
+        ? { ...current } : {};
+      const stats = multiAccountIndexStats(index, token, Date.now());
+      stats.expiredKeys.forEach(key => { delete index[key]; });
+      decision = multiAccountDecision({ kind, action: "signup",
+        existingCount: stats.linkedCount,
+        pendingCount: stats.pendingCount,
+        alreadyLinked: false, isOwner: false,
+        warnEnabled: cfg.warnEnabled, blockEnabled: cfg.blockEnabled,
+        maxAccounts: cfg.maxAccounts });
+      if (decision.block) return; // abort: no slot reserved
+      index[token] = { pending: true, createdAt: Date.now(),
+        expiresAt: Date.now() + MULTI_PENDING_MS,
+        signalHash: context.signalHash || "" };
+      return index;
+    });
+  return { kind, hash, token, decision,
+    ok: !!(result && result.committed && decision && !decision.block) };
+}
+async function releaseMultiAccountClaim(claim) {
+  if (!claim || !claim.hash || !claim.token) return;
+  await db.ref(multiIndexPath(claim.kind, claim.hash) + "/" + claim.token)
+    .remove().catch(() => {});
+}
+async function alertOwnerMultiAccount(decision, uid, username) {
+  if (!decision || !decision.alert || !uid ||
+      (me && me.role === "founder")) return;
+  const key = nepalDateStr(Date.now()) + "_" + decision.kind + "_" +
+    uid + "_" + decision.countAfter;
+  let created = false;
+  try {
+    const result = await db.ref("ownerOnly/multiAccountAlerts/" + key)
+      .transaction(current => {
+        if (current) return current;
+        created = true;
+        return { kind: decision.kind, uid, username: username || "",
+          countAfter: decision.countAfter,
+          maxAccounts: decision.maxAccounts,
+          blocked: !!decision.block, ts: Date.now() };
+      });
+    if (result.committed && created)
+      await notifyOwner("👥", "Multi-account warning",
+        "@" + (username || uid) + " · " + decision.countAfter +
+        " accounts on same " +
+        (decision.kind === "ip" ? "IP (hashed)" : "device") +
+        " · limit " + decision.maxAccounts,
+        "multi_account_warning");
+  } catch (e) { /* warning record is best-effort */ }
+}
+function warnMultiAccountUser(decision, uid) {
+  if (!decision || !decision.warn) return;
+  const key = nepalDateStr(Date.now()) + "|" + decision.kind + "|" +
+    uid + "|" + decision.countAfter;
+  try {
+    if (localStorage.getItem(MULTI_WARN_KEY) === key) return;
+    localStorage.setItem(MULTI_WARN_KEY, key);
+  } catch (e) { /* still show once this session */ }
+  toast(multiAccountMessage(decision, false), 6500);
+}
+async function finalizeMultiAccountClaims(claims, context, uid, profile) {
+  const updates = {};
+  const at = Date.now();
+  claims.filter(Boolean).forEach(claim => {
+    const entry = { username: profile.username || "",
+      role: profile.role || "", firstSeen: at, lastSeen: at,
+      grandfathered: false, signalHash: context.signalHash || "" };
+    updates[multiIndexPath(claim.kind, claim.hash) + "/" + uid] = entry;
+    updates[multiIndexPath(claim.kind, claim.hash) + "/" + claim.token] =
+      null;
+  });
+  updates["users/" + uid + "/devices/" + context.deviceHash] = {
+    firstSeen: at, lastSeen: at, signalHash: context.signalHash || "",
+    grandfathered: false
+  };
+  if (context.ipHash)
+    updates["users/" + uid + "/ipHashes/" + context.ipHash] = {
+      firstSeen: at, lastSeen: at, grandfathered: false
+    };
+  await db.ref().update(updates);
+  multiRecordedKey = uid + "|" + context.deviceHash + "|" +
+    (context.ipHash || "");
+  for (const claim of claims.filter(Boolean)) {
+    warnMultiAccountUser(claim.decision, uid);
+    await alertOwnerMultiAccount(claim.decision, uid, profile.username);
+  }
+}
+async function prepareSignupMultiAccount() {
+  const settings = await loadCoinControl().catch(() => coinControl);
+  const context = await prepareMultiAccountContext(settings);
+  const claims = [];
+  try {
+    const deviceClaim = await claimMultiAccountSlot("device",
+      context.deviceHash, context);
+    claims.push(deviceClaim);
+    if (!deviceClaim.ok)
+      return { ok: false, context, claims,
+        message: multiAccountMessage(deviceClaim.decision, true) };
+    if (settings.multiAccountIpCheck) {
+      if (!context.ipHash) {
+        if (settings.multiAccountBlockIpSignup) {
+          await releaseMultiAccountClaim(deviceClaim);
+          return { ok: false, context, claims: [],
+            message: "👥 IP check could not verify this connection. " +
+              "Please check your internet and try again, or contact Owner." };
+        }
+      } else {
+        const ipClaim = await claimMultiAccountSlot("ip",
+          context.ipHash, context);
+        claims.push(ipClaim);
+        if (!ipClaim.ok) {
+          await releaseMultiAccountClaim(deviceClaim);
+          return { ok: false, context, claims: [ipClaim],
+            message: multiAccountMessage(ipClaim.decision, true) };
+        }
+      }
+    }
+    return { ok: true, context, claims };
+  } catch (e) {
+    await Promise.all(claims.map(releaseMultiAccountClaim));
+    const strict = settings.multiAccountBlockDeviceSignup ||
+      (settings.multiAccountIpCheck &&
+        settings.multiAccountBlockIpSignup);
+    return { ok: !strict, context, claims: [],
+      message: strict
+        ? "👥 Multi-account check could not verify this device/IP. " +
+          "Please try again or contact Owner."
+        : "" };
+  }
+}
+async function recordMultiAccountKind(kind, hash, context, uid, profile) {
+  const cfg = multiAccountSettingsFor(kind, context.settings);
+  let decision = null;
+  await db.ref(multiIndexPath(kind, hash)).transaction(current => {
+    const index = current && typeof current === "object"
+      ? { ...current } : {};
+    const stats = multiAccountIndexStats(index, uid, Date.now());
+    stats.expiredKeys.forEach(key => { delete index[key]; });
+    decision = multiAccountDecision({ kind, action: "login",
+      existingCount: stats.linkedCount,
+      pendingCount: stats.pendingCount,
+      alreadyLinked: stats.alreadyLinked,
+      isOwner: profile.role === "founder",
+      warnEnabled: cfg.warnEnabled, blockEnabled: cfg.blockEnabled,
+      maxAccounts: cfg.maxAccounts });
+    const old = index[uid] && typeof index[uid] === "object"
+      ? index[uid] : {};
+    index[uid] = { username: profile.username || old.username || "",
+      role: profile.role || "",
+      firstSeen: Number(old.firstSeen) || Date.now(),
+      lastSeen: Date.now(),
+      grandfathered: old.grandfathered != null
+        ? !!old.grandfathered : true,
+      signalHash: context.signalHash || old.signalHash || "" };
+    return index;
+  });
+  const userPath = kind === "ip"
+    ? "users/" + uid + "/ipHashes/" + hash
+    : "users/" + uid + "/devices/" + hash;
+  await db.ref(userPath).transaction(current => {
+    const old = current && typeof current === "object" ? current : {};
+    return { ...old, firstSeen: Number(old.firstSeen) || Date.now(),
+      lastSeen: Date.now(), signalHash: context.signalHash || "",
+      grandfathered: old.grandfathered != null
+        ? !!old.grandfathered : true };
+  }).catch(() => {});
+  return decision;
+}
+async function recordMultiAccountAccess(profile) {
+  if (!myUid || !profile) return [];
+  const settings = await loadCoinControl().catch(() => coinControl);
+  const context = await prepareMultiAccountContext(settings);
+  const key = myUid + "|" + context.deviceHash + "|" +
+    (context.ipHash || "") + "|" + settings.maxAccountsPerDevice +
+    "|" + settings.maxAccountsPerIp + "|" +
+    settings.multiAccountIpCheck;
+  if (multiRecordedKey === key) return [];
+  multiRecordedKey = key;
+  const decisions = [];
+  try {
+    decisions.push(await recordMultiAccountKind("device",
+      context.deviceHash, context, myUid, profile));
+    if (settings.multiAccountIpCheck && context.ipHash)
+      decisions.push(await recordMultiAccountKind("ip",
+        context.ipHash, context, myUid, profile));
+  } catch (e) {
+    multiRecordedKey = "";
+    return decisions;
+  }
+  for (const decision of decisions.filter(Boolean)) {
+    warnMultiAccountUser(decision, myUid);
+    await alertOwnerMultiAccount(decision, myUid, profile.username);
+  }
+  return decisions;
+}
+function renderMultiAccountWarnings() {
+  const section = $("multi-account");
+  if (!section) return;
+  if (!isFounder()) { section.classList.add("hidden"); return; }
+  section.classList.remove("hidden");
+  const deviceGroups = multiAccountGroups(multiDeviceAccounts,
+    adminUsers, coinControl.maxAccountsPerDevice, Date.now());
+  const ipGroups = multiAccountGroups(multiIpAccounts, adminUsers,
+    coinControl.maxAccountsPerIp, Date.now());
+  const monitoredDevices = Object.keys(multiDeviceAccounts || {}).length;
+  const monitoredIps = Object.keys(multiIpAccounts || {}).length;
+  const summary = $("multi-account-summary");
+  if (summary) summary.innerHTML =
+    `<div class="coin-biz-grid">` +
+    `<div class="coin-biz-card coin-biz-card-static"><span>📱 Device warnings</span><b>${deviceGroups.length}</b><small>${monitoredDevices} device hash(es) seen · limit ${coinControl.maxAccountsPerDevice} · ${coinControl.multiAccountBlockDeviceSignup ? "signup block ON" : "warn only"}</small></div>` +
+    `<div class="coin-biz-card coin-biz-card-static"><span>🌐 IP warnings</span><b>${ipGroups.length}</b><small>${monitoredIps} IP hash(es) seen · limit ${coinControl.maxAccountsPerIp} · ${coinControl.multiAccountIpCheck ? (coinControl.multiAccountBlockIpSignup ? "signup block ON" : "warn only") : "IP check off (default)"}</small></div>` +
+    `</div>`;
+  const groupHTML = (group, kind) =>
+    `<div class="multi-account-group">` +
+    `<div class="multi-account-head"><b>${kind === "ip" ? "🌐 IP" : "📱 Device"} · ${esc(group.shortHash)}…</b>` +
+    `<span>${group.count} accounts · limit ${group.limit}` +
+    `${group.lastSeen ? " · " + esc(coinBizNepalTime(group.lastSeen)) : ""}</span></div>` +
+    `<div class="multi-account-accounts">` +
+    group.accounts.map(account =>
+      `<button type="button" class="multi-account-user" ` +
+      `data-multi-user="${esc(account.uid)}">👤 @${esc(account.username)}` +
+      `${account.role ? " · " + esc(account.role) : ""}` +
+      `${account.grandfathered ? " · existing" : ""}</button>`).join("") +
+    `</div></div>`;
+  const list = $("multi-account-list");
+  if (!list) return;
+  const groups = [
+    ...deviceGroups.map(g => groupHTML(g, "device")),
+    ...ipGroups.map(g => groupHTML(g, "ip"))
+  ];
+  list.innerHTML = groups.length ? groups.join("")
+    : `<p class="empty-note">${multiWarningsLoaded
+        ? "No multi-account warnings over the Owner limit. 🎉"
+        : "Loading multi-account warnings…"}</p>`;
+  list.querySelectorAll("[data-multi-user]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const uid = btn.dataset.multiUser;
+      if (!adminUsers[uid]) return toast("User profile not loaded yet.");
+      adminSelectedUid = uid;
+      renderAdminUsers();
+      renderAdminSelected();
+      const selected = $("admin-selected");
+      if (selected) selected.scrollIntoView({ behavior: "smooth",
+        block: "start" });
+    }));
+}
+function ensureMultiAccountWarningsLive() {
+  if (!isFounder()) return;
+  if (!multiDeviceAccountsRef) {
+    multiDeviceAccountsRef = db.ref("deviceAccounts");
+    multiDeviceAccountsRef.on("value", snap => {
+      if (!isFounder()) return;
+      multiDeviceAccounts = snap.exists() &&
+        typeof snap.val() === "object" ? snap.val() : {};
+      multiWarningsLoaded = true;
+      renderMultiAccountWarnings();
+    });
+  }
+  if (!multiIpAccountsRef) {
+    multiIpAccountsRef = db.ref("ipAccounts");
+    multiIpAccountsRef.on("value", snap => {
+      if (!isFounder()) return;
+      multiIpAccounts = snap.exists() &&
+        typeof snap.val() === "object" ? snap.val() : {};
+      multiWarningsLoaded = true;
+      renderMultiAccountWarnings();
+    });
+  }
+  renderMultiAccountWarnings();
+}
+
 
 /* ---------------- State ---------------- */
 let me = null;            // my profile object (users/{uid})
@@ -2282,6 +3073,7 @@ function fmtShortCoins(n) {
    total streak keeps counting (31, 32, ...). Daily Spin
    is separate and unchanged. */
 const STREAK_BONUSES = { 7: 5000, 14: 10000, 21: 15000, 30: 30000 };
+const streakBonuses = () => coinControlStreakBonuses(coinControl);
 function localDateStr(d) {
   d = d || new Date();
   const p = (n) => String(n).padStart(2, "0");
@@ -2301,17 +3093,19 @@ function dateDiffDays(fromStr, toStr) {
 }
 const streakCycleDay = (count) =>
   count > 0 ? ((count - 1) % 30) + 1 : 0;
-function nextStreakBonus(count) {
+function nextStreakBonus(count, bonuses) {
+  bonuses = bonuses || streakBonuses();
   const cycle = streakCycleDay(count);
   for (const day of [7, 14, 21, 30])
     if (cycle < day) return { cycleDay: day,
-      amount: STREAK_BONUSES[day], daysUntil: day - cycle };
+      amount: bonuses[day], daysUntil: day - cycle };
   // cycle day 30 (or a milestone just claimed handled by
   // cycle<day above for 7/14/21): next is day 7 of new cycle.
-  return { cycleDay: 7, amount: STREAK_BONUSES[7],
+  return { cycleDay: 7, amount: bonuses[7],
     daysUntil: 30 - cycle + 7 };
 }
-function planStreak(streak, today) {
+function planStreak(streak, today, bonuses) {
+  bonuses = bonuses || STREAK_BONUSES;
   const s = streak || {};
   const prev = Math.max(0, Math.floor(Number(s.count) || 0));
   const diff = dateDiffDays(s.lastDate, today);
@@ -2320,7 +3114,7 @@ function planStreak(streak, today) {
       cycleDay: streakCycleDay(prev), bonus: 0, claimKey: "" };
   const count = diff === 1 ? Math.max(1, prev) + 1 : 1;
   const cycleDay = streakCycleDay(count);
-  const bonus = STREAK_BONUSES[cycleDay] || 0;
+  const bonus = bonuses[cycleDay] || 0;
   return { changed: true, count, cycleDay, bonus,
     reset: diff !== 1 && prev > 0,
     claimKey: bonus ? "streak_" + today.replace(/-/g, "") +
@@ -2588,6 +3382,8 @@ async function doSignup() {
     return authError("signup-error", "Please agree to the Terms of Service.");
 
   loading(true);
+  let multiSignup = null;
+  let multiAccountCreated = false;
   try {
     const taken = await db.ref("usernames/" + username).once("value");
     if (taken.exists()) {
@@ -2607,6 +3403,11 @@ async function doSignup() {
         }
       } catch (e) { /* claim re-resolves from profile.referral */ }
     }
+    multiSignup = await prepareSignupMultiAccount();
+    if (!multiSignup.ok) {
+      loading(false);
+      return authError("signup-error", multiSignup.message);
+    }
     const cred = await auth.createUserWithEmailAndPassword(email, password);
     const uid = cred.user.uid;
     const profile = {
@@ -2622,6 +3423,7 @@ async function doSignup() {
     };
     await db.ref("users/" + uid).set(profile);
     await db.ref("usernames/" + username).set({ uid, email });
+    multiAccountCreated = true;
     recordCoinHistory(uid, WELCOME_CREDITS, "signup", "🎁 Welcome bonus",
       { balanceAfter: WELCOME_CREDITS });
     if (referrerUid && referrerUid !== uid) {
@@ -2639,8 +3441,21 @@ async function doSignup() {
       startVerifyResendCooldown();
     } catch (e) { /* verify screen offers Resend */ }
     showVerifyScreen(cred.user, email);
-    toast("📧 Verify your email to enter HeyChum.");
+    let multiWarned = false;
+    if (multiSignup && multiSignup.claims.length) {
+      multiWarned = multiSignup.claims.some(c => c.decision && c.decision.warn);
+      await finalizeMultiAccountClaims(multiSignup.claims,
+        multiSignup.context, uid, profile).catch(async () => {
+          // Pending slot expires by itself; retry once so the new
+          // account is linked to device/IP hashes immediately.
+          await finalizeMultiAccountClaims(multiSignup.claims,
+            multiSignup.context, uid, profile).catch(() => {});
+        });
+    }
+    if (!multiWarned) toast("📧 Verify your email to enter HeyChum.");
   } catch (e) {
+    if (multiSignup && !multiAccountCreated)
+      await Promise.all(multiSignup.claims.map(releaseMultiAccountClaim));
     authError("signup-error", friendlyAuthError(e));
   } finally {
     loading(false);
@@ -2691,6 +3506,7 @@ async function doLogout() {
   // every later save (panel observer, beforeunload, visibility)
   // from resurrecting it while sign-out is in flight.
   loggingOut = true;
+  multiRecordedKey = "";
   clearSavedViewState();
   try {
     if (myUid) await Promise.race([
@@ -2766,6 +3582,11 @@ async function enterApp(user) {
   }
   me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
+  // Record hashed device/IP on login. Existing accounts are
+  // grandfathered and login is never blocked by this guard.
+  loadCoinControl()
+    .then(() => recordMultiAccountAccess(me))
+    .catch(() => {});
   if (me.banned) {
     await handleBannedAccount();
     return;
@@ -2783,6 +3604,7 @@ async function enterApp(user) {
   }
   verifyUser = null;
   bannedHandling = false;
+  await loadCoinControl().catch(() => {});
   // Coins only: merge any legacy selling stock into credits once.
   await mergeStockIntoCoins(myUid, me).catch(() => {});
   // Referral reward pays out once the new user is email-verified
@@ -3685,7 +4507,28 @@ async function resolveFounderUid() {
   return founderUidCache;
 }
 async function recordHouseFee(key, entry) {
-  await db.ref("houseFees/" + key).transaction((cur) => cur || entry);
+  let created = false;
+  const result = await db.ref("houseFees/" + key)
+    .transaction((cur) => { if (cur) return cur; created = true; return entry; });
+  // Keep the Owner profile total in step with the ledger. Guarded by
+  // appliedHouseFees/{key} inside the same profile transaction, so a
+  // retried settlement can never count one fee twice.
+  const fee = Number(entry && entry.fee) || 0;
+  if (result.committed && fee) {
+    const founderUid = await resolveFounderUid().catch(() => null);
+    if (founderUid) {
+      await db.ref("users/" + founderUid).transaction((cur) => {
+        if (!cur || typeof cur !== "object") return cur;
+        const next = botClone(cur);
+        next.appliedHouseFees = next.appliedHouseFees || {};
+        if (next.appliedHouseFees[key]) return next;
+        next.appliedHouseFees[key] = fee;
+        next.houseFeesTotal = (Number(next.houseFeesTotal) || 0) + fee;
+        return next;
+      }).catch(() => {});
+    }
+  }
+  return created;
 }
 // Credit a house fee to the founder + record it. Returns false when
 // there is no founder account (fee skipped) or crediting failed.
@@ -3695,6 +4538,7 @@ async function creditHouseFee(amount, ledgerKey, entry) {
   if (!founderUid) return false;
   const feeSource = {
     lowcard: "LowCard", cricket: "Cricket Bot", ludo: "Ludo",
+    gurkha: "Gurkha Battle", patti: "Gurkha Patti",
     "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
     "solo-lucky": "Lucky Number", "solo-slot": "Slot"
   }[entry.type] || entry.type || "game";
@@ -3729,6 +4573,7 @@ async function paySoloHouseFee(game, lost, bet, roomId) {
    {referrerUid, referrerName, username, ts, rewarded}. */
 async function maybeClaimReferralReward(user) {
   if (!me || !myUid || me.referralRewardClaimed) return;
+  if (coinControl.pauseBonuses) return; // retry after Owner unpauses
   // No retroactive rewards: only accounts created with this system.
   if ((me.createdAt || 0) < REFERRAL_SINCE) return;
   // New user must have verified their email first.
@@ -3780,7 +4625,7 @@ async function maybeClaimReferralReward(user) {
     "users/" + myUid + "/referralRewardClaimed", null, true);
   if (!claim.committed) return;
   me.referralRewardClaimed = true;
-  const amount = REFERRAL_REWARD_CREDITS;
+  const amount = coinControl.referralBonus;
   const mine = await adjustUserCredits(myUid, amount, false);
   recordCoinHistory(myUid, amount, "referral",
     "🎁 Referral bonus — invited by " + referrerName,
@@ -3838,7 +4683,7 @@ async function loadReferralStats() {
           <div class="card-sub">${r.ts ? "Joined " + fmtDate(r.ts) : ""}</div>
         </div>
         <span class="referral-status${r.rewarded ? " done" : ""}">${
-          r.rewarded ? "+🪙 " + fmtCredits(REFERRAL_REWARD_CREDITS) + " ✓"
+          r.rewarded ? "+🪙 " + fmtCredits(coinControl.referralBonus) + " ✓"
                      : "⏳ waiting email verify"}</span>
       </div>`).join("")
       : `<p class="empty-note">No friends joined yet — share your link! 🎁</p>`;
@@ -3863,7 +4708,7 @@ async function shareReferralLink() {
   const link = $("referral-link").value;
   const text = "Join me on HeyChum! 🎁 Sign up with my code " +
     (me ? me.username : "") + " — you get 🪙 " +
-    fmtCredits(WELCOME_CREDITS + REFERRAL_REWARD_CREDITS) +
+    fmtCredits(WELCOME_CREDITS + coinControl.referralBonus) +
     " credits free:";
   if (navigator.share) {
     try { await navigator.share({ title: "HeyChum", text, url: link }); }
@@ -4789,7 +5634,7 @@ function giftReward(price) {
   const totalXP = Math.min(500, Math.max(10, Math.floor(p / 1000) * 10));
   const receiverXP = Math.round(totalXP * 0.2);
   return {
-    coins: p > 0 ? Math.max(1, Math.round(p * 0.05)) : 0,
+    coins: coinControlGiftCoins(p, coinControl),
     totalXP, receiverXP, senderXP: totalXP - receiverXP
   };
 }
@@ -4810,7 +5655,7 @@ async function creditGiftReceiver(target, gift, reward) {
       });
     if (!result.committed) return false;
     recordCoinHistory(target.uid, reward.coins, "gift_received",
-      "🎁 Gift reward (5%): " + gift.emoji + " " + gift.name +
+      "🎁 Gift reward (" + coinControl.giftReceiverPercent + "%): " + gift.emoji + " " + gift.name +
       " from " + me.username,
       balanceAfter != null ? { balanceAfter } : {});
     return true;
@@ -4855,7 +5700,7 @@ async function sendGift(gift) {
       notifyUser(target.uid, gift.premium ? "💎" : "🎁",
         gift.premium ? "Premium gift received" : "Gift received",
         me.username + " sent you a " + gift.emoji + " " + gift.name +
-        "! You got 🪙 " + fmtCredits(reward.coins) + " (5%) + " +
+        "! You got 🪙 " + fmtCredits(reward.coins) + " (" + coinControl.giftReceiverPercent + "%) + " +
         reward.receiverXP + " XP 🎉",
         "gift");
       awardCycleTask(target.uid, "giftReceivedValue", gift.price);
@@ -5564,7 +6409,8 @@ async function checkDailyStreak() {
     const result = await db.ref("users/" + uid).transaction(cur => {
       claim = null;
       if (!cur || typeof cur !== "object") return cur;
-      const plan = planStreak(cur.streak, today);
+      const plan = planStreak(cur.streak, today,
+        coinControl.pauseBonuses ? {} : streakBonuses());
       if (!plan.changed) return cur;
       const prevStreak = cur.streak || {};
       const next = { ...cur, streak: { ...prevStreak,
@@ -5613,6 +6459,7 @@ async function checkDailyStreak() {
 function openStreakSheet(u, isOwn, claim) {
   u = u || me; if (!u) return;
   const count = streakCountOf(u);
+  const STREAK_BONUSES = streakBonuses();
   const cycle = streakCycleDay(count);
   const next = nextStreakBonus(count);
   const cells = [];
@@ -5798,7 +6645,7 @@ const XP_SOURCES = [
   ["💬", "Comment on a post", "+3 XP"],
   ["❤️", "Like a post", "+1 XP"],
   ["🎁", "Send a gift", "80% of gift XP"],
-  ["💝", "Receive a gift", "20% XP + 5% coins"],
+  ["💝", "Receive a gift", "20% XP + " + coinControl.giftReceiverPercent + "% coins"],
   ["🎮", "Play a solo game", "+5 XP"],
   ["🏆", "Win a bot game (LowCard/Cricket/Ludo/Gurkha Battle/Gurkha Patti)", "+20 XP"],
   ["🎡", "Daily Spin (once a day)", "+10 XP"]
@@ -5819,7 +6666,7 @@ function openLevelGuide(u) {
     <p class="level-guide-text">XP never goes down and never expires. Every level needs more XP than the last: Level 2 at 100 XP, Level 3 at 400, Level 4 at 900, Level 5 at 1,600 — each level adds 100 XP more than the previous jump. Level up is announced in your chatroom 🎉</p>
     <h3>How to earn XP</h3>
     ${XP_SOURCES.map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
-    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>5% of the gift price in coins</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 5,000.</p>
+    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>${coinControl.giftReceiverPercent}% of the gift price in coins</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 ${fmtCredits(coinControlGiftCoins(100000, coinControl))}.</p>
     <h3>Level table</h3>${rows.join("")}
     <h3>💡 Tips</h3>
     <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Big premium gifts give the biggest XP (up to 400 for the sender). Higher level shows in Peoples Top 20 and on your profile.</p>`;
@@ -6543,7 +7390,7 @@ function renderProfile() {
   loadProfileSections("my", myUid);
 }
 
-// Founder only: total house fees earned (sum of last 500 records).
+// Founder only: total house fees earned (full houseFees ledger).
 // Shown ONLY on the Owner's own profile, never to other users.
 async function renderHouseFeesTotal() {
   const el = $("profile-house-fees");
@@ -6556,8 +7403,7 @@ async function renderHouseFeesTotal() {
   el.classList.remove("hidden");
   el.textContent = "🏦 House fees earned: …";
   try {
-    const snap = await db.ref("houseFees")
-      .orderByChild("ts").limitToLast(500).once("value");
+    const snap = await db.ref("houseFees").once("value");
     let total = 0;
     snap.forEach(child => { total += (child.val() && child.val().fee) || 0; });
     if (me && me.role === "founder")
@@ -6965,6 +7811,23 @@ function refreshFrameViews() {
     if (currentViewName === "menu") renderMenuUser();
   } catch (e) { /* view re-renders on next open anyway */ }
 }
+async function applyStoreBurn(price, label) {
+  const split = coinControlStoreSplit(price, coinControl);
+  if (split.owner <= 0) return split;
+  try {
+    const founderUid = await resolveFounderUid();
+    if (!founderUid) return split;
+    const credited = await adjustUserCredits(founderUid, split.owner, false);
+    recordCoinHistory(founderUid, split.owner, "store_income",
+      "🏪 Store income (" + (100 - coinControl.storeBurnPercent) +
+      "% kept, " + coinControl.storeBurnPercent + "% burned): " + label,
+      { balanceAfter: credited.after });
+    if (founderUid === myUid && me) {
+      me.credits = credited.after; renderMe();
+    }
+  } catch (e) { /* purchase already stands */ }
+  return split;
+}
 async function buyFrame(frameId) {
   const frame = frameById(frameId);
   if (!frame || !me) return;
@@ -6976,6 +7839,7 @@ async function buyFrame(frameId) {
     return toast("Not enough coins for " + frame.name + " 🪙");
   await changeCredits(-frame.price, "frame_buy",
     "🖼️ Frame: " + frame.name);
+  await applyStoreBurn(frame.price, "Frame: " + frame.name);
   const record = frame.seasonal
     ? { boughtAt: now(), expiresAt: now() + (frame.days || 30) * 86400000 }
     : true;
@@ -7012,6 +7876,7 @@ async function buyBubble(bubbleId) {
     return toast("Not enough coins for " + bubble.name + " 🪙");
   await changeCredits(-bubble.price, "bubble_buy",
     "💬 Bubble: " + bubble.name);
+  await applyStoreBurn(bubble.price, "Bubble: " + bubble.name);
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
   me.equippedBubble = bubbleId;
   await db.ref("users/" + myUid).update({
@@ -7040,6 +7905,7 @@ async function buyEmojiPack(packId) {
     return toast("Not enough coins for " + pack.name + " 🪙");
   await changeCredits(-pack.price, "emoji_pack_buy",
     "😀 Emoji pack: " + pack.name);
+  await applyStoreBurn(pack.price, "Emoji pack: " + pack.name);
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
   await db.ref("users/" + myUid + "/ownedEmojiPacks/" + packId)
     .set(true).catch(() => {});
@@ -7216,7 +8082,12 @@ const GAME_PLAY_BUTTONS = {
   slot: ["slot-play-btn", "🎰 Spin Slot"]
 };
 const validBetAmount = (amount) =>
-  Number.isInteger(amount) && amount >= MIN_BET;
+  Number.isInteger(amount) && amount >= MIN_BET &&
+  coinControlBetAllowed(amount, coinControl);
+const betMaxMessage = () => coinControl.betMax > 0
+  ? "Bet must be 🪙 " + MIN_BET + " – " + fmtCredits(coinControl.betMax) +
+    " (Owner bet max)."
+  : "Bet must be at least 🪙 " + MIN_BET + " credits — any custom amount.";
 // Read + validate the custom bet input for a game. Returns the
 // amount, or null (after showing the error) when invalid.
 function readCustomBet(game) {
@@ -7224,8 +8095,7 @@ function readCustomBet(game) {
   const amount = input ? Math.floor(Number(input.value))
     : gameState[game].bet;
   if (!validBetAmount(amount)) {
-    gameError("Enter a custom bet of at least 🪙 " + MIN_BET +
-      " credits (whole number).");
+    gameError(betMaxMessage());
     if (input) input.focus();
     return null;
   }
@@ -7719,9 +8589,10 @@ function botDrawEventText(state, player) {
     (state.type === "cricket" && player.card.kind === "runs"
       ? " (total " + ((player.runs || 0) + player.card.runs) + " runs)" : "") + ".";
 }
-function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry) {
+function createBotGameState(type, bet, hostUid, hostPlayer, ts, gameId, carry, houseFeePercent) {
   const state = {
     gameId, type, hostUid, hostName: hostPlayer.name,
+    houseFeePercent: houseFeePercent != null ? houseFeePercent : 5,
     bet, pot: bet, phase: "joining", round: 1,
     players: { [hostUid]: { ...hostPlayer, alive: true, card: null, runs: 0, umpire: false, pos: 0, hp: BOT_GURKHA_HP, shield: false, joinedAt: ts, betPaid: bet } },
     phaseEndsAt: ts + BOT_JOIN_MS, createdAt: ts, lastActionAt: ts,
@@ -7783,9 +8654,10 @@ function finishBotGameState(state, winnerUids, ts) {
     return state;
   }
   const pot = state.pot || 0;
-  const prizePool = Math.floor(pot * 0.95);
+  const prizePool = Math.floor(pot *
+    (100 - (state.houseFeePercent != null ? state.houseFeePercent : 5)) / 100);
   const share = Math.floor(prizePool / winners.length);
-  // The 5% house fee (plus any split rounding remainder) goes to the
+  // The Owner-set house fee (default 5%, plus rounding remainder) goes to the
   // founder instead of disappearing — even if the founder won.
   const fee = pot - share * winners.length;
   state.houseFee = fee;
@@ -8364,14 +9236,16 @@ function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) 
   return state;
 }
 // Returns { state } on success or { error } with the reason.
-function placePattiBetState(input, uid, player, option, amount, ts, betId) {
+function placePattiBetState(input, uid, player, option, amount, ts, betId, betMax) {
   if (!input || input.type !== "patti" || input.phase !== "betting")
     return { error: "Betting is closed for this round." };
   if (!PATTI_OPTIONS[option]) return { error: "Pick a valid bet tile." };
+  const maxBet = betMax > 0 ? Math.min(BOT_PATTI_MAX_BET, betMax)
+    : BOT_PATTI_MAX_BET;
   if (!Number.isInteger(amount) || amount < BOT_PATTI_MIN_BET ||
-      amount > BOT_PATTI_MAX_BET)
+      amount > maxBet)
     return { error: "Each bet must be 🪙 " + BOT_PATTI_MIN_BET +
-      " – " + BOT_PATTI_MAX_BET + "." };
+      " – " + maxBet + "." };
   const mine = pattiBetEntries(input).filter(b => b.uid === uid);
   if (mine.length >= BOT_PATTI_MAX_BETS)
     return { error: "Max " + BOT_PATTI_MAX_BETS + " bets per round." };
@@ -8567,8 +9441,7 @@ async function startBotGame(uiType, betOverride) {
     ? Math.floor(Number(betOverride)) : readCustomBet(uiType);
   if (bet === null) return;
   if (!validBetAmount(bet))
-    return botError("Bet must be a whole amount of at least 🪙 " +
-      MIN_BET + " credits — type any custom amount.");
+    return botError(betMaxMessage());
   gameState[uiType].bet = bet;
   if (botGame && botGame.phase !== "finished")
     return botError("A " + botGameTitle(botGame.type) + " game is already running in this room.");
@@ -8591,7 +9464,7 @@ async function startBotGame(uiType, betOverride) {
       return botError("Not enough credits to start this game.");
     const result = await botGameRef(roomId).transaction((current) => {
       if (current && current.phase !== "finished") return;
-      return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current);
+      return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current, coinControl.houseFeePercent);
     });
     committed = result.committed;
     if (!committed) {
@@ -8867,10 +9740,11 @@ async function placePattiBet(option, amountOverride) {
   const amount = amountOverride != null
     ? Math.floor(Number(amountOverride)) : readCustomBet("patti");
   if (amount === null) return;
+  const pattiMax = coinControlBetMax(coinControl, BOT_PATTI_MAX_BET);
   if (!Number.isInteger(amount) || amount < BOT_PATTI_MIN_BET ||
-      amount > BOT_PATTI_MAX_BET)
+      amount > pattiMax)
     return botError("Each bet must be 🪙 " + BOT_PATTI_MIN_BET +
-      " – " + BOT_PATTI_MAX_BET + ".");
+      " – " + pattiMax + ".");
   if ((me.credits || 0) < amount)
     return botError("Not enough credits — you need 🪙 " +
       fmtCredits(amount) + " but have 🪙 " + fmtCredits(me.credits) + ".");
@@ -8906,7 +9780,7 @@ async function placePattiBet(option, amountOverride) {
       if (current && current.type === "patti" &&
           current.phase === "betting") {
         const placed = placePattiBetState(current, myUid,
-          botPlayerSnapshot(), option, amount, now(), betId);
+          botPlayerSnapshot(), option, amount, now(), betId, coinControl.betMax);
         if (placed.error) { rejectReason = placed.error; return; }
         return placed.state;
       }
@@ -8918,7 +9792,7 @@ async function placePattiBet(option, amountOverride) {
       const opened = createPattiGameState(myUid, botPlayerSnapshot(),
         now(), newGameId, seedHash, current);
       const placed = placePattiBetState(opened, myUid,
-        botPlayerSnapshot(), option, amount, now(), betId);
+        botPlayerSnapshot(), option, amount, now(), betId, coinControl.betMax);
       if (placed.error) { rejectReason = placed.error; return; }
       return placed.state;
     });
@@ -9037,7 +9911,7 @@ async function handleBotCommand(text) {
     }
     const bet = Number(bidCmd[1].replace(/,/g, ""));
     if (!validBetAmount(bet)) {
-      toast("Bid must be at least 🪙 " + MIN_BET + " — e.g. !bid 1000");
+      toast(betMaxMessage() + " e.g. !bid 1000");
       return true;
     }
     gameState.gurkha.bet = bet;
@@ -9082,8 +9956,7 @@ async function handleBotCommand(text) {
     }
     const bet = start[2] ? Number(start[2]) : gameState[uiType].bet;
     if (!validBetAmount(bet)) {
-      toast("Bet must be at least 🪙 " + MIN_BET +
-        " credits — any custom amount works, e.g. !start lowcard 777");
+      toast(betMaxMessage() + " e.g. !start lowcard 777");
       return true;
     }
     gameState[uiType].bet = bet;
@@ -9763,11 +10636,1535 @@ function openGameHelp(key) {
   if (!help) return;
   $("game-help-title").textContent = help.title;
   $("game-help-sub").textContent = help.sub;
-  $("game-help-body").innerHTML = help.sections.map(([head, body]) =>
-    `<div class="game-help-item"><b>${head}</b><span>${body}</span></div>`
-  ).join("");
+  $("game-help-body").innerHTML = help.sections.map(([head, body]) => {
+    const liveBody = body
+      .replace(/95% of the pot/g,
+        (100 - coinControl.houseFeePercent) + "% of the pot")
+      .replace(/a 5% house fee/g,
+        "a " + coinControl.houseFeePercent + "% house fee");
+    return `<div class="game-help-item"><b>${head}</b><span>${liveBody}</span></div>`;
+  }).join("");
   $("game-help-winners").innerHTML = gameWinnersHTML(key);
   $("game-help-modal").classList.remove("hidden");
+}
+
+
+/* ---------------- 📊 Coin Business (Owner only, v20g) ----------------
+   Founder-only dashboard: where every coin is and how it moves.
+   Aggregates users' coinHistory + gift/game logs + houseFees ledger.
+   Staff/Admin never see it: section is .owner-only (hidden in staff
+   mode) and every render/live path is founder-guarded. */
+// COINBIZ_PURE_START
+function coinBizCutoffDate(period, atTs) {
+  if (period === "all") return "";
+  const days = period === "today" ? 0 : period === "7d" ? 6 : 29;
+  const d = new Date(nepalDateStr(atTs) + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+const coinBizInPeriod = (ts, cutoff) =>
+  !cutoff || (!!ts && nepalDateStr(ts) >= cutoff);
+const COIN_BIZ_ROLE_LABELS = { founder: "👑 Owner", staff: "🛡️ Staff",
+  admin: "⭐ Admin", head_mentor: "🎓 HMT", mentor: "🧭 Mentor",
+  merchant: "🏪 Merchant", "": "👤 User" };
+const COIN_BIZ_SOURCE_LABELS = { lowcard: "🃏 LowCard",
+  cricket: "🏏 Cricket Bot", ludo: "🏁 Ludo", gurkha: "⚔️ Gurkha Battle",
+  patti: "🗡️ Gurkha Patti (house net)", "solo-dice": "🎲 Dice",
+  "solo-cricket": "🏏 Cricket Solo", "solo-lucky": "🍀 Lucky Number",
+  "solo-slot": "🎰 Slot", other: "🏦 Other house fee" };
+const COIN_BIZ_TYPE_LABELS = {
+  admin_add: "🔄 Created / reloaded", admin_remove: "➖ Owner removed",
+  signup: "🎉 Welcome bonus", spin: "🎡 Daily Spin", streak: "🔥 Streak bonus",
+  referral: "🎁 Referral bonus", daily: "🎁 Daily bonus", bonus: "🎁 Bonus",
+  frame_buy: "🖼️ Frame", bubble_buy: "💬 Bubble",
+  emoji_pack_buy: "😀 Emoji pack", gift_sent: "🎁 Gift sent",
+  gift_received: "💝 Gift reward received", game_solo: "🎮 Solo game",
+  game_bot: "🃏 Chatroom game", refund: "↩️ Refund",
+  house_fee: "🏦 House fee", trail: "🏷️ Trail paid",
+  transfer_out: "💸 Transfer out", transfer_in: "📥 Transfer in",
+  merchant_sale: "🏪 Seller sale out", merchant_buy: "🏪 Seller buy in",
+  role_fee: "🎖️ Role coins", room_create: "🏠 Room created",
+  stock_merge: "🏪 Stock merged", store_income: "🏪 Store income",
+  other: "🪙 Other"
+};
+const COIN_BIZ_BONUS_TYPES = ["signup", "spin", "streak", "referral",
+  "daily", "bonus"];
+const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy", "emoji_pack_buy"];
+function coinBizGameName(label, type) {
+  const text = String(label || "");
+  const games = ["Gurkha Patti", "Gurkha Battle", "Cricket Solo",
+    "Cricket Bot", "Lucky Number", "LowCard", "Ludo", "Dice", "Slot"];
+  const hit = games.find(g => text.toLowerCase().includes(g.toLowerCase()));
+  if (hit) return hit;
+  if (/house fee/i.test(text)) {
+    const m = text.match(/\(([^)]+)\)/);
+    if (m) return m[1];
+  }
+  return type === "game_solo" ? "Solo game" :
+    type === "game_bot" ? "Chatroom game" : "";
+}
+function coinBizGiftName(label) {
+  const text = String(label || "").trim();
+  let m = text.match(/Gift:\s*(.+?)\s+to\s+.+$/i);
+  if (m) return m[1].trim();
+  m = text.match(/Gift reward \(5%\):\s*(.+?)\s+from\s+.+$/i);
+  if (m) return m[1].trim();
+  return "";
+}
+function coinBizItemName(label, type) {
+  const text = String(label || "").trim();
+  const m = text.match(/^(?:🖼️\s*Frame|💬\s*Bubble|😀\s*Emoji pack):\s*(.+)$/);
+  if (m) return m[1].trim();
+  return COIN_BIZ_TYPE_LABELS[type] || "Store item";
+}
+function coinBizCounterparty(label) {
+  const text = String(label || "");
+  const patterns = [
+    /Transferred to\s+([^\s—"]+)/i, /Received from\s+([^\s—"]+)/i,
+    /Sold coins to\s+([^\s—"]+)/i,
+    /Bought coins from merchant\s+([^\s—"]+)/i,
+    /coins from\s+([^\s(]+)/i, /coins given to\s+([^\s(]+)/i,
+    /Gift:.*\s+to\s+([^\s]+)$/i, /Gift reward.*\s+from\s+([^\s]+)$/i
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) return m[1];
+  }
+  return "";
+}
+function coinBizCategories(type, amount) {
+  const cats = ["inOut"];
+  if (amount > 0) cats.push("totalIn");
+  if (amount < 0) cats.push("totalOut");
+  if (type === "admin_add" && amount > 0) cats.push("created");
+  if (COIN_BIZ_BONUS_TYPES.includes(type) && amount > 0)
+    cats.push("bonuses", "bonus:" + type);
+  if (COIN_BIZ_STORE_TYPES.includes(type) && amount < 0) cats.push("store");
+  if (type === "gift_sent" && amount < 0) cats.push("gift", "topGift");
+  if (type === "gift_received" && amount > 0)
+    cats.push("giftReceived", "receivers", "topReceivers");
+  if (["game_solo", "game_bot"].includes(type) && amount < 0)
+    cats.push("gameBets", "topGame");
+  if (["game_solo", "game_bot"].includes(type) && amount > 0)
+    cats.push("gameWon");
+  if (type === "refund" && amount > 0) cats.push("refunds");
+  if (type === "house_fee") cats.push("houseCoinHistory");
+  if (type === "trail" && amount > 0) cats.push("trailPaid");
+  if (type === "transfer_out" && amount < 0)
+    cats.push("transfers", "topTransfer");
+  if (type === "transfer_in" && amount > 0)
+    cats.push("transfersIn", "receivers", "topReceivers");
+  if (type === "merchant_sale" && amount < 0)
+    cats.push("sellerSales", "topTransfer");
+  if (type === "merchant_buy" && amount > 0)
+    cats.push("sellerBuys", "receivers", "topReceivers");
+  if (type === "role_fee" && amount > 0)
+    cats.push("roleCoins", "receivers", "topReceivers");
+  if (type === "role_fee" && amount < 0) cats.push("roleDeductions");
+  if (type === "admin_remove" && amount < 0) cats.push("removed");
+  if (type === "store_income" && amount > 0) cats.push("storeIncome");
+  return cats;
+}
+function coinBizBreakdown(rows, keyFn, valueFn) {
+  const map = {};
+  (rows || []).forEach(row => {
+    const raw = keyFn(row);
+    const key = raw && raw.key != null ? String(raw.key) : String(raw || "—");
+    const label = raw && raw.label != null ? String(raw.label) : key;
+    const uid = raw && raw.uid ? raw.uid : "";
+    if (!map[key]) map[key] = { key, label, uid, total: 0, count: 0 };
+    map[key].total += Number(valueFn(row)) || 0;
+    map[key].count += 1;
+  });
+  const out = Object.values(map).sort((a, b) =>
+    (Math.abs(b.total) - Math.abs(a.total)) ||
+    a.label.localeCompare(b.label));
+  const denom = out.reduce((s, r) => s + Math.abs(r.total), 0);
+  out.forEach(r => { r.share = denom ? Math.abs(r.total) / denom : 0; });
+  return out;
+}
+function coinBizRowSearchText(row) {
+  return [row.username, row.roleLabel, row.label, row.note, row.type,
+    row.typeLabel, row.game, row.gift, row.item, row.counterparty,
+    row.sourceLabel, row.date, row.spenderName, row.sellerName,
+    row.roomId, row.gameId].filter(Boolean).join(" ").toLowerCase();
+}
+function coinBizFilterRows(rows, query, group) {
+  const q = String(query || "").trim().toLowerCase();
+  const g = String(group || "");
+  return (rows || []).filter(row =>
+    (!g || row.filterGroup === g) &&
+    (!q || coinBizRowSearchText(row).includes(q)));
+}
+function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw) {
+  const cutoff = coinBizCutoffDate(period, atTs);
+  const roleKeys = ["founder", "staff", "admin", "head_mentor",
+    "mentor", "merchant", ""];
+  const byRole = {};
+  roleKeys.forEach(r => { byRole[r] = { role: r, users: 0, balance: 0 }; });
+  const totals = { circulation: 0, ownerBalance: 0, usersBalance: 0,
+    created: 0, bonuses: 0, bonusBreakdown: {}, storeSpent: 0,
+    giftSpent: 0, giftCount: 0, giftReceivedCoins: 0, gameBet: 0,
+    gameWon: 0, gameCount: 0, refunds: 0, houseFees: 0,
+    houseBySource: {}, houseAllTime: 0, trailPaid: 0,
+    trailPending: 0, trailDue: 0, transfersTotal: 0, transfersCount: 0,
+    sellerSales: 0, sellerSalesCount: 0, roleFees: 0,
+    adminRemoved: 0, totalIn: 0, totalOut: 0, usersCount: 0,
+    createdCount: 0, bonusCount: 0, storeCount: 0, giftTxnCount: 0,
+    gameBetTxnCount: 0, gameWonCount: 0, refundCount: 0,
+    houseCount: 0, trailPaidCount: 0, roleCount: 0,
+    removedCount: 0, inCount: 0, outCount: 0 };
+  const perUser = {};
+  const transactions = [];
+  const houseTransactions = [];
+  const trailPendingRows = [];
+  const todayNepal = nepalDateStr(atTs);
+  Object.keys(usersObj || {}).forEach(uid => {
+    const u = usersObj[uid] || {};
+    if (!u.username) return;
+    const balance = Number(u.credits) || 0;
+    const role = roleKeys.includes(u.role || "") ? (u.role || "") : "";
+    byRole[role].users += 1;
+    byRole[role].balance += balance;
+    totals.circulation += balance;
+    if (role === "founder") totals.ownerBalance += balance;
+    else totals.usersBalance += balance;
+    totals.usersCount += 1;
+    const pu = perUser[uid] = { uid, username: u.username, role,
+      balance, lastSeen: Number(u.lastSeen) || 0,
+      createdAt: Number(u.createdAt) || 0,
+      transferOut: 0, transferIn: 0, gameBet: 0, gameWon: 0,
+      giftSpent: 0, giftCount: 0, gameCount: 0, giftReceivedCoins: 0,
+      storeSpent: 0, received: 0, created: 0, bonuses: 0,
+      trailPaid: 0, trailPending: 0, trailDue: 0, sellerSales: 0,
+      roleCoins: 0, refunds: 0, removed: 0,
+      sellerUsageToday: 0, sellerUsageMonth: 0,
+      sellerUsageTodayCount: 0, sellerUsageMonthCount: 0,
+      sellerLimits: effectiveSellerLimits(role,
+        u.sellerTransferLimits, settingsRaw),
+      houseFees: 0, totalIn: 0, totalOut: 0, entries: [] };
+    // Trail pending is a "right now" figure, whatever the period tab.
+    const plan = trailPendingPlan(u.trailPending, todayNepal);
+    totals.trailPending += plan.pendingTotal;
+    totals.trailDue += plan.dueTotal;
+    pu.trailPending = plan.pendingTotal;
+    pu.trailDue = plan.dueTotal;
+    Object.keys(u.trailPending || {}).sort().forEach(date => {
+      const bucket = u.trailPending[date] || {};
+      const bucketAmount = Math.max(0,
+        Math.floor(Number(bucket.amount) || 0));
+      if (!bucketAmount) return;
+      const byUser = Object.entries(bucket.byUser || {})
+        .filter(([, v]) => (Number(v && v.amount) || 0) > 0);
+      const rowBase = { uid, username: u.username, sellerName: u.username,
+        role, roleLabel: COIN_BIZ_ROLE_LABELS[role], date,
+        ts: Number(bucket.updatedAt) || 0, type: "trail_pending",
+        typeLabel: "⏳ Trail pending",
+        label: "Trail pending for " + date + " Nepal",
+        note: (date < todayNepal ? "Due to pay" :
+          date === todayNepal ? "Today pending" : "Future bucket") +
+          " · spending 🪙 " + (Number(bucket.spending) || 0) +
+          " (gift 🪙 " + (Number(bucket.giftSpending) || 0) +
+          " · game 🪙 " + (Number(bucket.gameSpending) || 0) + ")",
+        categories: ["trailPending"] };
+      if (byUser.length) byUser.forEach(([spenderUid, v]) => {
+        trailPendingRows.push({ ...rowBase,
+          id: "trail:" + uid + ":" + date + ":" + spenderUid,
+          amount: Number(v.amount) || 0, spenderUid,
+          spenderName: v.name || spenderUid,
+          note: rowBase.note + " · spender " + (v.name || spenderUid) +
+            " spent 🪙 " + (Number(v.spending) || 0) });
+      });
+      else trailPendingRows.push({ ...rowBase,
+        id: "trail:" + uid + ":" + date, amount: bucketAmount,
+        spenderUid: "", spenderName: "" });
+    });
+    Object.entries(u.coinHistory || {}).forEach(([entryId, e]) => {
+      if (e && SELLER_LIMIT_ROLES[role] &&
+          ["merchant_sale", "transfer_out"].includes(e.type) &&
+          (Number(e.amount) || 0) < 0 && e.ts) {
+        const entryDate = nepalDateStr(e.ts);
+        if (entryDate === todayNepal) {
+          pu.sellerUsageToday += Math.abs(Number(e.amount) || 0);
+          pu.sellerUsageTodayCount += 1;
+        }
+        if (entryDate.slice(0, 7) === todayNepal.slice(0, 7)) {
+          pu.sellerUsageMonth += Math.abs(Number(e.amount) || 0);
+          pu.sellerUsageMonthCount += 1;
+        }
+      }
+      if (!e || !coinBizInPeriod(Number(e.ts) || 0, cutoff)) return;
+      const amt = Number(e.amount) || 0, abs = Math.abs(amt);
+      const type = e.type || "other";
+      pu.entries.push(e);
+      transactions.push({ id: uid + ":" + entryId, uid,
+        username: u.username, role,
+        roleLabel: COIN_BIZ_ROLE_LABELS[role], amount: amt,
+        ts: Number(e.ts) || 0, date: e.ts ? nepalDateStr(e.ts) : "",
+        type, typeLabel: COIN_BIZ_TYPE_LABELS[type] || type,
+        label: e.label || COIN_BIZ_TYPE_LABELS[type] || type,
+        note: e.remarks || "", remarks: e.remarks || "",
+        balanceAfter: e.balanceAfter != null ? Number(e.balanceAfter) : null,
+        game: coinBizGameName(e.label, type),
+        gift: coinBizGiftName(e.label),
+        item: coinBizItemName(e.label, type),
+        counterparty: coinBizCounterparty(e.label),
+        categories: coinBizCategories(type, amt) });
+      if (amt > 0) totals.inCount += 1;
+      if (amt < 0) totals.outCount += 1;
+      if (amt > 0) { pu.totalIn += amt; totals.totalIn += amt; }
+      if (amt < 0) { pu.totalOut += abs; totals.totalOut += abs; }
+      if (type === "admin_add" && amt > 0) {
+        pu.created += amt; totals.created += amt; totals.createdCount += 1;
+      } else if (["signup", "spin", "streak", "referral", "daily",
+          "bonus"].includes(type) && amt > 0) {
+        pu.bonuses += amt; totals.bonuses += amt; totals.bonusCount += 1;
+        totals.bonusBreakdown[type] =
+          (totals.bonusBreakdown[type] || 0) + amt;
+      } else if (["frame_buy", "bubble_buy", "emoji_pack_buy"]
+          .includes(type) && amt < 0) {
+        pu.storeSpent += abs; totals.storeSpent += abs; totals.storeCount += 1;
+      } else if (type === "gift_sent" && amt < 0) {
+        pu.giftSpent += abs; totals.giftSpent += abs; totals.giftTxnCount += 1;
+      } else if (type === "gift_received" && amt > 0) {
+        pu.giftReceivedCoins += amt; totals.giftReceivedCoins += amt;
+        pu.received += amt;
+      } else if (["game_solo", "game_bot"].includes(type)) {
+        if (amt < 0) { pu.gameBet += abs; totals.gameBet += abs; totals.gameBetTxnCount += 1; }
+        if (amt > 0) { pu.gameWon += amt; totals.gameWon += amt; totals.gameWonCount += 1; }
+      } else if (type === "refund" && amt > 0) {
+        totals.refunds += amt; totals.refundCount += 1; pu.refunds += amt;
+      } else if (type === "house_fee") {
+        pu.houseFees += amt; // cross-check vs ledger below
+      } else if (type === "trail" && amt > 0) {
+        pu.trailPaid += amt; totals.trailPaid += amt; totals.trailPaidCount += 1;
+      } else if (type === "transfer_out" && amt < 0) {
+        pu.transferOut += abs;
+        totals.transfersTotal += abs; totals.transfersCount += 1;
+      } else if (type === "transfer_in" && amt > 0) {
+        pu.transferIn += amt; pu.received += amt;
+      } else if (type === "merchant_sale" && amt < 0) {
+        pu.transferOut += abs; pu.sellerSales += abs;
+        totals.sellerSales += abs; totals.sellerSalesCount += 1;
+      } else if (type === "merchant_buy" && amt > 0) {
+        pu.transferIn += amt; pu.received += amt;
+      } else if (type === "role_fee") {
+        if (amt > 0) { totals.roleFees += amt; totals.roleCount += 1; pu.roleCoins += amt; pu.received += amt; }
+      } else if (type === "admin_remove" && amt < 0) {
+        totals.adminRemoved += abs; totals.removedCount += 1; pu.removed += abs;
+      }
+    });
+    Object.values(u.giftSentLog || {}).forEach(g => {
+      if (g && coinBizInPeriod(Number(g.ts) || 0, cutoff)) {
+        pu.giftCount += 1; totals.giftCount += 1;
+      }
+    });
+    Object.values(u.gameLog || {}).forEach(g => {
+      if (g && coinBizInPeriod(Number(g.ts) || 0, cutoff)) {
+        pu.gameCount += 1; totals.gameCount += 1;
+      }
+    });
+    pu.entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  });
+  (feesArr || []).forEach((f, i) => {
+    const fee = Number(f && f.fee) || 0;
+    totals.houseAllTime += fee;
+    if (!coinBizInPeriod(Number(f && f.ts) || 0, cutoff)) return;
+    totals.houseFees += fee; totals.houseCount += 1;
+    const src = (f && f.type) || "other";
+    totals.houseBySource[src] = (totals.houseBySource[src] || 0) + fee;
+    const feeUid = (f && f.uid) || "";
+    const feeUser = feeUid && perUser[feeUid];
+    houseTransactions.push({ id: "house:" + ((f && f.id) || i),
+      uid: feeUid, username: (f && f.username) ||
+        (feeUser ? feeUser.username : "House / room"),
+      role: feeUser ? feeUser.role : "",
+      roleLabel: feeUser ? COIN_BIZ_ROLE_LABELS[feeUser.role] : "🏦 House",
+      amount: fee, ts: Number(f && f.ts) || 0,
+      date: f && f.ts ? nepalDateStr(f.ts) : "",
+      type: "house_fee", typeLabel: "🏦 House fee",
+      label: (COIN_BIZ_SOURCE_LABELS[src] || src) +
+        (fee < 0 ? " house payout" : " house fee"),
+      note: [f && f.pot != null ? "pot 🪙 " + (Number(f.pot) || 0) : "",
+        f && f.roomId ? "room " + f.roomId : "",
+        f && f.gameId ? "game " + f.gameId : ""].filter(Boolean).join(" · "),
+      source: src, sourceLabel: COIN_BIZ_SOURCE_LABELS[src] || src,
+      game: coinBizGameName(COIN_BIZ_SOURCE_LABELS[src] || src, "house_fee"),
+      roomId: (f && f.roomId) || "", gameId: (f && f.gameId) || "",
+      categories: ["houseFees"] });
+  });
+  transactions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  houseTransactions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  trailPendingRows.sort((a, b) => (b.ts || 0) - (a.ts || 0) ||
+    String(b.date).localeCompare(String(a.date)));
+  const top = (key) => Object.values(perUser)
+    .filter(u => (u[key] || 0) > 0)
+    .sort((a, b) => (b[key] - a[key]) ||
+      a.username.localeCompare(b.username)).slice(0, 10);
+  const sellerUsage = Object.values(perUser)
+    .filter(u => SELLER_LIMIT_ROLES[u.role])
+    .map(u => ({ ...u,
+      dailyPercent: u.sellerLimits.dailyMax
+        ? u.sellerUsageToday / u.sellerLimits.dailyMax * 100 : 0,
+      monthlyPercent: u.sellerLimits.monthlyMax
+        ? u.sellerUsageMonth / u.sellerLimits.monthlyMax * 100 : 0 }))
+    .map(u => ({ ...u, nearPercent: Math.max(u.dailyPercent,
+      u.monthlyPercent) }))
+    .sort((a, b) => (b.nearPercent - a.nearPercent) ||
+      (b.sellerUsageMonth - a.sellerUsageMonth));
+  return { period, cutoff, totals, byRole, perUser, transactions,
+    sellerUsage,
+    houseTransactions, trailPendingRows,
+    topTransferSenders: top("transferOut"),
+    topGameSpenders: top("gameBet"),
+    topGiftSpenders: top("giftSpent"),
+    topReceivers: top("received"),
+    topBalances: top("balance") };
+}
+function coinBizBurnReport(agg, settingsRaw) {
+  const settings = normalizeCoinControl(settingsRaw);
+  const t = agg.totals;
+  const storeBurned = Math.round(t.storeSpent *
+    settings.storeBurnPercent / 100);
+  const createdParts = {
+    ownerCreated: t.created, bonuses: t.bonuses,
+    giftRewards: t.giftReceivedCoins, trailPaid: t.trailPaid,
+    gameWinnings: t.gameWon, refunds: t.refunds
+  };
+  const burnedParts = {
+    storeBurned, giftSpent: t.giftSpent, gameBets: t.gameBet,
+    ownerRemoved: t.adminRemoved
+  };
+  const created = Object.values(createdParts).reduce((s, v) => s + v, 0);
+  const burned = Object.values(burnedParts).reduce((s, v) => s + v, 0);
+  const ratio = created > 0 ? burned / created : (burned > 0 ? Infinity : 0);
+  const health = created <= 0 ? "healthy"
+    : ratio >= 0.8 ? "healthy" : ratio >= 0.5 ? "watch" : "warning";
+  const byDate = {};
+  (agg.transactions || []).forEach(r => {
+    const date = r.date || (r.ts ? nepalDateStr(r.ts) : "");
+    if (!date) return;
+    const day = byDate[date] = byDate[date] || { date, created: 0,
+      burned: 0, ownerCreated: 0, bonuses: 0, storeBurned: 0,
+      giftSpent: 0, gameBets: 0, gameWinnings: 0 };
+    const abs = Math.abs(Number(r.amount) || 0);
+    if (r.categories.includes("created")) {
+      day.created += abs; day.ownerCreated += abs;
+    } else if (r.categories.includes("bonuses")) {
+      day.created += abs; day.bonuses += abs;
+    } else if (r.categories.includes("giftReceived") ||
+        r.categories.includes("trailPaid") ||
+        r.categories.includes("refunds")) {
+      day.created += abs;
+    } else if (r.categories.includes("gameWon")) {
+      day.created += abs; day.gameWinnings += abs;
+    }
+    if (r.categories.includes("store")) {
+      const b = Math.round(abs * settings.storeBurnPercent / 100);
+      day.burned += b; day.storeBurned += b;
+    } else if (r.categories.includes("gift")) {
+      day.burned += abs; day.giftSpent += abs;
+    } else if (r.categories.includes("gameBets")) {
+      day.burned += abs; day.gameBets += abs;
+    } else if (r.categories.includes("removed")) {
+      day.burned += abs;
+    }
+  });
+  const daily = Object.values(byDate).sort((a, b) =>
+    b.date.localeCompare(a.date)).map(day => ({
+      ...day, net: day.created - day.burned,
+      ratio: day.created > 0 ? day.burned / day.created :
+        (day.burned > 0 ? Infinity : 0)
+    }));
+  return { created, burned, net: created - burned, ratio, health,
+    createdParts, burnedParts,
+    storeOwnerIncome: Math.max(0, t.storeSpent - storeBurned),
+    storeBurnPercent: settings.storeBurnPercent, daily };
+}
+function coinBizAlerts(agg, settingsRaw) {
+  const settings = normalizeCoinControl(settingsRaw);
+  const bigTransfers = settings.bigTransferThreshold > 0
+    ? (agg.transactions || []).filter(r =>
+        (r.categories.includes("transfers") ||
+         r.categories.includes("sellerSales")) &&
+        Math.abs(r.amount) >= settings.bigTransferThreshold)
+      .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
+    : [];
+  const bonusByUser = {};
+  (agg.transactions || []).filter(r => r.categories.includes("bonuses"))
+    .forEach(r => {
+      const row = bonusByUser[r.uid] = bonusByUser[r.uid] || {
+        uid: r.uid, username: r.username, role: r.role,
+        total: 0, count: 0, types: {} };
+      row.total += Math.abs(r.amount); row.count += 1;
+      row.types[r.type] = (row.types[r.type] || 0) + Math.abs(r.amount);
+    });
+  const bonusFarming = settings.bonusFarmingThreshold > 0
+    ? Object.values(bonusByUser)
+        .filter(u => u.total >= settings.bonusFarmingThreshold)
+        .sort((a, b) => b.total - a.total)
+    : [];
+  const circulation = coinControlCirculationStatus(
+    agg.totals.circulation, settings);
+  const alerts = [];
+  if (circulation.level === "exceeded") alerts.push({
+    type: "circulation", severity: "danger",
+    title: "🌍 Circulation target exceeded",
+    detail: agg.totals.circulation + " / " + circulation.target +
+      " coins (" + Math.round(circulation.percent) + "%)",
+    amount: agg.totals.circulation });
+  else if (circulation.level === "warning") alerts.push({
+    type: "circulation", severity: "warning",
+    title: "🌍 Circulation near target",
+    detail: agg.totals.circulation + " / " + circulation.target +
+      " coins (" + Math.round(circulation.percent) + "%)",
+    amount: agg.totals.circulation });
+  bigTransfers.slice(0, 10).forEach(r => alerts.push({
+    type: "bigTransfer", severity: "warning",
+    title: "💸 Big transfer · " + r.username,
+    detail: r.label, uid: r.uid, amount: Math.abs(r.amount), ts: r.ts }));
+  bonusFarming.slice(0, 10).forEach(u => alerts.push({
+    type: "bonusFarming", severity: "warning",
+    title: "🎁 Possible bonus farming · " + u.username,
+    detail: u.count + " bonuses in period", uid: u.uid,
+    amount: u.total, count: u.count }));
+  return { alerts, bigTransfers, bonusFarming, circulation };
+}
+// OWNER_REVENUE_PURE_START
+function aggregateOwnerRevenue(entries, period, atTs) {
+  const cutoff = coinBizCutoffDate(period, atTs);
+  const rows = (entries || []).map(e => ({
+    id: e.id || "", amountNpr: Math.max(0, Number(e.amountNpr) || 0),
+    fromName: String(e.fromName || ""), coins: Math.max(0,
+      Number(e.coins) || 0), costNpr: Math.max(0, Number(e.costNpr) || 0),
+    note: String(e.note || ""), date: String(e.date || ""),
+    ts: Number(e.ts) || 0, createdBy: e.createdBy || ""
+  })).filter(e => !cutoff ||
+    ((e.date || (e.ts ? nepalDateStr(e.ts) : "")) >= cutoff))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) ||
+      (b.ts || 0) - (a.ts || 0));
+  const cash = rows.reduce((s, e) => s + e.amountNpr, 0);
+  const coins = rows.reduce((s, e) => s + e.coins, 0);
+  const cost = rows.reduce((s, e) => s + e.costNpr, 0);
+  return { period, cutoff, rows, count: rows.length, cash, coins, cost,
+    profit: cash - cost,
+    avgNprPer1000Coins: coins > 0 ? cash / coins * 1000 : 0,
+    coinsPerNpr: cash > 0 ? coins / cash : 0,
+    avgCashPerEntry: rows.length ? cash / rows.length : 0 };
+}
+// OWNER_REVENUE_PURE_END
+function coinBizDetailData(agg, key, settingsRaw) {
+  const t = agg.totals;
+  const txns = agg.transactions || [];
+  const byCat = cat => txns.filter(r => r.categories.includes(cat));
+  const absVal = r => Math.abs(Number(r.amount) || 0);
+  const signedVal = r => Number(r.amount) || 0;
+  const userKey = r => ({ key: "user:" + r.uid, label: r.username, uid: r.uid });
+  const roleKey = r => ({ key: "role:" + (r.role || ""),
+    label: COIN_BIZ_ROLE_LABELS[r.role || ""] || "👤 User" });
+  const typeKey = r => ({ key: "type:" + r.type,
+    label: r.typeLabel || COIN_BIZ_TYPE_LABELS[r.type] || r.type });
+  const gameKey = r => ({ key: "game:" + (r.game || "Game"),
+    label: "🎮 " + (r.game || "Game") });
+  const giftKey = r => ({ key: "gift:" + (r.gift || "Gift"),
+    label: r.gift || "🎁 Gift" });
+  const itemKey = r => ({ key: "item:" + (r.item || r.typeLabel),
+    label: r.item || r.typeLabel });
+  const counterKey = r => ({ key: "counter:" + (r.counterparty || "—"),
+    label: r.counterparty || "—" });
+  const sourceKey = r => ({ key: "source:" + r.source,
+    label: r.sourceLabel || COIN_BIZ_SOURCE_LABELS[r.source] || r.source });
+  const dateKey = r => ({ key: "date:" + (r.date || nepalDateStr(r.ts)),
+    label: "📅 " + (r.date || nepalDateStr(r.ts)) + " Nepal" });
+  const spenderKey = r => ({ key: "spender:" + (r.spenderUid || r.spenderName || "—"),
+    label: r.spenderName || "—", uid: r.spenderUid || "" });
+  const ranked = metric => Object.values(agg.perUser)
+    .filter(u => (u[metric] || 0) > 0)
+    .sort((a, b) => (b[metric] - a[metric]) ||
+      a.username.localeCompare(b.username));
+  const finish = (def) => {
+    const rows = (def.rows || []).slice().sort((a, b) =>
+      def.rowKind === "balance"
+        ? (b.amount - a.amount) || a.username.localeCompare(b.username)
+        : (b.ts || 0) - (a.ts || 0));
+    const valueFn = def.valueFn || absVal;
+    rows.forEach(r => {
+      r.value = valueFn(r);
+      r.filterGroup = def.filterKey ? def.filterKey(r).key : "";
+    });
+    const total = def.total != null ? def.total :
+      rows.reduce((s, r) => s + valueFn(r), 0);
+    const breakdowns = (def.breakdowns || []).map(([title, keyFn]) => ({
+      title, rows: coinBizBreakdown(rows, keyFn, valueFn)
+    })).filter(b => b.rows.length);
+    return { key, title: def.title, note: def.note || "",
+      rowKind: def.rowKind || "transaction", rows,
+      movementRows: def.movementRows || [],
+      rankedUsers: def.rankedUsers || [], metric: def.metric || "",
+      total, count: def.count != null ? def.count : rows.length,
+      breakdowns, summary: def.summary || [],
+      period: agg.period, cutoff: agg.cutoff };
+  };
+  const snapshot = (title, users, note) => {
+    const uids = new Set(users.map(u => u.uid));
+    return finish({ title, note, rowKind: "balance",
+      rows: users.map(u => ({ id: "balance:" + u.uid, uid: u.uid,
+        username: u.username, role: u.role,
+        roleLabel: COIN_BIZ_ROLE_LABELS[u.role || ""],
+        amount: u.balance, ts: u.lastSeen || u.createdAt || 0,
+        label: "Balance now", note: COIN_BIZ_ROLE_LABELS[u.role || ""],
+        type: "balance", typeLabel: "💰 Balance now" })),
+      movementRows: txns.filter(r => uids.has(r.uid)),
+      breakdowns: [["By role", roleKey], ["By user", userKey]],
+      filterKey: roleKey,
+      summary: [["Users", users.length],
+        ["Period coin in", users.reduce((s, u) => s + u.totalIn, 0)],
+        ["Period coin out", users.reduce((s, u) => s + u.totalOut, 0)]] });
+  };
+  const txnDef = (title, rows, breakdowns, extra) => finish({
+    title, rows, breakdowns,
+    filterKey: breakdowns && breakdowns[0] ? breakdowns[0][1] : null,
+    ...(extra || {}) });
+  if (key === "circulation") return snapshot("🌍 Coins in circulation",
+    Object.values(agg.perUser),
+    "Balance now for every user. Period movements are listed below the balances.");
+  if (key === "ownerBalance") return snapshot("👑 Owner balance",
+    Object.values(agg.perUser).filter(u => u.role === "founder"),
+    "Owner balance now, with Owner coin movements in the selected period below.");
+  if (key === "usersBalance") return snapshot("👥 All users balance",
+    Object.values(agg.perUser).filter(u => u.role !== "founder"),
+    "Every non-Owner balance now, with period movements below.");
+  if (key === "topBalances") return snapshot("💰 Top balances",
+    ranked("balance"), "All users ranked by balance now — not only Top 10.");
+  if (key.startsWith("role:")) {
+    const role = key.slice(5);
+    return snapshot((COIN_BIZ_ROLE_LABELS[role] || "👤 User") + " balance",
+      Object.values(agg.perUser).filter(u => (u.role || "") === role),
+      "Balance now for this role, with period movements below.");
+  }
+  if (key.startsWith("user:")) {
+    const uid = key.slice(5), u = agg.perUser[uid];
+    if (!u) return finish({ title: "👤 User circulation", rows: [] });
+    return txnDef("👤 " + u.username + " circulation",
+      txns.filter(r => r.uid === uid),
+      [["By type", typeKey], ["By game", gameKey], ["By gift", giftKey]],
+      { valueFn: signedVal, total: u.totalIn - u.totalOut,
+        note: (COIN_BIZ_ROLE_LABELS[u.role || ""] || "👤 User") +
+          " · balance now 🪙 " + u.balance.toLocaleString("en-US"),
+        summary: [["Balance now", u.balance], ["Total in", u.totalIn],
+          ["Total out", u.totalOut], ["Transfer out", u.transferOut],
+          ["Transfer in", u.transferIn], ["Game bets", u.gameBet],
+          ["Game winnings", u.gameWon], ["Gift spent", u.giftSpent],
+          ["Store spent", u.storeSpent], ["Trail paid", u.trailPaid],
+          ["Trail pending now", u.trailPending || 0]] });
+  }
+  if (key === "houseFees" || key.startsWith("house:")) {
+    const source = key.startsWith("house:") ? key.slice(6) : "";
+    const rows = (agg.houseTransactions || [])
+      .filter(r => !source || r.source === source);
+    return txnDef(source
+      ? "🏦 House fees · " + (COIN_BIZ_SOURCE_LABELS[source] || source)
+      : "🏦 House fees by game / source", rows,
+      [["By game / source", sourceKey], ["By user", userKey],
+       ["By Nepal date", dateKey]],
+      { valueFn: signedVal,
+        note: "Ledger total for the selected period. Negative Gurkha Patti rows are house payouts.",
+        summary: [["All-time house fees", t.houseAllTime],
+          ["Period house fees", t.houseFees]] });
+  }
+  if (key === "trailPending") {
+    return txnDef("⏳ Trail pending (now)", agg.trailPendingRows || [],
+      [["By seller receiving trail", userKey], ["By Nepal date", dateKey],
+       ["By spender", spenderKey]],
+      { rowKind: "pending",
+        note: "Right-now pending buckets. Due buckets are paid after 00:00 Nepal time; period tabs do not hide pending coins.",
+        summary: [["Pending now", t.trailPending],
+          ["Due to pay", t.trailDue]] });
+  }
+  if (key === "burnReport") {
+    const burn = coinBizBurnReport(agg, settingsRaw);
+    const rows = txns.filter(r => r.categories.some(c =>
+      ["created", "bonuses", "giftReceived", "trailPaid", "gameWon",
+       "refunds", "store", "gift", "gameBets", "removed"].includes(c)));
+    return txnDef("🔥 Burn report · created vs burned", rows,
+      [["By Nepal date", dateKey], ["By type", typeKey], ["By user", userKey]],
+      { valueFn: signedVal, total: burn.net,
+        note: "Health: " + burn.health + " · burn ratio " +
+          (burn.ratio === Infinity ? "∞" : Math.round(burn.ratio * 100) + "%") +
+          " · store burn uses current " + burn.storeBurnPercent + "% setting",
+        summary: [["Coins created", burn.created],
+          ["Coins burned / spent sink", burn.burned], ["Net created", burn.net],
+          ["Store burned", burn.burnedParts.storeBurned],
+          ["Store income to Owner", burn.storeOwnerIncome]] });
+  }
+  if (key === "alerts" || key === "bigTransfers" ||
+      key === "bonusFarming") {
+    const report = coinBizAlerts(agg, settingsRaw);
+    if (key === "bonusFarming") {
+      const flagged = new Set(report.bonusFarming.map(u => u.uid));
+      return txnDef("🚨 Possible bonus farming",
+        txns.filter(r => flagged.has(r.uid) &&
+          r.categories.includes("bonuses")),
+        [["By user", userKey], ["By bonus type", typeKey]],
+        { note: "Users at/above the Owner bonus-farming threshold in this period.",
+          summary: [["Flagged users", report.bonusFarming.length],
+            ["Flagged bonus coins", report.bonusFarming
+              .reduce((sum, u) => sum + u.total, 0)]] });
+    }
+    return txnDef(key === "alerts" ? "🚨 Owner alerts" : "💸 Big transfers",
+      report.bigTransfers,
+      [["By sender", userKey], ["By receiver / buyer", counterKey],
+       ["By type", typeKey]],
+      { note: report.alerts.length
+          ? report.alerts.map(a => a.title).join(" · ")
+          : "No Owner alerts in this period.",
+        summary: [["Alerts", report.alerts.length],
+          ["Big transfers", report.bigTransfers.length],
+          ["Bonus-farming users", report.bonusFarming.length],
+          ["Circulation", agg.totals.circulation]] });
+  }
+  if (key === "sellerLimits") {
+    const rows = txns.filter(r => SELLER_LIMIT_ROLES[r.role] &&
+      r.categories.includes("topTransfer"));
+    return txnDef("🏪 Seller transfer limits usage", rows,
+      [["By seller", userKey], ["By type", typeKey], ["By role", roleKey]],
+      { note: "Seller sales + transfers in selected period. Dashboard usage shows today/month Nepal against limits.",
+        summary: [["Sellers", (agg.sellerUsage || []).length],
+          ["Near limit (80%+)", (agg.sellerUsage || [])
+            .filter(u => u.nearPercent >= 80).length]] });
+  }
+  const defs = {
+    created: ["🔄 Created / reloaded", byCat("created"),
+      [["By user", userKey], ["By Nepal date", dateKey]]],
+    bonuses: ["🎁 Bonuses given", byCat("bonuses"),
+      [["By bonus type", typeKey], ["By user", userKey]]],
+    store: ["🛍️ Store spent", byCat("store"),
+      [["By item", itemKey], ["By store type", typeKey], ["By user", userKey]]],
+    gift: ["🎁 Gift spent", byCat("gift"),
+      [["By gift", giftKey], ["By sender", userKey],
+       ["By receiver", counterKey]],
+      { summary: [["Gift log count", t.giftCount],
+        ["Gift reward coins to receivers", t.giftReceivedCoins]] }],
+    giftReceived: ["💝 Gift reward coins received", byCat("giftReceived"),
+      [["By gift", giftKey], ["By receiver", userKey],
+       ["By sender", counterKey]]],
+    gameBets: ["🎮 Game bets", byCat("gameBets"),
+      [["By game", gameKey], ["By user", userKey]],
+      { summary: [["Game log count", t.gameCount],
+        ["Game winnings paid", t.gameWon], ["Refunds", t.refunds]] }],
+    gameWon: ["🏆 Game winnings paid", byCat("gameWon"),
+      [["By game", gameKey], ["By user", userKey]]],
+    refunds: ["↩️ Game refunds", byCat("refunds"),
+      [["By game", gameKey], ["By user", userKey]]],
+    transfers: ["💸 Transfers", byCat("transfers"),
+      [["By sender", userKey], ["By receiver", counterKey],
+       ["By Nepal date", dateKey]],
+      { summary: [["Transfer in recorded", byCat("transfersIn")
+          .reduce((s, r) => s + absVal(r), 0)]] }],
+    transfersIn: ["📥 Transfers received", byCat("transfersIn"),
+      [["By receiver", userKey], ["By sender", counterKey]]],
+    sellerSales: ["🏪 Seller coin sales", byCat("sellerSales"),
+      [["By seller", userKey], ["By buyer", counterKey],
+       ["By seller role", roleKey]]],
+    roleCoins: ["🎖️ Role coins given", byCat("roleCoins"),
+      [["By receiver", userKey], ["By approver", counterKey]],
+      { summary: [["Approver deductions", byCat("roleDeductions")
+          .reduce((s, r) => s + absVal(r), 0)]] }],
+    trailPaid: ["🧾 Trail paid", byCat("trailPaid"),
+      [["By seller receiving trail", userKey], ["By Nepal date", dateKey]]],
+    removed: ["➖ Owner removed", byCat("removed"),
+      [["By user", userKey], ["By Nepal date", dateKey]]],
+    inOut: ["⬇️ Total in / ⬆️ Total out", txns,
+      [["By type", typeKey], ["By user", userKey], ["By role", roleKey]],
+      { valueFn: signedVal, total: t.totalIn - t.totalOut,
+        summary: [["Total in", t.totalIn], ["Total out", t.totalOut],
+          ["Net", t.totalIn - t.totalOut]] }],
+    totalIn: ["⬇️ Total coin in", byCat("totalIn"),
+      [["By type", typeKey], ["By user", userKey]]],
+    totalOut: ["⬆️ Total coin out", byCat("totalOut"),
+      [["By type", typeKey], ["By user", userKey]]],
+    topTransfer: ["💸 Top transfer senders", byCat("topTransfer"),
+      [["By sender", userKey], ["By type", typeKey],
+       ["By receiver / buyer", counterKey]],
+      { rankedUsers: ranked("transferOut"), metric: "transferOut",
+        note: "All senders ranked — transfers plus seller coin sales." }],
+    topGame: ["🎮 Top game spenders", byCat("topGame"),
+      [["By spender", userKey], ["By game", gameKey]],
+      { rankedUsers: ranked("gameBet"), metric: "gameBet",
+        note: "All game spenders ranked for the selected period." }],
+    topGift: ["🎁 Top gift spenders", byCat("topGift"),
+      [["By spender", userKey], ["By gift", giftKey]],
+      { rankedUsers: ranked("giftSpent"), metric: "giftSpent",
+        note: "All gift spenders ranked for the selected period." }],
+    topReceivers: ["📥 Top receivers", byCat("topReceivers"),
+      [["By receiver", userKey], ["By type", typeKey],
+       ["By sender", counterKey]],
+      { rankedUsers: ranked("received"), metric: "received",
+        note: "Transfers in + seller buys + gift rewards + role coins." }],
+    receivers: ["📥 Receivers", byCat("receivers"),
+      [["By receiver", userKey], ["By type", typeKey]]]
+  };
+  if (key.startsWith("bonus:")) {
+    const type = key.slice(6);
+    return txnDef(COIN_BIZ_TYPE_LABELS[type] || "🎁 Bonus",
+      byCat(key), [["By user", userKey], ["By Nepal date", dateKey]]);
+  }
+  const def = defs[key];
+  if (!def) return finish({ title: "📊 Coin details", rows: [],
+    note: "No detail is available for this card." });
+  return txnDef(def[0], def[1], def[2], def[3]);
+}
+// COINBIZ_PURE_END
+let coinBizPeriod = "today";
+let coinBizFees = [];
+let coinBizAgg = null;
+let coinBizDetailStack = [];
+let coinBizDetailQuery = "";
+let coinBizDetailFilter = "";
+let coinBizDetailLimit = 100;
+let coinBizLiveStarted = false;
+const COIN_BIZ_PERIOD_LABELS = { today: "Today (Nepal)",
+  "7d": "Last 7 days (Nepal)", "30d": "Last 30 days (Nepal)",
+  all: "All time" };
+function coinBizNepalTime(ts) {
+  if (!ts) return "No time recorded";
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kathmandu", year: "numeric", month: "short",
+      day: "numeric", hour: "numeric", minute: "2-digit"
+    }).format(new Date(ts)) + " Nepal";
+  } catch (e) {
+    return nepalDateStr(ts) + " Nepal";
+  }
+}
+function coinBizCard(label, value, sub, detailKey) {
+  return `<button type="button" class="coin-biz-card" ` +
+    `data-coinbiz-detail="${esc(detailKey)}" ` +
+    `aria-label="${esc(label)} details"><span>${label} <i>›</i></span>` +
+    `<b>🪙 ${fmtShortCoins(value)}</b>` +
+    `<small>${fmtCredits(value)}${sub ? " · " + sub : ""}</small></button>`;
+}
+function coinBizTopHTML(title, rows, key, subFn, detailKey) {
+  const body = rows.length ? rows.map((u, i) =>
+    `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
+    `<span class="coin-biz-rank">${i + 1}</span>` +
+    `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+    `${roleBadge(u.role || null)}</span>` +
+    `<span class="card-sub">${COIN_BIZ_ROLE_LABELS[u.role] || "👤 User"}` +
+    `${subFn ? " · " + subFn(u) : ""}</span></span>` +
+    `<b class="coin-biz-amt">🪙 ${fmtCredits(u[key])}</b></button>`).join("")
+    : `<p class="empty-note">Nothing in this period yet.</p>`;
+  const heading = detailKey
+    ? `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+      `data-coinbiz-detail="${esc(detailKey)}">${title} <span>›</span></button>`
+    : `<h5 class="coin-biz-heading">${title}</h5>`;
+  return heading + `<div class="coin-biz-list">${body}</div>`;
+}
+function bindCoinBizOpeners(root) {
+  (root || document).querySelectorAll("[data-coinbiz-detail]")
+    .forEach(el => {
+      if (el.dataset.coinbizBound) return;
+      el.dataset.coinbizBound = "1";
+      el.addEventListener("click", () =>
+        openCoinBizDetail(el.dataset.coinbizDetail));
+      el.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openCoinBizDetail(el.dataset.coinbizDetail);
+        }
+      });
+    });
+  (root || document).querySelectorAll("[data-coinbiz-user]")
+    .forEach(el => {
+      if (el.dataset.coinbizUserBound) return;
+      el.dataset.coinbizUserBound = "1";
+      el.addEventListener("click", () =>
+        openCoinBizDetail("user:" + el.dataset.coinbizUser));
+    });
+}
+function renderCoinBusiness() {
+  const body = $("coin-biz-body");
+  if (!body) return;
+  if (!isFounder()) {
+    body.innerHTML = "";
+    const modal = $("coin-biz-detail-modal");
+    if (modal) modal.classList.add("hidden");
+    coinBizDetailStack = [];
+    return;
+  }
+  document.querySelectorAll("[data-coinbiz-period]").forEach(btn => {
+    btn.classList.toggle("active",
+      btn.dataset.coinbizPeriod === coinBizPeriod);
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        coinBizPeriod = btn.dataset.coinbizPeriod;
+        coinBizDetailLimit = 100;
+        renderCoinBusiness();
+      });
+    }
+  });
+  const search = $("coin-biz-search");
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = "1";
+    search.addEventListener("input", renderCoinBusiness);
+  }
+  const agg = aggregateCoinBusiness(adminUsers, coinBizFees,
+    coinBizPeriod, now(), coinControl);
+  coinBizAgg = agg;
+  const t = agg.totals;
+  const periodLabel = COIN_BIZ_PERIOD_LABELS[coinBizPeriod];
+  const bonusSub = Object.entries(t.bonusBreakdown)
+    .map(([k, v]) => k + " " + fmtShortCoins(v)).join(" · ");
+  const houseRows = Object.entries(t.houseBySource)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .map(([k, v]) =>
+      `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
+      `data-coinbiz-detail="house:${esc(k)}"><span>` +
+      `${COIN_BIZ_SOURCE_LABELS[k] || esc(k)}</span>` +
+      `<b>🪙 ${fmtCredits(v)} ›</b></button>`).join("");
+  const roleRows = Object.values(agg.byRole).map(r =>
+    `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
+    `data-coinbiz-detail="role:${esc(r.role)}"><span>` +
+    `${COIN_BIZ_ROLE_LABELS[r.role]} <small>(${r.users} users)</small></span>` +
+    `<b>🪙 ${fmtCredits(r.balance)} ›</b></button>`).join("");
+  const burn = coinBizBurnReport(agg, coinControl);
+  const alertReport = coinBizAlerts(agg, coinControl);
+  const burnHealth = { healthy: "🟢 Healthy", watch: "🟡 Watch",
+    warning: "🔴 Warning" }[burn.health];
+  const burnRatioText = burn.ratio === Infinity ? "∞"
+    : Math.round(burn.ratio * 100) + "%";
+  const burnDailyRows = burn.daily.slice(0, 7).map(day =>
+    `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
+    `data-coinbiz-detail="burnReport"><span>📅 ${esc(day.date)} Nepal` +
+    `<small> created 🪙 ${fmtCredits(day.created)} · burned 🪙 ` +
+    `${fmtCredits(day.burned)}</small></span><b>` +
+    `${day.ratio === Infinity ? "∞" : Math.round(day.ratio * 100) + "%"} ›</b></button>`
+  ).join("");
+  const alertRows = alertReport.alerts.length
+    ? alertReport.alerts.map(a => a.uid
+        ? `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(a.uid)}">` +
+          `<span class="card-info"><span class="card-name">${esc(a.title)}</span>` +
+          `<span class="card-sub">${esc(a.detail)}</span></span>` +
+          `<b class="coin-biz-amt">🪙 ${fmtCredits(a.amount)}</b></button>`
+        : `<button type="button" class="coin-biz-row" data-coinbiz-detail="alerts">` +
+          `<span class="card-info"><span class="card-name">${esc(a.title)}</span>` +
+          `<span class="card-sub">${esc(a.detail)}</span></span>` +
+          `<b class="coin-biz-amt">🪙 ${fmtCredits(a.amount)}</b></button>`).join("")
+    : `<p class="empty-note">🟢 No Owner alerts in this period.</p>`;
+  const circulationWarning = alertReport.circulation.level === "exceeded"
+    ? `<div class="coin-biz-alert danger">🚨 Circulation target exceeded: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
+    : alertReport.circulation.level === "warning"
+    ? `<div class="coin-biz-alert warning">⚠️ Circulation near target: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
+    : "";
+  const q = search ? search.value.trim().toLowerCase() : "";
+  const searchRows = q ? Object.values(agg.perUser)
+    .filter(u => u.username.toLowerCase().includes(q))
+    .sort((a, b) => b.balance - a.balance).slice(0, 20) : null;
+  body.innerHTML =
+    `<p class="auth-sub">Showing: <b>${periodLabel}</b> · live from coin history + house-fee ledger · tap any card for details</p>` +
+    `<div class="coin-biz-grid">` +
+    coinBizCard("🌍 Coins in circulation (now)", t.circulation,
+      t.usersCount + " users", "circulation") +
+    coinBizCard("👑 Owner balance", t.ownerBalance, "", "ownerBalance") +
+    coinBizCard("👥 All users balance", t.usersBalance, "", "usersBalance") +
+    coinBizCard("🏦 House fees (period)", t.houseFees,
+      "all time " + fmtCredits(t.houseAllTime), "houseFees") +
+    coinBizCard("🔄 Created / reloaded", t.created,
+      t.createdCount + " entries", "created") +
+    coinBizCard("🎁 Bonuses given", t.bonuses, bonusSub, "bonuses") +
+    coinBizCard("🛍️ Store spent", t.storeSpent,
+      t.storeCount + " purchases", "store") +
+    coinBizCard("🎁 Gift spent", t.giftSpent, t.giftCount + " gifts", "gift") +
+    coinBizCard("🎮 Game bets", t.gameBet, t.gameCount + " games", "gameBets") +
+    coinBizCard("🏆 Game winnings paid", t.gameWon,
+      t.gameWonCount + " payouts", "gameWon") +
+    coinBizCard("↩️ Game refunds", t.refunds,
+      t.refundCount + " refunds", "refunds") +
+    coinBizCard("💸 Transfers", t.transfersTotal,
+      t.transfersCount + " transfers", "transfers") +
+    coinBizCard("🏪 Seller coin sales", t.sellerSales,
+      t.sellerSalesCount + " sales", "sellerSales") +
+    coinBizCard("🎖️ Role coins given", t.roleFees,
+      t.roleCount + " roles", "roleCoins") +
+    coinBizCard("🧾 Trail paid", t.trailPaid,
+      t.trailPaidCount + " payouts", "trailPaid") +
+    coinBizCard("⏳ Trail pending (now)", t.trailPending,
+      "due " + fmtCredits(t.trailDue), "trailPending") +
+    coinBizCard("➖ Owner removed", t.adminRemoved,
+      t.removedCount + " entries", "removed") +
+    coinBizCard("⬇️ Total in / ⬆️ Total out", t.totalIn,
+      "out " + fmtCredits(t.totalOut), "inOut") +
+    `</div>` +
+    `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+    `data-coinbiz-detail="circulation">💰 Balance now by role <span>›</span></button>` +
+    `<div class="coin-biz-roles">${roleRows}</div>` +
+    `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+    `data-coinbiz-detail="houseFees">🏦 House fees by game / source (period) <span>›</span></button>` +
+    `<div class="coin-biz-roles">${houseRows ||
+      '<p class="empty-note">No house fees in this period.</p>'}</div>` +
+    circulationWarning +
+    `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+    `data-coinbiz-detail="burnReport">🔥 Burn report · created vs burned <span>›</span></button>` +
+    `<div class="coin-biz-grid">` +
+    coinBizCard("🪙 Coins created", burn.created,
+      "reload + bonuses + rewards", "burnReport") +
+    coinBizCard("🔥 Burned / spent sink", burn.burned,
+      burnHealth + " · ratio " + burnRatioText, "burnReport") +
+    coinBizCard("📈 Net created", burn.net,
+      burn.net > 0 ? "circulation pressure up" : "sink covering creation",
+      "burnReport") +
+    coinBizCard("🏪 Store burned", burn.burnedParts.storeBurned,
+      coinControl.storeBurnPercent + "% burn · Owner 🪙 " +
+      fmtCredits(burn.storeOwnerIncome), "store") +
+    `</div>` +
+    `<div class="coin-biz-roles">${burnDailyRows ||
+      '<p class="empty-note">No daily burn data in this period.</p>'}</div>` +
+    `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+    `data-coinbiz-detail="alerts">🚨 Owner alerts (${alertReport.alerts.length}) <span>›</span></button>` +
+    `<div class="coin-biz-list">${alertRows}</div>` +
+    `<div class="coin-biz-grid">` +
+    coinBizCard("💸 Big transfers", alertReport.bigTransfers
+      .reduce((sum, r) => sum + Math.abs(r.amount), 0),
+      alertReport.bigTransfers.length + " at/above 🪙 " +
+      fmtCredits(coinControl.bigTransferThreshold), "bigTransfers") +
+    coinBizCard("🎁 Bonus-farming flags", alertReport.bonusFarming
+      .reduce((sum, u) => sum + u.total, 0),
+      alertReport.bonusFarming.length + " users at/above 🪙 " +
+      fmtCredits(coinControl.bonusFarmingThreshold), "bonusFarming") +
+    `</div>` +
+    `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
+    `data-coinbiz-detail="sellerLimits">🏪 Seller transfer usage / near limit <span>›</span></button>` +
+    `<div class="coin-biz-list">` + (agg.sellerUsage.length
+      ? agg.sellerUsage.slice(0, 10).map(u =>
+          `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
+          `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+          `${roleBadge(u.role || null)}${u.sellerLimits.hasOverride ? " · override" : ""}</span>` +
+          `<span class="card-sub">${COIN_BIZ_ROLE_LABELS[u.role]} · today 🪙 ` +
+          `${fmtCredits(u.sellerUsageToday)}${u.sellerLimits.dailyMax ? " / " + fmtCredits(u.sellerLimits.dailyMax) : ""}` +
+          ` · month 🪙 ${fmtCredits(u.sellerUsageMonth)}${u.sellerLimits.monthlyMax ? " / " + fmtCredits(u.sellerLimits.monthlyMax) : ""}` +
+          `${u.sellerLimits.perTransferMax ? " · per-transfer max 🪙 " + fmtCredits(u.sellerLimits.perTransferMax) : ""}` +
+          `${u.sellerLimits.min ? " · min 🪙 " + fmtCredits(u.sellerLimits.min) : ""}</span></span>` +
+          `<b class="coin-biz-amt">${u.nearPercent >= 100 ? "🚨" : u.nearPercent >= 80 ? "⚠️" : ""} ${Math.round(u.nearPercent)}%</b></button>`).join("")
+      : `<p class="empty-note">No sellers yet.</p>`) + `</div>` +
+    (searchRows
+      ? coinBizTopHTML("🔍 Search results (" + searchRows.length + ")",
+          searchRows, "balance", u => "tap for circulation", "circulation")
+      : coinBizTopHTML("💸 Top 10 transfer senders",
+            agg.topTransferSenders, "transferOut", null, "topTransfer") +
+        coinBizTopHTML("🎮 Top 10 game spenders",
+            agg.topGameSpenders, "gameBet",
+            u => u.gameCount + " games · won 🪙 " + fmtCredits(u.gameWon),
+            "topGame") +
+        coinBizTopHTML("🎁 Top 10 gift spenders",
+            agg.topGiftSpenders, "giftSpent",
+            u => u.giftCount + " gifts", "topGift") +
+        coinBizTopHTML("📥 Top 10 receivers", agg.topReceivers, "received",
+            u => "transfer in 🪙 " + fmtCredits(u.transferIn),
+            "topReceivers") +
+        coinBizTopHTML("💰 Top 10 balances", agg.topBalances, "balance",
+            null, "topBalances"));
+  bindCoinBizOpeners(body);
+  bindCoinBizOpeners(document.querySelector(".admin-stats"));
+  const modal = $("coin-biz-detail-modal");
+  if (modal && !modal.classList.contains("hidden") &&
+      coinBizDetailStack.length)
+    renderCoinBizDetailSheet(true);
+}
+function openCoinBizDetail(key) {
+  if (!isFounder() || !key) return;
+  if (!coinBizAgg)
+    coinBizAgg = aggregateCoinBusiness(adminUsers, coinBizFees,
+      coinBizPeriod, now(), coinControl);
+  if (coinBizDetailStack[coinBizDetailStack.length - 1] !== key)
+    coinBizDetailStack.push(key);
+  coinBizDetailQuery = "";
+  coinBizDetailFilter = "";
+  coinBizDetailLimit = 100;
+  $("coin-biz-detail-modal").classList.remove("hidden");
+  renderCoinBizDetailSheet();
+}
+function coinBizDetailBack() {
+  coinBizDetailStack.pop();
+  coinBizDetailQuery = "";
+  coinBizDetailFilter = "";
+  coinBizDetailLimit = 100;
+  if (!coinBizDetailStack.length) {
+    $("coin-biz-detail-modal").classList.add("hidden");
+    return;
+  }
+  renderCoinBizDetailSheet();
+}
+function coinBizAmountHTML(amount) {
+  const v = Number(amount) || 0;
+  const sign = v > 0 ? "+" : v < 0 ? "−" : "";
+  return `<b class="coin-biz-detail-amt ${v >= 0 ? "in" : "out"}">` +
+    `${sign}🪙 ${fmtCredits(Math.abs(v))}</b>`;
+}
+function coinBizDetailRowHTML(row, agg) {
+  const user = row.uid ? agg.perUser[row.uid] : null;
+  const meta = [];
+  if (row.rowKind === "balance" || row.type === "balance") {
+    if (user) meta.push("period in 🪙 " + fmtCredits(user.totalIn) +
+      " · out 🪙 " + fmtCredits(user.totalOut));
+    meta.push(row.ts ? "last seen " + coinBizNepalTime(row.ts)
+      : "balance now");
+  } else {
+    meta.push(coinBizNepalTime(row.ts));
+    if (row.counterparty) meta.push("with " + row.counterparty);
+    if (row.game) meta.push(row.game);
+    if (row.gift) meta.push(row.gift);
+    if (row.balanceAfter != null)
+      meta.push("balance after 🪙 " + fmtCredits(row.balanceAfter));
+  }
+  if (row.note) meta.push(row.note);
+  if (row.remarks) meta.push("“" + row.remarks + "”");
+  const inner =
+    `<span class="card-info"><span class="card-name">${esc(row.username)}` +
+    `${row.role ? roleBadge(row.role) : ""}</span>` +
+    `<span class="card-sub">${esc(row.label || row.typeLabel || "")}</span>` +
+    `<span class="card-sub">${esc(meta.join(" · "))}</span></span>` +
+    coinBizAmountHTML(row.amount);
+  return row.uid
+    ? `<button type="button" class="coin-biz-row coin-biz-detail-row" ` +
+      `data-coinbiz-user="${esc(row.uid)}">${inner}</button>`
+    : `<div class="coin-biz-row coin-biz-detail-row">${inner}</div>`;
+}
+function renderCoinBizDetailSheet(keepTools) {
+  if (!isFounder()) return;
+  const key = coinBizDetailStack[coinBizDetailStack.length - 1];
+  const modal = $("coin-biz-detail-modal");
+  if (!key || !modal) return;
+  if (!coinBizAgg || coinBizAgg.period !== coinBizPeriod)
+    coinBizAgg = aggregateCoinBusiness(adminUsers, coinBizFees,
+      coinBizPeriod, now(), coinControl);
+  const agg = coinBizAgg;
+  const detail = coinBizDetailData(agg, key, coinControl);
+  $("coin-biz-detail-title").textContent = detail.title;
+  $("coin-biz-detail-sub").textContent =
+    COIN_BIZ_PERIOD_LABELS[coinBizPeriod] +
+    (detail.note ? " · " + detail.note : "");
+  document.querySelectorAll("[data-coinbiz-detail-period]").forEach(btn => {
+    btn.classList.toggle("active",
+      btn.dataset.coinbizDetailPeriod === coinBizPeriod);
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        coinBizPeriod = btn.dataset.coinbizDetailPeriod;
+        coinBizDetailLimit = 100;
+        renderCoinBusiness();
+      });
+    }
+  });
+  const back = $("coin-biz-detail-back");
+  back.textContent = coinBizDetailStack.length > 1
+    ? "‹ Back" : "‹ Coin Business";
+  if (!back.dataset.bound) {
+    back.dataset.bound = "1";
+    back.addEventListener("click", coinBizDetailBack);
+  }
+  const search = $("coin-biz-detail-search");
+  const filter = $("coin-biz-detail-filter");
+  const primary = detail.breakdowns[0];
+  const filterOptions = primary ? primary.rows : [];
+  if (!filterOptions.some(r => r.key === coinBizDetailFilter))
+    coinBizDetailFilter = "";
+  filter.innerHTML = `<option value="">All groups</option>` +
+    filterOptions.map(r =>
+      `<option value="${esc(r.key)}">${esc(r.label)} (${r.count})</option>`
+    ).join("");
+  filter.value = coinBizDetailFilter;
+  if (!keepTools) search.value = coinBizDetailQuery;
+  if (!search.dataset.bound) {
+    search.dataset.bound = "1";
+    search.addEventListener("input", () => {
+      coinBizDetailQuery = search.value;
+      coinBizDetailLimit = 100;
+      renderCoinBizDetailSheet(true);
+    });
+  }
+  if (!filter.dataset.bound) {
+    filter.dataset.bound = "1";
+    filter.addEventListener("change", () => {
+      coinBizDetailFilter = filter.value;
+      coinBizDetailLimit = 100;
+      renderCoinBizDetailSheet(true);
+    });
+  }
+  const filtered = coinBizFilterRows(detail.rows,
+    coinBizDetailQuery, coinBizDetailFilter);
+  const filteredTotal = filtered.reduce((s, r) =>
+    s + (Number(r.value) || 0), 0);
+  const shown = filtered.slice(0, coinBizDetailLimit);
+  const summary = detail.summary.length
+    ? `<div class="coin-biz-detail-summary">` + detail.summary.map(([k, v]) =>
+        `<div><span>${esc(k)}</span><b>🪙 ${fmtCredits(v)}</b></div>`
+      ).join("") + `</div>` : "";
+  const ranked = detail.rankedUsers.length
+    ? `<h5 class="coin-biz-heading">🏆 All users ranked (${detail.rankedUsers.length})</h5>` +
+      `<div class="coin-biz-list">` + detail.rankedUsers.map((u, i) =>
+        `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
+        `<span class="coin-biz-rank">${i + 1}</span>` +
+        `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+        `${roleBadge(u.role || null)}</span><span class="card-sub">` +
+        `${COIN_BIZ_ROLE_LABELS[u.role] || "👤 User"} · balance 🪙 ` +
+        `${fmtCredits(u.balance)}</span></span>` +
+        `<b class="coin-biz-amt">🪙 ${fmtCredits(u[detail.metric])}</b></button>`
+      ).join("") + `</div>` : "";
+  const breakdowns = detail.breakdowns.map((b, bi) =>
+    `<h5 class="coin-biz-heading">${esc(b.title)}</h5>` +
+    `<div class="coin-biz-roles">` + b.rows.map(r =>
+      `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
+      `data-coinbiz-breakdown="${esc(r.key)}" data-coinbiz-breakdown-index="${bi}" ` +
+      `data-coinbiz-breakdown-uid="${esc(r.uid || "")}" ` +
+      `data-coinbiz-breakdown-label="${esc(r.label)}">` +
+      `<span>${esc(r.label)} <small>(${r.count} · ` +
+      `${Math.round((r.share || 0) * 100)}%)</small></span>` +
+      `<b>🪙 ${fmtCredits(r.total)} ›</b></button>`).join("") +
+    `</div>`).join("");
+  const movement = detail.movementRows.length
+    ? `<h5 class="coin-biz-heading">🧾 Period movements (${detail.movementRows.length})</h5>` +
+      `<div class="coin-biz-list">` +
+      coinBizFilterRows(detail.movementRows, coinBizDetailQuery, "")
+        .slice(0, coinBizDetailLimit)
+        .map(r => coinBizDetailRowHTML(r, agg)).join("") + `</div>` : "";
+  const rowTitle = detail.rowKind === "balance" ? "💰 Balances now"
+    : detail.rowKind === "pending" ? "⏳ Pending trail rows"
+    : "🧾 Transactions (newest first)";
+  $("coin-biz-detail-body").innerHTML =
+    `<div class="coin-biz-detail-total"><span>Period total</span>` +
+    `<b>🪙 ${fmtCredits(detail.total)}</b>` +
+    `<small>${detail.count} ${detail.rowKind === "balance" ? "users" : "entries"}` +
+    ` · showing ${shown.length} of ${filtered.length} filtered` +
+    ` · filtered total 🪙 ${fmtCredits(filteredTotal)}</small></div>` +
+    summary + ranked + breakdowns +
+    `<h5 class="coin-biz-heading">${rowTitle}</h5>` +
+    (shown.length
+      ? `<div class="coin-biz-list">` +
+        shown.map(r => coinBizDetailRowHTML(
+          { ...r, rowKind: detail.rowKind }, agg)).join("") + `</div>`
+      : `<p class="empty-note">No rows match this period/search/filter.</p>`) +
+    (filtered.length > shown.length
+      ? `<button type="button" id="coin-biz-detail-more" class="btn-soft coin-biz-more">Show more (${filtered.length - shown.length} left)</button>`
+      : "") + movement;
+  bindCoinBizOpeners($("coin-biz-detail-body"));
+  const more = $("coin-biz-detail-more");
+  if (more) more.addEventListener("click", () => {
+    coinBizDetailLimit += 100;
+    renderCoinBizDetailSheet(true);
+  });
+  $("coin-biz-detail-body").querySelectorAll("[data-coinbiz-breakdown]")
+    .forEach(el => el.addEventListener("click", () => {
+      const bKey = el.dataset.coinbizBreakdown;
+      const uid = el.dataset.coinbizBreakdownUid;
+      if (uid) return openCoinBizDetail("user:" + uid);
+      if (bKey.startsWith("role:")) return openCoinBizDetail(bKey);
+      if (bKey.startsWith("source:"))
+        return openCoinBizDetail("house:" + bKey.slice(7));
+      if (key === "bonuses" && bKey.startsWith("type:"))
+        return openCoinBizDetail("bonus:" + bKey.slice(5));
+      if (el.dataset.coinbizBreakdownIndex === "0") {
+        coinBizDetailFilter = bKey;
+      } else {
+        coinBizDetailQuery = el.dataset.coinbizBreakdownLabel
+          .replace(/^[^\p{L}\p{N}]+/u, "").trim();
+        search.value = coinBizDetailQuery;
+      }
+      coinBizDetailLimit = 100;
+      renderCoinBizDetailSheet(true);
+    }));
+}
+
+
+/* Owner Coin Control + private Revenue Tracker UI (v20g).
+   Both sections live only inside Owner Panel (.owner-only) and
+   every render/write path re-checks isFounder(). Revenue NPR
+   values are never rendered outside this Owner-only section. */
+const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS);
+const COIN_CONTROL_LABELS = {
+  dailyCreationLimit: "Daily creation/reload limit", spinMax: "Spin max",
+  streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
+  streak30: "Streak 30d", referralBonus: "Referral bonus",
+  houseFeePercent: "House fee %", giftReceiverPercent: "Gift receiver %",
+  storeBurnPercent: "Store burn %", betMax: "Bet max",
+  circulationTarget: "Circulation target", pauseBonuses: "Pause bonuses",
+  pauseSpin: "Pause spin", bigTransferThreshold: "Big-transfer alert",
+  bonusFarmingThreshold: "Bonus-farming alert",
+  hmtPerTransferMax: "HMT per-transfer max", hmtDailyMax: "HMT daily max",
+  hmtMonthlyMax: "HMT monthly max", hmtMin: "HMT minimum",
+  mentorPerTransferMax: "Mentor per-transfer max",
+  mentorDailyMax: "Mentor daily max",
+  mentorMonthlyMax: "Mentor monthly max", mentorMin: "Mentor minimum",
+  merchantPerTransferMax: "Merchant per-transfer max",
+  merchantDailyMax: "Merchant daily max",
+  merchantMonthlyMax: "Merchant monthly max",
+  merchantMin: "Merchant minimum",
+  multiAccountWarnDevice: "Warn same device",
+  multiAccountBlockDeviceSignup: "Block signup same device",
+  maxAccountsPerDevice: "Max accounts/device",
+  multiAccountIpCheck: "IP check",
+  multiAccountWarnIp: "Warn same IP",
+  multiAccountBlockIpSignup: "Block signup same IP",
+  maxAccountsPerIp: "Max accounts/IP"
+};
+function renderCoinControl() {
+  const section = $("coin-control");
+  if (!section) return;
+  if (!isFounder()) { section.classList.add("hidden"); return; }
+  section.classList.remove("hidden");
+  COIN_CONTROL_FIELDS.forEach(key => {
+    const el = $("cc-" + key);
+    if (!el || document.activeElement === el) return;
+    if (el.type === "checkbox") el.checked = !!coinControl[key];
+    else el.value = coinControl[key];
+  });
+  const circulation = coinBizAgg ? coinBizAgg.totals.circulation : 0;
+  const status = coinControlCirculationStatus(circulation, coinControl);
+  const statusEl = $("coin-control-status");
+  if (statusEl) {
+    statusEl.className = "coin-control-status " + status.level;
+    statusEl.innerHTML = status.target
+      ? `${status.level === "exceeded" ? "🚨" :
+          status.level === "warning" ? "⚠️" : "🟢"} Circulation ` +
+        `<b>🪙 ${fmtCredits(circulation)}</b> / target ` +
+        `<b>🪙 ${fmtCredits(status.target)}</b> ` +
+        `(${Math.round(status.percent)}%)`
+      : `🌍 Circulation <b>🪙 ${fmtCredits(circulation)}</b> · no target set` +
+        (coinControl.pauseBonuses ? " · ⏸️ bonuses paused" : "") +
+        (coinControl.pauseSpin ? " · ⏸️ spin paused" : "");
+  }
+  const auditEl = $("coin-control-audit");
+  if (auditEl) auditEl.innerHTML = coinControlAudit.length
+    ? coinControlAudit.slice(0, 10).map(a =>
+        `<div class="admin-record"><b>${esc(a.adminName || "Owner")}</b> · ` +
+        `${esc(a.detail || "Coin Control updated")}` +
+        `<div class="card-sub">${a.ts ? coinBizNepalTime(a.ts) : ""}</div></div>`
+      ).join("")
+    : `<p class="empty-note">No Coin Control changes yet.</p>`;
+  renderMultiAccountWarnings();
+  const save = $("coin-control-save");
+  if (save && !save.dataset.bound) {
+    save.dataset.bound = "1";
+    save.addEventListener("click", () => saveCoinControl(false));
+  }
+  const reset = $("coin-control-reset");
+  if (reset && !reset.dataset.bound) {
+    reset.dataset.bound = "1";
+    reset.addEventListener("click", () => saveCoinControl(true));
+  }
+}
+async function saveCoinControl(resetDefaults) {
+  if (!isFounder()) return adminError("Owner access only 👑");
+  const raw = {};
+  COIN_CONTROL_FIELDS.forEach(key => {
+    const el = $("cc-" + key);
+    raw[key] = resetDefaults ? COIN_CONTROL_DEFAULTS[key]
+      : el && el.type === "checkbox" ? el.checked
+      : el ? Number(el.value) : COIN_CONTROL_DEFAULTS[key];
+  });
+  const next = normalizeCoinControl(raw);
+  const diff = coinControlDiff(coinControl, next);
+  const msg = $("coin-control-msg");
+  if (!diff.length) {
+    if (msg) msg.textContent = "No changes to save.";
+    return;
+  }
+  const detail = diff.map(d =>
+    (COIN_CONTROL_LABELS[d.key] || d.key) + ": " + d.before +
+    " → " + d.after).join(" · ");
+  const auditKey = db.ref("adminLogs").push().key;
+  const audit = { action: "coin_control_update", adminUid: myUid,
+    adminName: me ? me.username : "", targetUid: "",
+    targetName: "Coin Control", amount: 0, detail, ts: now(),
+    before: coinControl, after: next };
+  try {
+    await db.ref().update({
+      "appSettings/coinControl": { ...next, updatedAt: now(),
+        updatedBy: myUid, updatedByName: me ? me.username : "" },
+      ["adminLogs/" + auditKey]: audit,
+      ["appSettings/coinControlAudit/" + auditKey]: audit
+    });
+    coinControlAudit = [{ id: auditKey, ...audit }, ...coinControlAudit];
+    applyCoinControl(next);
+    if (msg) msg.textContent = "✅ Saved · " + detail;
+    toast("🎛️ Coin Control saved");
+  } catch (e) {
+    if (msg) msg.textContent = "⚠️ Could not save Coin Control. Check connection.";
+    adminError("Could not save Coin Control. Please try again.");
+  }
+}
+async function loadCoinControlAudit() {
+  if (!isFounder()) return;
+  try {
+    const snap = await db.ref("appSettings/coinControlAudit")
+      .orderByChild("ts").limitToLast(20).once("value");
+    const rows = [];
+    snap.forEach(child => rows.push({ id: child.key, ...child.val() }));
+    coinControlAudit = rows.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  } catch (e) { coinControlAudit = coinControlAudit || []; }
+  renderCoinControl();
+}
+let ownerRevenuePeriod = "today";
+let ownerRevenueEntries = [];
+let ownerRevenueRef = null;
+let ownerRevenueDeleteId = "";
+function renderOwnerRevenue() {
+  const section = $("owner-revenue");
+  if (!section) return;
+  if (!isFounder()) { section.classList.add("hidden"); return; }
+  section.classList.remove("hidden");
+  document.querySelectorAll("[data-revenue-period]").forEach(btn => {
+    btn.classList.toggle("active",
+      btn.dataset.revenuePeriod === ownerRevenuePeriod);
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        ownerRevenuePeriod = btn.dataset.revenuePeriod;
+        renderOwnerRevenue();
+      });
+    }
+  });
+  const dateInput = $("rev-date");
+  if (dateInput && !dateInput.value)
+    dateInput.value = nepalDateStr(now());
+  const agg = aggregateOwnerRevenue(ownerRevenueEntries,
+    ownerRevenuePeriod, now());
+  $("owner-revenue-summary").innerHTML =
+    `<div class="coin-biz-grid">` +
+    coinBizCard("💵 Cash received (NPR)", agg.cash,
+      agg.count + " entries", "alerts").replace("🪙", "Rs") +
+    coinBizCard("🪙 Coins sold / given", agg.coins, "", "circulation") +
+    coinBizCard("📈 Profit estimate (NPR)", agg.profit,
+      "cash − coin cost Rs " + fmtCredits(agg.cost), "alerts")
+      .replace("🪙", "Rs") +
+    coinBizCard("🧮 Avg rate", Math.round(agg.avgNprPer1000Coins),
+      "NPR per 1,000 coins · " +
+      (agg.coinsPerNpr ? Math.round(agg.coinsPerNpr) : 0) +
+      " coins/NPR", "circulation").replace("🪙", "Rs") +
+    `</div>`;
+  // Summary cards are display-only here; revenue stays in this section.
+  $("owner-revenue-summary").querySelectorAll("[data-coinbiz-detail]")
+    .forEach(el => {
+      el.removeAttribute("data-coinbiz-detail");
+      el.classList.add("coin-biz-card-static");
+    });
+  $("owner-revenue-list").innerHTML = agg.rows.length
+    ? agg.rows.map(e =>
+        `<div class="admin-record owner-revenue-row">` +
+        `<span><b>Rs ${fmtCredits(e.amountNpr)}</b> · ${esc(e.fromName || "—")}` +
+        `<div class="card-sub">🪙 ${fmtCredits(e.coins)} coins · ` +
+        `${esc(e.date || "")}${e.costNpr ? " · cost Rs " +
+          fmtCredits(e.costNpr) + " · profit Rs " +
+          fmtCredits(e.amountNpr - e.costNpr) : ""}` +
+        `${e.note ? " · " + esc(e.note) : ""}</div></span>` +
+        `<button type="button" class="btn-soft danger-soft" ` +
+        `data-revenue-delete="${esc(e.id)}">` +
+        `${ownerRevenueDeleteId === e.id ? "Tap again to delete" : "Delete"}` +
+        `</button></div>`).join("")
+    : `<p class="empty-note">No cash entries in this period.</p>`;
+  $("owner-revenue-list").querySelectorAll("[data-revenue-delete]")
+    .forEach(btn => btn.addEventListener("click", () =>
+      deleteOwnerRevenue(btn.dataset.revenueDelete)));
+  const add = $("owner-revenue-add");
+  if (add && !add.dataset.bound) {
+    add.dataset.bound = "1";
+    add.addEventListener("click", addOwnerRevenue);
+  }
+}
+async function loadOwnerRevenue() {
+  if (!isFounder()) return;
+  if (!ownerRevenueRef) {
+    ownerRevenueRef = db.ref("ownerOnly/revenueEntries");
+    ownerRevenueRef.on("value", snap => {
+      if (!isFounder()) return;
+      const rows = [];
+      snap.forEach(child => rows.push({ id: child.key, ...child.val() }));
+      ownerRevenueEntries = rows;
+      renderOwnerRevenue();
+    });
+  }
+  renderOwnerRevenue();
+}
+async function addOwnerRevenue() {
+  if (!isFounder()) return adminError("Owner access only 👑");
+  const amountNpr = Math.floor(Number($("rev-amount").value));
+  const coins = Math.floor(Number($("rev-coins").value));
+  const costNpr = Math.max(0, Math.floor(Number($("rev-cost").value) || 0));
+  const fromName = $("rev-from").value.trim().slice(0, 60);
+  const note = $("rev-note").value.trim().slice(0, 160);
+  const date = $("rev-date").value || nepalDateStr(now());
+  const msg = $("owner-revenue-msg");
+  if (!Number.isFinite(amountNpr) || amountNpr <= 0 || !fromName ||
+      !Number.isFinite(coins) || coins < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (msg) msg.textContent =
+      "⚠️ Enter NPR amount, from seller/user, coins given and date.";
+    return;
+  }
+  const entry = { amountNpr, fromName, coins, costNpr, note, date,
+    ts: now(), createdBy: myUid,
+    createdByName: me ? me.username : "" };
+  try {
+    const ref = await db.ref("ownerOnly/revenueEntries").push(entry);
+    ownerRevenueEntries = [{ id: ref.key, ...entry },
+      ...ownerRevenueEntries.filter(e => e.id !== ref.key)];
+    ["rev-amount", "rev-from", "rev-coins", "rev-cost", "rev-note"]
+      .forEach(id => { $(id).value = ""; });
+    if (msg) msg.textContent = "✅ Cash entry added.";
+    renderOwnerRevenue();
+  } catch (e) {
+    if (msg) msg.textContent = "⚠️ Could not add cash entry. Check connection.";
+  }
+}
+async function deleteOwnerRevenue(id) {
+  if (!isFounder() || !id) return;
+  if (ownerRevenueDeleteId !== id) {
+    ownerRevenueDeleteId = id;
+    renderOwnerRevenue();
+    return;
+  }
+  ownerRevenueDeleteId = "";
+  try {
+    await db.ref("ownerOnly/revenueEntries/" + id).remove();
+    ownerRevenueEntries = ownerRevenueEntries.filter(e => e.id !== id);
+    const msg = $("owner-revenue-msg");
+    if (msg) msg.textContent = "🗑 Cash entry deleted.";
+  } catch (e) {
+    const msg = $("owner-revenue-msg");
+    if (msg) msg.textContent = "⚠️ Could not delete cash entry.";
+  }
+  renderOwnerRevenue();
+}
+
+// Live house-fee + balance updates while the Owner Panel is open, so
+// "House fees earned" never sits stale after a game settles.
+function ensureCoinBizLive() {
+  if (coinBizLiveStarted || !isFounder()) return;
+  coinBizLiveStarted = true;
+  db.ref("houseFees").on("value", (snap) => {
+    if (!isFounder()) return;
+    const fees = [];
+    snap.forEach(child => fees.push({ id: child.key, ...child.val() }));
+    coinBizFees = fees;
+    const total = fees.reduce((s, f) => s + (Number(f.fee) || 0), 0);
+    if ($("admin-stat-fees")) {
+      $("admin-stat-fees").textContent = "🪙 " + fmtShortCoins(total);
+      $("admin-stat-fees-sub").textContent = fmtCredits(total) + " coins";
+    }
+    if (!$("admin-modal").classList.contains("hidden"))
+      renderCoinBusiness();
+  });
+  db.ref("users").on("value", (snap) => {
+    if (!isFounder() || $("admin-modal").classList.contains("hidden"))
+      return;
+    adminUsers = snap.exists() ? snap.val() : {};
+    const users = Object.values(adminUsers).filter(u => u && u.username);
+    const circulation = users.reduce((s, u) =>
+      s + (Number(u.credits) || 0), 0);
+    $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
+    $("admin-stat-coins-sub").textContent =
+      fmtCredits(circulation) + " coins";
+    renderCoinBusiness();
+  });
 }
 
 /* ---------------- Owner Panel / Staff edit ----------------
@@ -9817,6 +12214,11 @@ async function openAdminPanel() {
   adminError("");
   $("admin-modal").classList.remove("hidden");
   saveViewState();
+  ensureCoinBizLive();
+  ensureMultiAccountWarningsLive();
+  renderCoinControl();
+  renderMultiAccountWarnings();
+  renderOwnerRevenue();
   await expireOldApplications();
   await loadAdminData();
 }
@@ -9857,7 +12259,7 @@ async function loadAdminData() {
     const [usersSnap, feesSnap, logsSnap, reqSnap, appSnap, reports] =
       await Promise.all([
         db.ref("users").once("value"),
-        db.ref("houseFees").orderByChild("ts").limitToLast(500).once("value"),
+        db.ref("houseFees").once("value"),
         db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value"),
         db.ref("stockRequests").orderByChild("ts").limitToLast(50).once("value"),
         db.ref("merchantApplications").orderByChild("ts").limitToLast(50).once("value"),
@@ -9875,10 +12277,27 @@ async function loadAdminData() {
 
     $("admin-stat-users").textContent = users.length;
     $("admin-stat-online").textContent = users.filter(u => u.online).length;
-    $("admin-stat-coins").textContent =
-      "🪙 " + users.reduce((sum, u) => sum + (Number(u.credits) || 0), 0);
-    $("admin-stat-fees").textContent =
-      "🪙 " + fees.reduce((sum, f) => sum + (Number(f.fee) || 0), 0);
+    const circulation = users.reduce((sum, u) =>
+      sum + (Number(u.credits) || 0), 0);
+    const feesTotal = fees.reduce((sum, f) => sum + (Number(f.fee) || 0), 0);
+    $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
+    $("admin-stat-coins-sub").textContent = fmtCredits(circulation) + " coins";
+    $("admin-stat-fees").textContent = "🪙 " + fmtShortCoins(feesTotal);
+    $("admin-stat-fees-sub").textContent = fmtCredits(feesTotal) + " coins";
+    coinBizFees = fees;
+    renderCoinBusiness();
+    renderCoinControl();
+    ensureMultiAccountWarningsLive();
+    renderMultiAccountWarnings();
+    loadCoinControlAudit();
+    loadOwnerRevenue();
+    // Self-heal the Owner profile total from the ledger (legacy fees
+    // recorded before houseFeesTotal existed).
+    if (me && (Number(me.houseFeesTotal) || 0) !== feesTotal) {
+      me.houseFeesTotal = feesTotal;
+      db.ref("users/" + myUid + "/houseFeesTotal").set(feesTotal)
+        .catch(() => {});
+    }
     $("admin-stat-rooms").textContent =
       allRoomIds().reduce((sum, id) => sum + (roomCounts[id] || 0), 0);
 
@@ -10029,7 +12448,17 @@ function renderAdminSelected() {
         ? target.country : "Other";
     $("admin-email-input").value =
       target.pendingEmail || target.email || "";
+    const sellerLimits = normalizeSellerLimits(
+      target.sellerTransferLimits);
+    $("admin-seller-per-transfer").value = sellerLimits.perTransferMax;
+    $("admin-seller-daily").value = sellerLimits.dailyMax;
+    $("admin-seller-monthly").value = sellerLimits.monthlyMax;
+    $("admin-seller-min").value = sellerLimits.min;
   }
+  ["admin-seller-per-transfer", "admin-seller-daily",
+   "admin-seller-monthly", "admin-seller-min",
+   "admin-seller-limits-save", "admin-seller-limits-clear"]
+    .forEach(id => { if ($(id)) $(id).disabled = adminBusy || !isFounder(); });
   ["admin-rename-btn", "admin-set-level-btn", "admin-set-xp-btn",
    "admin-set-country-btn", "admin-set-email-btn",
    "admin-cancel-email-btn"]
@@ -10049,6 +12478,35 @@ function renderAdminSelected() {
     (target.role === "founder" ? " (Owner)" : "");
   verifiedBtn.disabled = adminBusy || !isFounder() || target.role === "founder";
   verifiedBtn.classList.toggle("selected", hasV);
+}
+async function adminSaveSellerLimits(clearOverride) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const limits = clearOverride ? normalizeSellerLimits(null)
+    : normalizeSellerLimits({
+        perTransferMax: Number($("admin-seller-per-transfer").value),
+        dailyMax: Number($("admin-seller-daily").value),
+        monthlyMax: Number($("admin-seller-monthly").value),
+        min: Number($("admin-seller-min").value) });
+  setAdminBusy(true); adminError("");
+  try {
+    await db.ref("users/" + target.uid + "/sellerTransferLimits")
+      .set(clearOverride ? null : limits);
+    if (adminUsers[target.uid])
+      adminUsers[target.uid].sellerTransferLimits =
+        clearOverride ? null : limits;
+    await writeAdminLog("seller_limits_update", target, 0,
+      clearOverride ? "Cleared seller transfer limit override"
+        : "Per-transfer " + limits.perTransferMax + " · daily " +
+          limits.dailyMax + " · monthly " + limits.monthlyMax +
+          " · min " + limits.min);
+    toast(clearOverride ? "Seller limit override cleared"
+      : "🏪 Seller limits saved for " + target.username);
+    await loadAdminDataAfterAction();
+  } catch (e) {
+    adminError("Could not save seller limits. Please try again.");
+  } finally { setAdminBusy(false); }
 }
 async function writeAdminLog(action, target, amount, detail) {
   const entry = {
@@ -10109,7 +12567,8 @@ async function adminChangeCoins(direction, reloadAmount) {
   const amount = reloadAmount
     ? Math.floor(Number(reloadAmount))
     : Math.floor(Number($("admin-coin-amount").value));
-  // Owner reload is unlimited (any positive amount); the
+  // Owner reload amount is any positive amount, subject to the
+  // Owner Coin Control daily creation/reload limit below; the
   // 1,000,000 cap only applies to add/remove on other users.
   if (!Number.isFinite(amount) || amount < 1 ||
       (!reloadAmount && amount > 1000000))
@@ -10121,7 +12580,33 @@ async function adminChangeCoins(direction, reloadAmount) {
     return;
   setAdminBusy(true);
   adminError("");
+  let creationReserveRef = null;
   try {
+    if (direction > 0 && coinControl.dailyCreationLimit > 0) {
+      const today = nepalDateStr(now());
+      creationReserveRef = db.ref(
+        "appSettings/coinControlDaily/" + today);
+      const existing = await creationReserveRef.once("value")
+        .catch(() => null);
+      if (!existing || !existing.exists()) {
+        const usedFromHistory = aggregateCoinBusiness(
+          adminUsers, coinBizFees, "today", now(), coinControl).totals.created;
+        await creationReserveRef.set(usedFromHistory).catch(() => {});
+      }
+      let check = null;
+      const reserve = await creationReserveRef.transaction(cur => {
+        check = coinControlCreationCheck(amount, cur, coinControl);
+        return check.ok ? check.used + amount : undefined;
+      });
+      if (!reserve.committed) {
+        creationReserveRef = null;
+        return adminError("Daily creation/reload limit reached: 🪙 " +
+          fmtCredits(check ? check.used : 0) + " / " +
+          fmtCredits(coinControl.dailyCreationLimit) +
+          " today (Nepal). Remaining 🪙 " +
+          fmtCredits(check ? check.remaining : 0) + ".");
+      }
+    }
     const before = Number(target.credits) || 0;
     const result = await db.ref("users/" + target.uid + "/credits")
       .transaction(cur => {
@@ -10148,8 +12633,18 @@ async function adminChangeCoins(direction, reloadAmount) {
       : direction > 0
         ? "➕ Added " + actual + " coins to " + target.username
         : "➖ Removed " + actual + " coins from " + target.username);
+    const circ = coinControlCirculationStatus(
+      coinBizAgg ? coinBizAgg.totals.circulation + actual : 0,
+      coinControl);
+    if (direction > 0 && circ.level === "exceeded")
+      toast("🚨 Circulation target exceeded: 🪙 " +
+        fmtCredits(circ.circulation) + " / " +
+        fmtCredits(circ.target), 5000);
     await loadAdminDataAfterAction();
   } catch (e) {
+    if (creationReserveRef)
+      await creationReserveRef.transaction(cur =>
+        Math.max(0, (Number(cur) || 0) - amount)).catch(() => {});
     adminError("Coin change failed. Please try again.");
   } finally {
     setAdminBusy(false);
@@ -10599,9 +13094,9 @@ function renderAdminRooms() {
 function renderAdminFees(fees) {
   $("admin-fees-list").innerHTML = fees.length ? fees.map(f => `
     <div class="admin-record">
-      <b>🪙 ${Number(f.fee) || 0}</b> · ${esc(f.type || "house fee")}
+      <b>🪙 ${fmtCredits(f.fee)}</b> · ${esc(f.type || "house fee")}
       ${f.username ? " · from " + esc(f.username) : ""}
-      ${f.pot ? " · pot 🪙 " + esc(f.pot) : ""}
+      ${f.pot ? " · pot 🪙 " + fmtCredits(f.pot) : ""}
       <div class="card-sub">${f.ts ? fmtDate(f.ts) + " · " + fmtTime(f.ts) : ""}${f.roomId ? " · " + esc(f.roomId) : ""}</div>
     </div>`).join("")
     : `<p class="empty-note">No house fees yet.</p>`;
@@ -10637,7 +13132,9 @@ function adminActionLabel(action) {
     unverify_user: "Removed Verified V",
     set_country: "🌍 Changed country",
     set_pending_email: "📧 Set pending email",
-    cancel_pending_email: "📧 Cancelled pending email"
+    cancel_pending_email: "📧 Cancelled pending email",
+    coin_control_update: "🎛️ Coin Control updated",
+    seller_limits_update: "🏪 Seller limits updated"
   }[action] || esc(action || "Admin action");
 }
 function renderAdminLogs(logs) {
@@ -11601,6 +14098,7 @@ async function decideDownlineRoleApplication(applicationId, approve, btn) {
   toast("Processing…");
   merchantError("");
   setMerchantBusy(true);
+  let sellerReserve = null;
   try {
     const result = await decideRoleApplicationCore(app, approve);
     if (result.removed)
@@ -12660,6 +15158,65 @@ async function loadMerchantData() {
     setMerchantBusy(false);
   }
 }
+
+/* Seller credit transfer limits (v20g): reserve today/month
+   Nepal usage in users/{uid}/sellerTransferUsage before a sale
+   or seller transfer; roll back if the coin move fails. Limits
+   0 = off, so default behaviour is unchanged. */
+async function reserveSellerTransfer(amount) {
+  if (!me || !SELLER_LIMIT_ROLES[me.role]) return { ok: true };
+  const limits = effectiveSellerLimits(me.role,
+    me.sellerTransferLimits, coinControl);
+  if (!Object.values(limits).some(v => Number(v) > 0))
+    return { ok: true, limits };
+  const today = nepalDateStr(now());
+  const month = today.slice(0, 7);
+  const ref = db.ref("users/" + myUid + "/sellerTransferUsage");
+  const existing = await ref.once("value").catch(() => null);
+  if (!existing || !existing.exists()) {
+    let daily = 0, monthly = 0;
+    Object.values(me.coinHistory || {}).forEach(e => {
+      if (!e || !["merchant_sale", "transfer_out"].includes(e.type) ||
+          (Number(e.amount) || 0) >= 0 || !e.ts) return;
+      const date = nepalDateStr(e.ts);
+      if (date === today) daily += Math.abs(Number(e.amount) || 0);
+      if (date.slice(0, 7) === month)
+        monthly += Math.abs(Number(e.amount) || 0);
+    });
+    await ref.set({ daily: { date: today, total: daily },
+      monthly: { month, total: monthly } }).catch(() => {});
+  }
+  let check = null;
+  const result = await ref.transaction(cur => {
+    const usage = cur && typeof cur === "object" ? cur : {};
+    const usedDaily = usage.daily && usage.daily.date === today
+      ? Number(usage.daily.total) || 0 : 0;
+    const usedMonthly = usage.monthly && usage.monthly.month === month
+      ? Number(usage.monthly.total) || 0 : 0;
+    check = sellerLimitCheck(amount, usedDaily, usedMonthly, limits);
+    if (!check.ok) return undefined;
+    return { daily: { date: today, total: usedDaily + amount },
+      monthly: { month, total: usedMonthly + amount },
+      updatedAt: now() };
+  });
+  if (!result.committed)
+    return { ok: false, limits, check,
+      error: sellerLimitMessage(check) };
+  return { ok: true, limits, check, ref, amount,
+    rollback: async () => {
+      await ref.transaction(cur => {
+        if (!cur || typeof cur !== "object") return cur;
+        const next = { ...cur };
+        if (next.daily && next.daily.date === today)
+          next.daily = { date: today, total: Math.max(0,
+            (Number(next.daily.total) || 0) - amount) };
+        if (next.monthly && next.monthly.month === month)
+          next.monthly = { month, total: Math.max(0,
+            (Number(next.monthly.total) || 0) - amount) };
+        return next;
+      }).catch(() => {});
+    } };
+}
 async function merchantSell() {
   if (!isSeller() || merchantBusy || !ensureNotBanned()) return;
   const buyerName = $("merchant-buyer-input").value.trim().toLowerCase();
@@ -12686,13 +15243,18 @@ async function merchantSell() {
         buyer.username + " from your coin balance?")) return;
     if (!(await requireMpin("sell 🪙 " + fmtCredits(amount) +
         " coins to " + buyer.username))) return;
+    sellerReserve = await reserveSellerTransfer(amount);
+    if (!sellerReserve.ok) return merchantError(sellerReserve.error);
     // Coins only: merge legacy stock, deduct seller credits
     // first (abort if not enough), then credit buyer.
     await mergeStockIntoCoins(myUid, me).catch(() => {});
     const deducted = await adjustUserCredits(myUid, -amount, true);
-    if (!deducted.committed)
+    if (!deducted.committed) {
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
       return merchantError("Not enough coins. You have 🪙 " +
         fmtCredits(deducted.after) + " coins.");
+    }
     const coinsAfter = deducted.after;
     let buyerAfter;
     try {
@@ -12748,6 +15310,8 @@ async function merchantSell() {
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
+    if (sellerReserve && sellerReserve.rollback)
+      await sellerReserve.rollback();
     merchantError("Sale failed. Please try again.");
   } finally {
     setMerchantBusy(false);
@@ -13157,6 +15721,7 @@ async function submitTransferCoins() {
   if (checked.error) return tcError(checked.error);
   const { amount, username } = checked;
   tcSetBusy(true);
+  let sellerReserve = null;
   try {
     // Receiver must exist.
     const nameSnap = await db.ref("usernames/" + username)
@@ -13185,13 +15750,18 @@ async function submitTransferCoins() {
     }
     const mpinErr = await verifyTcMpin($("tc-mpin").value);
     if (mpinErr) { $("tc-mpin").value = ""; return tcError(mpinErr); }
+    sellerReserve = await reserveSellerTransfer(amount);
+    if (!sellerReserve.ok) return tcError(sellerReserve.error);
     // Deduct first (transaction, abort if balance dropped),
     // then credit receiver; refund me if crediting fails.
     await mergeStockIntoCoins(myUid, me).catch(() => {});
     const deducted = await adjustUserCredits(myUid, -amount, true);
-    if (!deducted.committed)
+    if (!deducted.committed) {
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
       return tcError("Not enough coins — you have 🪙 " +
         fmtCredits(deducted.after) + ".");
+    }
     let receiverAfter;
     try {
       const credited = await adjustUserCredits(targetUid, amount, false);
@@ -13244,6 +15814,8 @@ async function submitTransferCoins() {
       fmtCredits(deducted.after), 5000);
     if (currentViewName === "coin-history") openCoinHistory();
   } catch (e) {
+    if (sellerReserve && sellerReserve.rollback)
+      await sellerReserve.rollback();
     tcError("Transfer failed. Check your connection and try again.");
   } finally {
     tcSetBusy(false);
@@ -13287,6 +15859,16 @@ function pickSpinSegment() {
 }
 function openSpin() {
   buildSpinWheel();
+  if (coinControl.pauseSpin) {
+    $("spin-result").className = "spin-result";
+    $("spin-result").textContent = "⏸️ Daily Spin is paused by Owner.";
+    $("spin-counter").textContent = "⏸️ Paused";
+    $("spin-btn").disabled = true;
+    $("spin-btn").textContent = "Paused";
+    $("spin-modal").classList.remove("hidden");
+    saveViewState();
+    return;
+  }
   const used = me.lastSpin === todayStr();
   $("spin-jackpot").classList.add("hidden");
   $("spin-confetti").innerHTML = "";
@@ -13296,7 +15878,8 @@ function openSpin() {
     : "";
   $("spin-counter").textContent = used && me.lastSpinPrize
     ? "🪙 " + fmtCredits(me.lastSpinPrize)
-    : "🪙 10,000 – 100,000";
+    : "🪙 " + fmtCredits(Math.min(10000, coinControl.spinMax)) +
+      " – " + fmtCredits(coinControl.spinMax);
   $("spin-btn").disabled = used || spinBusy;
   $("spin-btn").textContent = used ? "Come back tomorrow" : "Spin";
   $("spin-modal").classList.remove("hidden");
@@ -13337,6 +15920,7 @@ function spinJackpotCelebration() {
   setTimeout(() => { box.innerHTML = ""; }, 4600);
 }
 async function doSpin() {
+  if (coinControl.pauseSpin) return toast("⏸️ Daily Spin is paused by Owner.");
   if (spinBusy || me.lastSpin === todayStr()) return;
   spinBusy = true;
   buildSpinWheel();
@@ -13345,7 +15929,7 @@ async function doSpin() {
   $("spin-result").textContent = "";
   $("spin-jackpot").classList.add("hidden");
   const idx = pickSpinSegment();
-  const prize = SPIN_SEGMENTS[idx].amount;
+  const prize = coinControlSpinPrize(SPIN_SEGMENTS[idx].amount, coinControl);
   // Rotate ~5 full turns, landing the pointer (top) on segment idx.
   const jitter = Math.random() * 28 - 14;
   const targetMod = ((360 - idx * 45 + jitter) % 360 + 360) % 360;
@@ -13364,14 +15948,15 @@ async function doSpin() {
       me.lastSpinPrize = prize;
       addXP(10);
       recordCoinHistory(myUid, prize, "spin",
-        prize === 100000 ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
+        SPIN_SEGMENTS[idx].amount === 100000
+          ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
         { balanceAfter: newBal });
       if (typeof renderMe === "function") renderMe();
       const result = $("spin-result");
-      if (prize === 100000) {
+      if (SPIN_SEGMENTS[idx].amount === 100000) {
         spinJackpotCelebration();
         result.className = "spin-result big";
-        result.textContent = "🎰 JACKPOT! You won 🪙 100,000 credits!";
+        result.textContent = "🎰 JACKPOT! You won 🪙 " + fmtCredits(prize) + " credits!";
       } else {
         result.textContent = "🎉 You won 🪙 " + fmtCredits(prize) + " credits!";
       }
@@ -13634,6 +16219,7 @@ function init() {
   $("settings-about-btn").addEventListener("click", () =>
     $("about-modal").classList.remove("hidden"));
 
+  loadCoinControl().catch(() => {});
   fillCountries();
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
   // the signup referral field and land on the signup form.
@@ -13644,7 +16230,7 @@ function init() {
       $("su-referral").value = refCode;
       showAuth("signup");
       toast("🎁 Invited by " + refCode + " — sign up and verify " +
-        "your email to get +🪙 " + fmtCredits(REFERRAL_REWARD_CREDITS) +
+        "your email to get +🪙 " + fmtCredits(coinControl.referralBonus) +
         " bonus credits!", 4500);
     }
   } catch (e) { /* no ref param */ }
@@ -14029,6 +16615,8 @@ function init() {
   $("admin-set-level-btn").addEventListener("click", () => adminSetLevelXP("level"));
   $("admin-set-xp-btn").addEventListener("click", () => adminSetLevelXP("xp"));
   $("admin-verified-btn").addEventListener("click", (e) => adminToggleVerified(e.currentTarget));
+  $("admin-seller-limits-save").addEventListener("click", () => adminSaveSellerLimits(false));
+  $("admin-seller-limits-clear").addEventListener("click", () => adminSaveSellerLimits(true));
   $("admin-set-country-btn").addEventListener("click", adminSetCountry);
   $("admin-set-email-btn").addEventListener("click", (e) => adminSetPendingEmail(e.currentTarget));
   $("admin-cancel-email-btn").addEventListener("click", (e) => adminCancelPendingEmail(e.currentTarget));
