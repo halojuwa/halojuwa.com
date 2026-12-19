@@ -1085,12 +1085,42 @@ function luckyDrawPot(draw) {
   const price = Math.max(0, Math.floor(Number(draw && draw.ticketPrice) || 0));
   return price * luckyDrawTickets(draw).length;
 }
+const LUCKY_DEFAULT_PRIZE_COINS = 100000;
+// Ticket price is automatic: 0.1% of the prize pool, so the
+// house breaks even at 1,000 tickets (100,000 prize -> 🪙100
+// ticket; 200,000 prize -> 🪙200; 1,000,000 -> 🪙1,000).
+const LUCKY_TICKET_RATE = 0.001;
+function luckyTicketPriceForPrize(prizeCoins) {
+  const prize = Math.max(0, Math.floor(Number(prizeCoins) || 0));
+  return Math.max(1, Math.round(prize * LUCKY_TICKET_RATE));
+}
+const LUCKY_DEFAULT_TICKET_PRICE =
+  luckyTicketPriceForPrize(LUCKY_DEFAULT_PRIZE_COINS);
+function luckyBreakEvenTickets(prizeCoins) {
+  const prize = Math.max(0, Math.floor(Number(prizeCoins) || 0));
+  if (!prize) return 0;
+  return Math.ceil(prize / luckyTicketPriceForPrize(prize));
+}
+// New draws (v20r): ticket coins are Owner house income paid
+// immediately on each buy; they never join the prize pool, so
+// the winner gets the guaranteed prize only and there is no
+// house-fee % at draw time. Draws created before v20r have no
+// economics flag and keep the old pot-minus-fee rules, so a
+// live legacy draw never changes under its ticket buyers.
+function luckyIsHouseIncome(draw) {
+  return !!(draw && (draw.economics === "house_income" ||
+    draw.ticketIncomeToHouse === true));
+}
 function luckyDrawPayout(draw, settings) {
   const pot = luckyDrawPot(draw);
   const prize = Math.max(0, Math.floor(Number(draw && draw.prizeCoins) || 0));
+  if (luckyIsHouseIncome(draw))
+    return { pot, prize, feePercent: 0, houseFee: 0,
+      ticketIncome: pot, houseIncome: true, winnerCoins: prize };
   const feePercent = normalizeCoinControl(settings).luckyDrawHouseFeePercent;
   const houseFee = Math.floor(pot * feePercent / 100);
-  return { pot, prize, feePercent, houseFee,
+  return { pot, prize, feePercent, houseFee, ticketIncome: 0,
+    houseIncome: false,
     winnerCoins: prize + Math.max(0, pot - houseFee) };
 }
 function luckyHashIndex(text, count) {
@@ -1119,10 +1149,14 @@ function luckyMaxActiveDraws(settings) {
       !Number.isFinite(Number(v))) return LUCKY_MAX_ACTIVE_DRAWS;
   return Math.max(0, Math.floor(Number(v)));
 }
-// Creating a draw is Owner + Staff ONLY (Admin/sellers/users
-// cannot). Buying tickets is for everyone (see buyLuckyTickets).
+// Creating a draw is Owner + Staff only. Every users can buy
+// tickets, but Owner and Staff cannot buy because they create
+// the Lucky Draw.
 function luckyCanCreateRole(role) {
   return role === "founder" || role === "staff";
+}
+function luckyCanBuyRole(role) {
+  return role !== "founder" && role !== "staff";
 }
 function luckyActiveDraws(draws, atTs) {
   const at = Number(atTs) || Date.now();
@@ -1164,9 +1198,11 @@ function luckyDeleteCheck(draw) {
     return { ok: false, reason: "tickets", tickets };
   return { ok: true, reason: "", tickets };
 }
-function luckyBuyCheck(draw, uid, qty, atTs) {
+function luckyBuyCheck(draw, uid, qty, atTs, role) {
   const q = Math.floor(Number(qty) || 0);
   const at = Number(atTs) || Date.now();
+  if (!luckyCanBuyRole(role))
+    return { ok: false, reason: "creator", qty: q };
   if (!draw || draw.status !== "open")
     return { ok: false, reason: "closed", qty: q };
   if (draw.endsAt && draw.endsAt <= at)
@@ -5691,9 +5727,12 @@ function closeLuckyDraw() {
 }
 
 /* ---------------- 🎟️ Lucky Draw tickets (v20i) ----------------
-   Owner/Staff create; everyone buys tickets with coins.
-   Prize = guaranteed prize coins + ticket pot, minus Owner-
-   editable house fee % from the pot. Sealed seed fingerprint
+   Owner/Staff create; every users can buy tickets with coins,
+   but Owner and Staff cannot buy.
+   Prize = guaranteed prize pool only (default 🪙100,000);
+   ticket coins (default 🪙100) go to Owner house income on
+   each buy (v20r; pre-v20r draws keep the old pot rules).
+   Sealed seed fingerprint
    is published at creation; winner is derived from that
    fingerprint + final ticket IDs, so auto-draw after end time
    is verifiable by anyone. */
@@ -5706,6 +5745,8 @@ let luckySyncHandler = null;
 let luckySyncTimer = null;
 const canCreateLuckyDraw = () =>
   !!(me && luckyCanCreateRole(me.role));
+const canBuyLuckyTickets = () =>
+  !!(me && luckyCanBuyRole(me.role));
 /* Live status sync (v20p): while the Lucky page is open a
    value listener repaints from the server snapshot at once,
    so a cancelled / drawn / deleted draw leaves the LIVE list
@@ -5774,14 +5815,15 @@ function luckyDrawCardHTML(d) {
       <span class="lucky-status">${drawn ? "🏆" : cancelled ? "↩️" : open ? "LIVE" : "…"}</span></div>
     <div class="lucky-stats">
       <span><small>Prize pool</small><b>🪙 ${fmtCredits(pay.winnerCoins)}</b></span>
-      <span><small>Ticket pot</small><b>🪙 ${fmtCredits(pay.pot)}</b></span>
+      <span><small>${pay.houseIncome ? "Ticket income to Owner" : "Ticket pot"}</small><b>🪙 ${fmtCredits(pay.pot)}</b></span>
       <span><small>Tickets</small><b>${fmtCredits(tickets.length)}</b></span>
       <span><small>My tickets</small><b>${fmtCredits(mine)}</b></span>
     </div>
-    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Guaranteed prize 🪙 ${fmtCredits(pay.prize)} · house fee ${pay.feePercent}% of pot${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""}</p>
+    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Prize pool 🪙 ${fmtCredits(pay.prize)} · ${pay.houseIncome ? "ticket coins go to Owner house income" : "house fee " + pay.feePercent + "% of pot"}${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""} · every users can buy</p>
     <p class="lucky-hash">🔒 Sealed fingerprint <code>${esc(String(d.seedHash || "").slice(0, 18))}…</code>${d.seed ? " · seed revealed ✓" : ""}</p>
     ${drawn && d.winnerName ? `<div class="lucky-winner">🏆 Winner <b>${esc(d.winnerName)}</b> won 🪙 ${fmtCredits(d.winnerCoins || pay.winnerCoins)}${d.winningTicketId ? `<small>Winning ticket ${esc(String(d.winningTicketId).slice(-8))}</small>` : ""}</div>` : ""}
-    ${open ? `<div class="lucky-buy-row">
+    ${open && !canBuyLuckyTickets() ? `<p class="lucky-no-buy">🚫 Owner and Staff cannot buy tickets.</p>` : ""}
+    ${open && canBuyLuckyTickets() ? `<div class="lucky-buy-row">
         <label>Tickets <input type="number" min="1" max="1000" step="1" value="1"
           inputmode="numeric" data-lucky-qty="${esc(d.id)}" aria-label="Ticket quantity"></label>
         <button type="button" class="btn-primary lucky-buy-btn" data-lucky-buy="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>🎟️ Buy tickets</button>
@@ -5864,10 +5906,11 @@ async function renderLuckyDraw(providedItems) {
       <details class="lucky-how"${howOpen ? " open" : ""}>
         <summary>ⓘ How to play</summary>
         <ol>
-          <li>Choose a live draw and buy 1 or more tickets. Everyone can buy — normal users, Merchant, Mentor, HMT, Admin, Staff and Owner.</li>
+          <li>Choose a live draw and buy 1 or more tickets. Every users can buy. Owner and Staff cannot buy because they create the Lucky Draw.</li>
           <li>More tickets = more chances. Max per user is shown on each draw.</li>
           <li>At end time the winner is drawn automatically (Owner/Staff can draw early).</li>
-          <li>Winner gets guaranteed prize + ticket pot minus ${coinControl.luckyDrawHouseFeePercent}% house fee from the pot.</li>
+          <li>Winner gets the full prize pool shown on the draw (default 🪙 100,000). Ticket price is auto 0.1% of the prize (🪙 100); ticket coins go to Owner house income and do not increase the prize.</li>
+          <li>Draws created before this rule keep their old ticket-pot prize, shown on their card.</li>
           <li>🔒 A sealed fingerprint is published before tickets sell; the winner is derived from it + final ticket IDs, so anyone can verify.</li>
         </ol>
       </details>
@@ -5882,11 +5925,12 @@ async function renderLuckyDraw(providedItems) {
         <label class="field-label" for="lucky-title">Title</label>
         <input id="lucky-title" class="field" maxlength="80" placeholder="e.g. 🎉 Friday Mega Draw">
         <div class="coin-control-grid">
-          <label>🎟️ Ticket price (coins)<input id="lucky-ticket-price" class="field" type="number" min="1" step="1" value="1000" inputmode="numeric"></label>
-          <label>🏆 Prize coins (guaranteed)<input id="lucky-prize" class="field" type="number" min="0" step="1" value="100000" inputmode="numeric"></label>
+          <label>🏆 Prize pool (guaranteed)<input id="lucky-prize" class="field" type="number" min="0" step="1" value="${LUCKY_DEFAULT_PRIZE_COINS}" inputmode="numeric"></label>
+          <label>🎟️ Ticket price (auto)<input id="lucky-ticket-price" class="field" type="number" value="${LUCKY_DEFAULT_TICKET_PRICE}" readonly aria-readonly="true"></label>
           <label>👤 Max tickets / user (0 = no max)<input id="lucky-max" class="field" type="number" min="0" step="1" value="100" inputmode="numeric"></label>
           <label>⏰ End time<input id="lucky-end" class="field" type="datetime-local" value="${endVal}"></label>
         </div>
+        <p id="lucky-price-calc" class="lucky-price-calc">🧮 Ticket = prize × 0.1% · 🪙 ${fmtCredits(LUCKY_DEFAULT_PRIZE_COINS)} × 0.1% = 🪙 ${fmtCredits(LUCKY_DEFAULT_TICKET_PRICE)} · break-even ${luckyBreakEvenTickets(LUCKY_DEFAULT_PRIZE_COINS)} tickets</p>
         <p id="lucky-error" class="form-error hidden"></p>
         <button type="button" id="lucky-create-btn" class="btn-primary" ${luckyBusy || !createCheck.ok ? "disabled" : ""}>🎟️ Create draw</button>
       </div>` : ""}
@@ -5911,6 +5955,22 @@ async function renderLuckyDraw(providedItems) {
     }
     const createBtn = $("lucky-create-btn");
     if (createBtn) createBtn.addEventListener("click", createLuckyDraw);
+    const prizeInput = $("lucky-prize");
+    if (prizeInput) {
+      const syncTicketPrice = () => {
+        const prize = Math.max(0,
+          Math.floor(Number(prizeInput.value) || 0));
+        const ticket = luckyTicketPriceForPrize(prize);
+        const ticketInput = $("lucky-ticket-price");
+        if (ticketInput) ticketInput.value = ticket;
+        const calc = $("lucky-price-calc");
+        if (calc) calc.textContent = "🧮 Ticket = prize × 0.1% · 🪙 " +
+          fmtCredits(prize) + " × 0.1% = 🪙 " + fmtCredits(ticket) +
+          " · break-even " + luckyBreakEvenTickets(prize) + " tickets";
+      };
+      prizeInput.addEventListener("input", syncTicketPrice);
+      syncTicketPrice();
+    }
     const limitBtn = $("lucky-limit-save");
     if (limitBtn) limitBtn.addEventListener("click", saveLuckyMaxActive);
     body.querySelectorAll("[data-lucky-buy]").forEach(btn =>
@@ -5999,16 +6059,15 @@ async function createLuckyDraw() {
   const fail = msg => { if (err) {
     err.textContent = msg; err.classList.remove("hidden"); } };
   const title = $("lucky-title").value.trim();
-  const ticketPrice = Math.floor(Number($("lucky-ticket-price").value));
   const prizeCoins = Math.floor(Number($("lucky-prize").value) || 0);
+  // Ticket price is always auto: 0.1% of the prize pool.
+  const ticketPrice = luckyTicketPriceForPrize(prizeCoins);
   const maxTicketsPerUser =
     Math.max(0, Math.floor(Number($("lucky-max").value) || 0));
   const endsAt = new Date($("lucky-end").value).getTime();
   if (!title) return fail("Write a draw title.");
-  if (!Number.isFinite(ticketPrice) || ticketPrice < 1)
-    return fail("Ticket price must be at least 🪙 1.");
-  if (!Number.isFinite(prizeCoins) || prizeCoins < 0)
-    return fail("Prize coins cannot be negative.");
+  if (!Number.isFinite(prizeCoins) || prizeCoins < 1)
+    return fail("Prize pool must be at least 🪙 1.");
   if (!endsAt || endsAt <= now()) return fail("End time must be in the future.");
   const preCheck = luckyCreateCheck(luckyDrawsCache, now(),
     luckyMaxActiveDraws(coinControl));
@@ -6025,6 +6084,8 @@ async function createLuckyDraw() {
     catch (e) { /* seed reveal is optional; fingerprint verifies draw */ }
     const newDraw = { title, ticketPrice, prizeCoins, endsAt,
       maxTicketsPerUser, status: "open", seedHash, tickets: {},
+      economics: "house_income", ticketIncomeToHouse: true,
+      houseFeePercent: 0,
       createdAt: now(), createdBy: myUid, createdByName: me.username };
     // Max 10 active draws, enforced inside one transaction on
     // the luckyDraws node so two creators cannot both slip past
@@ -6075,6 +6136,8 @@ function luckyTransaction(ref, updateFn) {
 }
 function luckyBuyFailToast(check, abortReason) {
   const reason = abortReason || (check && check.reason) || "";
+  if (reason === "creator")
+    return "🚫 Owner and Staff cannot buy tickets — you create the Lucky Draw.";
   if (reason === "max" && check)
     return "🎟️ Max " + check.max + " tickets per user — you can buy " +
       check.remaining + " more.";
@@ -6085,10 +6148,32 @@ function luckyBuyFailToast(check, abortReason) {
     return "🎟️ This draw is closed — winner already drawn or cancelled.";
   return "🎟️ Ticket buy could not finish — coins refunded. Try again.";
 }
+/* Ticket income (v20r): on house-income draws the full buy
+   amount is credited to the Owner house-fee ledger immediately
+   (source lucky_ticket). Deterministic ledger key per
+   purchase, so a retry can never double-credit. */
+async function creditLuckyTicketIncome(draw, drawId, check, ticketIds) {
+  if (!luckyIsHouseIncome(draw) || !check || !check.cost ||
+      !ticketIds.length) return false;
+  try {
+    const paid = await creditHouseFee(check.cost,
+      "lucky_ticket_" + drawId + "_" + ticketIds[0], {
+        type: "lucky_ticket", source: "lucky_ticket",
+        gameId: drawId, pot: check.cost, qty: check.qty,
+        ticketPrice: Math.max(0,
+          Math.floor(Number(draw.ticketPrice) || 0)),
+        ts: now(), uid: myUid, username: me ? me.username : ""
+      });
+    return paid;
+  } catch (e) { return false; }
+}
 async function buyLuckyTickets(drawId, qtyRaw) {
-  // Everyone can buy: normal users and HMT/Mentor/Merchant
-  // sellers are users too, plus Admin/Staff/Owner. No role gate.
-  if (!me || luckyBusy || !ensureNotBanned()) return;
+  // Every users can buy. Owner and Staff cannot buy because
+  // they create the Lucky Draw — blocked before any coin move.
+  if (!me || luckyBusy) return;
+  if (!canBuyLuckyTickets())
+    return toast(luckyBuyFailToast(null, "creator"));
+  if (!ensureNotBanned()) return;
   luckyBusy = true;
   let deducted = null;
   let check = null;
@@ -6105,7 +6190,7 @@ async function buyLuckyTickets(drawId, qtyRaw) {
     const snap = await db.ref("luckyDraws/" + drawId).once("value");
     if (!snap.exists()) return toast(luckyBuyFailToast(null, "notfound"));
     const draw = { id: drawId, ...snap.val() };
-    check = luckyBuyCheck(draw, myUid, qtyRaw, now());
+    check = luckyBuyCheck(draw, myUid, qtyRaw, now(), me.role);
     if (!check.ok) return toast(luckyBuyFailToast(check, check.reason));
     if ((me.credits || 0) < check.cost)
       return toast("Not enough coins — need 🪙 " + fmtCredits(check.cost) +
@@ -6125,7 +6210,7 @@ async function buyLuckyTickets(drawId, qtyRaw) {
       if (!cur || typeof cur !== "object") {
         abortReason = "notfound"; return undefined;
       }
-      const c = luckyBuyCheck(cur, myUid, check.qty, ts);
+      const c = luckyBuyCheck(cur, myUid, check.qty, ts, me.role);
       if (!c.ok) { abortReason = c.reason; abortCheck = c; return undefined; }
       const next = { ...cur, tickets: { ...(cur.tickets || {}) } };
       ticketIds.forEach(id => {
@@ -6141,6 +6226,9 @@ async function buyLuckyTickets(drawId, qtyRaw) {
         (abortReason ? " Coins refunded." : ""));
     }
     me.credits = deducted.after;
+    await creditLuckyTicketIncome(
+      tx.snapshot.exists() ? tx.snapshot.val() : draw,
+      drawId, check, ticketIds);
     recordCoinHistory(myUid, -check.cost, "lucky_ticket",
       "🎟️ Lucky Draw tickets ×" + check.qty + ": " + draw.title,
       { balanceAfter: deducted.after });
@@ -6162,6 +6250,9 @@ async function buyLuckyTickets(drawId, qtyRaw) {
         toast("🎟️ Ticket buy failed: connection problem — coins refunded.");
       } else {
         me.credits = deducted.after;
+        await creditLuckyTicketIncome(
+          snap && snap.exists() ? snap.val() : null,
+          drawId, check, ticketIds);
         toast("🎟️ Bought " + check.qty + " ticket(s) — good luck! 🍀", 4500);
         renderMe();
       }
@@ -6207,7 +6298,8 @@ async function settleLuckyDraw(drawId, auto) {
     return { ...cur, status: "drawn", drawnAt: ts,
       winnerUid: w.uid, winnerName: w.username || "user",
       winningTicketId: w.id, winnerCoins: p.winnerCoins,
-      pot: p.pot, houseFee: p.houseFee, feePercent: p.feePercent,
+      pot: p.pot, ticketIncome: p.ticketIncome || 0,
+      houseFee: p.houseFee, feePercent: p.feePercent,
       seed: seed || null };
   });
   if (!tx.committed || !tx.snapshot.exists() ||
@@ -6277,6 +6369,31 @@ async function cancelLuckyDraw(btn, drawId) {
       notifyUser(uid, "↩️", "Lucky Draw cancelled",
         "🎟️ " + draw.title + " cancelled — 🪙 " + fmtCredits(refund) +
         " refunded.", "lucky_refund").catch(() => {});
+    }
+    // House-income draws already paid ticket coins to the
+    // Owner on each buy; refunding buyers must claw that income
+    // back (negative house-fee entry, idempotent) so a cancel
+    // never mints coins.
+    if (luckyIsHouseIncome(draw)) {
+      const income = luckyDrawPot(draw);
+      const founderUid = income > 0
+        ? await resolveFounderUid().catch(() => null) : null;
+      if (founderUid && income > 0) {
+        const clawKey = "lucky_ticket_clawback_" + drawId;
+        await creditUserOnce(founderUid, -income, 0, clawKey,
+          { type: "house_fee",
+            label: "↩️ Lucky ticket income returned: " + draw.title })
+          .catch(() => {});
+        await recordHouseFee(clawKey, {
+          type: "lucky_ticket", source: "lucky_ticket",
+          gameId: drawId, pot: income, fee: -income, ts: now(),
+          uid: myUid, username: me ? me.username : ""
+        }).catch(() => {});
+        if (founderUid === myUid && me) {
+          me.credits = (me.credits || 0) - income;
+          renderMe();
+        }
+      }
     }
     toast("↩️ Lucky Draw cancelled and tickets refunded.");
   } catch (e) {
@@ -6958,7 +7075,8 @@ async function creditHouseFee(amount, ledgerKey, entry) {
     gurkha: "Gurkha Battle", patti: "Gurkha Patti",
     "solo-dice": "Dice", "solo-cricket": "Cricket Solo",
     "solo-lucky": "Lucky Number", "solo-slot": "Slot",
-    "lucky-draw": "Lucky Draw", "red-envelope": "Red Envelope"
+    "lucky-draw": "Lucky Draw", "lucky_ticket": "Lucky Draw tickets",
+    "red-envelope": "Red Envelope"
   }[entry.type] || entry.type || "game";
   const paid = await creditUserOnce(founderUid, amount, 0, ledgerKey,
     { type: "house_fee", label: "🏦 House fee (" + feeSource + ")" });
@@ -13331,6 +13449,7 @@ const COIN_BIZ_SOURCE_LABELS = { lowcard: "🃏 LowCard",
   patti: "🗡️ Gurkha Patti (house net)", "solo-dice": "🎲 Dice",
   "solo-cricket": "🏏 Cricket Solo", "solo-lucky": "🍀 Lucky Number",
   "solo-slot": "🎰 Slot", "lucky-draw": "🎟️ Lucky Draw",
+  lucky_ticket: "🎟️ Lucky Draw tickets",
   "red-envelope": "🧧 Red Envelope", other: "🏦 Other house fee" };
 const COIN_BIZ_TYPE_LABELS = {
   admin_add: "🔄 Created / reloaded", admin_remove: "➖ Owner removed",
@@ -14545,7 +14664,10 @@ function renderCoinBizDetailSheet(keepTools) {
    Both sections live only inside Owner Panel (.owner-only) and
    every render/write path re-checks isFounder(). Revenue NPR
    values are never rendered outside this Owner-only section. */
-const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS);
+// luckyDrawHouseFeePercent is legacy-only (pre-v20r draws);
+ // new draws have no house-fee %, so it is not an editable field.
+const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS)
+  .filter(k => k !== "luckyDrawHouseFeePercent");
 const COIN_CONTROL_LABELS = {
   dailyCreationLimit: "Daily creation/reload limit", spinMax: "Spin max",
   streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
@@ -14634,6 +14756,7 @@ async function saveCoinControl(resetDefaults) {
       : el && el.type === "checkbox" ? el.checked
       : el ? Number(el.value) : COIN_CONTROL_DEFAULTS[key];
   });
+  raw.luckyDrawHouseFeePercent = coinControl.luckyDrawHouseFeePercent;
   const next = normalizeCoinControl(raw);
   const diff = coinControlDiff(coinControl, next);
   const msg = $("coin-control-msg");

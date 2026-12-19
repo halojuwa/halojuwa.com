@@ -2239,6 +2239,7 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .lucky-how ol{margin:10px 0 2px 20px;color:var(--muted);line-height:1.55}
 .lucky-create{margin-bottom:16px}
 .lucky-list{display:grid;gap:12px}
+.lucky-price-calc{color:var(--muted);font-size:13.5px;line-height:1.5;margin:10px 2px 0;overflow-wrap:anywhere}
 .lucky-card{background:linear-gradient(155deg,#242e52,#171e45);border:1px solid rgba(244,114,182,.4);border-radius:22px;padding:16px;box-shadow:0 12px 28px rgba(0,0,0,.25)}
 .lucky-card.drawn{border-color:rgba(250,204,21,.7)}
 .lucky-card.cancelled{opacity:.72}
@@ -2252,6 +2253,7 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .lucky-stats small{color:var(--muted);font-size:11px}
 .lucky-stats b{color:#fde68a;overflow-wrap:anywhere}
 .lucky-meta,.lucky-hash{color:var(--muted);line-height:1.45;margin:6px 0}
+.lucky-no-buy{margin:12px 0 2px;padding:10px 12px;border-radius:14px;background:rgba(244,114,182,.12);border:1px solid rgba(244,114,182,.35);color:#fbcfe8;font-weight:800;text-align:center}
 .lucky-hash code{color:#a5f3fc}
 .lucky-winner{background:linear-gradient(90deg,rgba(250,204,21,.22),rgba(255,46,126,.18));border:1px solid rgba(250,204,21,.6);border-radius:16px;padding:13px;margin-top:10px;display:flex;flex-direction:column;gap:3px}
 .lucky-winner small{color:var(--muted)}
