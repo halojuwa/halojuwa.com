@@ -1246,6 +1246,50 @@ function redEnvelopeUnclaimed(env) {
     .reduce((s, g) => s + (Number(g && g.amount) || 0), 0);
   return Math.max(0, (Number(env && env.netTotal) || 0) - claimedTotal);
 }
+
+/* Pinned active-envelope helpers (v20q): late joiners see a
+   small 🧧 pin at the top of the room/PM while any envelope
+   is still grabbable. Remaining coins = unclaimed shares. */
+function redEnvelopeRemaining(env) {
+  const claimed = Object.keys(env && env.grabs || {}).length;
+  const count = Math.max(0, Math.floor(Number(env && env.count) || 0));
+  return { claimed, count,
+    slotsLeft: Math.max(0, count - claimed),
+    coinsLeft: redEnvelopeUnclaimed(env) };
+}
+function redEnvelopeMatchesContext(env, context, myUidValue) {
+  if (!env || !context || !env.context) return false;
+  if (context.kind === "room")
+    return env.context.kind === "room" &&
+      env.context.roomId === context.roomId;
+  if (context.kind === "pm") {
+    if (env.context.kind !== "pm") return false;
+    const pair = [env.senderUid, env.context.uid].sort().join("__");
+    const mine = [myUidValue, context.uid].sort().join("__");
+    return pair === mine;
+  }
+  return false;
+}
+function activeRedEnvelopes(envelopes, context, myUidValue, atTs) {
+  const at = Number(atTs) || Date.now();
+  return Object.entries(envelopes || {})
+    .map(([id, env]) => ({ id, ...(env || {}) }))
+    .filter(env => env.status === "open" &&
+      (!env.expiresAt || env.expiresAt > at) &&
+      redEnvelopeRemaining(env).slotsLeft > 0 &&
+      redEnvelopeMatchesContext(env, context, myUidValue))
+    .sort((a, b) => (a.expiresAt || Infinity) -
+      (b.expiresAt || Infinity) ||
+      (a.createdAt || 0) - (b.createdAt || 0));
+}
+function redEnvelopePinSummary(active) {
+  const list = active || [];
+  return { count: list.length,
+    coinsLeft: list.reduce((s, e) =>
+      s + redEnvelopeRemaining(e).coinsLeft, 0),
+    slotsLeft: list.reduce((s, e) =>
+      s + redEnvelopeRemaining(e).slotsLeft, 0) };
+}
 // RED_ENVELOPE_PURE_END
 
 
@@ -4423,6 +4467,7 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  clearRedEnvelopePins();
   clearSavedViewState(); // logged out: refresh stays on login
   if (expirySweepTimer) { clearInterval(expirySweepTimer); expirySweepTimer = null; }
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
@@ -4638,7 +4683,9 @@ function showView(name) {
   closeChatPanels();
   $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
   if (name !== "room" && currentRoom) leaveRoom();
-  if (name !== "pm") currentPM = null;
+  if (name !== "pm") { currentPM = null;
+    if (redPinContext && redPinContext.kind === "pm")
+      clearRedEnvelopePins(); }
   detachAll();
   // Save BEFORE rendering: a render error must never leave the
   // previous page saved, or refresh would return there (home).
@@ -6294,6 +6341,126 @@ async function deleteLuckyDraw(btn, drawId) {
    unclaimed net coins refund to sender after expiry. */
 let redEnvelopeBusy = false;
 let redEnvelopeContext = null; // {kind:"room",roomId} | {kind:"pm",uid}
+let redPinContext = null; // room/PM currently watched for the 🧧 pin
+let redPinEnvelopes = {}; // id -> envelope (unexpired query window)
+let redPinTimer = null;
+
+/* 🧧 Pinned active-envelope icon (v20q): shown at the top of
+   the room online bar / PM header while envelopes are still
+   grabbable, so late joiners (who never saw the original
+   message — room history is not shown) know to grab. */
+function redPinContextKey(context) {
+  return !context ? "" : context.kind === "room"
+    ? "room:" + context.roomId : "pm:" + context.uid;
+}
+function activeRedPins() {
+  return activeRedEnvelopes(redPinEnvelopes, redPinContext,
+    myUid, now());
+}
+function redEnvelopeTimeLeft(expiresAt) {
+  const left = Math.max(0, (Number(expiresAt) || 0) - now());
+  if (!left) return "expired";
+  const mins = Math.ceil(left / 60000);
+  if (mins < 60) return mins + " min left";
+  const hours = Math.floor(mins / 60), rem = mins % 60;
+  if (hours < 24) return hours + "h" + (rem ? " " + rem + "m" : "") + " left";
+  return Math.floor(hours / 24) + "d " + (hours % 24) + "h left";
+}
+function renderRedEnvelopePins() {
+  const active = activeRedPins();
+  const sum = redEnvelopePinSummary(active);
+  [["room", "room-red-pin-btn", "room-red-pin-count",
+    "room-red-pin-coins"],
+   ["pm", "pm-red-pin-btn", "pm-red-pin-count",
+    "pm-red-pin-coins"]].forEach(([kind, btnId, countId, coinsId]) => {
+    const btn = $(btnId);
+    if (!btn) return;
+    const show = !!redPinContext && redPinContext.kind === kind &&
+      sum.count > 0;
+    btn.classList.toggle("hidden", !show);
+    if (!show) return;
+    $(countId).textContent = sum.count;
+    $(coinsId).textContent = "🪙" + fmtShortCoins(sum.coinsLeft);
+    btn.title = sum.count + " active Red Envelope(s) · 🪙 " +
+      fmtCredits(sum.coinsLeft) + " left · tap to grab";
+    btn.setAttribute("aria-label", btn.title);
+  });
+  renderRedEnvelopeActiveList(active);
+  // Re-render at the next expiry so the pin hides itself even
+  // if nobody grabs / no database change happens.
+  if (redPinTimer) { clearTimeout(redPinTimer); redPinTimer = null; }
+  const nextExpiry = active.reduce((min, e) =>
+    e.expiresAt && e.expiresAt < min ? e.expiresAt : min, Infinity);
+  if (redPinContext && isFinite(nextExpiry)) {
+    redPinTimer = setTimeout(() => {
+      renderRedEnvelopePins();
+      activeRedPins(); // expired ones now filtered out
+    }, Math.max(250, Math.min(nextExpiry - now() + 250, 3600000)));
+  }
+}
+function renderRedEnvelopeActiveList(activeArg) {
+  const list = $("red-envelope-active-list");
+  if (!list) return;
+  const active = activeArg || activeRedPins();
+  const sub = $("red-envelope-active-sub");
+  if (sub) sub.textContent = active.length
+    ? active.length + " envelope(s) still grabbable · tap Grab once each"
+    : "No active envelopes right now 🧧";
+  list.innerHTML = active.length ? active.map(env => {
+    const rem = redEnvelopeRemaining(env);
+    const mine = env.grabs && env.grabs[myUid];
+    const own = env.senderUid === myUid;
+    const action = own
+      ? `<span class="red-active-state">Your envelope</span>`
+      : mine
+        ? `<span class="red-active-state">✓ 🪙 ${fmtCredits(mine.amount)}</span>`
+        : `<button type="button" class="red-active-grab" data-red-pin-grab="${esc(env.id)}">GRAB</button>`;
+    return `<div class="red-active-row">
+      <span class="red-active-icon" aria-hidden="true">🧧</span>
+      <span class="red-active-info">
+        <b>${esc(env.senderName || "user")}</b>
+        <small>${esc(env.note || "Good luck everyone! 🍀")}</small>
+        <small>🪙 ${fmtCredits(rem.coinsLeft)} left of ${fmtCredits(env.netTotal)} · ${rem.slotsLeft}/${rem.count} grab(s) left · ⏰ ${redEnvelopeTimeLeft(env.expiresAt)}</small>
+      </span>${action}</div>`;
+  }).join("")
+    : `<p class="empty-note">No active envelopes 🧧</p>`;
+  list.querySelectorAll("[data-red-pin-grab]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      await grabRedEnvelope(btn.dataset.redPinGrab);
+      renderRedEnvelopePins();
+    }));
+}
+function openRedEnvelopeActiveList() {
+  renderRedEnvelopePins();
+  $("red-envelope-active-modal").classList.remove("hidden");
+}
+/* Watch unexpired envelopes for the open room/PM. The query
+   window starts at entry time; envelopes sent before the user
+   joined are included (that is the point for late joiners),
+   and new ones arrive live. Listener detaches with the view. */
+function watchRedEnvelopePins(context) {
+  redPinContext = context;
+  redPinEnvelopes = {};
+  renderRedEnvelopePins();
+  const key = redPinContextKey(context);
+  const ref = db.ref("redEnvelopes").orderByChild("expiresAt")
+    .startAt(now());
+  listen(ref, "value", (snap) => {
+    if (redPinContextKey(redPinContext) !== key) return;
+    redPinEnvelopes = snap.exists() &&
+      typeof snap.val() === "object" ? snap.val() : {};
+    renderRedEnvelopePins();
+  });
+}
+function clearRedEnvelopePins() {
+  redPinContext = null;
+  redPinEnvelopes = {};
+  if (redPinTimer) { clearTimeout(redPinTimer); redPinTimer = null; }
+  renderRedEnvelopePins();
+  const modal = $("red-envelope-active-modal");
+  if (modal) modal.classList.add("hidden");
+}
 function openRedEnvelope(context) {
   // All users can send (sellers are users too) — no role gate.
   if (!me || !redEnvelopeRoleAllowed(me.role) ||
@@ -6510,6 +6677,7 @@ async function grabRedEnvelope(envId) {
       " from your Red Envelope.", "red_envelope").catch(() => {});
     renderMe();
     refreshRedEnvelopeCard(envId);
+    renderRedEnvelopePins();
   } catch (e) {
     toast("🧧 Grab failed. Try again.");
   } finally {
@@ -7519,6 +7687,7 @@ function joinRoomPresence(room) {
   });
 }
 function leaveRoom() {
+  clearRedEnvelopePins();
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null;
   botGameRoomId = null;
@@ -7683,6 +7852,7 @@ async function openRoom(room) {
   $("room-users-panel").classList.add("hidden");
   closeChatPanels();
   popChatBar("room-chat-bar");
+  watchRedEnvelopePins({ kind: "room", roomId: room.id });
   joinRoomPresence(room);
 
   const joinTs = roomEnteredAt;
@@ -8559,6 +8729,7 @@ async function openPM(uid) {
   $("pm-messages").innerHTML = "";
   closeChatPanels();
   popChatBar("pm-chat-bar");
+  watchRedEnvelopePins({ kind: "pm", uid });
   const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
   listen(ref, "child_added", (snap) => {
     const m = snap.val();
@@ -19806,6 +19977,10 @@ function init() {
   $("pm-envelope-btn").addEventListener("click", () =>
     openRedEnvelope({ kind: "pm", uid: currentPM && currentPM.uid }));
   $("red-envelope-send-btn").addEventListener("click", sendRedEnvelope);
+  $("room-red-pin-btn").addEventListener("click",
+    openRedEnvelopeActiveList);
+  $("pm-red-pin-btn").addEventListener("click",
+    openRedEnvelopeActiveList);
   $("red-envelope-overlay").addEventListener("click", () =>
     $("red-envelope-overlay").classList.add("hidden"));
   $("room-games-btn").addEventListener("click", openGames);
