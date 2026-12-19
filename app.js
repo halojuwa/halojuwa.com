@@ -489,6 +489,53 @@ function toast(msg, ms) {
   toastTimer = setTimeout(() => t.classList.add("hidden"), ms || 2600);
 }
 const loading = (on) => $("loading").classList.toggle("hidden", !on);
+/* v19x preferences (this device) + presence status.
+   presenceStatus lives on the profile: online/busy/away/offline
+   (offline = appear offline; real presence still tracked). */
+const PREFS_KEY = "heychum_prefs_v1";
+function loadPrefs() {
+  const d = { notifications: true, sound: true, theme: "dark",
+    footprints: true };
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    return { ...d, ...(raw && typeof raw === "object" ? raw : {}) };
+  } catch (e) { return d; }
+}
+let hcPrefs = loadPrefs();
+function savePrefs() {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(hcPrefs)); }
+  catch (e) { /* private mode: pref lasts this session only */ }
+}
+function applyTheme() {
+  document.documentElement.dataset.theme =
+    hcPrefs.theme === "light" ? "light" : "dark";
+}
+const PRESENCE_STATUSES = ["online", "busy", "away", "offline"];
+function presenceOf(u) {
+  if (!u || !u.online) return "offline";
+  return PRESENCE_STATUSES.includes(u.presenceStatus)
+    ? u.presenceStatus : "online";
+}
+function presenceLabel(u) {
+  return { online: "🟢 online", busy: "🔴 busy",
+    away: "🟡 away", offline: "⚪ offline" }[presenceOf(u)];
+}
+async function setPresenceStatus(status) {
+  if (!PRESENCE_STATUSES.includes(status) || !me || !myUid) return;
+  me.presenceStatus = status;
+  renderMenuUser();
+  renderSettings();
+  try {
+    await db.ref("users/" + myUid).update({ presenceStatus: status });
+    toast("Status: " + presenceLabel({ online: true, presenceStatus: status }));
+  } catch (e) { toast("Could not save status. Try again."); }
+}
+function renderStatusPills() {
+  const cur = me && PRESENCE_STATUSES.includes(me.presenceStatus)
+    ? me.presenceStatus : "online";
+  document.querySelectorAll("[data-status-set]").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.statusSet === cur));
+}
 // Two-tap inline confirm: window.confirm is unreliable in some
 // iOS in-app browsers (tap appears to do nothing). First tap arms
 // the button, second tap within 4s runs the action.
@@ -542,7 +589,7 @@ function avatarHTML(user, cls) {
   const emoji = (user && user.avatar) || "😀";
   const photo = avatarPhotoOf(user);
   const dot = user && "online" in user
-    ? `<span class="online-dot${user.online ? "" : " off"}"></span>` : "";
+    ? `<span class="online-dot ${presenceOf(user)}"></span>` : "";
   const inner = photo
     ? `<img class="avatar-photo" src="${photo}" alt="">` : esc(emoji);
   return `<div class="avatar ${cls || ""}" style="background:${esc(color)}44">${inner}${dot}</div>`;
@@ -1427,7 +1474,7 @@ function updateNotificationBadges() {
     const badge = $(id);
     if (!badge) return;
     badge.textContent = unread > 99 ? "99+" : unread;
-    badge.classList.toggle("hidden", unread === 0);
+    badge.classList.toggle("hidden", unread === 0 || !hcPrefs.notifications);
   });
 }
 function setupNotifications() {
@@ -2225,6 +2272,7 @@ function saveViewState(panelOverride) {
       : view === "coin-history" ? coinHistoryReturnView
       : (view === "buy-coins" || view === "store") ? walletReturnView
       : view === "leaderboard" ? leaderboardReturnView
+      : ["contests", "announcements", "settings"].includes(view) ? "menu"
       : null,
     ts: now()
   };
@@ -2250,7 +2298,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard", "contests", "announcements", "settings"];
   if (!s) { showView("feed"); return; }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
@@ -2311,7 +2359,7 @@ async function restoreViewState() {
 }
 
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "leaderboard", "contests", "announcements", "settings"];
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -2352,6 +2400,9 @@ function showView(name) {
     if (name === "menu") renderMenuUser();
     if (name === "store") renderStore();
     if (name === "leaderboard") renderLeaderboard();
+    if (name === "contests") renderContests();
+    if (name === "announcements") renderAnnouncements();
+    if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
 
@@ -2383,15 +2434,42 @@ function renderMenuUser() {
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
-  $("menu-owner-item").classList.toggle("hidden", !isFounder());
-  $("menu-admin-panel-item").classList.toggle("hidden", !isAdmin());
-  $("menu-staff-item").classList.toggle("hidden", !canUseStaffPanel());
-  $("menu-seller-item").classList.toggle("hidden", !canUseSellerPanel());
-  $("menu-become-merchant-item").classList.toggle("hidden", !isNormalUser());
-  // Normal users create rooms from the Chatrooms tab only, not from the menu.
-  $("menu-create-room-item").classList.toggle("hidden", !isStaff());
+  const roleHide = (id, hide) => {
+    const el = $(id); if (!el) return;
+    el.classList.toggle("hidden", hide);
+    el.dataset.roleHidden = hide ? "1" : "";
+  };
+  roleHide("menu-owner-item", !isFounder());
+  roleHide("menu-admin-panel-item", !isAdmin());
+  roleHide("menu-staff-item", !canUseStaffPanel());
+  // Earn & Play seller card: seller/founder -> Merchant Panel,
+  // normal user -> Become Seller, admin -> hidden (no panel).
+  const sellerCard = $("menu-seller-card");
+  if (sellerCard) {
+    const hideSeller = isAdmin();
+    sellerCard.classList.toggle("hidden", hideSeller);
+    sellerCard.dataset.roleHidden = hideSeller ? "1" : "";
+    if (canUseSellerPanel()) {
+      sellerCard.dataset.menu = "seller-panel";
+      $("menu-seller-label").textContent = "Merchant Panel";
+      $("menu-seller-sub").textContent = isFounder()
+        ? "Seller overview" : "Sell coins & renew";
+    } else {
+      sellerCard.dataset.menu = "become-merchant";
+      $("menu-seller-label").textContent = "Become Seller";
+      $("menu-seller-sub").textContent = "Merchant / Mentor";
+    }
+  }
   $("menu-spin-label").textContent =
-    me.lastSpin === todayStr() ? "Daily Spin used ✓" : "Daily Spin";
+    me.lastSpin === todayStr() ? "Daily Spin ✓" : "Daily Spin";
+  const streakLabel = $("menu-streak-label");
+  if (streakLabel) {
+    const n = typeof streakCountOf === "function" ? streakCountOf(me) : 0;
+    streakLabel.textContent = n > 0 ? "Day " + n + " 🔥" : "Daily login bonus";
+  }
+  renderStatusPills();
+  loadContestBanner();
+  filterMenuSearch();
 }
 /* The menu is a full page view (view-menu), opened by the header
    ☰ button. A tiny inline script in index.html also toggles the
@@ -2436,7 +2514,7 @@ function menuAction(action) {
   if (["feed", "chatrooms", "friends", "notifications", "peoples", "profile"].includes(action)) {
     showView(action);
   } else if (action === "create-room") {
-    // Menu entry is staff-only; normal users use the Chatrooms tab.
+    // v19x: no menu entry; rooms are created from the Chatrooms tab.
     if (isStaff()) openCreateRoom();
     else { showView("chatrooms"); toast("➕ Create your room from the Chatrooms tab"); }
   } else if (action === "coin-history") {
@@ -2448,6 +2526,12 @@ function menuAction(action) {
   } else if (action === "leaderboard") {
     leaderboardReturnView = "menu";
     openLeaderboard(true);
+  } else if (action === "contests" || action === "announcements" ||
+      action === "settings") {
+    showView(action);
+    window.scrollTo(0, 0);
+  } else if (action === "streak") {
+    openStreakSheet(me, true);
   } else if (action === "spin") {
     openSpin();
   } else if (action === "invite-friends") {
@@ -2473,6 +2557,196 @@ function menuAction(action) {
     return;
   }
   saveViewState(); // panel/page just opened: refresh returns here
+}
+
+
+/* ---------------- Menu search / contests / announcements /
+   settings (v19x) ---------------- */
+function filterMenuSearch() {
+  const input = $("menu-search");
+  if (!input) return;
+  const q = input.value.trim().toLowerCase();
+  let anyVisible = false;
+  document.querySelectorAll("[data-menu-section]").forEach(section => {
+    let sectionVisible = false;
+    section.querySelectorAll("[data-menu]").forEach(item => {
+      const roleHidden = item.dataset.roleHidden === "1";
+      const hay = ((item.dataset.search || "") + " " +
+        item.textContent).toLowerCase();
+      const show = !roleHidden && (!q || hay.includes(q));
+      item.classList.toggle("hidden", !show);
+      if (show) sectionVisible = true;
+    });
+    section.classList.toggle("hidden", !sectionVisible);
+    if (sectionVisible) anyVisible = true;
+  });
+  const empty = $("menu-search-empty");
+  if (empty) empty.classList.toggle("hidden", anyVisible || !q);
+}
+let contestBannerAt = 0;
+async function loadContestBanner() {
+  const title = $("menu-contest-title"), sub = $("menu-contest-sub");
+  if (!title || !sub || now() - contestBannerAt < 60000) return;
+  contestBannerAt = now();
+  try {
+    const snap = await db.ref("contests").limitToLast(50).once("value");
+    const list = [];
+    if (snap.exists()) snap.forEach(c =>
+      list.push({ id: c.key, ...(c.val() || {}) }));
+    const active = list
+      .filter(c => c.title && (!c.endsAt || c.endsAt > now()))
+      .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity))[0];
+    if (active) {
+      title.textContent = "🎉 " + active.title;
+      sub.textContent = (active.prize
+        ? "Prize 🪙 " + fmtCredits(active.prize) + " coins · " : "") +
+        "Tap to join";
+    } else {
+      title.textContent = "Contests coming soon";
+      sub.textContent = "Tap to see HeyChum contests";
+    }
+  } catch (e) { contestBannerAt = 0; /* banner keeps default text */ }
+}
+function contestCardHTML(c) {
+  const ended = c.endsAt && c.endsAt <= now();
+  return `<div class="hc-post-card${ended ? " ended" : ""}">
+    <div class="hc-post-head"><b>🎉 ${esc(c.title || "Contest")}</b>
+      <span class="hc-post-badge">${ended ? "Ended" : "Live"}</span></div>
+    ${c.prize ? `<div class="hc-post-prize">🏆 Prize: 🪙 ${fmtCredits(c.prize)} coins</div>` : ""}
+    ${c.desc ? `<p class="hc-post-body">${esc(c.desc)}</p>` : ""}
+    <div class="hc-post-meta">by ${esc(c.createdByName || "HeyChum")}` +
+    `${c.endsAt ? " · ends " + fmtDate(c.endsAt) : ""}</div>
+    ${isStaff() ? `<button type="button" class="btn-soft hc-post-delete" data-delete-contest="${esc(c.id)}">🗑️ Delete contest</button>` : ""}
+  </div>`;
+}
+async function renderContests() {
+  const box = $("contest-create-box"), list = $("contests-list");
+  if (!list) return;
+  if (box) box.classList.toggle("hidden", !isStaff());
+  list.innerHTML = `<p class="empty-note">Loading contests… 🎉</p>`;
+  try {
+    const snap = await db.ref("contests").limitToLast(100).once("value");
+    const items = [];
+    if (snap.exists()) snap.forEach(c =>
+      items.push({ id: c.key, ...(c.val() || {}) }));
+    items.sort((x, y) => {
+      const xe = x.endsAt && x.endsAt <= now() ? 1 : 0;
+      const ye = y.endsAt && y.endsAt <= now() ? 1 : 0;
+      return xe - ye || (y.createdAt || 0) - (x.createdAt || 0);
+    });
+    list.innerHTML = items.length ? items.map(contestCardHTML).join("")
+      : `<p class="empty-note">No contests yet 🎉<br>New contests will appear here.</p>`;
+  } catch (e) {
+    list.innerHTML = `<p class="empty-note">Could not load contests. Try again.</p>`;
+  }
+}
+async function createContest() {
+  if (!isStaff()) return;
+  const err = $("contest-error");
+  const title = $("contest-title").value.trim();
+  const prize = Math.floor(Number($("contest-prize").value) || 0);
+  const desc = $("contest-desc").value.trim();
+  const endVal = $("contest-end").value;
+  const endsAt = endVal ? new Date(endVal + "T23:59:59").getTime() : 0;
+  const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
+  if (!title) return fail("Write a contest title.");
+  if (prize < 0) return fail("Prize cannot be negative.");
+  if (endVal && (!endsAt || endsAt <= now()))
+    return fail("End date must be in the future.");
+  err.classList.add("hidden");
+  const btn = $("contest-create-btn");
+  btn.disabled = true;
+  try {
+    await db.ref("contests").push({
+      title, prize, desc, endsAt: endsAt || null,
+      createdAt: now(), createdBy: myUid,
+      createdByName: me.username, status: "active"
+    });
+    $("contest-title").value = ""; $("contest-prize").value = "";
+    $("contest-desc").value = ""; $("contest-end").value = "";
+    contestBannerAt = 0;
+    toast("🎉 Contest published!");
+    renderContests();
+  } catch (e) { fail("Could not publish. Try again."); }
+  finally { btn.disabled = false; }
+}
+function announcementCardHTML(n) {
+  return `<div class="hc-post-card">
+    <div class="hc-post-head"><b>📣 ${esc(n.title || "Announcement")}</b></div>
+    ${n.body ? `<p class="hc-post-body">${esc(n.body)}</p>` : ""}
+    <div class="hc-post-meta">by ${esc(n.createdByName || "HeyChum")}` +
+    `${n.createdAt ? " · " + fmtDate(n.createdAt) + " " + fmtTime(n.createdAt) : ""}</div>
+    ${isStaff() ? `<button type="button" class="btn-soft hc-post-delete" data-delete-announcement="${esc(n.id)}">🗑️ Delete announcement</button>` : ""}
+  </div>`;
+}
+async function renderAnnouncements() {
+  const box = $("announcement-create-box"), list = $("announcements-list");
+  if (!list) return;
+  if (box) box.classList.toggle("hidden", !isStaff());
+  list.innerHTML = `<p class="empty-note">Loading announcements… 📣</p>`;
+  try {
+    const snap = await db.ref("announcements").limitToLast(100).once("value");
+    const items = [];
+    if (snap.exists()) snap.forEach(c =>
+      items.push({ id: c.key, ...(c.val() || {}) }));
+    items.sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+    list.innerHTML = items.length ? items.map(announcementCardHTML).join("")
+      : `<p class="empty-note">No announcements yet 📣</p>`;
+  } catch (e) {
+    list.innerHTML = `<p class="empty-note">Could not load announcements. Try again.</p>`;
+  }
+}
+async function createAnnouncement() {
+  if (!isStaff()) return;
+  const err = $("announcement-error");
+  const title = $("announcement-title").value.trim();
+  const body = $("announcement-body").value.trim();
+  const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
+  if (!title) return fail("Write an announcement title.");
+  if (!body) return fail("Write the announcement message.");
+  err.classList.add("hidden");
+  const btn = $("announcement-create-btn");
+  btn.disabled = true;
+  try {
+    await db.ref("announcements").push({
+      title, body, createdAt: now(), createdBy: myUid,
+      createdByName: me.username
+    });
+    $("announcement-title").value = ""; $("announcement-body").value = "";
+    toast("📣 Announcement published!");
+    renderAnnouncements();
+  } catch (e) { fail("Could not publish. Try again."); }
+  finally { btn.disabled = false; }
+}
+function renderSettings() {
+  renderStatusPills();
+  const set = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
+  set("settings-notifications", hcPrefs.notifications);
+  set("settings-sound", hcPrefs.sound);
+  set("settings-theme", hcPrefs.theme !== "light");
+  set("settings-footprints", hcPrefs.footprints);
+  if ($("settings-username"))
+    $("settings-username").textContent = me ? "@" + me.username : "—";
+  if ($("settings-email"))
+    $("settings-email").textContent = (me && me.email) || "—";
+  const blocked = (me && me.blockedUsers) || {};
+  const ids = Object.keys(blocked);
+  if ($("settings-blocked-note"))
+    $("settings-blocked-note").textContent = ids.length
+      ? ids.length + " blocked" : "No blocked users";
+  const list = $("settings-blocked-list");
+  if (list) list.innerHTML = ids.map(uid =>
+    `<div class="settings-row"><span>🚫 ${esc(blocked[uid].username || uid)}</span>` +
+    `<button type="button" class="btn-soft" data-unblock="${esc(uid)}">Unblock</button></div>`
+  ).join("");
+}
+async function sendPasswordReset() {
+  const email = me && me.email;
+  if (!email) { toast("No email on this account."); return; }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    toast("📧 Password reset link sent to " + email, 4500);
+  } catch (e) { toast("Could not send reset email. Try again."); }
 }
 
 /* ---------------- XP & credits ---------------- */
@@ -3787,7 +4061,7 @@ async function drawFriendSearch() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "offline"}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
       </button>
       <span class="card-actions">${btn}</span>
@@ -3853,7 +4127,7 @@ function renderFriends() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "online" : "offline"}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
         <span>💬</span>
       </button>`;
@@ -3909,7 +4183,7 @@ async function openPM(uid) {
   if (currentRoom) leaveRoom();
   detachAll();
   $("pm-title").innerHTML = esc(u.username) + roleBadge(u.role) + verifiedBadge(u);
-  $("pm-sub").textContent = u.online ? "🟢 online" : "offline";
+  $("pm-sub").textContent = presenceLabel(u);
   $("pm-messages").innerHTML = "";
   closeChatPanels();
   popChatBar("pm-chat-bar");
@@ -4063,9 +4337,11 @@ const PROFILE_COVERS = ["founder", "admin", "head_mentor", "mentor", "merchant"]
 const profileCoverClass = (role) =>
   "cover-" + (PROFILE_COVERS.includes(role) ? role : "user");
 function profilePresenceHTML(u, isOwn) {
-  if (isOwn || u.online)
-    return `<span class="on">🟢 Online now</span>`;
-  if (u.lastSeen)
+  const p = presenceOf(isOwn ? { ...u, online: true } : u);
+  if (p === "online") return `<span class="on">🟢 Online now</span>`;
+  if (p === "busy") return `<span class="presence-busy">🔴 Busy</span>`;
+  if (p === "away") return `<span class="presence-away">🟡 Away</span>`;
+  if (!isOwn && u.lastSeen)
     return `⚪ Last seen ${fmtDate(u.lastSeen)} · ${fmtTime(u.lastSeen)}`;
   return "⚪ Offline";
 }
@@ -4321,7 +4597,7 @@ async function toggleFollow() {
 /* Footprints: visiting another profile records the visitor
    (unique by uid, latest time) on that profile. */
 function recordFootprint(uid) {
-  if (!uid || uid === myUid || !me) return;
+  if (!uid || uid === myUid || !me || !hcPrefs.footprints) return;
   db.ref("users/" + uid + "/footprints/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color,
     role: me.role || "", emailVerified: !!me.emailVerified, ts: now()
@@ -4620,7 +4896,7 @@ function renderSocialList() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}${st.kind === "footprints" && u.visitedTs ? " · 👣 " + fmtDate(u.visitedTs) + " " + fmtTime(u.visitedTs) : ""}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}${st.kind === "footprints" && u.visitedTs ? " · 👣 " + fmtDate(u.visitedTs) + " " + fmtTime(u.visitedTs) : ""}</span>
         </span>
       </button>
       <span class="card-actions">
@@ -4806,7 +5082,7 @@ function renderLeaderboardBody() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
-          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
         <span class="lb-score">${cat.scoreText(u)}</span>
       </button>`;
@@ -6912,7 +7188,7 @@ function renderAdminUsers() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
-        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"} · ${esc(u.country || "")}</span>
+        <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)} · ${esc(u.country || "")}</span>
         ${isSellerRole(u.role) ? `<span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>` : ""}
       </span>
       <span class="admin-user-balance">${creditsLabel(u.credits)}<span>credits</span></span>
@@ -6952,7 +7228,7 @@ function renderAdminSelected() {
     (target.banned ? '<span class="banned-tag">🚫 Banned</span>' : "");
   $("admin-selected-meta").textContent =
     `Level ${levelFromXP(target.xp)} · ${creditsLabel(target.credits)} credits · ` +
-    `${target.online ? "online" : "offline"} · ${target.country || ""}` +
+    `${presenceLabel(target)} · ${target.country || ""}` +
     (target.role ? " · " + roleName(target.role) : "");
   const protectedTarget = target.uid === myUid || target.role === "founder";
   document.querySelectorAll("[data-admin-role]").forEach(btn => {
@@ -7608,7 +7884,7 @@ function uplineChoiceRowHTML(u, type, pending) {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name"><span class="${roomIdClass(u.role, u.uid, u.emailVerified, cyclePointsOf(u.cycle))}">${esc(u.username)}</span>${roleBadge(u.role)}</span>
-        <span class="card-sub">Lv. ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}${u.country ? " · " + esc(u.country) : ""}</span>
+        <span class="card-sub">Lv. ${levelFromXP(u.xp)} · ${presenceLabel(u)}${u.country ? " · " + esc(u.country) : ""}</span>
       </span>
       <button type="button" class="upline-apply-btn"
         data-apply-upline="${esc(u.uid)}" data-apply-type="${type}"
@@ -8596,7 +8872,7 @@ function renderAdminPanelUsers() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
-        <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}</span>
+        <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
       </span>
       <span class="admin-room-actions">${canBan
         ? `<button type="button" class="btn-soft${u.banned ? "" : " danger-soft"}" data-admin-panel-ban="${esc(u.uid)}">${u.banned ? "✅ Unban" : "🚫 Ban"}</button>`
@@ -8736,7 +9012,7 @@ function renderStaffList() {
         ${avatarHTML(u)}
         <span class="card-info">
           <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
-          <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)} · Official Staff</span>
+          <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)} · Official Staff</span>
         </span>
       </div>`).join("");
   }).join("") || `<p class="empty-note">No staff yet.</p>`;
@@ -8758,7 +9034,7 @@ function renderStaffUsers() {
       ${avatarHTML(u)}
       <span class="card-info">
         <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
-        <span class="card-sub">${u.online ? "🟢 online" : "⚪ offline"} · Level ${levelFromXP(u.xp)}</span>
+        <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
       </span>
       <span class="admin-room-actions">${action}</span>
     </div>`;
@@ -10056,6 +10332,61 @@ function init() {
     () => menuAction("store"));
   document.querySelectorAll("[data-menu]").forEach(item =>
     item.addEventListener("click", () => menuAction(item.dataset.menu)));
+  applyTheme();
+  document.querySelectorAll("[data-status-set]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      setPresenceStatus(btn.dataset.statusSet)));
+  $("menu-search").addEventListener("input", filterMenuSearch);
+  const backToMenu = () => { showView("menu"); window.scrollTo(0, 0); };
+  ["contests", "announcements", "settings"].forEach(name => {
+    $(name + "-back-btn").addEventListener("click", backToMenu);
+    $(name + "-close-btn").addEventListener("click", backToMenu);
+  });
+  $("contest-create-btn").addEventListener("click", createContest);
+  $("announcement-create-btn").addEventListener("click", createAnnouncement);
+  document.addEventListener("click", async (e) => {
+    const dc = e.target.closest("[data-delete-contest]");
+    const da = e.target.closest("[data-delete-announcement]");
+    const ub = e.target.closest("[data-unblock]");
+    if (dc && isStaff() && twoTapConfirm(dc, "⚠️ Tap again to delete")) {
+      await db.ref("contests/" + dc.dataset.deleteContest).remove()
+        .catch(() => toast("Could not delete contest."));
+      contestBannerAt = 0; renderContests();
+    } else if (da && isStaff() &&
+        twoTapConfirm(da, "⚠️ Tap again to delete")) {
+      await db.ref("announcements/" + da.dataset.deleteAnnouncement)
+        .remove().catch(() => toast("Could not delete announcement."));
+      renderAnnouncements();
+    } else if (ub) {
+      await db.ref("users/" + myUid + "/blockedUsers/" +
+        ub.dataset.unblock).remove().catch(() => {});
+      if (me.blockedUsers) delete me.blockedUsers[ub.dataset.unblock];
+      renderSettings(); toast("Unblocked ✓");
+    }
+  });
+  const prefToggle = (id, apply) => $(id).addEventListener("change", (e) => {
+    apply(e.target.checked); savePrefs();
+  });
+  prefToggle("settings-notifications", (on) => {
+    hcPrefs.notifications = on; updateNotificationBadges();
+    toast(on ? "🔔 Notifications on" : "🔕 Notifications off");
+  });
+  prefToggle("settings-sound", (on) => {
+    hcPrefs.sound = on;
+    toast(on ? "🔊 Sound on" : "🔇 Sound off");
+  });
+  prefToggle("settings-theme", (dark) => {
+    hcPrefs.theme = dark ? "dark" : "light"; applyTheme();
+    toast(dark ? "🌙 Dark theme" : "☀️ Light theme");
+  });
+  prefToggle("settings-footprints", (on) => {
+    hcPrefs.footprints = on;
+    toast(on ? "👣 Footprints on" : "👣 Footprints off");
+  });
+  $("settings-password-btn").addEventListener("click", sendPasswordReset);
+  $("settings-mpin-btn").addEventListener("click", openMpinSecurity);
+  $("settings-about-btn").addEventListener("click", () =>
+    $("about-modal").classList.remove("hidden"));
 
   fillCountries();
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
