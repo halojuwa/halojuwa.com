@@ -1853,6 +1853,8 @@ let favRoomsRef = null;     // live favorites listener
 let watchedRoomCounts = {}; // roomId -> true (presence count listener attached)
 let lastRoomUsers = {};     // uid -> presence entry in current room
 let currentRoomTopic = "";
+let currentRoomWelcome = "";
+let currentRoomAnnouncement = "";
 let currentMutedUntil = 0;
 let roomEnteredAt = 0;
 let openingRoom = false;
@@ -4095,7 +4097,8 @@ async function enterApp(user) {
       // Reflect a staff rename immediately in the room header.
       $("room-title").innerHTML = esc(currentRoom.icon + " " + currentRoom.name) +
         (currentRoom.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
-      $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(currentRoom));
+      refreshRoomEntryBar();
+      renderRoomEntryCard();
     }
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
@@ -4110,6 +4113,7 @@ async function enterApp(user) {
     favRooms = (s.exists() && typeof s.val() === "object") ? s.val() : {};
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     refreshRoomMoreSheet();
+    refreshRoomEntryBar();
   });
   // Country-room game switches (Owner/Staff/Admin controlled), live so
   // enabling/disabling a game applies to everyone in the room.
@@ -4462,12 +4466,7 @@ function renderMenuUser() {
   const lvl = levelFromXP(me.xp);
   setAvatarEl($("menu-avatar"), me);
   $("menu-username").innerHTML = vipNameHTML(me.username, me) + roleBadge(me.role) + verifiedBadge(me) + vipBadge(me);
-  const myVip = vipOf(me);
-  if ($("menu-vip-label")) $("menu-vip-label").textContent =
-    myVip ? "VIP " + myVip.label : "Star VIP";
-  if ($("menu-vip-sub")) $("menu-vip-sub").textContent = myVip
-    ? myVip.daysLeft + " day(s) left · claim daily"
-    : "Silver · Gold · Diamond";
+  // v20l: Star VIP + Lucky Draw live in Store only (no menu cards).
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
   const roleHide = (id, hide) => {
@@ -4559,12 +4558,6 @@ function menuAction(action) {
     walletReturnView = "menu"; openBuyCoins(true);
   } else if (action === "store") {
     walletReturnView = "menu"; openStore(true);
-  } else if (action === "vip") {
-    vipReturnView = "menu"; showView("vip"); window.scrollTo(0, 0);
-  } else if (action === "lucky-draw") {
-    luckyReturnView = "menu"; showView("lucky-draw"); window.scrollTo(0, 0);
-  } else if (action === "sellers") {
-    sellersReturnView = "menu"; showView("sellers"); window.scrollTo(0, 0);
   } else if (action === "leaderboard") {
     leaderboardReturnView = "menu";
     openLeaderboard(true);
@@ -6075,6 +6068,7 @@ async function toggleFavRoom(roomId) {
   else favRooms[roomId] = true;
   renderRoomList();
   refreshRoomMoreSheet();
+  refreshRoomEntryBar();
   try {
     const ref = db.ref("users/" + myUid + "/favRooms/" + roomId);
     if (wasFav) await ref.remove();
@@ -6578,8 +6572,104 @@ function leaveRoom() {
   currentRoom = null;
   lastRoomUsers = {};
   currentRoomTopic = "";
+  currentRoomWelcome = "";
+  currentRoomAnnouncement = "";
   currentMutedUntil = 0;
   updateMuteUI();
+}
+
+
+/* Room entry model (v20m): pill + online bar on top, then a
+   styled welcome card (welcome/topic, managed by, who is here,
+   announcement) and entered/exit bubbles. No voice part yet. */
+function roomManagerName(room) {
+  if (!room) return "HeyChum Team";
+  if (room.custom && room.ownerName) return room.ownerName;
+  if (room.official) return "HeyChum Owner 👑";
+  return "HeyChum Team ⭐";
+}
+function roomWelcomeText(room) {
+  if (currentRoomWelcome) return currentRoomWelcome;
+  const name = room ? room.name : "HeyChum";
+  const desc = room && room.desc ? "\n" + room.desc : "";
+  return "👋 Welcome to " + name + "!" + desc +
+    "\n🎮 Play games · 🎁 Send gifts · 🤝 Make friends";
+}
+function roomHereNames() {
+  const names = Object.values(lastRoomUsers || {})
+    .map(u => u && u.username).filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+  if (!names.length) return "just you so far — say hi! 👋";
+  const shown = names.slice(0, 12).join(", ");
+  return names.length > 12
+    ? shown + " +" + (names.length - 12) + " more" : shown;
+}
+function renderRoomEntryCard() {
+  const card = $("room-entry-card");
+  if (!card || !currentRoom) return;
+  const room = currentRoom;
+  card.innerHTML =
+    '<div class="room-entry-flags" aria-hidden="true">' +
+      '<i></i><i></i><i></i><i></i><i></i></div>' +
+    '<div class="room-entry-welcome"><span class="room-entry-room">' +
+      esc(room.icon + " " + room.name) + ':</span> ' +
+      esc(roomWelcomeText(room)) + '</div>' +
+    (currentRoomTopic
+      ? '<div class="room-entry-topic">📌 ' + esc(currentRoomTopic) + '</div>'
+      : "") +
+    '<div class="room-entry-line">🛡️ This chatroom is managed by <b>' +
+      esc(roomManagerName(room)) + '</b></div>' +
+    '<div class="room-entry-line">👥 Currently in the room: ' +
+      esc(roomHereNames()) + '</div>' +
+    (currentRoomAnnouncement
+      ? '<div class="room-entry-announce">📣 <b>Announcement:</b> ' +
+        esc(currentRoomAnnouncement) + '</div>'
+      : "");
+}
+function refreshRoomEntryBar() {
+  const favBtn = $("room-fav-btn");
+  if (favBtn && currentRoom) {
+    const fav = isFavRoom(currentRoom.id);
+    favBtn.textContent = fav ? "⭐" : "☆";
+    favBtn.title = fav ? "Remove favorite" : "Add to favorites";
+    favBtn.setAttribute("aria-label", favBtn.title);
+    favBtn.classList.toggle("is-fav", fav);
+  }
+  const modBtn = $("room-admin-btn");
+  if (modBtn && currentRoom) {
+    modBtn.classList.toggle("can-mod", canModerateRoom(currentRoom));
+    modBtn.title = canModerateRoom(currentRoom)
+      ? "Room moderation" : "Managed by " + roomManagerName(currentRoom);
+  }
+}
+/* Room owner (or Owner/Staff/Admin) edits welcome/announcement
+   from the room More sheet; stored rooms/{id}/welcome|announcement. */
+async function setRoomEntryText(kind) {
+  if (!currentRoom || !canModerateRoom(currentRoom)) return false;
+  const isWelcome = kind === "welcome";
+  const label = isWelcome ? "Welcome message" : "Room announcement";
+  const existing = isWelcome ? currentRoomWelcome : currentRoomAnnouncement;
+  const input = window.prompt(
+    label + " for " + currentRoom.name + " (leave empty to clear):",
+    existing);
+  if (input === null) return false;
+  const clean = input.trim().slice(0, isWelcome ? 500 : 300);
+  try {
+    const ref = db.ref("rooms/" + currentRoom.id + "/" + kind);
+    if (clean) await ref.set(clean); else await ref.remove();
+    if (isWelcome) currentRoomWelcome = clean;
+    else currentRoomAnnouncement = clean;
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
+    writeAdminLog(isWelcome ? "set_room_welcome" : "set_room_announcement",
+      { uid: currentRoom.ownerUid || "", username: currentRoom.name }, 0,
+      clean || "cleared").catch(() => {});
+    toast(clean ? "✅ " + label + " saved" : "✅ " + label + " cleared");
+    return true;
+  } catch (e) {
+    toast("Could not save. Try again.");
+    return false;
+  }
 }
 
 async function openRoom(room) {
@@ -6606,6 +6696,8 @@ async function openRoom(room) {
   saveViewState(); // refresh inside this room returns to this room
   roomEnteredAt = now();
   currentRoomTopic = "";
+  currentRoomWelcome = "";
+  currentRoomAnnouncement = "";
   currentMutedUntil = 0;
   lastRoomUsers = {};
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
@@ -6616,12 +6708,23 @@ async function openRoom(room) {
     (room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
   $("room-topic").classList.add("hidden");
   $("room-topic").textContent = "";
-  $("room-admin-btn").classList.toggle("hidden", !canModerateRoom(room));
+  refreshRoomEntryBar();
   updateMuteUI();
   $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
   // No past history: only messages sent after entry are shown.
+  // Entry card first (welcome/managed by/who is here/announcement),
+  // then my own entered bubble.
   $("room-messages").innerHTML =
+    '<div id="room-entry-card" class="room-entry-card"></div>' +
     '<div class="system-msg">💬 Messages before you joined are not shown.</div>';
+  renderRoomEntryCard();
+  renderRoomEntryBubble({
+    username: me.username, avatar: me.avatar, color: me.color,
+    level: levelFromXP(me.xp), role: me.role || "",
+    equippedFrame: me.equippedFrame || "",
+    equippedBubble: me.equippedBubble || "",
+    emailVerified: !!me.emailVerified, ...vipSnapshot(me)
+  });
   $("room-users-panel").classList.add("hidden");
   closeChatPanels();
   popChatBar("room-chat-bar");
@@ -6648,8 +6751,12 @@ async function openRoom(room) {
   botTickTimer = setInterval(() => botGameTick(room.id), 1000);
   const presRef = db.ref("rooms/" + room.id + "/presence");
   listen(presRef, "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
     lastRoomUsers = snap.exists() ? snap.val() : {};
+    $("room-online").textContent =
+      Object.keys(lastRoomUsers).length + " online";
     renderRoomUsers();
+    renderRoomEntryCard();
   });
   // Entry bubbles: announce users who join after me (presence
   // ts newer than my entry), styled with their equipped bubble.
@@ -6661,12 +6768,31 @@ async function openRoom(room) {
     renderRoomEntryBubble(u);
     scrollBottom($("room-messages"));
   });
+  listen(presRef, "child_removed", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    if (!snap.key || snap.key === myUid) return;
+    renderRoomExitBubble(snap.val() || {});
+    scrollBottom($("room-messages"));
+  });
   listen(db.ref("rooms/" + room.id + "/topic"), "value", (snap) => {
     if (!currentRoom || currentRoom.id !== room.id) return;
     currentRoomTopic = snap.exists() ? String(snap.val() || "") : "";
-    const el = $("room-topic");
-    el.textContent = currentRoomTopic ? "📌 " + currentRoomTopic : "";
-    el.classList.toggle("hidden", !currentRoomTopic);
+    // Topic shows once, inside the entry card (no duplicate strip).
+    $("room-topic").textContent = currentRoomTopic;
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
+  });
+  listen(db.ref("rooms/" + room.id + "/welcome"), "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    currentRoomWelcome = snap.exists() ? String(snap.val() || "") : "";
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
+  });
+  listen(db.ref("rooms/" + room.id + "/announcement"), "value", (snap) => {
+    if (!currentRoom || currentRoom.id !== room.id) return;
+    currentRoomAnnouncement = snap.exists() ? String(snap.val() || "") : "";
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
   });
   listen(db.ref("rooms/" + room.id + "/muted/" + myUid), "value", (snap) => {
     if (!currentRoom || currentRoom.id !== room.id) return;
@@ -6742,13 +6868,29 @@ function renderRoomUsers() {
 
 /* Entry bubble (Store > Bubbles): "username [level] has
    entered." in the joiner's equipped bubble style. */
-function entryBubbleHTML(username, level, bubble) {
+function entryBubbleHTML(u, bubble) {
   const style = bubble && BUBBLE_STYLES.includes(bubble.style)
     ? bubble.style : "gradient";
   const icon = bubble ? bubble.icon : "⭐";
+  const vip = vipOf(u);
   return `<span class="entry-bubble bubble-style-${style}">` +
-    `${esc(icon)} ${esc(username || "user")} [${Number(level) || 1}] ` +
-    `has entered.</span>`;
+    avatarHTML(u, "entry-avatar") +
+    `<span>${esc(icon)} ${vip ? vip.icon + " " : ""}` +
+    `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
+    `has entered.</span></span>`;
+}
+function renderRoomExitBubble(u) {
+  const box = $("room-messages");
+  if (!box || !u || !u.username) return;
+  const vip = vipOf(u);
+  if (vip && vip.quietEntry) return;
+  const div = document.createElement("div");
+  div.className = "system-msg entry-bubble-wrap";
+  div.innerHTML = `<span class="entry-bubble exit-bubble">` +
+    avatarHTML(u, "entry-avatar") +
+    `<span>👋 ${vip ? vip.icon + " " : ""}${esc(u.username)} ` +
+    `[${Number(u.level) || 1}] has left.</span></span>`;
+  box.appendChild(div);
 }
 function renderRoomEntryBubble(u) {
   const box = $("room-messages");
@@ -6762,11 +6904,12 @@ function renderRoomEntryBubble(u) {
   if (vip && vip.grandEntrance) {
     div.className = "system-msg vip-grand-entry";
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
+      avatarHTML(u, "entry-avatar") +
       `<span>⭐ ${vip.icon} Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
       `[${Number(u.level) || 1}] has entered 🚩</span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
-    div.innerHTML = entryBubbleHTML(u.username, u.level, bubble);
+    div.innerHTML = entryBubbleHTML(u, bubble);
   }
   box.appendChild(div);
 }
@@ -10450,7 +10593,7 @@ function advanceBotGameState(input, ts, rng) {
   }
   return null;
 }
-/* ---- Gurkha Patti (Crimson vs Himalaya Blue card battle) ----
+/* ---- Gurkha Patti (R Red/Crimson vs B Blue/Himalaya card battle) ----
    HeyChum own Nepali design. The first bet opens the round (no free opening);
    the deal is sealed before betting (only its SHA-256 fingerprint is stored
    in the shared state, the opener's device keeps the secret seed).
@@ -10467,19 +10610,19 @@ const BOT_PATTI_MAX_BET = 20000;
 const BOT_PATTI_MAX_BETS = 50;
 const BOT_PATTI_MAX_TOTAL = 1000000;
 const PATTI_OPTIONS = {
-  red:       { label: "🔴 Crimson",       mult: 1.8 },
-  blue:      { label: "🔵 Himalaya Blue", mult: 1.8 },
-  jutt:      { label: "👥 Pair · Jutt",   mult: 2.5 },
-  color:     { label: "🎨 Color",         mult: 10 },
+  red:       { label: "🔴 R · Red (Crimson)", mult: 1.8 },
+  blue:      { label: "🔵 B · Blue (Himalaya)", mult: 1.8 },
+  jutt:      { label: "👥 Jutt · Pair",   mult: 2.5 },
+  color:     { label: "🎨 Color (same suit)", mult: 10 },
   run:       { label: "📈 Run",           mult: 15 },
   doublerun: { label: "💎 Double Run",    mult: 100 },
   tirel:     { label: "👑 Trio · Tirel",  mult: 150 }
 };
 const PATTI_ALIASES = {
   red: "red", r: "red", crimson: "red",
-  blue: "blue", bl: "blue", himalaya: "blue",
+  blue: "blue", b: "blue", bl: "blue", himalaya: "blue",
   jutt: "jutt", pair: "jutt", j: "jutt",
-  color: "color", colour: "color", flush: "color", c: "color",
+  color: "color", colour: "color", flush: "color",
   run: "run", seq: "run", sequence: "run",
   doublerun: "doublerun", "double-run": "doublerun", dr: "doublerun",
   pure: "doublerun", pureseq: "doublerun",
@@ -10603,7 +10746,7 @@ function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) 
   };
   addBotEvent(state,
     "🗡️ Gurkha Patti round opened by " + hostPlayer.name +
-    " with the first bet! 🔴 Crimson vs 🔵 Himalaya Blue — bet for 60s with !bet red 500 " +
+    " with the first bet! 🔴 R Red vs 🔵 B Blue — bet for 60s with !bet r 500 / !bet b 500 " +
     "or tap a tile in 🎮 Games. Sealed deal 🔒 " +
     String(seedHash).slice(0, 12) + "…",
     ts, "start");
@@ -10708,11 +10851,11 @@ function finishPattiState(state, ts) {
   state.phaseEndsAt = ts;
   state.finishedAt = ts;
   const sideLabel = state.winningSide === "red"
-    ? "🔴 Crimson" : "🔵 Himalaya Blue";
+    ? "🔴 R · Red (Crimson)" : "🔵 B · Blue (Himalaya)";
   const cardsText = cards => cards.map(c => c.label).join(" ");
   addBotEvent(state,
-    "🗡️ Gurkha Patti result: 🔴 " + cardsText(state.cards.red) +
-    " (" + state.redHandName + ") vs 🔵 " + cardsText(state.cards.blue) +
+    "🗡️ Gurkha Patti result: 🔴 R " + cardsText(state.cards.red) +
+    " (" + state.redHandName + ") vs 🔵 B " + cardsText(state.cards.blue) +
     " (" + state.blueHandName + ") — " + sideLabel + " wins with " +
     state.winningHandName + "! Paid out 🪙 " + state.totalPayout +
     " on 🪙 " + state.pot + " of bets. Seed revealed — verify in 🎮 Games 🔓",
@@ -11099,12 +11242,12 @@ function promptPattiBet() {
   selectGameTab("patti");
   renderGameSelections();
   if (botGame && botGame.type === "patti" && botGame.phase === "betting")
-    toast("🗡️ Betting is open — pick a tile and amount, then tap Place Bet, or type !bet red 500");
+    toast("🗡️ Betting is open — pick a tile and amount, then tap Place Bet, or type !bet r 500 / !bet b 500");
   else if (botGame && botGame.phase !== "finished")
     botError("A " + botGameTitle(botGame.type) +
       " game is already running in this room.");
   else
-    toast("🗡️ Pick a tile and amount, then tap Start & Bet — your first bet opens the round! Or type !bet red 500");
+    toast("🗡️ Pick a tile and amount, then tap Start & Bet — your first bet opens the round! Or type !bet r 500 / !bet b 500");
 }
 async function placePattiBet(option, amountOverride) {
   if (botBusy || gameBusy) return;
@@ -11123,7 +11266,7 @@ async function placePattiBet(option, amountOverride) {
     return botError("Not enough credits — you need 🪙 " +
       fmtCredits(amount) + " but have 🪙 " + fmtCredits(me.credits) + ".");
   if (!PATTI_OPTIONS[option])
-    return botError("Pick a bet tile first — Crimson, Himalaya Blue or a hand.");
+    return botError("Pick a bet tile first — R Red, B Blue or a hand.");
   const roomId = currentRoom.id;
   botBusy = true;
   botError("");
@@ -11305,7 +11448,7 @@ async function handleBotCommand(text) {
     const option = pattiOptionKey(betCmd[1]);
     const amount = Number(betCmd[2].replace(/,/g, ""));
     if (!option) {
-      toast("Bet options: red, blue, jutt, color, run, doublerun, tirel — e.g. !bet red 500");
+      toast("Bet options: r/red, b/blue, jutt, color, run, doublerun, tirel — e.g. !bet r 500");
       return true;
     }
     if (!isGameEnabledInRoom(currentRoom, "patti")) {
@@ -11318,7 +11461,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!bet") || clean.startsWith("!bt")) {
-    toast("Use !bet red 500 or !bet tirel 100 (blue, jutt, color, run, doublerun)");
+    toast("Use !bet r 500 (Red), !bet b 500 (Blue) or !bet tirel 100 (jutt, color, run, doublerun)");
     return true;
   }
   const start = clean.match(/^!start (lowcard|cricket|ludo|gurkha)(?: (\d+))?$/);
@@ -11341,7 +11484,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !bet red 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
+    toast("Use !bet r 500 / !bet b 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
     return true;
   }
   return false;
@@ -11648,19 +11791,19 @@ function pattiStatusHTML(game) {
       <div class="patti-banner-sub">${esc(botPhaseLabel(game))} · Opened by ${esc(game.hostName)}${game.phase === "betting" ? " · ⏳ " + seconds + "s to bet" : ""}</div>
       <div class="patti-pot">🎲 Total bets 🪙 ${fmtCredits(game.pot || 0)} · ${bets.length} bet${bets.length === 1 ? "" : "s"}</div>
       ${game.phase === "finished" && !game.cancelled
-        ? `<div class="patti-winner">👑 ${game.winningSide === "red" ? "🔴 Crimson" : "🔵 Himalaya Blue"} wins with ${esc(game.winningHandName)}! Paid 🪙 ${fmtCredits(game.totalPayout || 0)}</div>` : ""}
+        ? `<div class="patti-winner">👑 ${game.winningSide === "red" ? "🔴 R · Red" : "🔵 B · Blue"} wins with ${esc(game.winningHandName)}! Paid 🪙 ${fmtCredits(game.totalPayout || 0)}</div>` : ""}
       ${game.cancelled ? `<div class="patti-winner">↩️ Round cancelled — every bet refunded</div>` : ""}
     </div>
     <div class="patti-sides">
-      ${sideHTML("red", "🔴 Crimson", game.redHandName)}
+      ${sideHTML("red", "🔴 R · Red", game.redHandName)}
       <div class="patti-vs">VS</div>
-      ${sideHTML("blue", "🔵 Himalaya Blue", game.blueHandName)}
+      ${sideHTML("blue", "🔵 B · Blue", game.blueHandName)}
     </div>
     <div class="patti-seal">${game.seed
       ? `🔓 Seed <code>${esc(String(game.seed).slice(0, 16))}…</code> <button type="button" class="btn-soft patti-verify-btn" data-patti-verify="1">✅ Verify deal</button>`
       : `🔒 Sealed deal fingerprint <code>${esc(String(game.seedHash || "").slice(0, 16))}…</code>`}</div>
     ${roadmap.length ? `<div class="patti-roadmap"><span class="patti-roadmap-title">🗺️ Recent winners</span>${roadmap.map(r =>
-      `<span class="patti-road-dot ${r.side}" title="${esc(r.handName || "")}">${r.side === "red" ? "C" : "B"}</span>`).join("")}</div>` : ""}`;
+      `<span class="patti-road-dot ${r.side}" title="${esc(r.handName || "")}">${r.side === "red" ? "R" : "B"}</span>`).join("")}</div>` : ""}`;
 }
 function renderPattiTiles() {
   document.querySelectorAll("[data-patti-option]").forEach(tile =>
@@ -11898,11 +12041,11 @@ const GAME_HELP = {
   },
   patti: {
     title: "🗡️ Gurkha Patti — How to play",
-    sub: "🏔️🇳🇵 Crimson vs Himalaya Blue · three cards each",
+    sub: "🏔️🇳🇵 R Red (Crimson) vs B Blue (Himalaya) · three cards each",
     sections: [
-      ["▶️ Start & bet", "There is no free opening — <b>your first bet opens the round</b>. Pick a tile and an amount, then tap <b>Start &amp; Bet</b>, or type <b>!bet red 500</b> in chat and that bet opens the round for 60 seconds of betting. The deal is sealed before betting: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards."],
-      ["🎯 Place your bets (60 seconds)", "Tap a tile, pick an amount, tap <b>Place Bet</b> (or <b>Start &amp; Bet</b> for the first bet) — or type <b>!bet red 500</b> in chat (also blue, jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–20,000</b>; you can place several bets, up to 50 bets and 🪙 1,000,000 per round. You may even back both sides."],
-      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. 🔴 Crimson or 🔵 Himalaya Blue pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Pair/Jutt 2.5× · Color 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
+      ["▶️ Start & bet", "There is no free opening — <b>your first bet opens the round</b>. Pick a tile and an amount, then tap <b>Start &amp; Bet</b>, or type <b>!bet r 500</b> (R = Red) or <b>!bet b 500</b> (B = Blue) in chat and that bet opens the round for 60 seconds of betting. The deal is sealed before betting: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards."],
+      ["🎯 Place your bets (60 seconds)", "Tap a tile, pick an amount, tap <b>Place Bet</b> (or <b>Start &amp; Bet</b> for the first bet) — or type <b>!bet r 500</b> / <b>!bet b 500</b> in chat (full names red/blue also work; hands: jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–20,000</b>; you can place several bets, up to 50 bets and 🪙 1,000,000 per round. You may even back both sides."],
+      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>R (Red · Crimson)</b> or <b>B (Blue · Himalaya)</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
       ["💰 Payout & XP", "Winnings land together as one credit when the round settles. The house keeps losing bets and pays winnings from the house bank. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
   },
@@ -11975,7 +12118,7 @@ function gameWinnersHTML(key) {
     return `<div class="game-winners-title">🏆 Recent winners</div>` +
       list.map(w => {
         const side = w.side
-          ? (w.side === "red" ? "🔴 Crimson" : "🔵 Himalaya Blue") +
+          ? (w.side === "red" ? "🔴 R · Red" : "🔵 B · Blue") +
             (w.handName ? " · " + esc(w.handName) : "") + " — "
           : "";
         const names = (w.names || []).length
@@ -17558,7 +17701,7 @@ async function renderMerchantOrders() {
     <h4 class="admin-heading">🧾 My coin orders</h4>
     <div class="coin-order-list">${mySellerOrders.length
       ? mySellerOrders.map(coinOrderCardHTML).join("")
-      : `<p class="empty-note">No orders yet. Buyers find you in 🏪 Buy from Seller.</p>`}</div>`;
+      : `<p class="empty-note">No orders yet. Buyers find you from 🪙 Buy Coins → Buy from a seller.</p>`}</div>`;
   $("seller-profile-save-btn").addEventListener("click", saveSellerProfile);
   bindCoinOrderButtons(body);
 }
@@ -18316,6 +18459,19 @@ function refreshRoomMoreSheet() {
   const gamesBtn = $("room-more-games-btn");
   if (gamesBtn)
     gamesBtn.classList.toggle("hidden", !canEditRoomGames(currentRoom));
+  const canMod = !!(currentRoom && canModerateRoom(currentRoom));
+  const welcomeBtn = $("room-more-welcome-btn");
+  if (welcomeBtn) {
+    welcomeBtn.classList.toggle("hidden", !canMod);
+    welcomeBtn.textContent = currentRoomWelcome
+      ? "👋 Edit welcome" : "👋 Set welcome";
+  }
+  const announceBtn = $("room-more-announcement-btn");
+  if (announceBtn) {
+    announceBtn.classList.toggle("hidden", !canMod);
+    announceBtn.textContent = currentRoomAnnouncement
+      ? "📣 Edit announcement" : "📣 Set announcement";
+  }
   const btn = $("room-more-topic-btn");
   if (currentRoom && canModerateRoom(currentRoom)) {
     btn.textContent = currentRoomTopic
@@ -18568,8 +18724,27 @@ function init() {
   $("cr-create-btn").addEventListener("click", createRoom);
   $("cr-name").addEventListener("keydown", (e) => { if (e.key === "Enter") createRoom(); });
   $("room-admin-btn").addEventListener("click", () => {
+    if (!currentRoom) return;
+    if (!canModerateRoom(currentRoom)) {
+      toast("🛡️ This room is managed by " + roomManagerName(currentRoom));
+      return;
+    }
     renderRoomUsers();
     $("room-users-panel").classList.toggle("hidden");
+  });
+  $("room-close-btn").addEventListener("click", () => showView("chatrooms"));
+  $("room-online-btn").addEventListener("click", () => {
+    renderRoomUsers();
+    $("room-users-panel").classList.toggle("hidden");
+  });
+  $("room-fav-btn").addEventListener("click", () => {
+    if (currentRoom) toggleFavRoom(currentRoom.id);
+  });
+  $("room-bar-more-btn").addEventListener("click", () => {
+    const sheet = $("room-more-sheet");
+    const willShow = sheet.classList.contains("hidden");
+    closeChatPanels();
+    if (willShow) { refreshRoomMoreSheet(); sheet.classList.remove("hidden"); }
   });
   $("coin-history-open-btn").addEventListener("click", openCoinHistory);
   $("coin-history-back-btn").addEventListener("click", closeCoinHistory);
@@ -18745,12 +18920,18 @@ function init() {
     openRoomGames();
   });
   $("room-games-save-btn").addEventListener("click", saveRoomGames);
+  $("room-more-welcome-btn").addEventListener("click", () => {
+    closeChatPanels(); setRoomEntryText("welcome");
+  });
+  $("room-more-announcement-btn").addEventListener("click", () => {
+    closeChatPanels(); setRoomEntryText("announcement");
+  });
   $("room-more-leave-btn").addEventListener("click", () => showView("chatrooms"));
   $("pm-more-friend-btn").addEventListener("click", sendFriendRequestFromPM);
   $("pm-more-close-btn").addEventListener("click", () => showView("friends"));
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, #room-emoji-btn, #pm-emoji-btn"))
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, #room-emoji-btn, #pm-emoji-btn, #room-bar-more-btn"))
       closeChatPanels();
   });
 

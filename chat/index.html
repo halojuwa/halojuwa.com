@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219v20j">
+<link rel="stylesheet" href="styles.css?v=20261220v20n">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20j</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20n</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -117,15 +117,27 @@
 
   <!-- ROOM -->
   <section id="view-room" class="view hidden">
-    <div class="chat-header">
-      <button class="icon-btn" data-back="chatrooms">‹</button>
-      <div class="chat-title-wrap">
-        <div id="room-title" class="chat-title">Room</div>
-        <div id="room-topic" class="room-topic hidden"></div>
-        <div id="room-online" class="chat-sub">0 online</div>
+    <div class="room-entry-head">
+      <div class="room-pill-bar">
+        <div class="room-pill">
+          <span class="room-pill-icon" aria-hidden="true">🎮</span>
+          <span id="room-title" class="room-pill-title">Room</span>
+          <button type="button" id="room-close-btn" class="room-pill-close" title="Leave room" aria-label="Leave room">✕</button>
+        </div>
       </div>
-      <button id="room-admin-btn" class="icon-btn hidden" title="Room admin">⚙️</button>
-      <button id="room-users-btn" class="icon-btn" title="People in room">👥</button>
+      <div class="room-online-bar">
+        <button type="button" id="room-online-btn" class="room-online-btn" title="People in room">
+          <span class="room-online-dot" aria-hidden="true"></span>
+          <span id="room-online">0 online</span><span aria-hidden="true">›</span>
+        </button>
+        <span class="room-online-actions">
+          <button type="button" id="room-users-btn" class="room-bar-btn" title="People in room" aria-label="People in room">👥</button>
+          <button type="button" id="room-fav-btn" class="room-bar-btn" title="Add to favorites" aria-label="Add to favorites">☆</button>
+          <button type="button" id="room-admin-btn" class="room-bar-btn" title="Room moderation" aria-label="Room moderation">🛡️</button>
+          <button type="button" id="room-bar-more-btn" class="room-bar-btn" title="Room options" aria-label="Room options">⋯</button>
+        </span>
+      </div>
+      <div id="room-topic" class="room-topic hidden"></div>
     </div>
     <div id="room-users-panel" class="users-panel hidden"></div>
     <div id="room-messages" class="messages"></div>
@@ -140,6 +152,8 @@
     </div>
     <div id="room-more-sheet" class="chat-more-sheet hidden">
       <button type="button" id="room-more-topic-btn">📌 Topic</button>
+      <button type="button" id="room-more-welcome-btn" class="hidden">👋 Edit welcome</button>
+      <button type="button" id="room-more-announcement-btn" class="hidden">📣 Edit announcement</button>
       <button type="button" id="room-more-fav-btn">⭐ Add to favorites</button>
       <button type="button" id="room-more-games-btn" class="hidden">🎮 Room Games</button>
       <button type="button" id="room-more-leave-btn" class="danger">🚪 Leave room</button>
@@ -390,9 +404,6 @@
       <button class="menu-card" data-menu="spin" data-search="daily spin wheel free coins lucky"><span class="menu-card-icon">🎡</span><b id="menu-spin-label">Daily Spin</b><small>Free coins daily</small></button>
       <button class="menu-card" data-menu="invite-friends" data-search="invite friends referral earn bonus"><span class="menu-card-icon">🎁</span><b>Invite Friends</b><small>+20,000 each</small></button>
       <button id="menu-seller-card" class="menu-card" data-menu="become-merchant" data-search="become seller merchant mentor panel sell coins"><span class="menu-card-icon" id="menu-seller-icon">🏪</span><b id="menu-seller-label">Become Seller</b><small id="menu-seller-sub">Merchant / Mentor</small></button>
-      <button class="menu-card menu-card-vip" data-menu="vip" data-search="vip star silver gold diamond membership premium"><span class="menu-card-icon">⭐</span><b id="menu-vip-label">Star VIP</b><small id="menu-vip-sub">Silver · Gold · Diamond</small></button>
-      <button class="menu-card menu-card-lucky" data-menu="lucky-draw" data-search="lucky draw tickets prize pot win raffle"><span class="menu-card-icon">🎟️</span><b>Lucky Draw</b><small>Buy tickets · win pot</small></button>
-      <button class="menu-card menu-card-sellers" data-menu="sellers" data-search="buy coins seller merchant mentor hmt order esewa khalti"><span class="menu-card-icon">🏪</span><b>Buy from Seller</b><small>Coin orders · escrow safe</small></button>
       <button class="menu-card" data-menu="streak" data-search="streak daily login fire bonus"><span class="menu-card-icon">🔥</span><b>Streak</b><small id="menu-streak-label">Daily login bonus</small></button>
     </div>
   </div>
@@ -737,7 +748,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20j</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20n</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -956,29 +967,29 @@
     <section id="game-patti" class="game-pane hidden">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="patti" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="patti-winners" class="game-winners"></div>
-      <div class="patti-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="patti-hero-title">🏔️🗡️ Gurkha Patti 🇳🇵</div><p>🔴 <b>Crimson</b> vs 🔵 <b>Himalaya Blue</b> — three cards each. Back a side, or bet on the winning hand. Pick a tile and amount, then tap <b>Start &amp; Bet</b> — your first bet opens the round and betting stays open 60 seconds.</p></div>
+      <div class="patti-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="patti-hero-title">🏔️🗡️ Gurkha Patti 🇳🇵</div><p><b>R = Red (Crimson)</b> vs <b>B = Blue (Himalaya)</b> — three cards each. Back a side, or bet on the winning hand. Pick a tile and amount, then tap <b>Start &amp; Bet</b> — your first bet opens the round and betting stays open 60 seconds.</p></div>
       <div id="patti-status" class="bot-status"></div>
       <label class="field-label">Your bet amount 🪙 (100 – 20,000 per bet)</label>
       <div class="bet-row" id="patti-bets"><button type="button" class="bet-chip" data-game-bet="patti" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="20000">🪙 20k</button></div>
       <div class="custom-bet-row"><label for="patti-custom-bet">Custom bet 🪙</label><input id="patti-custom-bet" class="field custom-bet-input" data-custom-bet="patti" type="number" inputmode="numeric" min="100" max="20000" step="1" value="500" aria-label="Custom bet amount"></div>
       <div class="patti-tiles" id="patti-tiles">
-        <button type="button" class="patti-tile patti-tile-red" data-patti-option="red"><span class="patti-tile-name">🔴 Crimson</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="red"></span></button>
-        <button type="button" class="patti-tile patti-tile-blue" data-patti-option="blue"><span class="patti-tile-name">🔵 Himalaya Blue</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="blue"></span></button>
-        <button type="button" class="patti-tile" data-patti-option="jutt"><span class="patti-tile-name">👥 Pair · Jutt</span><span class="patti-tile-odds">2.5×</span><span class="patti-tile-total" data-patti-total="jutt"></span></button>
-        <button type="button" class="patti-tile" data-patti-option="color"><span class="patti-tile-name">🎨 Color</span><span class="patti-tile-odds">10×</span><span class="patti-tile-total" data-patti-total="color"></span></button>
-        <button type="button" class="patti-tile" data-patti-option="run"><span class="patti-tile-name">📈 Run</span><span class="patti-tile-odds">15×</span><span class="patti-tile-total" data-patti-total="run"></span></button>
-        <button type="button" class="patti-tile" data-patti-option="doublerun"><span class="patti-tile-name">💎 Double Run</span><span class="patti-tile-odds">100×</span><span class="patti-tile-total" data-patti-total="doublerun"></span></button>
-        <button type="button" class="patti-tile patti-tile-wide" data-patti-option="tirel"><span class="patti-tile-name">👑 Trio · Tirel</span><span class="patti-tile-odds">150×</span><span class="patti-tile-total" data-patti-total="tirel"></span></button>
+        <button type="button" class="patti-tile patti-tile-red" data-patti-option="red" aria-label="R — Red, Crimson side"><span class="patti-tile-badge patti-badge-red" aria-hidden="true">R</span><span class="patti-tile-name">Red · Crimson</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="red"></span></button>
+        <button type="button" class="patti-tile patti-tile-blue" data-patti-option="blue" aria-label="B — Blue, Himalaya side"><span class="patti-tile-badge patti-badge-blue" aria-hidden="true">B</span><span class="patti-tile-name">Blue · Himalaya</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="blue"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="jutt" aria-label="Jutt — Pair hand"><span class="patti-tile-badge patti-badge-hand" aria-hidden="true">J</span><span class="patti-tile-name">Jutt · Pair</span><span class="patti-tile-odds">2.5×</span><span class="patti-tile-total" data-patti-total="jutt"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="color" aria-label="Color hand — all three cards same suit"><span class="patti-tile-badge patti-badge-hand" aria-hidden="true">🎨</span><span class="patti-tile-name">Color</span><span class="patti-tile-note">same suit</span><span class="patti-tile-odds">10×</span><span class="patti-tile-total" data-patti-total="color"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="run" aria-label="Run hand"><span class="patti-tile-badge patti-badge-hand" aria-hidden="true">↗</span><span class="patti-tile-name">Run</span><span class="patti-tile-odds">15×</span><span class="patti-tile-total" data-patti-total="run"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="doublerun" aria-label="Double Run hand"><span class="patti-tile-badge patti-badge-hand patti-badge-wide" aria-hidden="true">↗↗</span><span class="patti-tile-name">Double Run</span><span class="patti-tile-odds">100×</span><span class="patti-tile-total" data-patti-total="doublerun"></span></button>
+        <button type="button" class="patti-tile patti-tile-wide" data-patti-option="tirel" aria-label="Trio — Tirel hand"><span class="patti-tile-badge patti-badge-hand" aria-hidden="true">3</span><span class="patti-tile-name">Trio · Tirel</span><span class="patti-tile-odds">150×</span><span class="patti-tile-total" data-patti-total="tirel"></span></button>
       </div>
       <button id="patti-bet-btn" class="btn-primary game-play-btn">🗡️ Start &amp; Bet</button>
       <div id="patti-my-bets" class="patti-my-bets"></div>
       <details class="patti-rules"><summary>ℹ️ Gurkha Patti rules</summary>
-        <p>No free opening: the first bet opens the round. Pick a tile + amount and tap <b>Start &amp; Bet</b>, or type <b>!bet red 500</b> — that bet opens the round and betting stays open 60 seconds. The deal is sealed before betting — its SHA-256 fingerprint is shown in the panel, and the secret seed is revealed after the result so anyone can verify the exact cards.</p>
-        <p>Keep betting for 60 seconds by tapping a tile + <b>Place Bet</b>, or type <b>!bet red 500</b>. Several bets are fine: each bet 🪙 100–20,000, up to 50 bets and 🪙 1,000,000 per player each round.</p>
-        <p>🔴 Crimson or 🔵 Himalaya Blue pays <b>1.8×</b> total (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: Pair/Jutt 2.5× · Color 10× · Run 15× · Double Run 100× · Trio/Tirel 150×.</p>
+        <p>No free opening: the first bet opens the round. Pick a tile + amount and tap <b>Start &amp; Bet</b>, or type <b>!bet r 500</b> (R = Red) or <b>!bet b 500</b> (B = Blue) — that bet opens the round and betting stays open 60 seconds. The deal is sealed before betting — its SHA-256 fingerprint is shown in the panel, and the secret seed is revealed after the result so anyone can verify the exact cards.</p>
+        <p>Keep betting for 60 seconds by tapping a tile + <b>Place Bet</b>, or type <b>!bet r 500</b> / <b>!bet b 500</b>. Several bets are fine: each bet 🪙 100–20,000, up to 50 bets and 🪙 1,000,000 per player each round.</p>
+        <p><b>R (Red · Crimson)</b> or <b>B (Blue · Himalaya)</b> pays <b>1.8×</b> total (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×.</p>
         <p>Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card. Runs rank A-K-Q, then A-2-3, then K-Q-J down to 4-3-2. No ties — equal hands are split by their cards, then a fixed card order. Cards flip one by one, winnings land together, and a round that cannot settle refunds every bet.</p>
       </details>
-      <p class="game-payouts">Chat commands: <b>!bet red 500</b> opens a round with your bet · <b>!start</b> shows the betting panel · <b>!bet tirel 100</b> (also blue, jutt, color, run, doublerun)</p>
+      <p class="game-payouts">Chat commands: <b>!bet r 500</b> = Red · <b>!bet b 500</b> = Blue (full names <b>red</b>/<b>blue</b> also work) · <b>!start</b> shows the betting panel · hands: <b>jutt, color, run, doublerun, tirel</b></p>
     </section>
 
     <section id="game-dice" class="game-pane hidden">
@@ -1754,7 +1765,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19v20j</b></p>
+    <p class="about-line">Version <b>2026.12.20v20n</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1890,6 +1901,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219v20j"></script>
+<script src="app.js?v=20261220v20n"></script>
 </body>
 </html>

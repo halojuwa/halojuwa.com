@@ -1971,7 +1971,7 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .avatar.has-frame.frame-art-official{box-shadow:0 0 0 3px var(--bg),0 0 24px rgba(250,204,21,.9),0 0 42px rgba(255,46,126,.6)}
 .avatar.has-frame.frame-art-official::after{inset:-7.5%;padding:max(3px,6.4%)}
 
-/* Gurkha Patti — Crimson vs Himalaya Blue, HeyChum own design */
+/* Gurkha Patti — R Red/Crimson vs B Blue/Himalaya, HeyChum own design (v20n labels) */
 .patti-hero, .patti-banner {
   position: relative; overflow: hidden; text-align: center;
   background: linear-gradient(120deg, #7f1d2d 0%, #dc143c 38%, #1e3a8a 78%, #003893 100%);
@@ -2038,7 +2038,22 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .patti-tile-wide { grid-column: span 2; }
 .patti-tile.selected { outline: 2px solid #ffd54d; box-shadow: 0 0 16px rgba(255,213,77,.4); }
 .patti-tile:disabled { opacity: .55; cursor: default; }
+.patti-tile-badge {
+  display: grid; place-items: center; width: 46px; height: 46px; flex: none;
+  border-radius: 50%; font-size: 25px; font-weight: 1000; line-height: 1;
+  color: #fff; border: 2px solid rgba(255,255,255,.85);
+  box-shadow: 0 6px 16px rgba(0,0,0,.35), inset 0 2px 5px rgba(255,255,255,.35);
+  text-shadow: 0 2px 5px rgba(0,0,0,.45);
+}
+.patti-badge-red { background: radial-gradient(circle at 32% 28%, #ff6b81, #dc143c 58%, #7f1d2d); }
+.patti-badge-blue { background: radial-gradient(circle at 32% 28%, #60a5fa, #2563eb 58%, #003893); }
+.patti-badge-hand {
+  background: radial-gradient(circle at 32% 28%, #ffe082, #f59e0b 58%, #92400e);
+  color: #451a03; font-size: 23px; text-shadow: none;
+}
+.patti-badge-wide { width: 58px; border-radius: 999px; font-size: 20px; letter-spacing: -2px; }
 .patti-tile-name { font-weight: 1000; font-size: 14.5px; }
+.patti-tile-note { font-size: 11.5px; font-weight: 800; color: var(--muted); margin-top: -2px; }
 .patti-tile-odds { font-weight: 1000; color: #ffd54d; font-size: 16px; }
 .patti-tile-total { font-size: 12px; color: var(--muted); min-height: 15px; }
 .patti-my-bets { margin-top: 10px; }
@@ -2173,8 +2188,6 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .vip-name-diamond{background-image:linear-gradient(90deg,#38bdf8,#818cf8,#f0abfc,#facc15,#ffffff,#38bdf8)}
 @keyframes vip-name-shine{to{background-position:220% 0}}
 .vip-boost-badge{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:linear-gradient(90deg,#ff2e7e,#f59e0b);color:#fff;font-size:11px;font-weight:900;vertical-align:middle}
-.menu-card-vip{border:1px solid rgba(250,204,21,.65)!important;background:linear-gradient(145deg,rgba(30,27,75,.95),rgba(120,53,15,.75))!important}
-.menu-card-lucky{border:1px solid rgba(244,114,182,.55)!important}
 .store-tab-vip{color:#fde68a}
 .vip-hero,.lucky-hero{position:relative;overflow:hidden;text-align:center;border-radius:26px;padding:28px 18px 20px;margin-bottom:14px;background:radial-gradient(circle at 50% 0,rgba(250,204,21,.38),transparent 55%),linear-gradient(160deg,#1e1b4b,#0d1330 58%,#451a03);border:1px solid rgba(250,204,21,.55);box-shadow:0 16px 38px rgba(0,0,0,.35)}
 .vip-hero h2,.lucky-hero h2{font-size:28px;margin:4px 0 6px;color:#fff7cc}
@@ -2276,7 +2289,6 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 #view-room .composer input,#view-pm .composer input{min-width:0}
 
 /* Merchant Network + Coin Orders (v20j) */
-.menu-card-sellers{border:1px solid rgba(46,230,107,.55)!important;background:linear-gradient(145deg,rgba(20,60,45,.95),rgba(13,19,48,.9))!important}
 .sellers-hero{position:relative;overflow:hidden;text-align:center;border-radius:26px;padding:28px 18px 20px;margin-bottom:14px;background:radial-gradient(circle at 50% 0,rgba(46,230,107,.32),transparent 55%),linear-gradient(160deg,#14532d,#0d1330 60%,#451a03);border:1px solid rgba(46,230,107,.5);box-shadow:0 16px 38px rgba(0,0,0,.35)}
 .sellers-hero h2{font-size:27px;margin:4px 0 6px;color:#dcfce7}
 .sellers-hero p{color:#c7d2fe;margin:0 0 14px}
@@ -2315,3 +2327,42 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 @media(max-width:420px){.seller-card-actions{flex-wrap:wrap}.seller-card-actions .btn-primary{flex:1 1 100%}}
 .seller-card .card-sub{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 #view-sellers{padding-bottom:110px}
+
+/* v20k: Star VIP in Store only; 6 store tabs wrap 3-per-row
+   so Star VIP + Lucky Draw are fully visible on phones. */
+#view-store .store-tabs{display:grid;grid-template-columns:repeat(3,1fr);overflow:visible}
+#view-store .store-tab{padding:0 4px;font-size:12.5px;white-space:nowrap}
+
+/* v20m room entry model: room pill + online bar + welcome card.
+   Own HeyChum pink/navy + prayer-flag colours, no voice part. */
+.room-entry-head{flex:none;background:var(--card);border-bottom:1px solid rgba(255,255,255,.07);padding:10px 12px 8px}
+.room-pill-bar{display:flex}
+.room-pill{display:inline-flex;align-items:center;gap:8px;max-width:100%;background:var(--grad);color:#fff;border-radius:999px;padding:8px 8px 8px 16px;font-weight:1000;box-shadow:0 8px 22px rgba(255,46,126,.35)}
+.room-pill-icon{font-size:18px;flex:none}
+.room-pill-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
+.room-pill-title .official-badge{background:rgba(255,255,255,.22);color:#fff;margin-left:7px}
+.room-pill-close{flex:none;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.22);color:#fff;font-weight:1000;display:flex;align-items:center;justify-content:center}
+.room-pill-close:active{background:rgba(0,0,0,.4)}
+.room-online-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;background:var(--field);border:1px solid rgba(255,255,255,.07);border-radius:999px;padding:5px 8px 5px 14px}
+.room-online-btn{display:inline-flex;align-items:center;gap:7px;color:var(--text);font-weight:900;font-size:15px;padding:6px 2px;min-width:0}
+.room-online-dot{width:11px;height:11px;border-radius:50%;background:#2ee66b;box-shadow:0 0 9px rgba(46,230,107,.8);flex:none}
+.room-online-actions{display:inline-flex;align-items:center;gap:2px;flex:none}
+.room-bar-btn{width:40px;height:40px;border-radius:50%;font-size:20px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.room-bar-btn:active{background:rgba(255,255,255,.09)}
+.room-bar-btn.is-fav{color:#ffd54d;text-shadow:0 0 12px rgba(255,213,77,.75)}
+.room-bar-btn.can-mod{color:#7dd3fc}
+#view-room .room-topic{margin:8px 4px 0;white-space:normal}
+.room-entry-card{align-self:stretch;background:linear-gradient(160deg,rgba(255,46,126,.13),rgba(0,56,147,.16) 55%,rgba(23,30,69,.65));border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:14px 16px 12px;box-shadow:0 10px 26px rgba(0,0,0,.25)}
+.room-entry-flags{display:flex;gap:5px;margin-bottom:11px}
+.room-entry-flags i{flex:1;height:6px;border-radius:99px}
+.room-entry-flags i:nth-child(1){background:#2563eb}.room-entry-flags i:nth-child(2){background:#f8fafc}.room-entry-flags i:nth-child(3){background:#dc143c}.room-entry-flags i:nth-child(4){background:#16a34a}.room-entry-flags i:nth-child(5){background:#facc15}
+.room-entry-welcome{color:#bcd3ff;font-size:15.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.room-entry-room{color:#ff8a3d;font-weight:1000}
+.room-entry-topic{margin-top:10px;color:#ffe082;font-weight:850;font-size:14.5px;overflow-wrap:anywhere}
+.room-entry-line{margin-top:9px;color:#bcd3ff;font-size:14.5px;line-height:1.5;overflow-wrap:anywhere}
+.room-entry-line b{color:#fff}
+.room-entry-announce{margin-top:11px;background:rgba(255,122,0,.14);border:1px solid rgba(255,138,61,.45);color:#ffd9b3;border-radius:14px;padding:10px 12px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.entry-bubble .avatar.entry-avatar{width:30px;height:30px;font-size:16px;flex:none}
+.entry-bubble.exit-bubble{background:rgba(255,255,255,.08);color:var(--muted);border:1px solid rgba(255,255,255,.14);font-weight:800}
+.vip-grand-entry .avatar.entry-avatar{width:34px;height:34px;font-size:18px;flex:none}
+@media (max-width:380px){.room-pill-title{font-size:14.5px}.room-bar-btn{width:36px;height:36px;font-size:18px}.room-entry-welcome{font-size:14.5px}}
