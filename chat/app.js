@@ -2096,6 +2096,18 @@ let me = null;            // my profile object (users/{uid})
 let myUid = null;
 let currentRoom = null;
 let currentPM = null;     // {uid, username, avatar, color, level}
+/* Multi-tab chat (v20s): several rooms + PMs stay open at once.
+   Each tab owns its listeners, presence, cached messages and
+   unread count; only the active tab renders into the single
+   room/PM view. Navigating away keeps every tab alive. */
+const MAX_CHAT_TABS = 10;
+let chatTabs = [];        // tab objects, in open order
+let activeChatTabKey = null;
+const chatTabKeyOf = (kind, id) => kind + ":" + id;
+const findChatTab = (key) => chatTabs.find(t => t.key === key) || null;
+const activeChatTab = () => findChatTab(activeChatTabKey);
+const chatTabCanOpen = (existing, count) =>
+  !!existing || count < MAX_CHAT_TABS;
 let modalUser = null;     // user shown on user-profile page {uid, ...profile}
 let profileReturn = { view: "feed", roomId: null, pmUid: null };
 let profileLoadToken = 0;
@@ -2131,6 +2143,8 @@ let lastRoomUsers = {};     // uid -> presence entry in current room
 let currentRoomTopic = "";
 let currentRoomWelcome = "";
 let currentRoomAnnouncement = "";
+let currentRoomLocked = false;
+let currentRoomSilenced = false;
 let currentMutedUntil = 0;
 let roomEnteredAt = 0;
 let openingRoom = false;
@@ -2203,7 +2217,8 @@ const loading = (on) => $("loading").classList.toggle("hidden", !on);
 const PREFS_KEY = "heychum_prefs_v1";
 function loadPrefs() {
   const d = { notifications: true, sound: true, theme: "dark",
-    footprints: true };
+    footprints: true, chatStyle: "comfortable", chatFont: "medium",
+    chatBg: "navy", gameDisplay: "full" };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
     return { ...d, ...(raw && typeof raw === "object" ? raw : {}) };
@@ -2217,6 +2232,22 @@ function savePrefs() {
 function applyTheme() {
   document.documentElement.dataset.theme =
     hcPrefs.theme === "light" ? "light" : "dark";
+}
+const CHAT_STYLES = ["comfortable", "compact"];
+const CHAT_FONTS = ["small", "medium", "large"];
+const CHAT_BGS = ["navy", "himalaya", "rose", "forest", "midnight"];
+function applyChatAppearance() {
+  if (!CHAT_STYLES.includes(hcPrefs.chatStyle))
+    hcPrefs.chatStyle = "comfortable";
+  if (!CHAT_FONTS.includes(hcPrefs.chatFont)) hcPrefs.chatFont = "medium";
+  if (!CHAT_BGS.includes(hcPrefs.chatBg)) hcPrefs.chatBg = "navy";
+  if (!["full", "mini"].includes(hcPrefs.gameDisplay))
+    hcPrefs.gameDisplay = "full";
+  document.body.dataset.chatStyle = hcPrefs.chatStyle;
+  document.body.dataset.chatFont = hcPrefs.chatFont;
+  document.body.dataset.chatBg = hcPrefs.chatBg;
+  const gm = document.getElementById("games-modal");
+  if (gm) gm.classList.toggle("game-mini", hcPrefs.gameDisplay === "mini");
 }
 const PRESENCE_STATUSES = ["online", "busy", "away", "offline"];
 function presenceOf(u) {
@@ -3912,7 +3943,7 @@ async function handleBannedAccount() {
       await db.ref("users/" + uid).update({ online: false, lastSeen: now() });
     }
   } catch (e) { /* still sign out below */ }
-  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  closeAllChatTabs();
   detachAll();
   clearSavedViewState();
   $("admin-modal").classList.add("hidden");
@@ -4274,7 +4305,8 @@ function setupPresence() {
     if (snap.val() === true) {
       myRef.onDisconnect().update({ online: false, lastSeen: firebase.database.ServerValue.TIMESTAMP });
       myRef.update({ online: true, lastSeen: now() });
-      if (currentRoom) joinRoomPresence(currentRoom);
+      chatTabs.filter(t => t.kind === "room")
+        .forEach(t => joinRoomPresence(t.room));
     }
   });
 }
@@ -4392,20 +4424,30 @@ async function enterApp(user) {
     customRooms = s.exists() ? s.val() : {};
     customRoomsLoaded = true;
     Object.keys(customRooms).forEach(watchRoomCount);
-    if (currentRoom && currentRoom.custom) {
-      if (!customRooms[currentRoom.id]) {
-        // The room was deleted (by staff) while we were inside it.
-        toast("This room was deleted by Admin/Owner staff.");
-        showView("chatrooms");
-        return;
+    // v20s: keep every open custom-room tab fresh; a deleted
+    // room closes its tab (next tab opens if it was active).
+    let deletedOpenRoom = false;
+    [...chatTabs].forEach(tab => {
+      if (tab.kind !== "room" || !tab.room.custom) return;
+      if (!customRooms[tab.room.id]) {
+        deletedOpenRoom = true;
+        closeChatTab(tab.key);
+      } else {
+        tab.room = normalizeCustomRoom(tab.room.id,
+          customRooms[tab.room.id]);
       }
-      currentRoom = normalizeCustomRoom(currentRoom.id, customRooms[currentRoom.id]);
-      // Reflect a staff rename immediately in the room header.
+    });
+    if (deletedOpenRoom)
+      toast("This room was deleted by Admin/Owner staff.");
+    if (currentRoom && currentRoom.custom) {
+      const tab = activeChatTab();
+      if (tab && tab.kind === "room") currentRoom = tab.room;
       $("room-title").innerHTML = esc(currentRoom.icon + " " + currentRoom.name) +
         (currentRoom.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
       refreshRoomEntryBar();
       renderRoomEntryCard();
     }
+    renderChatTabs();
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderAdminRooms();
@@ -4503,6 +4545,7 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  closeAllChatTabs();
   clearRedEnvelopePins();
   clearSavedViewState(); // logged out: refresh stays on login
   if (expirySweepTimer) { clearInterval(expirySweepTimer); expirySweepTimer = null; }
@@ -4528,6 +4571,8 @@ function leaveApp() {
   adminSelectedUid = null;
   lastRoomUsers = {};
   currentRoomTopic = "";
+  currentRoomLocked = false;
+  currentRoomSilenced = false;
   currentMutedUntil = 0;
   $("admin-modal").classList.add("hidden");
   $("admin-panel-modal").classList.add("hidden");
@@ -4557,6 +4602,352 @@ function leaveApp() {
   showAuth("login");
 }
 
+
+/* ---------------- Multi-tab chat (v20s) ---------------- */
+function tabListen(tab, ref, event, cb) {
+  ref.on(event, cb);
+  tab.listeners.push({ ref, event, cb });
+}
+function detachChatTab(tab) {
+  (tab.listeners || []).forEach(l => {
+    try { l.ref.off(l.event, l.cb); } catch (e) { /* already off */ }
+  });
+  tab.listeners = [];
+}
+const isChatTabVisible = (tab) => !!tab &&
+  tab.key === activeChatTabKey &&
+  currentViewName === (tab.kind === "room" ? "room" : "pm");
+function renderChatTabs(scrollActive) {
+  const bar = $("chat-tab-bar");
+  const list = $("chat-tab-list");
+  if (!bar || !list) return;
+  bar.classList.toggle("hidden", !me);
+  document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]")
+    .forEach(t => t.classList.toggle("active",
+      t.dataset.tab === currentViewName));
+  list.innerHTML = chatTabs.map(tab => {
+    const active = tab.key === activeChatTabKey &&
+      (currentViewName === "room" || currentViewName === "pm");
+    const icon = tab.kind === "room"
+      ? '<span class="chat-tab-icon" aria-hidden="true">' +
+        esc(tab.room.icon || "💬") + "</span>"
+      : avatarHTML(tab.pm);
+    const name = tab.kind === "room" ? tab.room.name : tab.pm.username;
+    return '<span class="chat-tab' + (active ? " active" : "") + '">' +
+      '<button type="button" class="chat-tab-main" data-chat-tab="' +
+        esc(tab.key) + '" title="' + esc(name) + '">' + icon +
+        '<span class="chat-tab-name">' + esc(name) + "</span>" +
+        (tab.unread > 0
+          ? '<span class="chat-tab-unread">' +
+            (tab.unread > 99 ? "99+" : tab.unread) + "</span>" : "") +
+      "</button>" +
+      '<button type="button" class="chat-tab-close" data-chat-tab-close="' +
+        esc(tab.key) + '" title="Close ' + esc(name) +
+        '" aria-label="Close ' + esc(name) + '">✕</button></span>';
+  }).join("");
+  list.querySelectorAll("[data-chat-tab]").forEach(btn =>
+    btn.addEventListener("click", () => activateChatTab(btn.dataset.chatTab)));
+  list.querySelectorAll("[data-chat-tab-close]").forEach(btn =>
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeChatTab(btn.dataset.chatTabClose);
+    }));
+  const activeEl = bar.querySelector(".chat-tab.active");
+  if (scrollActive && activeEl && activeEl.scrollIntoView)
+    activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function noteChatTabMessage(tab, m) {
+  if (!isChatTabVisible(tab) && m && m.uid !== myUid) {
+    tab.unread = (tab.unread || 0) + 1;
+    renderChatTabs();
+  }
+}
+function startChatBotTimer() {
+  if (botTickTimer) return;
+  botTickTimer = setInterval(() => {
+    chatTabs.filter(t => t.kind === "room")
+      .forEach(t => botGameTick(t.room.id));
+  }, 1000);
+}
+function syncActiveRoomGlobals(tab) {
+  currentRoom = tab.room;
+  currentPM = null;
+  roomEnteredAt = tab.enteredAt;
+  currentRoomTopic = tab.topic || "";
+  currentRoomWelcome = tab.welcome || "";
+  currentRoomAnnouncement = tab.announcement || "";
+  currentRoomLocked = !!tab.locked;
+  currentRoomSilenced = !!tab.silenced;
+  currentMutedUntil = tab.mutedUntil || 0;
+  lastRoomUsers = tab.users || {};
+  botGame = tab.botGame || null;
+  botGameRoomId = tab.room.id;
+}
+function rebuildRoomMessages(tab) {
+  const box = $("room-messages");
+  box.innerHTML =
+    '<div id="room-entry-card" class="room-entry-card"></div>' +
+    '<div class="system-msg">💬 Messages before you joined are not shown.</div>';
+  renderRoomEntryCard();
+  tab.items.forEach(item => {
+    if (item.type === "msg") renderRoomMessage(item.m, item.key, false);
+    else if (item.type === "entry") renderRoomEntryBubble(item.u);
+    else if (item.type === "exit") renderRoomExitBubble(item.u);
+  });
+  scrollBottom(box);
+}
+function rebuildPMMessages(tab) {
+  const box = $("pm-messages");
+  box.innerHTML = "";
+  tab.items.forEach(item => renderPMMessage(item.m, item.key, false));
+  scrollBottom(box);
+}
+function activateChatTab(key, opts) {
+  const tab = findChatTab(key);
+  if (!tab || !me) return false;
+  closeAllModals();
+  detachAll(); // view listeners only; tab listeners stay alive
+  activeChatTabKey = tab.key;
+  tab.unread = 0;
+  closeChatPanels();
+  if (tab.kind === "room") {
+    syncActiveRoomGlobals(tab);
+    currentViewName = "room";
+    VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
+    $("app-header").classList.add("hidden");
+    $("room-title").innerHTML = esc(tab.room.icon + " " + tab.room.name) +
+      (tab.room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
+    $("room-topic").classList.add("hidden");
+    $("room-topic").textContent = tab.topic || "";
+    refreshRoomEntryBar();
+    updateMuteUI();
+    $("room-online").textContent =
+      Object.keys(tab.users || {}).length + " online";
+    $("room-users-panel").classList.add("hidden");
+    rebuildRoomMessages(tab);
+    renderRoomUsers();
+    popChatBar("room-chat-bar");
+    watchRedEnvelopePins({ kind: "room", roomId: tab.room.id });
+    renderBotGames();
+    if (!restoringView && !(opts && opts.noFocus)) $("room-input").focus();
+  } else {
+    currentPM = tab.pm;
+    currentRoom = null;
+    pmOpenedAt = tab.openedAt;
+    if (pmFriendRequestSentUid !== tab.pm.uid) pmFriendRequestSentUid = null;
+    currentViewName = "pm";
+    VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
+    $("app-header").classList.add("hidden");
+    $("pm-title").innerHTML = vipNameHTML(tab.pm.username, tab.pm) +
+      roleBadge(tab.pm.role) + verifiedBadge(tab.pm) + vipBadge(tab.pm);
+    $("pm-sub").textContent = presenceLabel(tab.pm);
+    rebuildPMMessages(tab);
+    popChatBar("pm-chat-bar");
+    watchRedEnvelopePins({ kind: "pm", uid: tab.pm.uid });
+    if (!restoringView && !(opts && opts.noFocus)) $("pm-input").focus();
+  }
+  renderChatTabs(true);
+  saveViewState();
+  return true;
+}
+function closeChatTab(key) {
+  const idx = chatTabs.findIndex(t => t.key === key);
+  if (idx < 0) return false;
+  const tab = chatTabs[idx];
+  const wasActive = tab.key === activeChatTabKey;
+  const wasViewing = wasActive && isChatTabVisible(tab);
+  detachChatTab(tab);
+  if (tab.kind === "room" && myUid) {
+    const ref = db.ref("rooms/" + tab.room.id + "/presence/" + myUid);
+    try { ref.onDisconnect().cancel(); } catch (e) { /* ignore */ }
+    ref.remove().catch(() => {});
+  }
+  chatTabs.splice(idx, 1);
+  if (!chatTabs.some(t => t.kind === "room") && botTickTimer) {
+    clearInterval(botTickTimer); botTickTimer = null;
+  }
+  if (wasActive) {
+    const next = chatTabs[Math.min(idx, chatTabs.length - 1)] || null;
+    activeChatTabKey = next ? next.key : null;
+    if (wasViewing) {
+      if (next) return activateChatTab(next.key);
+      currentRoom = null; currentPM = null;
+      botGame = null; botGameRoomId = null;
+      clearRedEnvelopePins();
+      showView(tab.kind === "room" ? "chatrooms" : "friends");
+      renderChatTabs();
+      return true;
+    }
+    currentRoom = null; currentPM = null;
+  }
+  renderChatTabs();
+  saveViewState();
+  return true;
+}
+function closeAllChatTabs() {
+  chatTabs.forEach(tab => {
+    detachChatTab(tab);
+    if (tab.kind === "room" && myUid)
+      db.ref("rooms/" + tab.room.id + "/presence/" + myUid)
+        .remove().catch(() => {});
+  });
+  chatTabs = [];
+  activeChatTabKey = null;
+  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
+  botGame = null; botGameRoomId = null;
+  renderChatTabs();
+}
+function chatTabLimitToast() {
+  toast("💬 Max " + MAX_CHAT_TABS +
+    " open chats. Close a tab first ✕");
+}
+function createRoomTab(room) {
+  const tab = {
+    key: chatTabKeyOf("room", room.id), kind: "room", room,
+    unread: 0, enteredAt: now(), items: [], seen: {}, listeners: [],
+    users: {}, topic: "", welcome: "", announcement: "",
+    locked: false, silenced: false,
+    mutedUntil: 0, botGame: null
+  };
+  tab.items.push({ type: "entry", u: {
+    username: me.username, avatar: me.avatar, color: me.color,
+    level: levelFromXP(me.xp), role: me.role || "",
+    equippedFrame: me.equippedFrame || "",
+    equippedBubble: me.equippedBubble || "",
+    emailVerified: !!me.emailVerified, ...vipSnapshot(me)
+  }});
+  chatTabs.push(tab);
+  joinRoomPresence(room);
+  startChatBotTimer();
+  const msgsRef = db.ref("rooms/" + room.id + "/messages")
+    .orderByChild("ts").startAt(tab.enteredAt).limitToLast(200);
+  tabListen(tab, msgsRef, "child_added", (snap) => {
+    const m = snap.val();
+    if (!m || tab.seen[snap.key] || !(Number(m.ts) >= tab.enteredAt)) return;
+    tab.seen[snap.key] = true;
+    tab.items.push({ type: "msg", m, key: snap.key });
+    if (tab.items.length > 300) tab.items.splice(0, tab.items.length - 300);
+    if (isChatTabVisible(tab)) {
+      renderRoomMessage(m, snap.key, true);
+      scrollBottom($("room-messages"));
+    } else noteChatTabMessage(tab, m);
+  });
+  tabListen(tab, db.ref("rooms/" + room.id + "/botgame"), "value", (snap) => {
+    tab.botGame = snap.exists() ? snap.val() : null;
+    if (isChatTabVisible(tab)) {
+      botGame = tab.botGame; botGameRoomId = room.id;
+      renderBotGames();
+    }
+    botGameTick(room.id);
+  });
+  const presRef = db.ref("rooms/" + room.id + "/presence");
+  tabListen(tab, presRef, "value", (snap) => {
+    tab.users = snap.exists() ? snap.val() : {};
+    if (isChatTabVisible(tab)) {
+      lastRoomUsers = tab.users;
+      $("room-online").textContent = Object.keys(tab.users).length + " online";
+      renderRoomUsers();
+      renderRoomEntryCard();
+      refreshRoomMoreSheet();
+    }
+  });
+  tabListen(tab, presRef, "child_added", (snap) => {
+    if (!snap.key || snap.key === myUid) return;
+    const u = snap.val() || {};
+    if (!((Number(u.ts) || 0) > tab.enteredAt + 400)) return;
+    tab.items.push({ type: "entry", u });
+    if (isChatTabVisible(tab)) {
+      renderRoomEntryBubble(u);
+      scrollBottom($("room-messages"));
+    }
+  });
+  tabListen(tab, presRef, "child_removed", (snap) => {
+    if (!snap.key || snap.key === myUid) return;
+    const u = snap.val() || {};
+    tab.items.push({ type: "exit", u });
+    if (isChatTabVisible(tab)) {
+      renderRoomExitBubble(u);
+      scrollBottom($("room-messages"));
+    }
+  });
+  [["topic", "topic"], ["welcome", "welcome"],
+   ["announcement", "announcement"]].forEach(([node, field]) => {
+    tabListen(tab, db.ref("rooms/" + room.id + "/" + node), "value", (snap) => {
+      tab[field] = snap.exists() ? String(snap.val() || "") : "";
+      if (isChatTabVisible(tab)) {
+        syncActiveRoomGlobals(tab);
+        $("room-topic").textContent = tab.topic;
+        renderRoomEntryCard();
+        refreshRoomMoreSheet();
+      }
+    });
+  });
+  tabListen(tab, db.ref("rooms/" + room.id + "/muted/" + myUid),
+    "value", (snap) => {
+      tab.mutedUntil = snap.exists() ? Number(snap.val()) || 0 : 0;
+      if (isChatTabVisible(tab)) {
+        currentMutedUntil = tab.mutedUntil;
+        updateMuteUI();
+      }
+    });
+  [["locked", "locked"], ["silenced", "silenced"]]
+    .forEach(([node, field]) => {
+      tabListen(tab, db.ref("rooms/" + room.id + "/" + node),
+        "value", (snap) => {
+          tab[field] = snap.exists() && snap.val() === true;
+          if (isChatTabVisible(tab)) {
+            syncActiveRoomGlobals(tab);
+            updateMuteUI();
+            refreshRoomMoreSheet();
+            renderRoomEntryCard();
+          }
+        });
+    });
+  tabListen(tab, db.ref("rooms/" + room.id + "/banned/" + myUid),
+    "value", (snap) => {
+      if (isStaff() || (room.custom && room.ownerUid === myUid)) return;
+      if (snap.exists() && snap.val()) {
+        toast("🚫 You are banned from " + room.name + ".");
+        closeChatTab(tab.key);
+      }
+    });
+  tabListen(tab, db.ref("rooms/" + room.id + "/kicked/" + myUid),
+    "value", (snap) => {
+      if (isStaff()) return;
+      const kickedAt = snap.exists() ? Number(snap.val()) || 0 : 0;
+      if (kickedAt > tab.enteredAt && now() - kickedAt < KICK_BAN_MS) {
+        toast("👢 You were kicked from " + room.name +
+          ". You can re-enter in 10 minutes.");
+        closeChatTab(tab.key);
+      }
+    });
+  renderChatTabs();
+  return tab;
+}
+function createPMTab(pm) {
+  const tab = {
+    key: chatTabKeyOf("pm", pm.uid), kind: "pm", pm,
+    unread: 0, openedAt: now(), items: [], seen: {}, listeners: []
+  };
+  chatTabs.push(tab);
+  const ref = db.ref("pm/" + pmKey(myUid, pm.uid) + "/messages")
+    .limitToLast(80);
+  tabListen(tab, ref, "child_added", (snap) => {
+    const m = snap.val();
+    if (!m || tab.seen[snap.key]) return;
+    tab.seen[snap.key] = true;
+    tab.items.push({ type: "msg", m, key: snap.key });
+    if (tab.items.length > 200) tab.items.splice(0, tab.items.length - 200);
+    if (isChatTabVisible(tab)) {
+      renderPMMessage(m, snap.key, true);
+      scrollBottom($("pm-messages"));
+    } else if ((Number(m.ts) || 0) > tab.openedAt) {
+      noteChatTabMessage(tab, m);
+    }
+  });
+  renderChatTabs();
+  return tab;
+}
 
 /* ---------------- Refresh restore ----------------
    Persist current view (tab / room / PM / panel) so a page refresh
@@ -4588,6 +4979,10 @@ function saveViewState(panelOverride) {
     uid: myUid, view,
     roomId: view === "room" && currentRoom ? currentRoom.id : null,
     pmUid: view === "pm" && currentPM ? currentPM.uid : null,
+    chatTabs: chatTabs.map(t => t.kind === "room"
+      ? { kind: "room", roomId: t.room.id }
+      : { kind: "pm", pmUid: t.pm.uid }),
+    activeChatTab: activeChatTabKey,
     panel: panelOverride !== undefined ? panelOverride : openRestorablePanel(),
     profileUid: view === "user-profile" && modalUser ? modalUser.uid : null,
     profileReturn: view === "user-profile" ? profileReturn : null,
@@ -4626,6 +5021,42 @@ async function restoreViewState() {
   const s = readSavedViewState();
   const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "settings"];
   if (!s) { showView("feed"); return; }
+  // v20s: reopen every saved chat tab in the background first
+  // (presence + listeners), then show the saved view/active tab.
+  if (Array.isArray(s.chatTabs)) {
+    for (const saved of s.chatTabs.slice(0, MAX_CHAT_TABS)) {
+      try {
+        if (saved.kind === "room" && saved.roomId &&
+            !findChatTab(chatTabKeyOf("room", saved.roomId))) {
+          let room = ROOMS.find(r => r.id === saved.roomId) || null;
+          if (!room) {
+            const snap = await db.ref("customRooms/" + saved.roomId)
+              .once("value");
+            if (snap.exists())
+              room = normalizeCustomRoom(saved.roomId, snap.val());
+          }
+          if (room) createRoomTab(room);
+        } else if (saved.kind === "pm" && saved.pmUid &&
+            saved.pmUid !== myUid &&
+            !findChatTab(chatTabKeyOf("pm", saved.pmUid))) {
+          const snap = await db.ref("users/" + saved.pmUid).once("value");
+          if (snap.exists()) {
+            const u = snap.val();
+            createPMTab({ uid: saved.pmUid, username: u.username,
+              avatar: u.avatar, color: u.color,
+              level: levelFromXP(u.xp), role: u.role || "",
+              online: u.online, presenceStatus: u.presenceStatus,
+              lastSeen: u.lastSeen, emailVerified: u.emailVerified,
+              equippedFrame: u.equippedFrame || "", vip: u.vip });
+          }
+        }
+      } catch (e) { /* skip a tab that no longer resolves */ }
+    }
+    if (s.activeChatTab && findChatTab(s.activeChatTab))
+      activeChatTabKey = s.activeChatTab;
+    else if (chatTabs.length) activeChatTabKey = chatTabs[0].key;
+    renderChatTabs();
+  }
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
     if (!room) {
@@ -4713,16 +5144,17 @@ function showView(name) {
   closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
-  document.querySelectorAll("#tab-bar .tab[data-tab]").forEach(t =>
-    t.classList.toggle("active", t.dataset.tab === name));
-  $("tab-bar").classList.toggle("hidden", name === "room" || name === "pm");
+  document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]")
+    .forEach(t => t.classList.toggle("active", t.dataset.tab === name));
   closeChatPanels();
   $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
-  if (name !== "room" && currentRoom) leaveRoom();
-  if (name !== "pm") { currentPM = null;
-    if (redPinContext && redPinContext.kind === "pm")
-      clearRedEnvelopePins(); }
+  // v20s: navigating away keeps open chat tabs (presence +
+  // messages continue); only the active context is released.
+  if (name !== "room") currentRoom = null;
+  if (name !== "pm") currentPM = null;
+  if (name !== "room" && name !== "pm") clearRedEnvelopePins();
   detachAll();
+  renderChatTabs();
   // Save BEFORE rendering: a render error must never leave the
   // previous page saved, or refresh would return there (home).
   saveViewState();
@@ -7485,6 +7917,74 @@ function canModerateRoom(room) {
   if (isStaff()) return true;
   return !!(room.custom && room.ownerUid === myUid);
 }
+/* Lock/silence exemption: room owner + Owner/Staff/Admin team.
+   Pure form (role/uid passed in) so it is headless-testable. */
+function roomPrivileged(room, role, uid) {
+  if (["founder", "staff", "admin"].includes(role)) return true;
+  return !!(room && room.custom && uid && room.ownerUid === uid);
+}
+const roomEntryAllowed = (room, locked, role, uid) =>
+  !locked || roomPrivileged(room, role, uid);
+const roomChatAllowed = (room, silenced, role, uid) =>
+  !silenced || roomPrivileged(room, role, uid);
+async function setRoomLockSilence(kind, on) {
+  if (!currentRoom || !canModerateRoom(currentRoom))
+    return toast("🛡️ Only the room owner or Owner/Staff/Admin can do this.");
+  const room = currentRoom;
+  try {
+    const ref = db.ref("rooms/" + room.id + "/" + kind);
+    if (on) await ref.set(true); else await ref.remove();
+    const tab = activeChatTab();
+    if (tab && tab.kind === "room") tab[kind] = !!on;
+    if (kind === "locked") currentRoomLocked = !!on;
+    else currentRoomSilenced = !!on;
+    await db.ref("rooms/" + room.id + "/messages").push({
+      system: true, ts: now(),
+      text: kind === "locked"
+        ? (on ? "🔒 Room locked by " + me.username +
+            ". Only the room owner and Owner/Staff/Admin can enter."
+          : "🔓 Room unlocked by " + me.username + ".")
+        : (on ? "🔇 Room silenced by " + me.username +
+            ". Only the room owner and Owner/Staff/Admin can chat."
+          : "🔊 Room silence off by " + me.username + ".")
+    }).catch(() => {});
+    writeAdminLog(kind === "locked" ? "room_lock" : "room_silence",
+      { uid: room.ownerUid || "", username: room.name }, 0,
+      on ? "on" : "off").catch(() => {});
+    updateMuteUI();
+    refreshRoomMoreSheet();
+    renderRoomEntryCard();
+    toast(kind === "locked"
+      ? (on ? "🔒 Room locked" : "🔓 Room unlocked")
+      : (on ? "🔇 Room silenced" : "🔊 Silence off"));
+    return true;
+  } catch (e) {
+    toast("Could not update. Try again.");
+    refreshRoomMoreSheet();
+    return false;
+  }
+}
+async function banRoomUser(uid) {
+  const target = modTarget(uid);
+  if (!target) return;
+  if (!window.confirm("Ban " + target.username + " from " +
+      currentRoom.name + "? They cannot re-enter this room."))
+    return;
+  const roomId = currentRoom.id;
+  try {
+    await db.ref("rooms/" + roomId + "/banned/" + uid).set(now());
+    await db.ref("rooms/" + roomId + "/presence/" + uid).remove();
+    await db.ref("rooms/" + roomId + "/messages").push({
+      system: true, ts: now(),
+      text: "🚫 " + target.username + " was banned from this room by " +
+        me.username + "."
+    });
+    writeAdminLog("room_ban_user",
+      { uid, username: target.username }, 0, currentRoom.name)
+      .catch(() => {});
+    toast("🚫 Banned " + target.username + " from this room");
+  } catch (e) { toast("Ban failed. Try again."); }
+}
 function createRoomError(msg) {
   const el = $("cr-error");
   el.textContent = msg || "";
@@ -7614,6 +8114,8 @@ async function saveRoomGames() {
       if (customRooms[currentRoom.id])
         customRooms[currentRoom.id] = { ...customRooms[currentRoom.id], games };
       currentRoom = { ...currentRoom, games };
+      const tab = activeChatTab();
+      if (tab && tab.kind === "room") tab.room = currentRoom;
     }
     $("room-games-modal").classList.add("hidden");
     const on = ALL_GAME_KEYS.filter(k => games[k]);
@@ -7773,7 +8275,8 @@ async function staffDeleteRoom(roomId, btn) {
   try {
     await db.ref("customRooms/" + roomId).remove();
     delete customRooms[roomId];
-    if (currentRoom && currentRoom.id === roomId) showView("chatrooms");
+    if (findChatTab(chatTabKeyOf("room", roomId)))
+      closeChatTab(chatTabKeyOf("room", roomId));
     toast("🗑 Room deleted: " + (meta.name || roomId));
     db.ref("rooms/" + roomId).remove().catch(() => {});
     writeAdminLog("delete_room",
@@ -7786,9 +8289,13 @@ function updateMuteUI() {
   const input = $("room-input");
   if (!input) return;
   const left = isStaff() ? 0 : minutesLeft(currentMutedUntil, now());
-  input.placeholder = left > 0
-    ? "🔇 You are muted (" + left + " min left)"
-    : "Type a message…";
+  const silenced = currentRoomSilenced && currentRoom &&
+    !roomChatAllowed(currentRoom, true, me && me.role, myUid);
+  input.placeholder = silenced
+    ? "🔇 Room silenced — owner/team only"
+    : left > 0
+      ? "🔇 You are muted (" + left + " min left)"
+      : "Type a message…";
 }
 
 /* ---------------- Chatroom ---------------- */
@@ -7805,24 +8312,13 @@ function joinRoomPresence(room) {
   });
 }
 function leaveRoom() {
-  clearRedEnvelopePins();
-  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
-  botGame = null;
-  botGameRoomId = null;
-  if (currentRoom && myUid)
-    db.ref("rooms/" + currentRoom.id + "/presence/" + myUid).remove();
-  currentRoom = null;
-  lastRoomUsers = {};
-  currentRoomTopic = "";
-  currentRoomWelcome = "";
-  currentRoomAnnouncement = "";
-  currentMutedUntil = 0;
-  updateMuteUI();
+  const tab = activeChatTab();
+  if (tab && tab.kind === "room") closeChatTab(tab.key);
 }
 
 
 /* Room entry model (v20m): pill + online bar on top, then a
-   styled welcome card (welcome/topic, managed by, who is here,
+   styled welcome card (welcome/topic, created by, who is here,
    announcement) and entered/exit bubbles. No voice part yet. */
 function roomManagerName(room) {
   if (!room) return "HeyChum Team";
@@ -7859,14 +8355,19 @@ function renderRoomEntryCard() {
     (currentRoomTopic
       ? '<div class="room-entry-topic">📌 ' + esc(currentRoomTopic) + '</div>'
       : "") +
-    '<div class="room-entry-line">🛡️ This chatroom is managed by <b>' +
+    '<div class="room-entry-line">👑 This room is created by <b>' +
       esc(roomManagerName(room)) + '</b></div>' +
     '<div class="room-entry-line">👥 Currently in the room: ' +
       esc(roomHereNames()) + '</div>' +
     (currentRoomAnnouncement
       ? '<div class="room-entry-announce">📣 <b>Announcement:</b> ' +
         esc(currentRoomAnnouncement) + '</div>'
-      : "");
+      : "") +
+    (currentRoomLocked
+      ? '<div class="room-entry-line">🔒 This room is locked.</div>' : "") +
+    (currentRoomSilenced
+      ? '<div class="room-entry-line">🔇 This room is silenced — only ' +
+        'the room owner and Owner/Staff/Admin can chat.</div>' : "");
 }
 function refreshRoomEntryBar() {
   const favBtn = $("room-fav-btn");
@@ -7881,7 +8382,7 @@ function refreshRoomEntryBar() {
   if (modBtn && currentRoom) {
     modBtn.classList.toggle("can-mod", canModerateRoom(currentRoom));
     modBtn.title = canModerateRoom(currentRoom)
-      ? "Room moderation" : "Managed by " + roomManagerName(currentRoom);
+      ? "Room moderation" : "This room is created by " + roomManagerName(currentRoom);
   }
 }
 /* Room owner (or Owner/Staff/Admin) edits welcome/announcement
@@ -7901,6 +8402,10 @@ async function setRoomEntryText(kind) {
     if (clean) await ref.set(clean); else await ref.remove();
     if (isWelcome) currentRoomWelcome = clean;
     else currentRoomAnnouncement = clean;
+    const tab = activeChatTab();
+    if (tab && tab.kind === "room") {
+      if (isWelcome) tab.welcome = clean; else tab.announcement = clean;
+    }
     renderRoomEntryCard();
     refreshRoomMoreSheet();
     writeAdminLog(isWelcome ? "set_room_welcome" : "set_room_announcement",
@@ -7916,11 +8421,30 @@ async function setRoomEntryText(kind) {
 
 async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
+  const existing = findChatTab(chatTabKeyOf("room", room.id));
+  if (existing) {
+    existing.room = room; // fresh name/icon/games
+    return activateChatTab(existing.key);
+  }
+  if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
   openingRoom = true;
   try {
-    if (!isStaff()) {
-      const kickSnap = await db.ref(
-        "rooms/" + room.id + "/kicked/" + myUid).once("value");
+    if (!roomPrivileged(room, me.role, myUid)) {
+      const [kickSnap, banSnap, lockSnap] = await Promise.all([
+        db.ref("rooms/" + room.id + "/kicked/" + myUid).once("value"),
+        db.ref("rooms/" + room.id + "/banned/" + myUid).once("value"),
+        db.ref("rooms/" + room.id + "/locked").once("value")
+      ]);
+      if (banSnap.exists() && banSnap.val()) {
+        toast("🚫 You are banned from " + room.name + ".");
+        return;
+      }
+      if (lockSnap.exists() && lockSnap.val() === true &&
+          !roomEntryAllowed(room, true, me.role, myUid)) {
+        toast("🔒 " + room.name + " is locked. Only the room owner " +
+          "and Owner/Staff/Admin can enter.");
+        return;
+      }
       const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
       if (kickedAt && now() - kickedAt < KICK_BAN_MS) {
         toast("👢 You were kicked from " + room.name + ". Try again in " +
@@ -7930,129 +8454,11 @@ async function openRoom(room) {
     }
   } catch (e) { /* if the check fails, let them in */ }
   finally { openingRoom = false; }
-  if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
-  botGame = null;
-  botGameRoomId = room.id;
-  currentRoom = room;
-  currentViewName = "room";
-  saveViewState(); // refresh inside this room returns to this room
-  roomEnteredAt = now();
-  currentRoomTopic = "";
-  currentRoomWelcome = "";
-  currentRoomAnnouncement = "";
-  currentMutedUntil = 0;
-  lastRoomUsers = {};
-  VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "room"));
-  $("tab-bar").classList.add("hidden");
-  $("app-header").classList.add("hidden");
-  detachAll();
-  $("room-title").innerHTML = esc(room.icon + " " + room.name) +
-    (room.official ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
-  $("room-topic").classList.add("hidden");
-  $("room-topic").textContent = "";
-  refreshRoomEntryBar();
-  updateMuteUI();
-  $("room-online").textContent = (roomCounts[room.id] || 0) + " online";
-  // No past history: only messages sent after entry are shown.
-  // Entry card first (welcome/managed by/who is here/announcement),
-  // then my own entered bubble.
-  $("room-messages").innerHTML =
-    '<div id="room-entry-card" class="room-entry-card"></div>' +
-    '<div class="system-msg">💬 Messages before you joined are not shown.</div>';
-  renderRoomEntryCard();
-  renderRoomEntryBubble({
-    username: me.username, avatar: me.avatar, color: me.color,
-    level: levelFromXP(me.xp), role: me.role || "",
-    equippedFrame: me.equippedFrame || "",
-    equippedBubble: me.equippedBubble || "",
-    emailVerified: !!me.emailVerified, ...vipSnapshot(me)
-  });
-  $("room-users-panel").classList.add("hidden");
-  closeChatPanels();
-  popChatBar("room-chat-bar");
-  watchRedEnvelopePins({ kind: "room", roomId: room.id });
-  joinRoomPresence(room);
-
-  const joinTs = roomEnteredAt;
-  const msgsRef = db.ref("rooms/" + room.id + "/messages")
-    .orderByChild("ts").startAt(joinTs).limitToLast(200);
-  listen(msgsRef, "child_added", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    const m = snap.val();
-    if (!m || !(Number(m.ts) >= joinTs)) return;
-    renderRoomMessage(m, snap.key);
-    scrollBottom($("room-messages"));
-  });
-  const botRef = db.ref("rooms/" + room.id + "/botgame");
-  listen(botRef, "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    botGame = snap.exists() ? snap.val() : null;
-    botGameRoomId = room.id;
-    renderBotGames();
-    botGameTick(room.id);
-  });
-  botTickTimer = setInterval(() => botGameTick(room.id), 1000);
-  const presRef = db.ref("rooms/" + room.id + "/presence");
-  listen(presRef, "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    lastRoomUsers = snap.exists() ? snap.val() : {};
-    $("room-online").textContent =
-      Object.keys(lastRoomUsers).length + " online";
-    renderRoomUsers();
-    renderRoomEntryCard();
-  });
-  // Entry bubbles: announce users who join after me (presence
-  // ts newer than my entry), styled with their equipped bubble.
-  listen(presRef, "child_added", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    if (!snap.key || snap.key === myUid) return;
-    const u = snap.val() || {};
-    if (!((Number(u.ts) || 0) > roomEnteredAt + 400)) return;
-    renderRoomEntryBubble(u);
-    scrollBottom($("room-messages"));
-  });
-  listen(presRef, "child_removed", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    if (!snap.key || snap.key === myUid) return;
-    renderRoomExitBubble(snap.val() || {});
-    scrollBottom($("room-messages"));
-  });
-  listen(db.ref("rooms/" + room.id + "/topic"), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    currentRoomTopic = snap.exists() ? String(snap.val() || "") : "";
-    // Topic shows once, inside the entry card (no duplicate strip).
-    $("room-topic").textContent = currentRoomTopic;
-    renderRoomEntryCard();
-    refreshRoomMoreSheet();
-  });
-  listen(db.ref("rooms/" + room.id + "/welcome"), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    currentRoomWelcome = snap.exists() ? String(snap.val() || "") : "";
-    renderRoomEntryCard();
-    refreshRoomMoreSheet();
-  });
-  listen(db.ref("rooms/" + room.id + "/announcement"), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    currentRoomAnnouncement = snap.exists() ? String(snap.val() || "") : "";
-    renderRoomEntryCard();
-    refreshRoomMoreSheet();
-  });
-  listen(db.ref("rooms/" + room.id + "/muted/" + myUid), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id) return;
-    currentMutedUntil = snap.exists() ? Number(snap.val()) || 0 : 0;
-    updateMuteUI();
-  });
-  listen(db.ref("rooms/" + room.id + "/kicked/" + myUid), "value", (snap) => {
-    if (!currentRoom || currentRoom.id !== room.id || isStaff()) return;
-    const kickedAt = snap.exists() ? Number(snap.val()) || 0 : 0;
-    if (kickedAt > roomEnteredAt && now() - kickedAt < KICK_BAN_MS) {
-      toast("👢 You were kicked from " + room.name +
-        ". You can re-enter in 10 minutes.");
-      showView("chatrooms");
-    }
-  });
-  if (!restoringView) $("room-input").focus();
-  saveViewState();
+  if (findChatTab(chatTabKeyOf("room", room.id)))
+    return activateChatTab(chatTabKeyOf("room", room.id));
+  if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
+  const tab = createRoomTab(room);
+  activateChatTab(tab.key);
 }
 
 function renderRoomUsers() {
@@ -8079,6 +8485,7 @@ function renderRoomUsers() {
     return `<span class="user-chip-wrap">${chip}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
+      <button type="button" class="mod-btn" data-room-ban="${uid}" title="Ban ${esc(u.username)} from room">🚫</button>
     </span>`;
   }).join("") || `<span class="card-sub">Nobody here yet</span>`;
   html += `<div class="room-id-legend">
@@ -8107,6 +8514,8 @@ function renderRoomUsers() {
     btn.addEventListener("click", () => kickRoomUser(btn.dataset.kick)));
   panel.querySelectorAll("[data-mute]").forEach(btn =>
     btn.addEventListener("click", () => muteRoomUser(btn.dataset.mute)));
+  panel.querySelectorAll("[data-room-ban]").forEach(btn =>
+    btn.addEventListener("click", () => banRoomUser(btn.dataset.roomBan)));
 }
 
 /* Entry bubble (Store > Bubbles): "username [level] has
@@ -8156,9 +8565,9 @@ function renderRoomEntryBubble(u) {
   }
   box.appendChild(div);
 }
-function renderRoomMessage(m, key) {
+function renderRoomMessage(m, key, animate) {
   const box = $("room-messages");
-  maybeAnimatePremium(m, key, roomEnteredAt - 2000);
+  if (animate !== false) maybeAnimatePremium(m, key, roomEnteredAt - 2000);
   if (m.system) {
     const div = document.createElement("div");
     div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
@@ -8192,6 +8601,13 @@ async function sendRoomMessage() {
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !currentRoom) return;
+  if (!roomChatAllowed(currentRoom, currentRoomSilenced,
+      me.role, myUid)) {
+    toast("🔇 This room is silenced. Only the room owner and " +
+      "Owner/Staff/Admin can chat.");
+    updateMuteUI();
+    return;
+  }
   if (currentMutedUntil > now() && !isStaff()) {
     toast("🔇 You are muted in this room. " +
       minutesLeft(currentMutedUntil, now()) + " min left.");
@@ -8625,7 +9041,10 @@ function closeUserProfile() {
   const r = profileReturn || { view: "feed" };
   if (r.pmUid) { openPM(r.pmUid); return; }
   if (r.roomId) {
-    const room = ROOMS.find(x => x.id === r.roomId);
+    if (activateChatTab(chatTabKeyOf("room", r.roomId))) return;
+    const room = ROOMS.find(x => x.id === r.roomId) ||
+      (customRooms[r.roomId]
+        ? normalizeCustomRoom(r.roomId, customRooms[r.roomId]) : null);
     if (room) { openRoom(room); return; }
   }
   showView(VIEWS.includes(r.view) && r.view !== "user-profile" ? r.view : "feed");
@@ -8825,55 +9244,47 @@ async function acceptRequest(fromUid) {
 }
 
 /* ---------------- Private chat ---------------- */
+function renderPMMessage(m, key, animate) {
+  if (animate !== false)
+    maybeAnimatePremium(m, key, pmOpenedAt - 2000);
+  const mine = m.uid === myUid;
+  const div = document.createElement("div");
+  div.className = "msg" + (mine ? " mine" : "") +
+    (m.type === "premiumGift" ? " premium-gift-msg" : "");
+  div.innerHTML = `
+    ${avatarHTML(m)}
+    <div class="msg-body">
+      <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
+      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}</div>`}
+      <div class="msg-time">${fmtTime(m.ts)}</div>
+    </div>`;
+  const redBtn = div.querySelector("[data-red-grab]");
+  if (redBtn) {
+    redBtn.addEventListener("click", () =>
+      grabRedEnvelope(redBtn.dataset.redGrab));
+    refreshRedEnvelopeCard(redBtn.dataset.redGrab);
+  }
+  $("pm-messages").appendChild(div);
+}
 async function openPM(uid) {
+  if (!uid || uid === myUid) return;
+  const existing = findChatTab(chatTabKeyOf("pm", uid));
+  if (!existing && !chatTabCanOpen(null, chatTabs.length))
+    return chatTabLimitToast();
   let u = allUsers[uid] || (modalUser && modalUser.uid === uid ? modalUser : null);
   if (!u) {
     const snap = await db.ref("users/" + uid).once("value");
     if (!snap.exists()) return toast("User not found.");
     u = snap.val();
   }
-  currentPM = { uid, username: u.username, avatar: u.avatar, color: u.color, level: levelFromXP(u.xp), role: u.role || "" };
-  pmOpenedAt = now();
-  currentViewName = "pm";
-  saveViewState(); // refresh inside this PM returns to this PM
-  if (pmFriendRequestSentUid !== uid) pmFriendRequestSentUid = null;
-  VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== "pm"));
-  $("tab-bar").classList.add("hidden");
-  $("app-header").classList.add("hidden");
-  if (currentRoom) leaveRoom();
-  detachAll();
-  $("pm-title").innerHTML = vipNameHTML(u.username, u) + roleBadge(u.role) + verifiedBadge(u) + vipBadge(u);
-  $("pm-sub").textContent = presenceLabel(u);
-  $("pm-messages").innerHTML = "";
-  closeChatPanels();
-  popChatBar("pm-chat-bar");
-  watchRedEnvelopePins({ kind: "pm", uid });
-  const ref = db.ref("pm/" + pmKey(myUid, uid) + "/messages").limitToLast(80);
-  listen(ref, "child_added", (snap) => {
-    const m = snap.val();
-    maybeAnimatePremium(m, snap.key, pmOpenedAt - 2000);
-    const mine = m.uid === myUid;
-    const div = document.createElement("div");
-    div.className = "msg" + (mine ? " mine" : "") +
-      (m.type === "premiumGift" ? " premium-gift-msg" : "");
-    div.innerHTML = `
-      ${avatarHTML(m)}
-      <div class="msg-body">
-        <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
-        ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}</div>`}
-        <div class="msg-time">${fmtTime(m.ts)}</div>
-      </div>`;
-    const redBtn = div.querySelector("[data-red-grab]");
-    if (redBtn) {
-      redBtn.addEventListener("click", () =>
-        grabRedEnvelope(redBtn.dataset.redGrab));
-      refreshRedEnvelopeCard(redBtn.dataset.redGrab);
-    }
-    $("pm-messages").appendChild(div);
-    scrollBottom($("pm-messages"));
-  });
-  if (!restoringView) $("pm-input").focus();
-  saveViewState();
+  const pm = { uid, username: u.username, avatar: u.avatar,
+    color: u.color, level: levelFromXP(u.xp), role: u.role || "",
+    online: u.online, presenceStatus: u.presenceStatus,
+    lastSeen: u.lastSeen, emailVerified: u.emailVerified,
+    equippedFrame: u.equippedFrame || "", vip: u.vip };
+  const tab = existing || createPMTab(pm);
+  tab.pm = pm;
+  activateChatTab(tab.key);
 }
 
 async function sendPM() {
@@ -9685,6 +10096,8 @@ function closeLeaderboard() {
       leaderboardReturnView !== "leaderboard"
     ? leaderboardReturnView : "menu";
   if (back === "coin-history") openCoinHistory("menu");
+  else if ((back === "room" || back === "pm") && activeChatTab())
+    activateChatTab(activeChatTabKey);
   else showView(back);
 }
 async function loadLeaderboard(force) {
@@ -10296,8 +10709,7 @@ function renderCoinHistory() {
 const COIN_PACKAGES = [10000, 50000, 100000, 500000, 1000000];
 function openBuyCoins(keepReturn) {
   if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
-    walletReturnView = ["room", "pm"].includes(currentViewName)
-      ? "menu" : currentViewName;
+    walletReturnView = currentViewName;
   showView("buy-coins");
   window.scrollTo(0, 0);
   renderBuyCoins();
@@ -10329,8 +10741,7 @@ function renderBuyCoins() {
 }
 function openStore(keepReturn) {
   if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
-    walletReturnView = ["room", "pm"].includes(currentViewName)
-      ? "menu" : currentViewName;
+    walletReturnView = currentViewName;
   showView("store");
   window.scrollTo(0, 0);
 }
@@ -10815,6 +11226,8 @@ function closeWalletPage(name) {
   const back = VIEWS.includes(walletReturnView) &&
       walletReturnView !== name ? walletReturnView : "menu";
   if (back === "coin-history") openCoinHistory("menu");
+  else if ((back === "room" || back === "pm") && activeChatTab())
+    activateChatTab(activeChatTabKey);
   else showView(back);
 }
 
@@ -12612,8 +13025,8 @@ async function placePattiBet(option, amountOverride) {
 // The opener's device reveals the seed once betting closes; the
 // hash check inside the transaction proves it is the sealed deal.
 let pattiRevealBusy = false;
-async function maybeRevealPatti(roomId) {
-  const game = botGame;
+async function maybeRevealPatti(roomId, gameOverride) {
+  const game = gameOverride || botGame;
   if (pattiRevealBusy || !game || game.type !== "patti" ||
       game.phase !== "revealWait") return;
   let seed = "";
@@ -12883,9 +13296,13 @@ async function processBotGameQueues(roomId) {
 let botTransitionAttemptKey = "";
 let botTransitionAttemptAt = 0;
 async function botGameTick(roomId, force) {
-  if (!currentRoom || currentRoom.id !== roomId || botGameRoomId !== roomId) return;
-  renderBotGames();
-  const game = botGame;
+  // v20s: background room tabs keep ticking; only the visible
+  // room renders its game pane.
+  const tab = findChatTab(chatTabKeyOf("room", roomId));
+  if (!tab) return;
+  const visible = isChatTabVisible(tab);
+  if (visible) renderBotGames();
+  const game = tab.botGame;
   if (!game) return;
 
   const alive = botAlivePlayers(game);
@@ -12897,7 +13314,7 @@ async function botGameTick(roomId, force) {
     now() - (game.createdAt || 0) > BOT_STUCK_MS;
 
   if (game.type === "patti" && game.phase === "revealWait")
-    maybeRevealPatti(roomId);
+    maybeRevealPatti(roomId, game);
   if ((due || allDrawn || stuck) && !botTransitionBusy) {
     const key = [game.gameId, game.phase, game.round, game.phaseEndsAt, allDrawn, game.turnUid || "", game.attacks || 0].join("|");
     if (force || key !== botTransitionAttemptKey || now() - botTransitionAttemptAt > 2000) {
@@ -19718,16 +20135,63 @@ function toggleEmojiPanel(barId, messagesId) {
     scrollBottom($(messagesId));
   }
 }
+function moreToggle(id) {
+  const el = $(id);
+  if (el) el.classList.toggle("hidden");
+}
 function refreshRoomMoreSheet() {
-  const favBtn = $("room-more-fav-btn");
-  if (favBtn)
-    favBtn.textContent = (currentRoom && isFavRoom(currentRoom.id))
-      ? "☆ Remove favorite"
-      : "⭐ Add to favorites";
+  if (!currentRoom) return;
+  const room = currentRoom;
+  const users = lastRoomUsers || {};
+  const count = Object.keys(users).length;
+  const canMod = canModerateRoom(room);
+  const fav = isFavRoom(room.id);
+  const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  setText("room-more-info-sub",
+    "This room is created by " + roomManagerName(room));
+  setText("room-more-participants-sub",
+    count + (count === 1 ? " in the room" : " in the room"));
+  setText("room-more-fav-label",
+    fav ? "Remove from favourites" : "Add to favourites");
+  setText("room-more-fav-star", fav ? "⭐" : "☆");
+  setText("room-more-coins-sub", "Balance " + myCreditsLabel());
+  setText("room-more-coin-balance", myCreditsLabel());
+  const games = roomGames(room);
+  const info = $("room-more-info");
+  if (info) info.innerHTML =
+    '<div class="more-info-name">' + esc(room.icon + " " + room.name) +
+      (room.official ? ' <span class="official-badge">👑 OFFICIAL</span>' : "") +
+      "</div>" +
+    '<div>👑 This room is created by <b>' + esc(roomManagerName(room)) +
+      "</b></div>" +
+    (room.desc ? "<div>" + esc(room.desc) + "</div>" : "") +
+    "<div>📌 Topic: " + esc(currentRoomTopic || "No topic set") + "</div>" +
+    "<div>👋 Welcome: " +
+      esc(currentRoomWelcome || "Welcome to " + room.name + "!") + "</div>" +
+    "<div>📣 Announcement: " +
+      esc(currentRoomAnnouncement || "None") + "</div>" +
+    "<div>👥 Online: " + count + "</div>" +
+    "<div>🎮 Games: " + (games.length
+      ? esc(games.map(k => GAME_DEFS[k].label).join(", "))
+      : "Off in this room") + "</div>" +
+    (currentRoomLocked ? "<div>🔒 Room is locked</div>" : "") +
+    (currentRoomSilenced ? "<div>🔇 Room is silenced</div>" : "");
+  const part = $("room-more-participants");
+  if (part) {
+    part.innerHTML = Object.keys(users).map(uid => {
+      const u = users[uid] || {};
+      return '<button type="button" class="more-participant" data-user="' +
+        esc(uid) + '">' + avatarHTML(u) +
+        '<span><b>' + esc(u.username || "user") + "</b><small>Lv " +
+        (Number(u.level) || 1) + "</small></span></button>";
+    }).join("") || '<div class="card-sub">Nobody here yet</div>';
+    bindUserRows(part);
+  }
+  const mod = $("room-more-mod");
+  if (mod) mod.classList.toggle("hidden", !canMod);
   const gamesBtn = $("room-more-games-btn");
   if (gamesBtn)
-    gamesBtn.classList.toggle("hidden", !canEditRoomGames(currentRoom));
-  const canMod = !!(currentRoom && canModerateRoom(currentRoom));
+    gamesBtn.classList.toggle("hidden", !canEditRoomGames(room));
   const welcomeBtn = $("room-more-welcome-btn");
   if (welcomeBtn) {
     welcomeBtn.classList.toggle("hidden", !canMod);
@@ -19738,18 +20202,33 @@ function refreshRoomMoreSheet() {
   if (announceBtn) {
     announceBtn.classList.toggle("hidden", !canMod);
     announceBtn.textContent = currentRoomAnnouncement
-      ? "📣 Edit announcement" : "📣 Set announcement";
+      ? "📣 Announce / Edit announcement" : "📣 Announce";
   }
-  const btn = $("room-more-topic-btn");
-  if (currentRoom && canModerateRoom(currentRoom)) {
-    btn.textContent = currentRoomTopic
-      ? "📌 Topic: " + currentRoomTopic + " (tap to change)"
-      : "📌 Set topic";
-  } else {
-    btn.textContent = currentRoomTopic
-      ? "📌 Topic: " + currentRoomTopic
-      : "📌 No topic set";
+  const topicBtn = $("room-more-topic-btn");
+  if (topicBtn) topicBtn.textContent = currentRoomTopic
+    ? "📌 Topic: " + currentRoomTopic + " (tap to change)"
+    : "📌 Set topic";
+  [["room-more-lock-btn", currentRoomLocked],
+   ["room-more-silence-btn", currentRoomSilenced]].forEach(([id, on]) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.classList.toggle("on", !!on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  document.querySelectorAll("[data-chat-style]").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.chatStyle === hcPrefs.chatStyle));
+  document.querySelectorAll("[data-chat-font]").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.chatFont === hcPrefs.chatFont));
+  document.querySelectorAll("[data-chat-bg]").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.chatBg === hcPrefs.chatBg));
+  const full = hcPrefs.gameDisplay !== "mini";
+  const gameBtn = $("room-more-game-btn");
+  if (gameBtn) {
+    gameBtn.classList.toggle("on", full);
+    gameBtn.setAttribute("aria-checked", full ? "true" : "false");
   }
+  setText("room-more-game-sub",
+    full ? "Full game panel" : "Mini game panel");
 }
 function refreshPmMoreSheet() {
   const btn = $("pm-more-friend-btn");
@@ -19858,6 +20337,7 @@ function init() {
   document.querySelectorAll("[data-menu]").forEach(item =>
     item.addEventListener("click", () => menuAction(item.dataset.menu)));
   applyTheme();
+  applyChatAppearance();
   document.querySelectorAll("[data-status-set]").forEach(btn =>
     btn.addEventListener("click", () =>
       setPresenceStatus(btn.dataset.statusSet)));
@@ -19948,7 +20428,7 @@ function init() {
   $("login-password").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
   $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter") doSignup(); });
 
-  document.querySelectorAll("#tab-bar .tab[data-tab]").forEach(tab =>
+  document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => showView(tab.dataset.tab)));
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
@@ -19989,13 +20469,13 @@ function init() {
   $("room-admin-btn").addEventListener("click", () => {
     if (!currentRoom) return;
     if (!canModerateRoom(currentRoom)) {
-      toast("🛡️ This room is managed by " + roomManagerName(currentRoom));
+      toast("👑 This room is created by " + roomManagerName(currentRoom));
       return;
     }
     renderRoomUsers();
     $("room-users-panel").classList.toggle("hidden");
   });
-  $("room-close-btn").addEventListener("click", () => showView("chatrooms"));
+  $("room-close-btn").addEventListener("click", () => leaveRoom());
   $("room-online-btn").addEventListener("click", () => {
     renderRoomUsers();
     $("room-users-panel").classList.toggle("hidden");
@@ -20178,9 +20658,68 @@ function init() {
     if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
     else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
   });
-  $("room-more-fav-btn").addEventListener("click", () => {
+  $("room-more-fav-btn").addEventListener("click", async () => {
     // Keep the sheet open so the label flips in place.
-    if (currentRoom) toggleFavRoom(currentRoom.id);
+    if (currentRoom) {
+      await toggleFavRoom(currentRoom.id);
+      refreshRoomMoreSheet();
+    }
+  });
+  $("room-more-info-btn").addEventListener("click", () =>
+    moreToggle("room-more-info"));
+  $("room-more-participants-btn").addEventListener("click", () =>
+    moreToggle("room-more-participants"));
+  $("room-more-mod-btn").addEventListener("click", () =>
+    moreToggle("room-more-mod-tools"));
+  $("room-more-lock-btn").addEventListener("click", () =>
+    setRoomLockSilence("locked", !currentRoomLocked));
+  $("room-more-silence-btn").addEventListener("click", () =>
+    setRoomLockSilence("silenced", !currentRoomSilenced));
+  $("room-more-kickban-btn").addEventListener("click", () => {
+    closeChatPanels();
+    renderRoomUsers();
+    $("room-users-panel").classList.remove("hidden");
+  });
+  $("room-more-coins-btn").addEventListener("click", () =>
+    moreToggle("room-more-coins"));
+  $("room-more-buy-btn").addEventListener("click", () => {
+    closeChatPanels();
+    walletReturnView = "room";
+    openBuyCoins(true);
+  });
+  $("room-more-transfer-btn").addEventListener("click", () => {
+    closeChatPanels();
+    openTransferCoins();
+  });
+  $("room-more-appearance-btn").addEventListener("click", () =>
+    moreToggle("room-more-appearance"));
+  document.querySelectorAll("[data-chat-style]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      hcPrefs.chatStyle = btn.dataset.chatStyle;
+      savePrefs(); applyChatAppearance(); refreshRoomMoreSheet();
+    }));
+  document.querySelectorAll("[data-chat-font]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      hcPrefs.chatFont = btn.dataset.chatFont;
+      savePrefs(); applyChatAppearance(); refreshRoomMoreSheet();
+    }));
+  document.querySelectorAll("[data-chat-bg]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      hcPrefs.chatBg = btn.dataset.chatBg;
+      savePrefs(); applyChatAppearance(); refreshRoomMoreSheet();
+    }));
+  $("room-more-bubble-btn").addEventListener("click", () => {
+    closeChatPanels();
+    storeTab = "bubbles";
+    walletReturnView = "room";
+    openStore(true);
+  });
+  $("room-more-game-btn").addEventListener("click", () => {
+    hcPrefs.gameDisplay =
+      hcPrefs.gameDisplay === "mini" ? "full" : "mini";
+    savePrefs(); applyChatAppearance(); refreshRoomMoreSheet();
+    toast(hcPrefs.gameDisplay === "mini"
+      ? "🎮 Mini game panel" : "🎮 Full game panel");
   });
   $("room-more-games-btn").addEventListener("click", () => {
     closeChatPanels();
@@ -20193,9 +20732,13 @@ function init() {
   $("room-more-announcement-btn").addEventListener("click", () => {
     closeChatPanels(); setRoomEntryText("announcement");
   });
-  $("room-more-leave-btn").addEventListener("click", () => showView("chatrooms"));
+  $("room-more-leave-btn").addEventListener("click", () => leaveRoom());
   $("pm-more-friend-btn").addEventListener("click", sendFriendRequestFromPM);
-  $("pm-more-close-btn").addEventListener("click", () => showView("friends"));
+  $("pm-more-close-btn").addEventListener("click", () => {
+    const tab = activeChatTab();
+    if (tab && tab.kind === "pm") closeChatTab(tab.key);
+    else showView("friends");
+  });
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, #room-emoji-btn, #pm-emoji-btn, #room-bar-more-btn"))

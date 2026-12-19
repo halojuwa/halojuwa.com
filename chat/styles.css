@@ -109,7 +109,7 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 
 /* ---------- App shell ---------- */
 #app-screen { min-height: 100dvh; display: flex; flex-direction: column; }
-.view { flex: 1; padding: 18px 16px 96px; overflow-y: auto; }
+.view { flex: 1; min-height:0; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; }
 #view-room, #view-pm { display: flex; flex-direction: column; padding: 0; height: 100dvh; position: relative; }
 .page-title { font-size: 26px; margin: 6px 0 16px; }
 .section-title { font-size: 17px; margin: 24px 0 12px; }
@@ -317,29 +317,10 @@ textarea.field { font-family: inherit; resize: none; }
   background: rgba(255,59,48,.14); color: #ff8a80; font-weight: 800; font-size: 16px;
 }
 
-/* Tab bar */
-#tab-bar {
-  position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
-  width: 100%; max-width: 560px;
-  display: flex; background: rgba(19,25,52,.97);
-  border-top: 1px solid rgba(255,255,255,.08);
-  padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
-  /* Above panels/modals (100/150): bottom tabs stay tappable
-     while Owner/Merchant/etc panel is open; tapping a tab
-     closes the panel (showView -> closeAllModals). */
-  z-index: 170;
-}
-.tab {
-  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  font-size: 11.5px; font-weight: 600; color: var(--muted); position: relative; padding: 4px 0;
-}
-.tab span { font-size: 22px; }
-.tab.active { color: var(--pink); }
-.tab { min-height: 52px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+/* Main tabs live in the second top bar (v20s), see .main-tab below. */
 .tab-badge {
-  position: absolute; top: 0; right: calc(50% - 22px);
   background: var(--red); color: #fff; font-style: normal; font-size: 10.5px; font-weight: 800;
-  min-width: 18px; height: 18px; border-radius: 999px; display: flex; align-items: center; justify-content: center; padding: 0 5px;
+  min-width: 18px; height: 18px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px;
 }
 
 /* Modals, toast, loading */
@@ -350,9 +331,7 @@ textarea.field { font-family: inherit; resize: none; }
 .modal-card {
   background: var(--card); width: 100%; max-width: 560px; max-height: 88dvh; overflow-y: auto;
   border-radius: 28px 28px 0 0;
-  /* Bottom padding clears the fixed tab bar (z170, above modals)
-     so panel buttons are never hidden behind Feed/Chatrooms/Friends. */
-  padding: 28px 22px calc(104px + env(safe-area-inset-bottom));
+  padding: 28px 22px calc(28px + env(safe-area-inset-bottom));
   text-align: center; position: relative;
 }
 .modal-card h3 { font-size: 21px; margin-bottom: 6px; }
@@ -394,7 +373,7 @@ textarea.field { font-family: inherit; resize: none; }
 .comment .avatar { width: 36px; height: 36px; font-size: 19px; }
 .comment-body { background: var(--card2); border-radius: 15px; padding: 8px 12px; flex: 1; }
 .toast {
-  position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); z-index: 200;
+  position: fixed; bottom: calc(28px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 200;
   background: #fff; color: #141a36; font-weight: 700; font-size: 14.5px;
   padding: 12px 22px; border-radius: 999px; box-shadow: 0 12px 32px rgba(0,0,0,.4);
   max-width: 90vw; text-align: center;
@@ -585,13 +564,13 @@ textarea.field { font-family: inherit; resize: none; }
 .admin-modal { align-items: stretch; z-index: 150; }
 .admin-card {
   max-height: 100dvh; height: 100dvh; border-radius: 0; text-align: left;
-  /* Clear sticky header (top) and fixed tab bar (bottom), which
-     stay visible/tappable above the panel. */
-  padding-top: 92px;
-  padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  /* Clear sticky header + second top bar, which stay
+     visible/tappable above the panel. */
+  padding-top: 152px;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
 }
 .admin-modal .modal-close {
-  top: 84px; right: 14px; width: 44px; height: 44px;
+  top: 144px; right: 14px; width: 44px; height: 44px;
   border-radius: 12px; background: var(--field); color: var(--text);
   font-weight: 800; z-index: 5;
 }
@@ -2333,7 +2312,7 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .seller-method-checks label{background:var(--field);border-radius:999px;padding:8px 12px;font-weight:800}
 @media(max-width:420px){.seller-card-actions{flex-wrap:wrap}.seller-card-actions .btn-primary{flex:1 1 100%}}
 .seller-card .card-sub{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
-#view-sellers{padding-bottom:110px}
+#view-sellers{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 
 /* v20k: Star VIP in Store only; 6 store tabs wrap 3-per-row
    so Star VIP + Lucky Draw are fully visible on phones. */
@@ -2414,3 +2393,120 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .red-active-state{flex:none;color:#fde68a;font-weight:900;font-size:13px;text-align:right}
 .room-online-bar:has(.red-pin-btn:not(.hidden)) .room-bar-btn{width:34px;height:38px;font-size:18px}
 .room-online-bar:has(.red-pin-btn:not(.hidden)) .room-online-btn{white-space:nowrap;font-size:14px;gap:5px}
+
+/* v20s multi-tab chat: scrollable open-chat tabs on top,
+   HeyChum pink/navy own style. */
+#app-screen{height:100dvh}
+#view-room,#view-pm{height:auto;flex:1;min-height:0}
+.chat-tab-bar{flex:none;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:8px 10px;background:rgba(11,16,38,.96);border-bottom:1px solid rgba(255,255,255,.08);scrollbar-width:none;-webkit-overflow-scrolling:touch;z-index:155}
+.chat-tab-bar::-webkit-scrollbar{display:none}
+.chat-tab-bar.hidden{display:none!important}
+.chat-tab{flex:0 0 auto;display:flex;align-items:center;gap:2px;max-width:190px;background:var(--field);border:1.5px solid rgba(255,255,255,.1);border-radius:999px;padding:3px 4px 3px 5px;color:var(--muted)}
+.chat-tab.active{background:var(--grad);color:#fff;border-color:rgba(255,255,255,.45);box-shadow:0 6px 18px rgba(255,46,126,.4)}
+.chat-tab-main{display:flex;align-items:center;gap:7px;min-width:0;color:inherit;font-weight:900;font-size:14px;padding:4px 2px 4px 6px;white-space:nowrap}
+.chat-tab-icon{font-size:18px;flex:none}
+.chat-tab .avatar{width:28px;height:28px;font-size:15px;flex:none}
+.chat-tab-name{overflow:hidden;text-overflow:ellipsis;max-width:112px}
+.chat-tab-unread{flex:none;background:#ff2e7e;color:#fff;border:2px solid #fff3;font-size:11px;font-weight:1000;min-width:20px;height:20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
+.chat-tab.active .chat-tab-unread{background:#ffd54d;color:#5b2c00}
+.chat-tab-close{flex:none;width:27px;height:27px;border-radius:50%;background:rgba(0,0,0,.22);color:inherit;font-weight:1000;display:flex;align-items:center;justify-content:center}
+.chat-tab-close:active{background:rgba(0,0,0,.45)}
+.main-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1.5px solid transparent;border-radius:999px;color:var(--muted);font-weight:900;font-size:14px;padding:8px 12px;min-height:40px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;position:relative}
+.main-tab span{font-size:17px}
+.main-tab.active{background:rgba(255,46,126,.16);color:#ff7eb0;border-color:rgba(255,46,126,.45)}
+.main-tab:active{transform:scale(.96)}
+.chat-tab-divider{flex:0 0 auto;width:1px;align-self:stretch;margin:4px 2px;background:rgba(255,255,255,.16)}
+.chat-tab-list{display:flex;gap:8px;flex:0 0 auto}
+.chat-tab-list:empty{display:none}
+.chat-tab-bar:has(.chat-tab-list:empty) .chat-tab-divider{display:none}
+
+
+/* Room More sheet (v20s): own HeyChum grouped bottom sheet. */
+#room-more-sheet.room-more-sheet {
+  position: fixed; left: 50%; right: auto; transform: translateX(-50%);
+  bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 90;
+  width: min(560px, calc(100% - 16px)); min-width: 0;
+  max-height: calc(100dvh - 190px); overflow-y: auto;
+  padding: 8px 10px 12px; gap: 12px; background: transparent;
+  border: 0; box-shadow: none; scrollbar-width: none;
+  animation: room-more-up .22s ease-out;
+}
+@keyframes room-more-up {
+  from { transform: translate(-50%, 24px); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+#room-more-sheet::-webkit-scrollbar { display: none; }
+.more-handle { width: 46px; height: 5px; border-radius: 99px;
+  background: rgba(255,255,255,.28); margin: 2px auto 0; flex: 0 0 auto; }
+.more-group { background: var(--card2); border: 1px solid rgba(255,255,255,.09);
+  border-radius: 22px; overflow: hidden; box-shadow: 0 16px 38px rgba(0,0,0,.45);
+  flex: 0 0 auto; }
+#room-more-sheet .more-row {
+  display: flex; align-items: center; gap: 13px; width: 100%;
+  padding: 15px 16px; border-radius: 0; white-space: normal;
+  border-bottom: 1px solid rgba(255,255,255,.07); text-align: left;
+}
+#room-more-sheet .more-group > .more-row:last-child,
+#room-more-sheet .more-group > div:last-child .more-row { border-bottom: 0; }
+.more-ico { font-size: 21px; width: 28px; text-align: center; flex: 0 0 28px; }
+.more-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.more-main b { font-size: 16.5px; }
+.more-main small, .more-toggle-row small { color: var(--muted);
+  font-size: 13px; font-weight: 600; line-height: 1.35; }
+.more-chev { color: var(--muted); font-size: 22px; }
+.more-star { font-size: 22px; }
+#room-more-sheet .more-row.danger { color: #ff8a80; }
+.more-detail { padding: 12px 16px 16px 57px; display: flex;
+  flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.45;
+  border-bottom: 1px solid rgba(255,255,255,.07); }
+.more-info-name { font-size: 18px; font-weight: 900; }
+.more-participant { display: flex; align-items: center; gap: 10px;
+  padding: 7px 0 !important; white-space: normal !important; }
+.more-participant span { display: flex; flex-direction: column; }
+.more-participant small { color: var(--muted); }
+.more-toggle-row { display: flex; align-items: center; gap: 12px;
+  justify-content: space-between; padding: 8px 0; }
+.more-toggle-row > span { display: flex; flex-direction: column; gap: 2px; }
+.more-switch { width: 56px; height: 32px; flex: 0 0 56px; padding: 3px !important;
+  border-radius: 999px !important; background: rgba(255,255,255,.16) !important;
+  display: flex; align-items: center; transition: background .18s; }
+.more-switch i { width: 26px; height: 26px; border-radius: 50%;
+  background: #fff; display: block; transition: transform .18s; }
+.more-switch.on { background: linear-gradient(135deg,#ff7a18,#ff2e7e) !important; }
+.more-switch.on i { transform: translateX(24px); }
+#room-more-sheet .more-subrow { padding: 11px 0; border-radius: 0;
+  white-space: normal; border-top: 1px solid rgba(255,255,255,.06); }
+.more-coin-balance { font-size: 24px; font-weight: 900; }
+.more-actions { display: flex; gap: 10px; }
+.more-actions button { flex: 1; text-align: center !important;
+  background: linear-gradient(135deg,#ff7a18,#ff2e7e); color: #fff;
+  border-radius: 999px !important; padding: 12px !important; }
+.more-label { color: var(--muted); font-size: 12.5px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.more-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.more-chips button { padding: 9px 13px !important; border-radius: 999px !important;
+  background: rgba(255,255,255,.08); font-size: 14px !important; }
+.more-chips button.active { background: linear-gradient(135deg,#ff7a18,#ff2e7e);
+  color: #fff; }
+/* Chat appearance (device preference). */
+body[data-chat-font="small"] .msg-text { font-size: 13.5px; }
+body[data-chat-font="large"] .msg-text { font-size: 18px; }
+body[data-chat-style="compact"] .messages { gap: 6px; padding-top: 10px; }
+body[data-chat-style="compact"] .msg .avatar { width: 28px; height: 28px; font-size: 15px; }
+body[data-chat-bg="himalaya"] #room-messages,
+body[data-chat-bg="himalaya"] #pm-messages {
+  background: linear-gradient(180deg, rgba(30,64,175,.34), rgba(8,20,48,.2) 55%, rgba(220,38,38,.16)); }
+body[data-chat-bg="rose"] #room-messages,
+body[data-chat-bg="rose"] #pm-messages {
+  background: linear-gradient(180deg, rgba(255,46,126,.24), rgba(40,10,36,.18)); }
+body[data-chat-bg="forest"] #room-messages,
+body[data-chat-bg="forest"] #pm-messages {
+  background: linear-gradient(180deg, rgba(22,101,52,.34), rgba(4,28,20,.2)); }
+body[data-chat-bg="midnight"] #room-messages,
+body[data-chat-bg="midnight"] #pm-messages {
+  background: linear-gradient(180deg, #050816, #0b1026); }
+#games-modal.game-mini { align-items: flex-end; }
+#games-modal.game-mini .modal-card { max-width: 430px; max-height: 72dvh;
+  padding: 18px 14px calc(18px + env(safe-area-inset-bottom)); }
+#games-modal.game-mini .game-pane { font-size: 14px; }
+#games-modal.game-mini h3 { font-size: 18px; }

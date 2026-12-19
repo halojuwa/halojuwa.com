@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261220v20r">
+<link rel="stylesheet" href="styles.css?v=20261220v20s">
 </head>
 <body>
 
@@ -98,11 +98,22 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20r</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20s</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
   </header>
+
+  <!-- Second top bar (v20s): Feed/Chatrooms/Friends + open
+       room/PM tabs in one scrollable bar below the header.
+       No bottom tab bar; in-chat action bar stays at bottom. -->
+  <nav id="chat-tab-bar" class="chat-tab-bar" aria-label="Main and open chats">
+    <button type="button" class="main-tab active" data-tab="feed"><span aria-hidden="true">📰</span>Feed</button>
+    <button type="button" class="main-tab" data-tab="chatrooms"><span aria-hidden="true">💬</span>Chatrooms</button>
+    <button type="button" class="main-tab" data-tab="friends"><span aria-hidden="true">🤝</span>Friends<i id="friends-badge" class="tab-badge hidden">0</i></button>
+    <span class="chat-tab-divider" aria-hidden="true"></span>
+    <span id="chat-tab-list" class="chat-tab-list"></span>
+  </nav>
 
   <!-- CHATROOMS -->
   <section id="view-chatrooms" class="view hidden">
@@ -151,13 +162,61 @@
       <input id="room-input" type="text" placeholder="Type a message…" maxlength="500">
       <button id="room-send-btn" class="send-btn">➤</button>
     </div>
-    <div id="room-more-sheet" class="chat-more-sheet hidden">
-      <button type="button" id="room-more-topic-btn">📌 Topic</button>
-      <button type="button" id="room-more-welcome-btn" class="hidden">👋 Edit welcome</button>
-      <button type="button" id="room-more-announcement-btn" class="hidden">📣 Edit announcement</button>
-      <button type="button" id="room-more-fav-btn">⭐ Add to favorites</button>
-      <button type="button" id="room-more-games-btn" class="hidden">🎮 Room Games</button>
-      <button type="button" id="room-more-leave-btn" class="danger">🚪 Leave room</button>
+    <div id="room-more-sheet" class="chat-more-sheet room-more-sheet hidden" role="dialog" aria-label="Room options">
+      <div class="more-handle" aria-hidden="true"></div>
+      <div class="more-group">
+        <button type="button" id="room-more-info-btn" class="more-row"><span class="more-ico">ℹ️</span><span class="more-main"><b>Room info</b><small id="room-more-info-sub">This room is created by —</small></span><span class="more-chev">›</span></button>
+        <div id="room-more-info" class="more-detail hidden"></div>
+        <button type="button" id="room-more-participants-btn" class="more-row"><span class="more-ico">👥</span><span class="more-main"><b>Participants</b><small id="room-more-participants-sub">0 in the room</small></span><span class="more-chev">›</span></button>
+        <div id="room-more-participants" class="more-detail hidden"></div>
+        <button type="button" id="room-more-fav-btn" class="more-row"><span class="more-ico">☆</span><span class="more-main"><b id="room-more-fav-label">Add to favourites</b></span><span id="room-more-fav-star" class="more-star">☆</span></button>
+        <div id="room-more-mod" class="hidden">
+          <button type="button" id="room-more-mod-btn" class="more-row"><span class="more-ico">🛡️</span><span class="more-main"><b>Moderation tools</b><small>Lock, silence, announce, kick, ban</small></span><span class="more-chev">›</span></button>
+          <div id="room-more-mod-tools" class="more-detail hidden">
+            <div class="more-toggle-row"><span><b>🔒 Lock room</b><small>Only room owner + Owner/Staff/Admin can enter</small></span><button type="button" id="room-more-lock-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Lock room"><i></i></button></div>
+            <div class="more-toggle-row"><span><b>🔇 Silence room</b><small>Only room owner + Owner/Staff/Admin can chat</small></span><button type="button" id="room-more-silence-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Silence room"><i></i></button></div>
+            <button type="button" id="room-more-topic-btn" class="more-subrow">📌 Topic</button>
+            <button type="button" id="room-more-welcome-btn" class="more-subrow hidden">👋 Edit welcome</button>
+            <button type="button" id="room-more-announcement-btn" class="more-subrow hidden">📣 Announce / Edit announcement</button>
+            <button type="button" id="room-more-kickban-btn" class="more-subrow">👢 Kick / 🚫 Ban participants</button>
+            <button type="button" id="room-more-games-btn" class="more-subrow hidden">🎮 Room Games</button>
+          </div>
+        </div>
+        <button type="button" id="room-more-coins-btn" class="more-row"><span class="more-ico">🪙</span><span class="more-main"><b>Check coins</b><small id="room-more-coins-sub">Balance —</small></span><span class="more-chev">›</span></button>
+        <div id="room-more-coins" class="more-detail hidden">
+          <div class="more-coin-balance" id="room-more-coin-balance">🪙 —</div>
+          <div class="more-actions"><button type="button" id="room-more-buy-btn">＋ Buy coins</button><button type="button" id="room-more-transfer-btn">💸 Transfer</button></div>
+        </div>
+      </div>
+      <div class="more-group">
+        <button type="button" id="room-more-appearance-btn" class="more-row"><span class="more-ico">🎨</span><span class="more-main"><b>Chat appearance</b><small>Chat style, background and bubbles</small></span><span class="more-chev">›</span></button>
+        <div id="room-more-appearance" class="more-detail hidden">
+          <div class="more-label">Chat style</div>
+          <div class="more-chips" id="room-more-style-chips">
+            <button type="button" data-chat-style="comfortable">Comfortable</button>
+            <button type="button" data-chat-style="compact">Compact</button>
+          </div>
+          <div class="more-label">Font size</div>
+          <div class="more-chips" id="room-more-font-chips">
+            <button type="button" data-chat-font="small">Small</button>
+            <button type="button" data-chat-font="medium">Medium</button>
+            <button type="button" data-chat-font="large">Large</button>
+          </div>
+          <div class="more-label">Background</div>
+          <div class="more-chips" id="room-more-bg-chips">
+            <button type="button" data-chat-bg="navy">🌌 Navy</button>
+            <button type="button" data-chat-bg="himalaya">🏔️ Himalaya</button>
+            <button type="button" data-chat-bg="rose">🌸 Rose</button>
+            <button type="button" data-chat-bg="forest">🌲 Forest</button>
+            <button type="button" data-chat-bg="midnight">🌙 Midnight</button>
+          </div>
+          <button type="button" id="room-more-bubble-btn" class="more-subrow">💬 Entry bubble style — equip in Store ›</button>
+        </div>
+        <div class="more-row more-static"><span class="more-ico">🎮</span><span class="more-main"><b>Game display</b><small id="room-more-game-sub">Full game panel</small></span><button type="button" id="room-more-game-btn" class="more-switch on" role="switch" aria-checked="true" aria-label="Full game panel"><i></i></button></div>
+      </div>
+      <div class="more-group">
+        <button type="button" id="room-more-leave-btn" class="more-row danger"><span class="more-ico">🚪</span><span class="more-main"><b>Exit room</b></span></button>
+      </div>
     </div>
     <nav id="room-chat-bar" class="chat-action-bar" aria-label="Room actions">
       <button type="button" class="chat-action" data-room-action="chat"><span>💬</span>Chat</button>
@@ -769,16 +828,10 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20r</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20s</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
-  <!-- Bottom tab bar -->
-  <nav id="tab-bar">
-    <button class="tab active" data-tab="feed"><span>📰</span>Feed</button>
-    <button class="tab" data-tab="chatrooms"><span>💬</span>Chatrooms</button>
-    <button class="tab" data-tab="friends"><span>🤝</span>Friends<i id="friends-badge" class="tab-badge hidden">0</i></button>
-  </nav>
 </div>
 
 <!-- Gift modal -->
@@ -1796,7 +1849,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v20r</b></p>
+    <p class="about-line">Version <b>2026.12.20v20s</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1874,8 +1927,8 @@
       var el = viewEl(v);
       if (el) el.classList.toggle("hidden", v !== name);
     });
-    var bar = document.getElementById("tab-bar");
-    if (bar) bar.classList.toggle("hidden", name === "room" || name === "pm");
+    var bar = document.getElementById("chat-tab-bar");
+    if (bar) bar.classList.remove("hidden");
     var head = document.getElementById("app-header");
     if (head) head.classList.toggle("hidden", name === "room" || name === "pm");
   }
@@ -1932,6 +1985,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v20r"></script>
+<script src="app.js?v=20261220v20s"></script>
 </body>
 </html>
