@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219v20e">
+<link rel="stylesheet" href="styles.css?v=20261219v20h">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20e</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20h</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -698,7 +698,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20e</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20h</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -977,6 +977,31 @@
   </div>
 </div>
 
+
+<!-- Coin Business drill-down sheet (Owner only, v20g) -->
+<div id="coin-biz-detail-modal" class="modal coin-biz-detail-modal hidden" role="dialog" aria-modal="true" aria-labelledby="coin-biz-detail-title">
+  <div class="modal-card coin-biz-detail-card">
+    <div class="coin-biz-detail-head">
+      <button type="button" id="coin-biz-detail-back" class="btn-soft coin-biz-back">‹ Back</button>
+      <button type="button" class="modal-close coin-biz-detail-close" data-close="coin-biz-detail-modal" aria-label="Close coin details">✕</button>
+    </div>
+    <div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+    <h3 id="coin-biz-detail-title">📊 Coin details</h3>
+    <p class="auth-sub" id="coin-biz-detail-sub"></p>
+    <div class="coin-biz-tabs coin-biz-detail-tabs" role="tablist" aria-label="Coin detail period">
+      <button type="button" class="coin-biz-tab" data-coinbiz-detail-period="today">Today</button>
+      <button type="button" class="coin-biz-tab" data-coinbiz-detail-period="7d">7 days</button>
+      <button type="button" class="coin-biz-tab" data-coinbiz-detail-period="30d">30 days</button>
+      <button type="button" class="coin-biz-tab" data-coinbiz-detail-period="all">All time</button>
+    </div>
+    <div class="coin-biz-detail-tools">
+      <input id="coin-biz-detail-search" class="field" type="search" placeholder="🔍 Search user, game, gift, note…">
+      <select id="coin-biz-detail-filter" class="field" aria-label="Filter coin details"><option value="">All groups</option></select>
+    </div>
+    <div id="coin-biz-detail-body"></div>
+  </div>
+</div>
+
 <!-- Transfer Coins sheet (HeyChum own pink/navy design) -->
 <div id="transfer-coins-modal" class="modal tc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="tc-title">
   <div class="modal-card tc-sheet">
@@ -1073,8 +1098,8 @@
     <div class="admin-stats owner-only">
       <div class="admin-stat"><b id="admin-stat-users">—</b><span>Total users</span></div>
       <div class="admin-stat"><b id="admin-stat-online">—</b><span>Online now</span></div>
-      <div class="admin-stat"><b id="admin-stat-coins">—</b><span>Coins in circulation</span></div>
-      <div class="admin-stat"><b id="admin-stat-fees">—</b><span>House fees earned</span></div>
+      <div class="admin-stat coin-biz-stat-tap" data-coinbiz-detail="circulation" role="button" tabindex="0" title="Tap for circulation details"><b id="admin-stat-coins">—</b><span>Coins in circulation</span><small id="admin-stat-coins-sub" class="admin-stat-sub"></small></div>
+      <div class="admin-stat coin-biz-stat-tap" data-coinbiz-detail="houseFees" role="button" tabindex="0" title="Tap for house fee details"><b id="admin-stat-fees">—</b><span>House fees earned (all time)</span><small id="admin-stat-fees-sub" class="admin-stat-sub"></small></div>
       <div class="admin-stat"><b id="admin-stat-rooms">—</b><span>In rooms now</span></div>
     </div>
     <div class="admin-reload owner-only">
@@ -1088,6 +1113,112 @@
         <button type="button" id="admin-reload-custom-btn" class="btn-primary">🔄 Reload</button>
       </div>
     </div>
+    <section id="coin-biz" class="coin-biz owner-only">
+      <h4 class="admin-heading">📊 Coin Business <span class="auth-sub">(Owner only)</span></h4>
+      <p class="auth-sub">🪙 <b>Coins in circulation</b> = sum of every user's coin balance right now (Owner + Staff + Admin + sellers + users). It goes up when coins are created/reloaded or bonuses are given, and down when coins are spent in store/games or removed.</p>
+      <div class="coin-biz-tabs" role="tablist">
+        <button type="button" class="coin-biz-tab active" data-coinbiz-period="today">Today</button>
+        <button type="button" class="coin-biz-tab" data-coinbiz-period="7d">7 days</button>
+        <button type="button" class="coin-biz-tab" data-coinbiz-period="30d">30 days</button>
+        <button type="button" class="coin-biz-tab" data-coinbiz-period="all">All time</button>
+      </div>
+      <input id="coin-biz-search" class="field" type="text" placeholder="🔍 Search user circulation…">
+      <div id="coin-biz-body"><p class="empty-note">Loading coin business…</p></div>
+      <p class="auth-sub coin-biz-tap-hint">👆 Tap any card, role, house-fee source, Top 10 heading or user for full details.</p>
+      <p class="auth-sub">Periods use Nepal date (Asia/Kathmandu). Totals come from each user's coin history + gift/game logs + the house-fee ledger. Note: coin history keeps the latest entries per user (older entries may be pruned), so very old period totals can be lower than reality.</p>
+    </section>
+    <section id="coin-control" class="coin-control owner-only">
+      <h4 class="admin-heading">🎛️ Owner Coin Control <span class="auth-sub">(Owner only)</span></h4>
+      <p class="auth-sub">Control coin creation, bonuses, fees, burn and risk limits. <b>0 = unlimited / no target</b> where shown. Changes apply live and are audit-logged.</p>
+      <div id="coin-control-status" class="coin-control-status"></div>
+      <div class="coin-control-grid">
+        <label>🔄 Daily creation / reload limit (0 = unlimited)<input id="cc-dailyCreationLimit" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🎡 Daily Spin max prize<input id="cc-spinMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🔥 Streak 7-day bonus<input id="cc-streak7" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🔥 Streak 14-day bonus<input id="cc-streak14" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🔥 Streak 21-day bonus<input id="cc-streak21" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🔥 Streak 30-day bonus<input id="cc-streak30" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🎁 Referral bonus (each side)<input id="cc-referralBonus" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🏦 Bot-game house fee %<input id="cc-houseFeePercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>💝 Gift receiver %<input id="cc-giftReceiverPercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>🔥 Store burn % <small>(rest goes to Owner)</small><input id="cc-storeBurnPercent" class="field" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>🎮 Bet max per bet (0 = unlimited)<input id="cc-betMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🌍 Circulation target / warning (0 = none)<input id="cc-circulationTarget" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🚨 Big-transfer alert threshold<input id="cc-bigTransferThreshold" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🚨 Bonus-farming alert threshold / user<input id="cc-bonusFarmingThreshold" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+      </div>
+      <h5 class="coin-biz-heading">🏪 Merchant credit transfer limits</h5>
+      <p class="auth-sub">Applies to seller coin sales + seller transfers. Per-user override in Owner Edit user wins when set above 0.</p>
+      <div class="coin-control-grid">
+        <label>🎓 HMT per-transfer max (0 = off)<input id="cc-hmtPerTransferMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🎓 HMT daily max (0 = off)<input id="cc-hmtDailyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🎓 HMT monthly max (0 = off)<input id="cc-hmtMonthlyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🎓 HMT minimum (0 = off)<input id="cc-hmtMin" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🧭 Mentor per-transfer max (0 = off)<input id="cc-mentorPerTransferMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🧭 Mentor daily max (0 = off)<input id="cc-mentorDailyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🧭 Mentor monthly max (0 = off)<input id="cc-mentorMonthlyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🧭 Mentor minimum (0 = off)<input id="cc-mentorMin" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🏪 Merchant per-transfer max (0 = off)<input id="cc-merchantPerTransferMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🏪 Merchant daily max (0 = off)<input id="cc-merchantDailyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🏪 Merchant monthly max (0 = off)<input id="cc-merchantMonthlyMax" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>🏪 Merchant minimum (0 = off)<input id="cc-merchantMin" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+      </div>
+
+      <h5 class="coin-biz-heading">👥 Multi-account guard</h5>
+      <p class="auth-sub">Default is <b>warn only</b>: device warning ON, signup block OFF, IP check OFF. Existing accounts are grandfathered (login never blocked) and Owner is exempt. Device guard uses a stable browser device ID + browser-signal hash; clearing browser data/private mode can reset it. IP check is best-effort: only if you turn it on, the browser asks ipify for the public IP and HeyChum stores only a hash — never the raw IP. Shared home/shop WiFi, mobile carrier NAT and VPN can share one IP, so warn before blocking.</p>
+      <div class="coin-control-grid">
+        <label>📱 Max accounts per device<input id="cc-maxAccountsPerDevice" class="field" type="number" min="1" max="100" step="1" inputmode="numeric"></label>
+        <label>🌐 Max accounts per IP<input id="cc-maxAccountsPerIp" class="field" type="number" min="1" max="100" step="1" inputmode="numeric"></label>
+      </div>
+      <div class="coin-control-toggles">
+        <label><input id="cc-multiAccountWarnDevice" type="checkbox"> 👥 Warn multi-account same device <small>(Owner alert + user message)</small></label>
+        <label><input id="cc-multiAccountBlockDeviceSignup" type="checkbox"> 🚫 Block new signup same device <small>(existing accounts still login)</small></label>
+        <label><input id="cc-multiAccountIpCheck" type="checkbox"> 🌐 Enable IP check <small>(off by default · hashed IP only)</small></label>
+        <label><input id="cc-multiAccountWarnIp" type="checkbox"> 👥 Warn multi-account same IP</label>
+        <label><input id="cc-multiAccountBlockIpSignup" type="checkbox"> 🚫 Block new signup same IP <small>(shared WiFi warning)</small></label>
+      </div>
+      <div class="coin-control-toggles">
+        <label><input id="cc-pauseBonuses" type="checkbox"> ⏸️ Pause bonuses <small>(referral + streak)</small></label>
+        <label><input id="cc-pauseSpin" type="checkbox"> ⏸️ Pause Daily Spin</label>
+      </div>
+      <div class="coin-control-actions">
+        <button type="button" id="coin-control-save" class="btn-primary">💾 Save Coin Control</button>
+        <button type="button" id="coin-control-reset" class="btn-soft">↩️ Reset defaults</button>
+      </div>
+      <p id="coin-control-msg" class="auth-sub"></p>
+      <h5 class="coin-biz-heading">🧾 Coin Control audit log</h5>
+      <div id="coin-control-audit"><p class="empty-note">No Coin Control changes yet.</p></div>
+    </section>
+
+    <section id="multi-account" class="multi-account owner-only">
+      <h4 class="admin-heading">👥 Multi-account warnings <span class="auth-sub">(Owner only)</span></h4>
+      <p class="auth-sub">Groups over your device/IP limit. Only short hashes are shown — no raw IP address. Tap an account to open it in Edit user below.</p>
+      <div id="multi-account-summary"></div>
+      <div id="multi-account-list"><p class="empty-note">Loading multi-account warnings…</p></div>
+    </section>
+    <section id="owner-revenue" class="owner-revenue owner-only">
+      <h4 class="admin-heading">💵 Revenue Tracker <span class="auth-sub">(Owner only · private)</span></h4>
+      <p class="auth-sub">Manual cash received record. NPR amounts stay inside Owner Panel only — never public or seller-visible.</p>
+      <div class="coin-biz-tabs" role="tablist" aria-label="Revenue period">
+        <button type="button" class="coin-biz-tab active" data-revenue-period="today">Today</button>
+        <button type="button" class="coin-biz-tab" data-revenue-period="7d">7 days</button>
+        <button type="button" class="coin-biz-tab" data-revenue-period="30d">30 days</button>
+        <button type="button" class="coin-biz-tab" data-revenue-period="all">All time</button>
+      </div>
+      <div id="owner-revenue-summary"></div>
+      <div class="coin-control-grid">
+        <label>💵 Cash received (NPR)<input id="rev-amount" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 2500"></label>
+        <label>👤 From seller / user<input id="rev-from" class="field" type="text" maxlength="60" placeholder="username / name"></label>
+        <label>🪙 Coins given<input id="rev-coins" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 500000"></label>
+        <label>📅 Date<input id="rev-date" class="field" type="date"></label>
+        <label>🧾 Coin cost (NPR, optional for profit)<input id="rev-cost" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="0 if no cost"></label>
+        <label>📝 Note<input id="rev-note" class="field" type="text" maxlength="160" placeholder="Merchant role / cash / bank…"></label>
+      </div>
+      <button type="button" id="owner-revenue-add" class="btn-primary coin-control-save-wide">➕ Add cash entry</button>
+      <p id="owner-revenue-msg" class="auth-sub"></p>
+      <h5 class="coin-biz-heading">🧾 Cash entries</h5>
+      <div id="owner-revenue-list"><p class="empty-note">Loading revenue…</p></div>
+    </section>
     <button id="admin-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
 
     <h4 class="admin-heading" id="admin-users-heading">🛡️ Staff, ⭐ Admin &amp; 🎓 Head Mentor</h4>
@@ -1168,6 +1299,18 @@
         <button type="button" class="btn-soft danger-soft" data-admin-role="">Remove role</button>
       </div>
       <p class="auth-sub">Direct assign by Owner is <b>free</b> (no coins given). By application, cash is paid outside the app and the approver gives coins to the applicant from their own balance.</p>
+      <h5 class="coin-biz-heading">🏪 Seller transfer limit override</h5>
+      <p class="auth-sub">Owner only. 0 = use role limit from Coin Control. Applies to seller sales + transfers.</p>
+      <div class="coin-control-grid">
+        <label>Per-transfer max<input id="admin-seller-per-transfer" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>Daily max<input id="admin-seller-daily" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>Monthly max<input id="admin-seller-monthly" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>Minimum<input id="admin-seller-min" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+      </div>
+      <div class="admin-actions">
+        <button type="button" id="admin-seller-limits-save" class="btn-soft">💾 Save seller limits</button>
+        <button type="button" id="admin-seller-limits-clear" class="btn-soft danger-soft">Clear override</button>
+      </div>
       </div>
     </section>
 
@@ -1502,7 +1645,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19v20e</b></p>
+    <p class="about-line">Version <b>2026.12.19v20h</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1638,6 +1781,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219v20e"></script>
+<script src="app.js?v=20261219v20h"></script>
 </body>
 </html>
