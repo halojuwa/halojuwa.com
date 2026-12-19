@@ -517,6 +517,63 @@ textarea.field { font-family: inherit; resize: none; }
   text-shadow: 0 2px 6px rgba(0,0,0,.5); pointer-events: none;
 }
 
+
+/* Gurkha Battle — Nepali vibes, HeyChum own design */
+.gurkha-hero, .gurkha-banner {
+  position: relative; overflow: hidden; text-align: center;
+  background: linear-gradient(135deg, #7f1d2d 0%, #dc143c 42%, #003893 100%);
+  border: 1px solid rgba(255,213,77,.5); border-radius: 18px;
+  padding: 14px 12px 12px; color: #fff;
+  box-shadow: 0 10px 26px rgba(220,20,60,.28);
+}
+.gurkha-hero p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: #ffe9ec; }
+.gurkha-hero-title, .gurkha-banner-title { font-size: 21px; font-weight: 1000; letter-spacing: .2px; text-shadow: 0 2px 10px rgba(0,0,0,.45); }
+.gurkha-banner-sub { font-size: 13px; color: #ffe9ec; margin-top: 4px; line-height: 1.45; }
+.gurkha-pot { font-size: 19px; font-weight: 1000; color: #ffd54d; margin-top: 6px; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.gurkha-winner {
+  margin-top: 10px; background: linear-gradient(90deg, #ffd54d, #ff9500);
+  color: #4a2c00; font-weight: 1000; border-radius: 999px; padding: 9px 12px;
+  animation: gurkhaWinnerPulse 1.2s ease-in-out infinite;
+}
+@keyframes gurkhaWinnerPulse { 50% { transform: scale(1.03); } }
+.prayer-flags { display: flex; gap: 3px; justify-content: center; margin-bottom: 9px; }
+.prayer-flags span { width: 26px; height: 14px; border-radius: 2px 2px 5px 5px; box-shadow: 0 2px 5px rgba(0,0,0,.35); }
+.prayer-flags span:nth-child(1) { background: #2563eb; }
+.prayer-flags span:nth-child(2) { background: #f8fafc; }
+.prayer-flags span:nth-child(3) { background: #dc143c; }
+.prayer-flags span:nth-child(4) { background: #16a34a; }
+.prayer-flags span:nth-child(5) { background: #facc15; }
+.gurkha-hp {
+  position: relative; height: 16px; margin-top: 6px; overflow: hidden;
+  background: rgba(255,255,255,.09); border-radius: 999px;
+}
+.gurkha-hp-fill {
+  height: 100%; border-radius: 999px; min-width: 0;
+  background: linear-gradient(90deg, #16a34a, #2ee66b);
+  transition: width .5s ease;
+}
+.gurkha-hp-fill.mid { background: linear-gradient(90deg, #f59e0b, #ffd54d); }
+.gurkha-hp-fill.low { background: linear-gradient(90deg, #dc143c, #ff2e7e); }
+.gurkha-hp span {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 10.5px; font-weight: 1000; color: #fff;
+  text-shadow: 0 1px 4px rgba(0,0,0,.7);
+}
+.bot-player.gurkha-turn { outline: 2px solid #ffd54d; background: rgba(255,213,77,.1); }
+.gurkha-log {
+  margin-top: 12px; background: rgba(0,56,147,.22);
+  border: 1px solid rgba(220,20,60,.4); border-radius: 14px; padding: 10px 12px;
+}
+.gurkha-log-title { font-weight: 1000; margin-bottom: 6px; }
+.gurkha-log-line { font-size: 13px; line-height: 1.5; color: var(--text); padding: 3px 0; border-top: 1px solid rgba(255,255,255,.07); }
+.gurkha-log-line:first-of-type { border-top: none; }
+.bot-actions .gurkha-attack-btn { font-weight: 1000; }
+.bot-actions .gurkha-attack-ready {
+  background: linear-gradient(90deg, #dc143c, #ff7a00) !important;
+  color: #fff !important; outline: 2px solid #ffd54d !important;
+  animation: gurkhaWinnerPulse 1s ease-in-out infinite;
+}
+
 /* Founder admin panel */
 .btn-admin {
   width: 100%; margin-top: 14px; padding: 15px; border-radius: 999px;

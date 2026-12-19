@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219z9">
+<link rel="stylesheet" href="styles.css?v=20261219v20a">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v19z9</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20a</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -698,7 +698,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19z9</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20a</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -802,6 +802,7 @@
       <button type="button" class="game-tab active" data-game-tab="lowcard">🃏 LowCard</button>
       <button type="button" class="game-tab" data-game-tab="cricketbot">🏏 Cricket Bot</button>
       <button type="button" class="game-tab" data-game-tab="ludo">🏁 Ludo</button>
+      <button type="button" class="game-tab" data-game-tab="gurkha">⚔️ Gurkha Battle</button>
       <button type="button" class="game-tab" data-game-tab="dice">🎲 Dice</button>
       <button type="button" class="game-tab" data-game-tab="cricket">🏏 Cricket Solo</button>
       <button type="button" class="game-tab" data-game-tab="lucky">🍀 Lucky</button>
@@ -847,6 +848,20 @@
         <button id="ludo-join-btn" class="btn-soft">➕ Join Game</button>
       </div>
       <p class="game-payouts">Chat commands: <b>!start ludo 50</b> · <b>!j</b> join · rolls are automatic 🎲</p>
+    </section>
+
+    <section id="game-gurkha" class="game-pane hidden">
+      <div class="gurkha-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="gurkha-hero-title">🏔️🇳🇵 Gurkha Battle ⚔️</div><p>Khukuri warriors, HP 100 each. Attack a random rival — critical hits, shields and heal cards. Last warrior standing wins the pot (5% house fee).</p></div>
+      <label class="field-label">Start Gurkha Battle — bet per warrior (2–20 players)</label>
+      <div class="bet-row" id="gurkha-bets"><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="10000">🪙 10k</button></div>
+      <div class="custom-bet-row"><label for="gurkha-custom-bet">Custom bet 🪙</label><input id="gurkha-custom-bet" class="field custom-bet-input" data-custom-bet="gurkha" type="number" inputmode="numeric" min="10" step="1" value="1000" aria-label="Custom bet amount"></div>
+      <button id="gurkha-start-btn" class="btn-primary game-play-btn">⚔️ Start Gurkha Battle</button>
+      <div id="gurkha-status" class="bot-status"></div>
+      <div class="bot-actions">
+        <button id="gurkha-join-btn" class="btn-soft">➕ Join Battle</button>
+        <button id="gurkha-attack-btn" class="btn-soft gurkha-attack-btn">⚔️ ATTACK</button>
+      </div>
+      <p class="game-payouts">Chat commands: <b>!start gurkha 1000</b> · <b>!j</b> join · <b>!attack</b> on your turn (auto-attack if you wait)</p>
     </section>
 
     <section id="game-dice" class="game-pane hidden">
@@ -951,6 +966,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="lowcard" checked> 🃏 LowCard</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="cricketbot" checked> 🏏 Cricket Bot</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="ludo"> 🏁 Ludo</label>
+        <label class="check-row room-game-check"><input type="checkbox" data-cr-game="gurkha"> ⚔️ Gurkha Battle</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="dice"> 🎲 Dice</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="cricket"> 🏏 Cricket Solo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="lucky"> 🍀 Lucky Number</label>
@@ -972,6 +988,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="lowcard"> 🃏 LowCard</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="cricketbot"> 🏏 Cricket Bot</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="ludo"> 🏁 Ludo</label>
+        <label class="check-row room-game-check"><input type="checkbox" data-room-game="gurkha"> ⚔️ Gurkha Battle</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="dice"> 🎲 Dice</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="cricket"> 🏏 Cricket Solo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="lucky"> 🍀 Lucky Number</label>
@@ -1422,7 +1439,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19z9</b></p>
+    <p class="about-line">Version <b>2026.12.19v20a</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1558,6 +1575,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219z9"></script>
+<script src="app.js?v=20261219v20a"></script>
 </body>
 </html>
