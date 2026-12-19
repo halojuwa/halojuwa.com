@@ -7275,13 +7275,11 @@ function renderGameSelections() {
     chip.classList.toggle("selected", gameState.dice.guess === chip.dataset.diceGuess));
   document.querySelectorAll("[data-lucky-number]").forEach(chip =>
     chip.classList.toggle("selected", gameState.lucky.number === Number(chip.dataset.luckyNumber)));
+  const pattiInput = $("patti-custom-bet");
+  if (pattiInput && document.activeElement !== pattiInput)
+    pattiInput.value = gameState.patti.bet;
   if (typeof renderPattiTiles === "function") renderPattiTiles();
-  const pattiBetBtn = $("patti-bet-btn");
-  if (pattiBetBtn && botGame && botGame.type === "patti" &&
-      botGame.phase === "betting")
-    pattiBetBtn.textContent = "🎯 Bet 🪙 " +
-      fmtCredits(gameState.patti.bet) + " on " +
-      PATTI_OPTIONS[gameState.patti.option].label;
+  if (typeof renderBotGames === "function") renderBotGames();
   updateBalanceDisplays();
 }
 function selectGameTab(name) {
@@ -7620,6 +7618,7 @@ const BOT_LUDO_ROLL_MS = 2500;  // auto-roll pace, one roll per tick
 const BOT_GURKHA_MAX_PLAYERS = 20;
 const BOT_GURKHA_HP = 100;
 const BOT_GURKHA_TURN_MS = 8000; // ATTACK button window, then auto-attack
+const BOT_WARRIOR_UID = "__gurkha_bot__"; // house-funded solo opponent
 
 function botClone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -7790,15 +7789,19 @@ function finishBotGameState(state, winnerUids, ts) {
   // founder instead of disappearing — even if the founder won.
   const fee = pot - share * winners.length;
   state.houseFee = fee;
-  winners.forEach(uid => addBotPayout(state, uid, share, 20, "winner", ts));
+  let houseAmount = fee;
+  winners.forEach(uid => {
+    if (uid === BOT_WARRIOR_UID) houseAmount += share; // bot prize -> house
+    else addBotPayout(state, uid, share, 20, "winner", ts);
+  });
   if (state.type === "gurkha") {
     // Every other warrior earns +5 XP for fighting (winner gets +20).
     botPlayerEntries(state).forEach(p => {
-      if (!winners.includes(p.uid))
+      if (!winners.includes(p.uid) && p.uid !== BOT_WARRIOR_UID)
         addBotPayout(state, p.uid, 0, 5, "xp", ts);
     });
   }
-  if (fee > 0) addBotPayout(state, "", fee, 0, "housefee", ts,
+  if (houseAmount > 0) addBotPayout(state, "", houseAmount, 0, "housefee", ts,
     { pot, gameType: state.type });
   const names = botNames(winners.map(uid => ({ name: state.players[uid].name })));
   recordRecentWinner(state, {
@@ -7820,7 +7823,7 @@ function cancelBotGameState(state, ts, reason) {
   state.winner = null;
   state.winners = [];
   state.pendingWinners = null;
-  botPlayerEntries(state).forEach(p =>
+  botPlayerEntries(state).filter(p => p.uid !== BOT_WARRIOR_UID).forEach(p =>
     // Refund what was actually deducted (betPaid). Games created
     // before 2026-12-18l may have betPaid 0 for the founder, who
     // really was not charged then; legacy entries without betPaid
@@ -8202,8 +8205,8 @@ function advanceBotGameState(input, ts, rng) {
   return null;
 }
 /* ---- Gurkha Patti (Crimson vs Himalaya Blue card battle) ----
-   HeyChum own Nepali design. Anyone opens a round free; the deal
-   is sealed before betting (only its SHA-256 fingerprint is stored
+   HeyChum own Nepali design. The first bet opens the round (no free opening);
+   the deal is sealed before betting (only its SHA-256 fingerprint is stored
    in the shared state, the opener's device keeps the secret seed).
    60s betting on a side (1.8x total) or on the winning hand
    (Pair/Jutt 2.5x, Color 10x, Run 15x, Double Run 100x,
@@ -8354,7 +8357,7 @@ function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) 
   };
   addBotEvent(state,
     "🗡️ Gurkha Patti round opened by " + hostPlayer.name +
-    "! 🔴 Crimson vs 🔵 Himalaya Blue — bet for 60s with !bet red 500 " +
+    " with the first bet! 🔴 Crimson vs 🔵 Himalaya Blue — bet for 60s with !bet red 500 " +
     "or tap a tile in 🎮 Games. Sealed deal 🔒 " +
     String(seedHash).slice(0, 12) + "…",
     ts, "start");
@@ -8760,6 +8763,72 @@ async function attackBotGame() {
 }
 
 
+/* Solo play: host can add one house-funded Bot Warrior during
+   joining, so Gurkha Battle works even when nobody else is in
+   the room. Bot bet joins the pot; if the bot wins, its prize
+   goes to the house (see finishBotGameState). */
+async function addBotWarrior() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  botBusy = true; botError(""); renderBotGames();
+  try {
+    const result = await botGameRef(roomId).transaction((current) => {
+      if (!current || current.type !== "gurkha" ||
+          current.phase !== "joining" || current.hostUid !== myUid ||
+          current.players[BOT_WARRIOR_UID] ||
+          Object.keys(current.players).length >= BOT_GURKHA_MAX_PLAYERS)
+        return;
+      const state = botClone(current);
+      state.players[BOT_WARRIOR_UID] = {
+        name: "🤖 Bot Warrior", avatar: "🤖", color: "#7f1d2d",
+        role: "", level: 1, alive: true, card: null, runs: 0,
+        umpire: false, pos: 0, hp: BOT_GURKHA_HP, shield: false,
+        joinedAt: now(), betPaid: state.bet
+      };
+      state.pot = (state.pot || 0) + state.bet;
+      state.lastActionAt = now();
+      addBotEvent(state,
+        "🤖 Bot Warrior joined Gurkha Battle (pot " + state.pot +
+        " credits). Host can tap ▶️ Start Battle Now!",
+        now(), "join");
+      return state;
+    });
+    if (!result.committed)
+      return botError("Bot Warrior can be added by the host while joining is open.");
+    toast("🤖 Bot Warrior added! Tap ▶️ Start Battle Now");
+    await processBotGameQueues(roomId);
+  } catch (e) {
+    botError("Could not add Bot Warrior. Please try again.");
+  } finally {
+    botBusy = false; renderBotGames();
+  }
+}
+/* Host shortcut: skip the rest of the 30s joining wait. */
+async function startBattleNow() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  botBusy = true; botError(""); renderBotGames();
+  try {
+    const result = await botGameRef(roomId).transaction((current) => {
+      if (!current || current.type !== "gurkha" ||
+          current.phase !== "joining" || current.hostUid !== myUid ||
+          Object.keys(current.players || {}).length < 2) return;
+      const state = botClone(current);
+      state.phaseEndsAt = now() - 1;
+      return state;
+    });
+    if (!result.committed)
+      return botError("Need at least 2 warriors — wait for a friend or add 🤖 Bot Warrior.");
+    await botGameTick(roomId, true);
+  } catch (e) {
+    botError("Could not start the battle. Please try again.");
+  } finally {
+    botBusy = false; renderBotGames();
+  }
+}
+
 /* ---- Gurkha Patti live flow (sealed deal + betting) ---- */
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text);
@@ -8773,42 +8842,22 @@ function newPattiSeed() {
   crypto.getRandomValues(bytes);
   return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-async function startPattiGame() {
-  if (botBusy || gameBusy) return;
+// No free opening (v20e): !start only shows the betting panel and
+// prompts for the first bet, which is what opens the round.
+function promptPattiBet() {
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
   if (!isGameEnabledInRoom(currentRoom, "patti"))
     return botError(gamesBlockedMessage(currentRoom));
-  if (botGame && botGame.phase !== "finished")
-    return botError("A " + botGameTitle(botGame.type) +
+  $("games-modal").classList.remove("hidden");
+  selectGameTab("patti");
+  renderGameSelections();
+  if (botGame && botGame.type === "patti" && botGame.phase === "betting")
+    toast("🗡️ Betting is open — pick a tile and amount, then tap Place Bet, or type !bet red 500");
+  else if (botGame && botGame.phase !== "finished")
+    botError("A " + botGameTitle(botGame.type) +
       " game is already running in this room.");
-  const roomId = currentRoom.id;
-  const gameId = "patti_" + now().toString(36) + "_" +
-    Math.random().toString(36).slice(2, 8);
-  botBusy = true;
-  botError("");
-  renderBotGames();
-  try {
-    const seed = newPattiSeed();
-    const seedHash = await sha256Hex(seed);
-    const result = await botGameRef(roomId).transaction((current) => {
-      if (current && current.phase !== "finished") return;
-      return createPattiGameState(myUid, botPlayerSnapshot(), now(),
-        gameId, seedHash, current);
-    });
-    if (!result.committed)
-      return botError("A bot game is already running in this room.");
-    // The secret seed stays on the opener's device until reveal;
-    // only its SHA-256 fingerprint is shared before betting.
-    try { localStorage.setItem(pattiSeedKey(gameId), seed); } catch (e) {}
-    selectGameTab("patti");
-    toast("🗡️ Gurkha Patti round opened — betting for 60s!");
-    await processBotGameQueues(roomId);
-  } catch (e) {
-    botError("Could not open the round. Please try again.");
-  } finally {
-    botBusy = false;
-    renderBotGames();
-  }
+  else
+    toast("🗡️ Pick a tile and amount, then tap Start & Bet — your first bet opens the round! Or type !bet red 500");
 }
 async function placePattiBet(option, amountOverride) {
   if (botBusy || gameBusy) return;
@@ -8825,20 +8874,28 @@ async function placePattiBet(option, amountOverride) {
   if ((me.credits || 0) < amount)
     return botError("Not enough credits — you need 🪙 " +
       fmtCredits(amount) + " but have 🪙 " + fmtCredits(me.credits) + ".");
+  if (!PATTI_OPTIONS[option])
+    return botError("Pick a bet tile first — Crimson, Himalaya Blue or a hand.");
   const roomId = currentRoom.id;
   botBusy = true;
   botError("");
   renderBotGames();
-  let debited = false, committed = false, betId = "", gameId = "";
+  let debited = false, committed = false, betId = "";
   try {
     const snap = await botGameRef(roomId).once("value");
     const game = snap.exists() ? snap.val() : null;
-    if (!game || game.type !== "patti" || game.phase !== "betting")
-      return botError("No Gurkha Patti betting is open right now. " +
-        "Open a round free with !start.");
-    gameId = game.gameId;
-    const firstBet = !pattiBetEntries(game).some(b => b.uid === myUid);
-    betId = gameId + "_bet_" + myUid + "_" + now().toString(36) +
+    if (game && game.phase !== "finished" &&
+        !(game.type === "patti" && game.phase === "betting"))
+      return botError("A " + botGameTitle(game.type) +
+        " game is already running in this room.");
+    // No round open? This bet opens one (no free opening): seal a
+    // fresh deal now, create the round and place the bet in the
+    // same transaction, so a round never exists without a bet.
+    const newGameId = "patti_" + now().toString(36) + "_" +
+      Math.random().toString(36).slice(2, 8);
+    const seed = newPattiSeed();
+    const seedHash = await sha256Hex(seed);
+    betId = newGameId + "_bet_" + myUid + "_" + now().toString(36) +
       "_" + Math.random().toString(36).slice(2, 7);
     debited = await debitCreditsOnce(amount, "debit_" + betId,
       { type: "game_bot",
@@ -8846,7 +8903,21 @@ async function placePattiBet(option, amountOverride) {
     if (!debited) return botError("Not enough credits for this bet.");
     let rejectReason = "";
     const result = await botGameRef(roomId).transaction((current) => {
-      const placed = placePattiBetState(current, myUid,
+      if (current && current.type === "patti" &&
+          current.phase === "betting") {
+        const placed = placePattiBetState(current, myUid,
+          botPlayerSnapshot(), option, amount, now(), betId);
+        if (placed.error) { rejectReason = placed.error; return; }
+        return placed.state;
+      }
+      if (current && current.phase !== "finished") {
+        rejectReason = "A " + botGameTitle(current.type) +
+          " game is already running in this room.";
+        return;
+      }
+      const opened = createPattiGameState(myUid, botPlayerSnapshot(),
+        now(), newGameId, seedHash, current);
+      const placed = placePattiBetState(opened, myUid,
         botPlayerSnapshot(), option, amount, now(), betId);
       if (placed.error) { rejectReason = placed.error; return; }
       return placed.state;
@@ -8858,6 +8929,17 @@ async function placePattiBet(option, amountOverride) {
       return botError((rejectReason || "Betting just closed.") +
         " Your bet was refunded.");
     }
+    const after = result.snapshot.exists() ? result.snapshot.val() : null;
+    const openedRound = !!(after && after.gameId === newGameId &&
+      after.hostUid === myUid);
+    if (openedRound) {
+      // The secret seed stays on the opener's device until reveal;
+      // only its SHA-256 fingerprint is shared before betting.
+      try { localStorage.setItem(pattiSeedKey(newGameId), seed); }
+      catch (e) {}
+    }
+    const firstBet = !after ||
+      pattiBetEntries(after).filter(b => b.uid === myUid).length <= 1;
     if (firstBet) {
       awardCycleTask(myUid, "gamesCount", 1);
       recordGamePlayed();
@@ -8868,9 +8950,12 @@ async function placePattiBet(option, amountOverride) {
     payTrailCommission(amount, "placed a game bet");
     gameState.patti.option = option;
     selectGameTab("patti");
-    toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
+    toast((openedRound
+      ? "🗡️ Round opened with your bet: 🪙 "
+      : "🗡️ Bet placed: 🪙 ") + fmtCredits(amount) + " on " +
       PATTI_OPTIONS[option].label + " (" +
-      PATTI_OPTIONS[option].mult + "×)!");
+      PATTI_OPTIONS[option].mult + "×)!" +
+      (openedRound ? " Betting open 60s!" : ""));
     await processBotGameQueues(roomId);
   } catch (e) {
     if (debited && !committed && betId) {
@@ -8944,14 +9029,27 @@ async function handleBotCommand(text) {
   }
   if (clean === "!d" || clean === "!draw") { drawBotCard(); return true; }
   if (clean === "!attack") { attackBotGame(); return true; }
-  if (clean === "!start" || clean === "!start patti") {
-    if (!isGameEnabledInRoom(currentRoom, "patti")) {
-      toast(gamesBlockedMessage(currentRoom));
+  const bidCmd = clean.match(/^!bid ([\d,]+)$/);
+  if (bidCmd) {
+    if (!isGameEnabledInRoom(currentRoom, "gurkha")) {
+      toast("!bid works in Official Gurkha Battle room ⚔️");
       return true;
     }
+    const bet = Number(bidCmd[1].replace(/,/g, ""));
+    if (!validBetAmount(bet)) {
+      toast("Bid must be at least 🪙 " + MIN_BET + " — e.g. !bid 1000");
+      return true;
+    }
+    gameState.gurkha.bet = bet;
     $("games-modal").classList.remove("hidden");
-    selectGameTab("patti");
-    startPattiGame();
+    renderGameSelections();
+    selectGameTab("gurkha");
+    if (botGame && botGame.phase === "joining") joinBotGame();
+    else startBotGame("gurkha", bet);
+    return true;
+  }
+  if (clean === "!start" || clean === "!start patti") {
+    promptPattiBet();
     return true;
   }
   const betCmd = clean.match(/^!(?:bet|bt) ([a-z-]+) ([\d,]+)$/);
@@ -8996,7 +9094,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !start (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
+    toast("Use !bet red 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
     return true;
   }
   return false;
@@ -9406,20 +9504,22 @@ function renderBotGames() {
   const active = !!(botGame && botGame.phase !== "finished");
   const pattiActive = !!(botGame && botGame.type === "patti" &&
     botGame.phase !== "finished");
-  const pattiStart = $("patti-start-btn");
-  if (pattiStart) pattiStart.disabled = botBusy || gameBusy || active;
   const pattiBetBtn = $("patti-bet-btn");
   if (pattiBetBtn) {
     const bettingOpen = pattiActive && botGame.phase === "betting";
-    pattiBetBtn.disabled = botBusy || gameBusy || !bettingOpen;
+    const blocked = active && !bettingOpen;
+    pattiBetBtn.disabled = botBusy || gameBusy || blocked;
     pattiBetBtn.textContent = bettingOpen
       ? "🎯 Bet 🪙 " + fmtCredits(gameState.patti.bet) + " on " +
         PATTI_OPTIONS[gameState.patti.option].label
-      : "🎯 Place Bet (open a round first)";
+      : blocked
+      ? "🎮 Another game is running in this room"
+      : "🗡️ Start & Bet 🪙 " + fmtCredits(gameState.patti.bet) +
+        " on " + PATTI_OPTIONS[gameState.patti.option].label;
   }
   document.querySelectorAll("[data-patti-option]").forEach(tile => {
-    tile.disabled = botBusy || gameBusy ||
-      !(pattiActive && botGame.phase === "betting");
+    tile.disabled = botBusy || gameBusy || (active && !pattiActive) ||
+      (pattiActive && botGame.phase !== "betting");
   });
   document.querySelectorAll('[data-game-bet="patti"]').forEach(chip => {
     chip.disabled = botBusy || gameBusy;
@@ -9454,6 +9554,32 @@ function renderBotGames() {
       // Ludo has no draw button (auto-rolls); drawBtn is null there.
     }
     if (uiType === "gurkha") {
+      const hint = $("gurkha-hint");
+      const botBtn = $("gurkha-bot-btn");
+      const nowBtn = $("gurkha-start-now-btn");
+      const count = isThisGame ? Object.keys(botGame.players || {}).length : 0;
+      const secs = isThisGame
+        ? Math.max(0, Math.ceil(((botGame.phaseEndsAt || 0) - now()) / 1000)) : 0;
+      if (botBtn) botBtn.disabled = botBusy || gameBusy || !isThisGame ||
+        botGame.phase !== "joining" || botGame.hostUid !== myUid ||
+        !!(botGame.players && botGame.players[BOT_WARRIOR_UID]);
+      if (nowBtn) nowBtn.disabled = botBusy || gameBusy || !isThisGame ||
+        botGame.phase !== "joining" || botGame.hostUid !== myUid || count < 2;
+      if (hint) {
+        hint.textContent = !isThisGame
+          ? (active ? "🎮 Another game is running in this room — wait for it to finish."
+            : "Pick your bid (bet), tap ⚔️ Start, then friends tap Join — or add 🤖 Bot Warrior to play solo.")
+          : botGame.phase === "joining"
+            ? "⏳ Joining open " + secs + "s · " + count + " warrior(s) · bid 🪙 " +
+              fmtCredits(botGame.bet) + " each" +
+              (count < 2 ? " — need 1 more warrior (friend joins, or host adds 🤖 Bot Warrior)."
+                : botGame.hostUid === myUid ? " — tap ▶️ Start Battle Now or wait."
+                : " — battle starts when the timer ends.")
+            : botGame.phase === "battle"
+              ? (botGame.turnUid === myUid ? "⚔️ Your turn — tap ATTACK!"
+                : "⏳ Battle fighting — wait for your turn.")
+              : "";
+      }
       const attackBtn = $("gurkha-attack-btn");
       if (attackBtn) {
         const myTurn = isThisGame && botGame.phase === "battle" &&
@@ -9517,7 +9643,7 @@ const GAME_HELP = {
     title: "⚔️ Gurkha Battle — How to play",
     sub: "🏔️🇳🇵 Nepali warrior battle · last warrior standing",
     sections: [
-      ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start Gurkha Battle</b> — or type <b>!start gurkha 1000</b>. Joining stays open <b>30 seconds</b> for <b>2–20 warriors</b>; join with the button or <b>!j</b>. Everyone pays the same bet into the pot. Fewer than 2 warriors? Bets are refunded."],
+      ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start Gurkha Battle</b> — or type <b>!start gurkha 1000</b> / <b>!bid 1000</b>. Joining stays open <b>30 seconds</b> for <b>2–20 warriors</b>; join with the button or <b>!j</b> / <b>!join</b>. Alone in the room? Host taps <b>🤖 Add Bot Warrior</b> to play solo, then <b>▶️ Start Battle Now</b> to skip the wait. Everyone pays the same bet into the pot. Fewer than 2 warriors? Bets are refunded."],
       ["⚔️ How battle works", "Every warrior starts with <b>HP 100</b>. In turn order, tap <b>⚔️ ATTACK</b> (or type <b>!attack</b>) to strike a random rival with your khukuri for <b>10–30 damage</b>. Wait too long (8 seconds) and the bot auto-attacks for you."],
       ["💥 Specials", "<b>Critical hit</b> (15% chance) doubles damage. A <b>shield</b> blocks half of one hit. After attacking you may gain a shield (15%) or a <b>heal card</b> (12%, +15 HP). HP 0 = eliminated 💀."],
       ["🏆 Win, payout & XP", "The <b>last warrior standing wins 95% of the pot</b> — a 5% house fee goes to the Owner. Winner earns <b>+20 XP</b>, every other warrior earns <b>+5 XP</b> for fighting."]
@@ -9527,8 +9653,8 @@ const GAME_HELP = {
     title: "🗡️ Gurkha Patti — How to play",
     sub: "🏔️🇳🇵 Crimson vs Himalaya Blue · three cards each",
     sections: [
-      ["▶️ Open a round", "Anyone can open a round <b>free</b> — tap <b>Open Gurkha Patti Round</b> or type <b>!start</b>. Opening costs nothing; you only pay for your own bets. The deal is sealed before betting: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards."],
-      ["🎯 Place your bets (60 seconds)", "Tap a tile, pick an amount, tap <b>Place Bet</b> — or type <b>!bet red 500</b> in chat (also blue, jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–20,000</b>; you can place several bets, up to 50 bets and 🪙 1,000,000 per round. You may even back both sides."],
+      ["▶️ Start & bet", "There is no free opening — <b>your first bet opens the round</b>. Pick a tile and an amount, then tap <b>Start &amp; Bet</b>, or type <b>!bet red 500</b> in chat and that bet opens the round for 60 seconds of betting. The deal is sealed before betting: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards."],
+      ["🎯 Place your bets (60 seconds)", "Tap a tile, pick an amount, tap <b>Place Bet</b> (or <b>Start &amp; Bet</b> for the first bet) — or type <b>!bet red 500</b> in chat (also blue, jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–20,000</b>; you can place several bets, up to 50 bets and 🪙 1,000,000 per round. You may even back both sides."],
       ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. 🔴 Crimson or 🔵 Himalaya Blue pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Pair/Jutt 2.5× · Color 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
       ["💰 Payout & XP", "Winnings land together as one credit when the round settles. The house keeps losing bets and pays winnings from the house bank. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
@@ -13691,14 +13817,14 @@ function init() {
   $("ludo-join-btn").addEventListener("click", joinBotGame);
   $("gurkha-join-btn").addEventListener("click", joinBotGame);
   $("gurkha-attack-btn").addEventListener("click", attackBotGame);
-  $("patti-start-btn").addEventListener("click", startPattiGame);
+  $("gurkha-bot-btn").addEventListener("click", addBotWarrior);
+  $("gurkha-start-now-btn").addEventListener("click", startBattleNow);
   $("patti-bet-btn").addEventListener("click", () =>
     placePattiBet(gameState.patti.option));
   document.querySelectorAll("[data-patti-option]").forEach(tile =>
     tile.addEventListener("click", () => {
       gameState.patti.option = tile.dataset.pattiOption;
-      renderPattiTiles();
-      renderBotGames();
+      renderGameSelections();
     }));
   $("patti-status").addEventListener("click", (e) => {
     if (e.target.closest("[data-patti-verify]")) verifyPattiDeal();

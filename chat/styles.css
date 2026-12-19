@@ -497,7 +497,9 @@ textarea.field { font-family: inherit; resize: none; }
 .bot-card.out { background: #ff3b30; color: #fff; }
 .bot-card.umpire { background: #ffd54d; color: #4a2c00; }
 .bot-card.waiting { background: var(--field); color: var(--muted); box-shadow: none; }
-.bot-actions { display: flex; gap: 9px; margin-top: 12px; }
+.bot-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.gurkha-hint { margin-top: 12px; padding: 11px 13px; border-radius: 14px; background: rgba(255,122,0,.14); border: 1px solid rgba(255,122,0,.45); color: var(--text); font-size: 13px; font-weight: 700; line-height: 1.45; }
+.gurkha-hint:empty { display: none; }
 .bot-actions .btn-soft { flex: 1; background: var(--field); color: var(--text); border: none; padding: 14px 8px; }
 .bot-actions .btn-soft:not(:disabled) { outline: 1.5px solid rgba(255,213,77,.45); }
 .bot-empty { color: var(--muted); font-size: 14px; line-height: 1.5; }
