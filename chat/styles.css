@@ -652,7 +652,11 @@ textarea.field { font-family: inherit; resize: none; }
   padding: 9px 14px; border-radius: 999px; border: 2px solid transparent;
 }
 .history-chip.active { background: var(--grad); color: #fff; border-color: rgba(255,255,255,.35); }
-.history-list { text-align: left; display: flex; flex-direction: column; gap: 8px; max-height: 52dvh; overflow-y: auto; }
+.history-list { text-align: left; display: flex; flex-direction: column; gap: 8px; }
+.coin-history-balance-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--grad); color: #fff; border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 10px 24px rgba(255,46,126,.3); }
+.coin-history-balance-label { font-size: 14px; font-weight: 800; opacity: .92; }
+.coin-history-balance { font-size: 22px; font-weight: 900; white-space: nowrap; }
+.history-retry-btn { margin-top: 10px; padding: 12px 20px; border-radius: 999px; background: var(--grad); color: #fff; font-weight: 900; font-size: 15px; cursor: pointer; touch-action: manipulation; }
 .history-row {
   display: flex; align-items: center; gap: 11px; background: var(--card2);
   border-radius: 15px; padding: 11px 13px;
