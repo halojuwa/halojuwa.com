@@ -673,7 +673,8 @@ const COIN_CONTROL_DEFAULTS = {
   vipSilverPrice: 100000, vipGoldPrice: 300000,
   vipDiamondPrice: 800000, vipSilverDaily: 5000,
   vipGoldDaily: 15000, vipDiamondDaily: 40000,
-  luckyDrawHouseFeePercent: 5, redEnvelopeHouseFeePercent: 2
+  luckyDrawHouseFeePercent: 5, redEnvelopeHouseFeePercent: 2,
+  luckyMaxActiveDraws: 10
 };
 function normalizeCoinControl(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -730,7 +731,9 @@ function normalizeCoinControl(raw) {
     vipGoldDaily: amount("vipGoldDaily"),
     vipDiamondDaily: amount("vipDiamondDaily"),
     luckyDrawHouseFeePercent: percent("luckyDrawHouseFeePercent"),
-    redEnvelopeHouseFeePercent: percent("redEnvelopeHouseFeePercent")
+    redEnvelopeHouseFeePercent: percent("redEnvelopeHouseFeePercent"),
+    // 0 = unlimited active Lucky Draws (Owner/Staff editable).
+    luckyMaxActiveDraws: amount("luckyMaxActiveDraws")
   };
 }
 const coinControlStreakBonuses = (settings) => {
@@ -1108,6 +1111,59 @@ function luckyDrawWinner(draw) {
     tickets.map(t => t.id).join(","), tickets.length);
   return { ...tickets[index], index, ticketCount: tickets.length };
 }
+const LUCKY_MAX_ACTIVE_DRAWS = 10; // default; Owner/Staff can
+// edit anytime in Lucky page / Coin Control (0 = unlimited).
+function luckyMaxActiveDraws(settings) {
+  const v = settings && settings.luckyMaxActiveDraws;
+  if (v === null || v === undefined || v === "" ||
+      !Number.isFinite(Number(v))) return LUCKY_MAX_ACTIVE_DRAWS;
+  return Math.max(0, Math.floor(Number(v)));
+}
+// Creating a draw is Owner + Staff ONLY (Admin/sellers/users
+// cannot). Buying tickets is for everyone (see buyLuckyTickets).
+function luckyCanCreateRole(role) {
+  return role === "founder" || role === "staff";
+}
+function luckyActiveDraws(draws, atTs) {
+  const at = Number(atTs) || Date.now();
+  return (Array.isArray(draws) ? draws : []).filter(d =>
+    d && d.status === "open" && (!d.endsAt || d.endsAt > at));
+}
+function luckyCreateCheck(draws, atTs, maxActive) {
+  const max = maxActive === undefined
+    ? LUCKY_MAX_ACTIVE_DRAWS
+    : Math.max(0, Math.floor(Number(maxActive) || 0));
+  const active = luckyActiveDraws(draws, atTs).length;
+  if (!max) return { ok: true, active, max: 0,
+    remaining: Infinity, unlimited: true };
+  return { ok: active < max, active, max,
+    remaining: Math.max(0, max - active), unlimited: false };
+}
+// Live list = open + not ended only. Cancelled / drawn /
+// deleted draws can never appear as LIVE; ended-but-open draws
+// are "drawing" until the settle transition lands.
+function luckySplitDraws(draws, atTs) {
+  const at = Number(atTs) || Date.now();
+  const all = (Array.isArray(draws) ? draws : []).filter(Boolean);
+  return {
+    live: all.filter(d => d.status === "open" &&
+      (!d.endsAt || d.endsAt > at)),
+    drawing: all.filter(d => d.status === "open" &&
+      d.endsAt && d.endsAt <= at),
+    winners: all.filter(d => d.status === "drawn"),
+    cancelled: all.filter(d => d.status === "cancelled")
+  };
+}
+// Delete removes the node. An open draw with sold tickets must
+// be cancelled + refunded first so nobody loses coins.
+function luckyDeleteCheck(draw) {
+  if (!draw || typeof draw !== "object")
+    return { ok: false, reason: "notfound", tickets: 0 };
+  const tickets = luckyDrawTickets(draw).length;
+  if (draw.status === "open" && tickets > 0)
+    return { ok: false, reason: "tickets", tickets };
+  return { ok: true, reason: "", tickets };
+}
 function luckyBuyCheck(draw, uid, qty, atTs) {
   const q = Math.floor(Number(qty) || 0);
   const at = Number(atTs) || Date.now();
@@ -1163,6 +1219,11 @@ function redEnvelopeShares(net, count, mode, rand) {
   while (left > 0) { shares[i % n]++; left--; i++; }
   return shares;
 }
+// Red Envelope is for ALL users in chatroom/PM — normal,
+// Merchant, Mentor, HMT, Admin, Staff and Owner. No role gate
+// on sending or grabbing (only: sender cannot grab own, one
+// grab per user, expiry).
+function redEnvelopeRoleAllowed(role) { return true; }
 function redEnvelopeGrabCheck(env, uid, atTs) {
   const at = Number(atTs) || Date.now();
   if (!env || env.status !== "open")
@@ -1186,6 +1247,141 @@ function redEnvelopeUnclaimed(env) {
   return Math.max(0, (Number(env && env.netTotal) || 0) - claimedTotal);
 }
 // RED_ENVELOPE_PURE_END
+
+
+/* Room Contest pure logic (v20p). Any user creates a contest
+   for a chatroom; prize pool is deducted/reserved at submit.
+   Normal-user contests stay PENDING until Admin/Staff/Owner
+   approve (reject = full refund); team-created contests are
+   auto-approved. Only approved contests show to everyone and
+   in the menu banner. Ranking is live from contestActivity
+   recorded in that room during the schedule; at end winners
+   are paid from the reserved pool and unawarded places are
+   refunded to the creator. */
+const CONTEST_METRICS = {
+  gift: ["coins", "gifts"],
+  game: ["coins", "played", "won"]
+};
+function contestStatus(c) {
+  const st = c && c.status;
+  if (st === "active" || !st) return "approved"; // legacy v19x
+  return st;
+}
+function contestCanApproveRole(role) {
+  return role === "founder" || role === "staff" || role === "admin";
+}
+function contestPrizes(c) {
+  const raw = c && c.prizes;
+  const list = Array.isArray(raw) ? raw
+    : raw && typeof raw === "object" ? Object.values(raw) : [];
+  const prizes = list.map(v => Math.max(0, Math.floor(Number(v) || 0)))
+    .filter(v => v > 0).slice(0, 10);
+  if (prizes.length) return prizes;
+  const legacy = Math.max(0, Math.floor(Number(c && c.prize) || 0));
+  return legacy ? [legacy] : [];
+}
+function contestPrizePool(c) {
+  const pool = Math.floor(Number(c && c.prizePool) || 0);
+  return pool > 0 ? pool
+    : contestPrizes(c).reduce((sum, v) => sum + v, 0);
+}
+function contestPhase(c, atTs) {
+  const at = Number(atTs) || Date.now();
+  const st = contestStatus(c);
+  if (st !== "approved") return st; // pending/rejected/paid/...
+  if (c.startsAt && c.startsAt > at) return "upcoming";
+  if (c.endsAt && c.endsAt <= at) return "ended";
+  return "live";
+}
+function contestVisibleTo(c, uid, role) {
+  const st = contestStatus(c);
+  if (st === "approved" || st === "paid") return true;
+  return !!(uid && c && c.createdBy === uid) ||
+    contestCanApproveRole(role);
+}
+function contestMetricLabel(c) {
+  return { coins: c && c.type === "game"
+      ? "🪙 Coins spent on games" : "🪙 Coins spent on gifts",
+    gifts: "🎁 Gifts sent", played: "🎮 Games played",
+    won: "🏆 Games won" }[c && c.metric] || "🪙 Coins spent";
+}
+function contestRanking(contest, activity) {
+  if (!contest) return [];
+  const countries = Array.isArray(contest.countries)
+    ? contest.countries.filter(Boolean) : [];
+  const byUid = {};
+  (Array.isArray(activity) ? activity : []).forEach(a => {
+    if (!a || !a.uid) return;
+    const ts = Number(a.ts) || 0;
+    if (contest.startsAt && ts < contest.startsAt) return;
+    if (contest.endsAt && ts > contest.endsAt) return;
+    if (a.kind !== contest.type) return;
+    if (contest.type === "gift" && contest.giftFilter &&
+        contest.giftFilter !== "all" &&
+        a.giftId !== contest.giftFilter) return;
+    if (countries.length && !countries.includes(a.country || ""))
+      return;
+    const row = byUid[a.uid] || (byUid[a.uid] = {
+      uid: a.uid, username: a.username || "user",
+      country: a.country || "", coins: 0, gifts: 0,
+      played: 0, won: 0, score: 0, lastTs: 0 });
+    row.username = a.username || row.username;
+    if (a.country) row.country = a.country;
+    row.coins += Math.max(0, Number(a.coins) || 0);
+    row.gifts += Math.max(0, Number(a.gifts) || 0);
+    row.played += Math.max(0, Number(a.played) || 0);
+    row.won += Math.max(0, Number(a.won) || 0);
+    row.lastTs = Math.max(row.lastTs, ts);
+  });
+  const metric = contest.metric || "coins";
+  return Object.values(byUid)
+    .map(r => ({ ...r, score: Number(r[metric]) || 0 }))
+    .filter(r => r.score > 0)
+    .sort((x, y) => y.score - x.score || y.coins - x.coins ||
+      x.lastTs - y.lastTs ||
+      String(x.username).localeCompare(String(y.username)));
+}
+function contestPayoutPlan(contest, ranking) {
+  const prizes = contestPrizes(contest);
+  const pool = contestPrizePool(contest);
+  const winners = (Array.isArray(ranking) ? ranking : [])
+    .slice(0, prizes.length)
+    .map((r, i) => ({ uid: r.uid, username: r.username,
+      country: r.country || "", place: i + 1,
+      prize: prizes[i], score: r.score }));
+  const paid = winners.reduce((sum, w) => sum + w.prize, 0);
+  return { winners, paid, refund: Math.max(0, pool - paid), pool };
+}
+function contestCreateCheck(input, balance, atTs) {
+  const at = Number(atTs) || Date.now();
+  const inp = input || {};
+  const title = String(inp.title || "").trim().slice(0, 80);
+  const desc = String(inp.desc || "").trim().slice(0, 500);
+  const roomId = String(inp.roomId || "").trim();
+  const type = inp.type === "game" ? "game" : "gift";
+  const metric = CONTEST_METRICS[type].includes(inp.metric)
+    ? inp.metric : "coins";
+  const prizes = (Array.isArray(inp.prizes) ? inp.prizes : [])
+    .map(v => Math.floor(Number(v) || 0)).slice(0, 10);
+  const pool = prizes.reduce((sum, v) => sum + Math.max(0, v), 0);
+  const startsAt = Number(inp.startsAt) || 0;
+  const endsAt = Number(inp.endsAt) || 0;
+  const fail = reason => ({ ok: false, reason, title, desc,
+    roomId, type, metric, prizes, pool, startsAt, endsAt });
+  if (!title) return fail("title");
+  if (!roomId) return fail("room");
+  if (!prizes.length || prizes.some(v => v < 1)) return fail("prizes");
+  if (!startsAt || !endsAt || endsAt <= startsAt) return fail("schedule");
+  if (endsAt <= at) return fail("ended");
+  if (pool > Math.max(0, Number(balance) || 0)) return fail("balance");
+  return { ok: true, reason: "", title, desc, roomId, type,
+    metric, prizes, pool, startsAt, endsAt,
+    giftFilter: type === "gift" && inp.giftFilter
+      ? String(inp.giftFilter) : "all",
+    countries: (Array.isArray(inp.countries) ? inp.countries : [])
+      .map(c => String(c || "").trim()).filter(Boolean).slice(0, 30) };
+}
+// CONTEST_PURE_END
 
 /* Merchant Network + Coin Sale pure logic (v20j). Orders at
    coinOrders/{id}; escrow coins are reserved from the seller
@@ -2777,8 +2973,37 @@ function recordGamePlayed() {
   db.ref("users/" + myUid + "/gamesPlayedTotal")
     .transaction(v => (Number(v) || 0) + 1).catch(() => {});
 }
+/* Contest activity (v20p): room-scoped gift/game activity used
+   for live contest ranking. Best-effort; never breaks the
+   gift/game itself. */
+function recordContestActivity(roomId, entry) {
+  if (!roomId || !entry || !entry.uid) return;
+  const rec = { uid: entry.uid, username: entry.username || "user",
+    country: entry.country || "", kind: entry.kind || "",
+    giftId: entry.giftId || "", giftName: entry.giftName || "",
+    game: entry.game || "",
+    coins: Math.max(0, Number(entry.coins) || 0),
+    gifts: Math.max(0, Number(entry.gifts) || 0),
+    played: Math.max(0, Number(entry.played) || 0),
+    won: Math.max(0, Number(entry.won) || 0),
+    ts: Number(entry.ts) || now() };
+  const ref = entry.key
+    ? db.ref("contestActivity/" + roomId + "/" + entry.key)
+    : db.ref("contestActivity/" + roomId).push();
+  ref.set(rec).catch(() => {});
+}
+function recordMyContestActivity(entry) {
+  if (!myUid || !me || !currentRoom) return;
+  recordContestActivity(currentRoom.id, { ...entry, uid: myUid,
+    username: me.username, country: me.country || "" });
+}
 function recordGameLog(entry) {
   if (!myUid || !entry) return;
+  recordMyContestActivity({ kind: "game", game: entry.game || "",
+    coins: entry.contestCoins != null ? entry.contestCoins
+      : Number(entry.bet) || 0,
+    played: entry.contestPlayed != null ? entry.contestPlayed : 1,
+    won: entry.won ? 1 : 0 });
   const rec = {
     game: entry.game || "", name: entry.name || "Game",
     icon: entry.icon || "🎮", bet: Number(entry.bet) || 0,
@@ -3458,8 +3683,8 @@ const COIN_HISTORY_CATEGORIES = {
   gift: ["gift_sent", "gift_received"],
   game: ["game_solo", "game_bot", "refund"],
   reward: ["signup", "daily", "spin", "referral", "admin_add", "streak"],
-  contest_funding: [],
-  contest_refund: [],
+  contest_funding: ["contest_funding"],
+  contest_refund: ["contest_refund", "contest_prize"],
   daily_reward: ["spin", "daily", "streak", "vip_daily"],
   level_bonus: [],
   purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent", "merchant_buy", "merchant_sale", "merchant_stock", "escrow_reserve",
@@ -3472,6 +3697,7 @@ const COIN_HISTORY_ICONS = {
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
+  contest_funding: "🎉", contest_prize: "🏆", contest_refund: "↩️",
   merchant_sale: "🏪", merchant_buy: "🏪", merchant_stock: "🏪", escrow_reserve: "🛡️", frame_buy: "🖼️",
   bubble_buy: "💬", emoji_pack_buy: "😀", vip_buy: "⭐", vip_daily: "⭐", lucky_ticket: "🎟️", lucky_win: "🏆", lucky_refund: "↩️", red_envelope_sent: "🧧", red_envelope_grab: "🧧", red_envelope_refund: "↩️",
   role_fee: "🎖️", stock_move: "🔄", stock_merge: "🏪", trail: "🏷️"
@@ -4658,8 +4884,10 @@ async function loadContestBanner() {
     const list = [];
     if (snap.exists()) snap.forEach(c =>
       list.push({ id: c.key, ...(c.val() || {}) }));
+    // Only APPROVED contests appear in the menu banner.
     const active = list
-      .filter(c => c.title && (!c.endsAt || c.endsAt > now()))
+      .filter(c => c.title && contestStatus(c) === "approved" &&
+        (!c.endsAt || c.endsAt > now()))
       .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity))[0];
     const banner = $("menu-contest-banner");
     const photo = active ? validPhoto(active.bannerPhoto) : "";
@@ -4672,82 +4900,518 @@ async function loadContestBanner() {
     }
     if (active) {
       title.textContent = "🎉 " + active.title;
-      sub.textContent = (active.prize
-        ? "Prize 🪙 " + fmtCredits(active.prize) + " coins · " : "") +
-        "Tap to join";
+      const pool = contestPrizePool(active);
+      sub.textContent = (pool
+        ? "Prize pool 🪙 " + fmtCredits(pool) + " · " : "") +
+        (active.roomName ? active.roomName + " · " : "") + "Tap to join";
     } else {
+      if (banner) { banner.classList.remove("has-photo");
+        banner.style.backgroundImage = ""; }
       title.textContent = "Contests coming soon";
       sub.textContent = "Tap to see HeyChum contests";
     }
   } catch (e) { contestBannerAt = 0; /* banner keeps default text */ }
 }
+
+/* Room contests (v20p): any user creates; pool reserved at
+   submit; pending -> Admin/Staff/Owner approve/reject (reject
+   refunds); team auto-approved; live ranking from room
+   activity; payout at end + unawarded refund. */
+let contestBusy = false;
+const contestSettling = new Set();
+let contestFormReady = false;
+let contestRankings = {}; // contestId -> ranking rows
+const contestApprover = () => !!(me && contestCanApproveRole(me.role));
+function contestRoomsForSelect() {
+  const rooms = allRooms().filter(r => !r.custom || r.official ||
+    r.ownerUid === myUid ||
+    (me && me.favRooms && me.favRooms[r.id]));
+  return rooms.length ? rooms : ROOMS;
+}
+function contestMetricOptions(type) {
+  return type === "game"
+    ? [["coins", "🪙 Coins spent on games"],
+       ["played", "🎮 Games played"], ["won", "🏆 Games won"]]
+    : [["coins", "🪙 Coins spent on gifts"],
+       ["gifts", "🎁 Gifts sent"]];
+}
+function updateContestPoolTotal() {
+  let pool = 0;
+  document.querySelectorAll("[data-contest-prize]").forEach(el =>
+    pool += Math.max(0, Math.floor(Number(el.value) || 0)));
+  const el = $("contest-pool-total");
+  if (el) el.textContent = "🪙 " + fmtCredits(pool) +
+    " reserved from your balance";
+  return pool;
+}
+function renderContestPrizeInputs() {
+  const places = Math.min(10, Math.max(1,
+    Math.floor(Number($("contest-places").value) || 3)));
+  const old = {};
+  document.querySelectorAll("[data-contest-prize]").forEach(el =>
+    old[el.dataset.contestPrize] = el.value);
+  const defaults = [50000, 30000, 20000, 10000, 5000,
+    3000, 2000, 1000, 1000, 1000];
+  $("contest-prizes").innerHTML = Array.from({ length: places },
+    (_, i) => `<label>${["🥇","🥈","🥉"][i] || "🏅"} Place ${i + 1} prize (coins)
+      <input class="field" type="number" min="1" step="1" inputmode="numeric"
+        data-contest-prize="${i + 1}"
+        value="${esc(old[i + 1] || defaults[i])}"></label>`).join("");
+  document.querySelectorAll("[data-contest-prize]").forEach(el =>
+    el.addEventListener("input", updateContestPoolTotal));
+  updateContestPoolTotal();
+}
+function setupContestForm() {
+  const roomSel = $("contest-room");
+  if (!roomSel) return;
+  const roomVal = roomSel.value;
+  roomSel.innerHTML = contestRoomsForSelect().map(r =>
+    `<option value="${esc(r.id)}">${esc(r.icon || "💬")} ${esc(r.name)}</option>`).join("");
+  if (roomVal) roomSel.value = roomVal;
+  if (contestFormReady) return;
+  contestFormReady = true;
+  const typeSel = $("contest-type"), metricSel = $("contest-metric");
+  const syncMetric = () => {
+    const cur = metricSel.value;
+    metricSel.innerHTML = contestMetricOptions(typeSel.value)
+      .map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+    if ([...metricSel.options].some(o => o.value === cur))
+      metricSel.value = cur;
+    $("contest-gift-filter-wrap").classList
+      .toggle("hidden", typeSel.value !== "gift");
+  };
+  typeSel.addEventListener("change", syncMetric);
+  syncMetric();
+  $("contest-gift-filter").innerHTML =
+    `<option value="all">🎁 All gifts</option>` + storeGifts().map(g =>
+      `<option value="${esc(g.id)}">${esc(g.emoji)} ${esc(g.name)} · 🪙 ${fmtCredits(g.price)}</option>`).join("");
+  $("contest-countries").innerHTML = COUNTRIES.map(([name, flag]) =>
+    `<label class="contest-country"><input type="checkbox"
+      data-contest-country="${esc(name)}"> ${flag} ${esc(name)}</label>`).join("");
+  $("contest-places").innerHTML = Array.from({ length: 10 }, (_, i) =>
+    `<option value="${i + 1}"${i === 2 ? " selected" : ""}>${i + 1} place${i ? "s" : ""}</option>`).join("");
+  $("contest-places").addEventListener("change", renderContestPrizeInputs);
+  renderContestPrizeInputs();
+  const pad = n => String(n).padStart(2, "0");
+  const localVal = ts => { const d = new Date(ts);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" +
+      pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+  $("contest-start").value = localVal(now() + 3600000);
+  $("contest-end").value = localVal(now() + 86400000);
+  $("contest-start-mode").addEventListener("change", e =>
+    $("contest-start").classList
+      .toggle("hidden", e.target.value !== "schedule"));
+  const note = $("contest-create-note");
+  if (note && contestApprover())
+    note.textContent = "👑 Team contest: approved at once. Prize pool is deducted & reserved from your balance when you submit; unawarded places refund at the end.";
+}
+function contestPhaseBadge(c) {
+  const phase = contestPhase(c, now());
+  return { pending: "⏳ Pending approval", approved: "✅ Approved",
+    upcoming: "🗓️ Upcoming", live: "🔴 LIVE", ended: "🏁 Ended",
+    rejected: "❌ Rejected", paid: "🏆 Paid",
+    cancelled: "↩️ Cancelled" }[phase] || phase;
+}
+function contestRankingHTML(c) {
+  const rows = contestRankings[c.id] || [];
+  if (contestStatus(c) === "paid" && Array.isArray(c.winners) &&
+      c.winners.length)
+    return `<div class="contest-ranking"><h4>🏆 Winners</h4>` +
+      c.winners.map(w => `<div class="contest-rank-row">
+        <span>${["🥇","🥈","🥉"][w.place - 1] || "🏅"} <b>${esc(w.username)}</b>
+        ${w.country ? flagOf(w.country) : ""} · score ${fmtCredits(w.score)}</span>
+        <b>🪙 ${fmtCredits(w.prize)}</b></div>`).join("") + `</div>`;
+  if (!c.roomId || contestStatus(c) !== "approved") return "";
+  if (!rows.length)
+    return `<div class="contest-ranking"><h4>📊 Live ranking</h4>
+      <p class="empty-note">No ranking activity yet in this room.</p></div>`;
+  return `<div class="contest-ranking"><h4>📊 Live ranking · ${esc(contestMetricLabel(c))}</h4>` +
+    rows.slice(0, 10).map((r, i) => `<div class="contest-rank-row">
+      <span>${["🥇","🥈","🥉"][i] || "#" + (i + 1)} <b>${esc(r.username)}</b>
+      ${r.country ? flagOf(r.country) : ""}</span>
+      <b>${fmtCredits(r.score)}</b></div>`).join("") + `</div>`;
+}
 function contestCardHTML(c) {
-  const ended = c.endsAt && c.endsAt <= now();
+  const phase = contestPhase(c, now());
   const banner = validPhoto(c.bannerPhoto);
-  return `<div class="hc-post-card${ended ? " ended" : ""}">
+  const prizes = contestPrizes(c);
+  const pool = contestPrizePool(c);
+  const mine = c.createdBy === myUid;
+  const countries = Array.isArray(c.countries) && c.countries.length
+    ? c.countries.map(x => flagOf(x) + " " + x).join(", ")
+    : "🌍 Everyone";
+  return `<div class="hc-post-card contest-card${phase === "ended" || phase === "paid" ? " ended" : ""}">
     ${banner ? `<img class="hc-contest-banner-img" src="${banner}" alt="">` : ""}
     <div class="hc-post-head"><b>🎉 ${esc(c.title || "Contest")}</b>
-      <span class="hc-post-badge">${ended ? "Ended" : "Live"}</span></div>
-    ${c.prize ? `<div class="hc-post-prize">🏆 Prize: 🪙 ${fmtCredits(c.prize)} coins</div>` : ""}
+      <span class="hc-post-badge">${contestPhaseBadge(c)}</span></div>
+    ${pool ? `<div class="hc-post-prize">🏆 Prize pool: 🪙 ${fmtCredits(pool)} coins</div>` : ""}
     ${c.desc ? `<p class="hc-post-body">${esc(c.desc)}</p>` : ""}
-    <div class="hc-post-meta">by ${esc(c.createdByName || "HeyChum")}` +
-    `${c.endsAt ? " · ends " + fmtDate(c.endsAt) : ""}</div>
-    ${isStaff() ? `<button type="button" class="btn-soft hc-post-delete" data-delete-contest="${esc(c.id)}">🗑️ Delete contest</button>` : ""}
+    ${c.roomId ? `<div class="contest-meta">
+      <span>💬 ${esc(c.roomName || c.roomId)}</span>
+      <span>${c.type === "game" ? "🎮 Game" : "🎁 Gift"} · ${esc(contestMetricLabel(c))}</span>
+      ${c.type === "gift" ? `<span>🎁 ${c.giftFilter && c.giftFilter !== "all"
+        ? esc(c.giftName || c.giftFilter) : "All gifts"}</span>` : ""}
+      <span>${esc(countries)}</span>
+      <span>🗓️ ${c.startsAt ? fmtDate(c.startsAt) + " " + fmtTime(c.startsAt) : "Now"}
+        → ${c.endsAt ? fmtDate(c.endsAt) + " " + fmtTime(c.endsAt) : ""}</span>
+      <span>🏅 ${prizes.map((v, i) => "#" + (i + 1) + " 🪙 " + fmtCredits(v)).join(" · ")}</span>
+    </div>` : ""}
+    <div class="hc-post-meta">by ${esc(c.createdByName || "HeyChum")}${mine ? " (you)" : ""}
+      ${c.status === "pending" ? " · waiting for Admin/Staff/Owner approval" : ""}
+      ${c.status === "rejected" && c.rejectReason
+        ? " · " + esc(c.rejectReason) : ""}</div>
+    ${contestRankingHTML(c)}
+    <div class="contest-actions">
+      ${c.roomId && contestStatus(c) === "approved"
+        ? `<button type="button" class="btn-soft" data-contest-room="${esc(c.roomId)}">💬 Open room</button>` : ""}
+      ${contestApprover() && c.status === "pending" ? `
+        <button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button>
+        <button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>` : ""}
+      ${mine && c.status === "pending"
+        ? `<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>` : ""}
+      ${contestApprover() && contestStatus(c) !== "paid"
+        ? `<button type="button" class="btn-soft danger-soft" data-delete-contest="${esc(c.id)}">🗑️ Delete${pool && c.escrowCoins ? " + refund" : ""}</button>` : ""}
+    </div>
   </div>`;
+}
+async function fetchContestRankings(items) {
+  contestRankings = {};
+  const rooms = [...new Set(items
+    .filter(c => c.roomId && contestStatus(c) === "approved")
+    .map(c => c.roomId))];
+  const activityByRoom = {};
+  for (const roomId of rooms) {
+    try {
+      const snap = await db.ref("contestActivity/" + roomId)
+        .limitToLast(2000).once("value");
+      const rows = [];
+      if (snap.exists()) snap.forEach(ch =>
+        rows.push({ id: ch.key, ...(ch.val() || {}) }));
+      activityByRoom[roomId] = rows;
+    } catch (e) { activityByRoom[roomId] = []; }
+  }
+  items.forEach(c => {
+    if (c.roomId && contestStatus(c) === "approved")
+      contestRankings[c.id] =
+        contestRanking(c, activityByRoom[c.roomId] || []);
+  });
 }
 async function renderContests() {
   const box = $("contest-create-box"), list = $("contests-list");
-  if (!list) return;
-  if (box) box.classList.toggle("hidden", !isStaff());
+  if (!list || !me) return;
+  if (box) box.classList.remove("hidden"); // any user can create
+  setupContestForm();
   list.innerHTML = `<p class="empty-note">Loading contests… 🎉</p>`;
   try {
-    const snap = await db.ref("contests").limitToLast(100).once("value");
-    const items = [];
-    if (snap.exists()) snap.forEach(c =>
-      items.push({ id: c.key, ...(c.val() || {}) }));
-    items.sort((x, y) => {
-      const xe = x.endsAt && x.endsAt <= now() ? 1 : 0;
-      const ye = y.endsAt && y.endsAt <= now() ? 1 : 0;
-      return xe - ye || (y.createdAt || 0) - (x.createdAt || 0);
-    });
-    list.innerHTML = items.length ? items.map(contestCardHTML).join("")
-      : `<p class="empty-note">No contests yet 🎉<br>New contests will appear here.</p>`;
+    let items = await fetchContests();
+    // Pay out ended approved contests (any client; claim is
+    // transactional and payouts are ledger-idempotent).
+    for (const c of items) {
+      if (contestPhase(c, now()) === "ended" && c.roomId)
+        await settleContest(c.id).catch(() => {});
+      else if (c.status === "paid" && !c.payoutDone)
+        await settleContest(c.id).catch(() => {});
+    }
+    items = await fetchContests();
+    await fetchContestRankings(items);
+    const visible = items.filter(c =>
+      contestVisibleTo(c, myUid, me.role));
+    const pending = visible.filter(c => c.status === "pending")
+      .sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
+    const approved = visible.filter(c =>
+      contestStatus(c) === "approved")
+      .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity));
+    const winners = visible.filter(c => c.status === "paid")
+      .sort((x, y) => (y.settledAt || 0) - (x.settledAt || 0)).slice(0, 10);
+    const mineOther = visible.filter(c =>
+      ["rejected", "cancelled"].includes(c.status))
+      .sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 5);
+    const section = (title, rows, empty) => rows.length
+      ? `<h3 class="section-title">${title}</h3>` + rows.map(contestCardHTML).join("")
+      : empty ? `<h3 class="section-title">${title}</h3><p class="empty-note">${empty}</p>` : "";
+    list.innerHTML =
+      section("⏳ Pending approval", pending, "") +
+      section("🎉 Live & upcoming contests", approved,
+        "No approved contests yet 🎉 Create one above!") +
+      section("🏆 Recent winners", winners, "") +
+      section("↩️ Rejected / cancelled", mineOther, "");
+    bindContestActions(list);
   } catch (e) {
     list.innerHTML = `<p class="empty-note">Could not load contests. Try again.</p>`;
   }
 }
+async function fetchContests() {
+  const snap = await db.ref("contests").limitToLast(100).once("value");
+  const items = [];
+  if (snap.exists()) snap.forEach(c =>
+    items.push({ id: c.key, ...(c.val() || {}) }));
+  return items;
+}
+function bindContestActions(list) {
+  list.querySelectorAll("[data-approve-contest]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideContest(btn.dataset.approveContest, true, btn)));
+  list.querySelectorAll("[data-reject-contest]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      decideContest(btn.dataset.rejectContest, false, btn)));
+  list.querySelectorAll("[data-cancel-contest]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      cancelContest(btn.dataset.cancelContest, btn)));
+  list.querySelectorAll("[data-delete-contest]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      deleteContest(btn.dataset.deleteContest, btn)));
+  list.querySelectorAll("[data-contest-room]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const room = allRooms().find(r => r.id === btn.dataset.contestRoom);
+      if (room) openRoom(room);
+      else toast("Room not found 💬");
+    }));
+}
 async function createContest() {
-  if (!isStaff()) return;
+  if (!me || contestBusy || !ensureNotBanned()) return;
   const err = $("contest-error");
-  const title = $("contest-title").value.trim();
-  const prize = Math.floor(Number($("contest-prize").value) || 0);
-  const desc = $("contest-desc").value.trim();
-  const endVal = $("contest-end").value;
-  const endsAt = endVal ? new Date(endVal + "T23:59:59").getTime() : 0;
-  const fail = (msg) => { err.textContent = msg; err.classList.remove("hidden"); };
-  if (!title) return fail("Write a contest title.");
-  if (prize < 0) return fail("Prize cannot be negative.");
-  if (endVal && (!endsAt || endsAt <= now()))
-    return fail("End date must be in the future.");
+  const fail = msg => { err.textContent = msg;
+    err.classList.remove("hidden"); };
+  const roomSel = $("contest-room");
+  const room = contestRoomsForSelect()
+    .find(r => r.id === roomSel.value) || null;
+  const startMode = $("contest-start-mode").value;
+  const startsAt = startMode === "schedule"
+    ? new Date($("contest-start").value).getTime() : now();
+  const giftFilter = $("contest-gift-filter").value || "all";
+  const gift = giftFilter !== "all" ? giftById(giftFilter) : null;
+  const check = contestCreateCheck({
+    title: $("contest-title").value, desc: $("contest-desc").value,
+    roomId: roomSel.value, type: $("contest-type").value,
+    metric: $("contest-metric").value, giftFilter,
+    countries: [...document.querySelectorAll(
+      "[data-contest-country]:checked")]
+      .map(el => el.dataset.contestCountry),
+    startsAt, endsAt: new Date($("contest-end").value).getTime(),
+    prizes: [...document.querySelectorAll("[data-contest-prize]")]
+      .map(el => Number(el.value))
+  }, me.credits || 0, now());
+  if (!check.ok) return fail({
+    title: "Write a contest name.", room: "Choose a chatroom.",
+    prizes: "Every prize place needs at least 🪙 1 coin.",
+    schedule: "End time must be after start time.",
+    ended: "End time must be in the future.",
+    balance: "Not enough coins — prize pool needs 🪙 " +
+      fmtCredits(check.pool) + ", you have 🪙 " +
+      fmtCredits(me.credits || 0) + "."
+  }[check.reason] || "Check the contest form.");
   err.classList.add("hidden");
+  contestBusy = true;
   const btn = $("contest-create-btn");
   btn.disabled = true;
+  let deducted = null, contestId = "";
   try {
-    await db.ref("contests").push({
-      title, prize, desc, endsAt: endsAt || null,
+    // Reserve the whole prize pool from the creator at submit.
+    deducted = await adjustUserCredits(myUid, -check.pool, true);
+    if (!deducted.committed)
+      return fail("Not enough coins — you have 🪙 " +
+        fmtCredits(deducted.after) + ".");
+    me.credits = deducted.after;
+    const auto = contestApprover();
+    const ref = db.ref("contests").push();
+    contestId = ref.key;
+    await ref.set({
+      title: check.title, desc: check.desc,
       bannerPhoto: contestBannerPhoto || null,
+      roomId: check.roomId, roomName: room ? room.name : check.roomId,
+      type: check.type, metric: check.metric,
+      giftFilter: check.giftFilter,
+      giftName: gift ? gift.name : "",
+      countries: check.countries,
+      startsAt: check.startsAt, endsAt: check.endsAt, startMode,
+      prizes: check.prizes, prizePool: check.pool,
+      prize: check.pool, escrowCoins: check.pool,
+      status: auto ? "approved" : "pending",
       createdAt: now(), createdBy: myUid,
-      createdByName: me.username, status: "active"
+      createdByName: me.username, createdByRole: me.role || "",
+      approvedBy: auto ? myUid : "", approvedAt: auto ? now() : 0
     });
-    $("contest-title").value = ""; $("contest-prize").value = "";
-    $("contest-desc").value = ""; $("contest-end").value = "";
+    recordCoinHistory(myUid, -check.pool, "contest_funding",
+      "🎉 Contest prize pool reserved: " + check.title,
+      { balanceAfter: deducted.after });
+    $("contest-title").value = ""; $("contest-desc").value = "";
     setContestBannerPhoto(""); $("contest-banner-input").value = "";
     contestBannerAt = 0;
-    toast("🎉 Contest published!");
+    if (!auto) notifyOwner("🎉", "Contest pending approval",
+      me.username + " created “" + check.title + "” (🪙 " +
+      fmtCredits(check.pool) + ") — verify in Contests.",
+      "contest_pending").catch(() => {});
+    toast(auto ? "🎉 Contest published!"
+      : "⏳ Contest submitted — pending Admin/Staff/Owner approval. " +
+        "Prize pool 🪙 " + fmtCredits(check.pool) + " reserved.",
+      5000);
+    renderMe();
     renderContests();
-  } catch (e) { fail("Could not publish. Try again."); }
-  finally { btn.disabled = false; }
+  } catch (e) {
+    if (deducted && deducted.committed && !contestId) {
+      const back = await adjustUserCredits(myUid, check.pool, false)
+        .catch(() => null);
+      if (back && back.committed) me.credits = back.after;
+    }
+    fail("Could not submit contest. Coins refunded if taken. Try again.");
+  } finally {
+    contestBusy = false; btn.disabled = false;
+  }
 }
+async function refundContestPool(c, reason) {
+  const amount = Math.max(0, Math.floor(Number(c.escrowCoins) || 0));
+  if (!amount || !c.createdBy) return true;
+  return creditUserOnce(c.createdBy, amount, 0,
+    "contest_refund_" + c.id,
+    { type: "contest_refund",
+      label: "↩️ Contest refund: " + (c.title || "Contest") +
+        (reason ? " (" + reason + ")" : "") });
+}
+async function decideContest(id, approve, btn) {
+  if (!contestApprover() || contestBusy) return;
+  if (!approve && !twoTapConfirm(btn,
+      "⚠️ Tap again: reject + refund pool")) return;
+  contestBusy = true;
+  try {
+    const tx = await luckyTransaction(db.ref("contests/" + id), cur => {
+      if (!cur || cur.status !== "pending") return undefined;
+      const next = { ...cur,
+        status: approve ? "approved" : "rejected",
+        approvedBy: approve ? myUid : (cur.approvedBy || ""),
+        approvedAt: approve ? now() : (cur.approvedAt || 0),
+        rejectedBy: approve ? "" : myUid,
+        rejectedAt: approve ? 0 : now() };
+      // "Start now" contests start counting at approval.
+      if (approve && cur.startMode === "now") next.startsAt = now();
+      return next;
+    });
+    if (!tx.committed || !tx.snapshot.exists())
+      return toast("🎉 Contest already decided or removed.");
+    const c = { id, ...tx.snapshot.val() };
+    if (!approve) await refundContestPool(c, "rejected");
+    notifyEither(c.createdBy, approve ? "✅" : "❌",
+      approve ? "Contest approved!" : "Contest rejected",
+      "🎉 “" + c.title + "” " + (approve
+        ? "is now live for everyone."
+        : "was rejected — prize pool refunded."),
+      "contest_decision").catch(() => {});
+    writeAdminLog(approve ? "contest_approve" : "contest_reject",
+      { uid: c.createdBy, username: c.createdByName || "" },
+      contestPrizePool(c), c.title || "").catch(() => {});
+    contestBannerAt = 0;
+    toast(approve ? "✅ Contest approved and live!"
+      : "❌ Contest rejected — pool refunded to creator.");
+    renderContests();
+  } catch (e) {
+    toast("Could not decide contest. Try again.");
+  } finally { contestBusy = false; }
+}
+async function cancelContest(id, btn) {
+  if (contestBusy) return;
+  if (!twoTapConfirm(btn, "⚠️ Tap again: cancel + refund pool")) return;
+  contestBusy = true;
+  try {
+    const tx = await luckyTransaction(db.ref("contests/" + id), cur => {
+      if (!cur || cur.status !== "pending" ||
+          cur.createdBy !== myUid) return undefined;
+      return { ...cur, status: "cancelled", cancelledAt: now() };
+    });
+    if (!tx.committed || !tx.snapshot.exists())
+      return toast("🎉 Contest already decided — cannot cancel now.");
+    await refundContestPool({ id, ...tx.snapshot.val() }, "cancelled");
+    toast("↩️ Contest cancelled — prize pool refunded.");
+    renderContests();
+  } catch (e) {
+    toast("Could not cancel contest. Try again.");
+  } finally { contestBusy = false; }
+}
+async function deleteContest(id, btn) {
+  if (!contestApprover() || contestBusy) return;
+  if (!twoTapConfirm(btn, "⚠️ Tap again: delete contest")) return;
+  contestBusy = true;
+  try {
+    const snap = await db.ref("contests/" + id).once("value");
+    if (!snap.exists()) { renderContests(); return; }
+    const c = { id, ...snap.val() };
+    // Unpaid reserved pool goes back to the creator first.
+    if (contestStatus(c) !== "paid" && c.escrowCoins)
+      await refundContestPool(c, "deleted");
+    await db.ref("contests/" + id).remove();
+    contestBannerAt = 0;
+    toast("🗑️ Contest deleted.");
+    renderContests();
+  } catch (e) {
+    toast("Could not delete contest. Try again.");
+  } finally { contestBusy = false; }
+}
+async function settleContest(id) {
+  if (contestSettling.has(id)) return false;
+  contestSettling.add(id);
+  try { return await settleContestInner(id); }
+  finally { contestSettling.delete(id); }
+}
+async function settleContestInner(id) {
+  const snap = await db.ref("contests/" + id).once("value");
+  if (!snap.exists()) return false;
+  let c = { id, ...snap.val() };
+  if (c.status === "paid" && c.payoutDone) return true;
+  if (contestStatus(c) !== "approved" && c.status !== "paid")
+    return false;
+  if (c.status !== "paid" && c.endsAt && c.endsAt > now())
+    return false;
+  let plan;
+  if (c.status === "paid" && Array.isArray(c.winners)) {
+    plan = { winners: c.winners,
+      paid: c.winners.reduce((s, w) => s + (Number(w.prize) || 0), 0),
+      refund: Math.max(0, contestPrizePool(c) -
+        c.winners.reduce((s, w) => s + (Number(w.prize) || 0), 0)) };
+  } else {
+    const actSnap = await db.ref("contestActivity/" + c.roomId)
+      .limitToLast(2000).once("value").catch(() => null);
+    const activity = [];
+    if (actSnap && actSnap.exists()) actSnap.forEach(ch =>
+      activity.push({ id: ch.key, ...(ch.val() || {}) }));
+    plan = contestPayoutPlan(c, contestRanking(c, activity));
+    const tx = await luckyTransaction(db.ref("contests/" + id), cur => {
+      if (!cur || contestStatus(cur) !== "approved" ||
+          (cur.endsAt && cur.endsAt > now())) return undefined;
+      return { ...cur, status: "paid", settledAt: now(),
+        winners: plan.winners, paidCoins: plan.paid,
+        refundCoins: plan.refund, payoutDone: false };
+    });
+    if (!tx.committed || !tx.snapshot.exists()) return false;
+    c = { id, ...tx.snapshot.val() };
+    plan = { winners: c.winners || [],
+      paid: Number(c.paidCoins) || 0,
+      refund: Number(c.refundCoins) || 0 };
+  }
+  // Ledger-idempotent payouts + unawarded refund; safe to retry.
+  for (const w of plan.winners) {
+    await creditUserOnce(w.uid, w.prize, 0,
+      "contest_prize_" + id + "_" + w.uid,
+      { type: "contest_prize",
+        label: "🏆 Contest prize #" + w.place + ": " + c.title });
+    notifyEither(w.uid, "🏆", "You won a contest!",
+      "🎉 “" + c.title + "” place #" + w.place + " — 🪙 " +
+      fmtCredits(w.prize) + " coins!", "contest_prize").catch(() => {});
+    if (w.uid === myUid && me) {
+      const fresh = await db.ref("users/" + myUid + "/credits")
+        .once("value").catch(() => null);
+      if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+      renderMe();
+    }
+  }
+  if (plan.refund > 0 && c.createdBy)
+    await creditUserOnce(c.createdBy, plan.refund, 0,
+      "contest_refund_" + id + "_unawarded",
+      { type: "contest_refund",
+        label: "↩️ Contest unawarded prize refund: " + c.title });
+  await db.ref("contests/" + id).update({ payoutDone: true })
+    .catch(() => {});
+  contestBannerAt = 0;
+  return true;
+}
+
 function announcementCardHTML(n) {
   return `<div class="hc-post-card">
     <div class="hc-post-head"><b>📣 ${esc(n.title || "Announcement")}</b></div>
@@ -4972,7 +5636,7 @@ function openLuckyDraw(returnView) {
   window.scrollTo(0, 0);
 }
 function closeLuckyDraw() {
-  if (luckyTimer) { clearInterval(luckyTimer); luckyTimer = null; }
+  stopLuckyDrawSync();
   const back = VIEWS.includes(luckyReturnView) &&
       luckyReturnView !== "lucky-draw" ? luckyReturnView : "menu";
   if (back === "store") openStore(true);
@@ -4989,7 +5653,55 @@ function closeLuckyDraw() {
 let luckyBusy = false;
 let luckyTimer = null;
 let luckyDrawsCache = [];
-const canCreateLuckyDraw = () => isFounder() || isStaffRole();
+let luckyRenderSeq = 0;
+let luckySyncRef = null;
+let luckySyncHandler = null;
+let luckySyncTimer = null;
+const canCreateLuckyDraw = () =>
+  !!(me && luckyCanCreateRole(me.role));
+/* Live status sync (v20p): while the Lucky page is open a
+   value listener repaints from the server snapshot at once,
+   so a cancelled / drawn / deleted draw leaves the LIVE list
+   immediately instead of lingering until the 30s poll (the
+   screenshot bug: deleted draw still LIVE, buy said closed).
+   Overlapping renders are sequence-guarded so a slow stale
+   fetch can never repaint an older LIVE card over a newer
+   cancelled/deleted state. */
+function stopLuckyDrawSync() {
+  if (luckyTimer) { clearInterval(luckyTimer); luckyTimer = null; }
+  if (luckySyncTimer) { clearTimeout(luckySyncTimer);
+    luckySyncTimer = null; }
+  if (luckySyncRef && luckySyncHandler)
+    luckySyncRef.off("value", luckySyncHandler);
+  luckySyncRef = null; luckySyncHandler = null;
+}
+function ensureLuckyDrawSync() {
+  if (luckySyncRef || currentViewName !== "lucky-draw") return;
+  luckySyncRef = db.ref("luckyDraws").limitToLast(100);
+  luckySyncHandler = snap => {
+    if (currentViewName !== "lucky-draw") { stopLuckyDrawSync(); return; }
+    const items = [];
+    if (snap.exists()) snap.forEach(c =>
+      items.push({ id: c.key, ...(c.val() || {}) }));
+    if (luckySyncTimer) clearTimeout(luckySyncTimer);
+    luckySyncTimer = setTimeout(() => {
+      luckySyncTimer = null;
+      if (currentViewName !== "lucky-draw") return;
+      // Ended draws need the settle transition; anything else
+      // paints straight from this fresh snapshot.
+      if (items.some(d => d.status === "open" && d.endsAt &&
+          d.endsAt <= now())) renderLuckyDraw();
+      else renderLuckyDraw(items);
+    }, 120);
+  };
+  luckySyncRef.on("value", luckySyncHandler);
+}
+function luckySnapshotItems(snap) {
+  const items = [];
+  if (snap && snap.exists()) snap.forEach(c =>
+    items.push({ id: c.key, ...(c.val() || {}) }));
+  return items;
+}
 function luckyTimeLeft(endsAt) {
   const ms = (Number(endsAt) || 0) - now();
   if (ms <= 0) return "Ended";
@@ -5029,39 +5741,65 @@ function luckyDrawCardHTML(d) {
       </div>
       <div class="lucky-quick">${[1, 5, 10, 50].map(q =>
         `<button type="button" data-lucky-quick="${esc(d.id)}:${q}">×${q}</button>`).join("")}</div>` : ""}
-    ${canCreateLuckyDraw() && d.status === "open" ? `<div class="lucky-admin-row">
-        <button type="button" class="btn-soft" data-lucky-draw-now="${esc(d.id)}" ${luckyBusy || !tickets.length ? "disabled" : ""}>🏆 Draw winner now</button>
-        <button type="button" class="btn-soft danger-soft" data-lucky-cancel="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>Cancel + refund</button>
+    ${canCreateLuckyDraw() ? `<div class="lucky-admin-row">
+        ${d.status === "open" ? `<button type="button" class="btn-soft" data-lucky-draw-now="${esc(d.id)}" ${luckyBusy || !tickets.length ? "disabled" : ""}>🏆 Draw winner now</button>
+        <button type="button" class="btn-soft danger-soft" data-lucky-cancel="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>Cancel + refund</button>` : ""}
+        <button type="button" class="btn-soft danger-soft" data-lucky-delete="${esc(d.id)}" ${luckyBusy ? "disabled" : ""}>🗑️ Delete</button>
       </div>` : ""}
   </article>`;
 }
-async function renderLuckyDraw() {
+async function renderLuckyDraw(providedItems) {
   const body = $("lucky-body");
   if (!body || !me) return;
+  const seq = ++luckyRenderSeq;
   if (!body.dataset.loaded)
     body.innerHTML = `<p class="empty-note">Loading Lucky Draw… 🎟️</p>`;
   try {
-    const snap = await db.ref("luckyDraws").limitToLast(100).once("value");
-    const items = [];
-    if (snap.exists()) snap.forEach(c =>
-      items.push({ id: c.key, ...(c.val() || {}) }));
-    luckyDrawsCache = items;
-    // Auto-draw ended draws (any client; transition is transactional).
-    for (const d of items) {
-      if (d.status === "open" && d.endsAt && d.endsAt <= now())
-        await settleLuckyDraw(d.id, true).catch(() => {});
+    let fresh;
+    if (Array.isArray(providedItems)) {
+      // Paint straight from a fresh server snapshot / optimistic
+      // cache update — deleted draws are simply absent here.
+      fresh = providedItems;
+    } else {
+      const snap = await db.ref("luckyDraws").limitToLast(100).once("value");
+      if (seq !== luckyRenderSeq) return; // newer render won
+      const items = luckySnapshotItems(snap);
+      luckyDrawsCache = items;
+      // Auto-draw ended draws (any client; transition is transactional).
+      for (const d of items) {
+        if (d.status === "open" && d.endsAt && d.endsAt <= now())
+          await settleLuckyDraw(d.id, true).catch(() => {});
+      }
+      if (seq !== luckyRenderSeq) return;
+      const freshSnap = await db.ref("luckyDraws").limitToLast(100).once("value");
+      if (seq !== luckyRenderSeq) return;
+      fresh = luckySnapshotItems(freshSnap);
     }
-    const freshSnap = await db.ref("luckyDraws").limitToLast(100).once("value");
-    const fresh = [];
-    if (freshSnap.exists()) freshSnap.forEach(c =>
-      fresh.push({ id: c.key, ...(c.val() || {}) }));
     luckyDrawsCache = fresh;
-    const open = fresh.filter(d => d.status === "open")
+    const split = luckySplitDraws(fresh, now());
+    const open = [...split.live, ...split.drawing]
       .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity));
-    const winners = fresh.filter(d => d.status === "drawn")
+    const winners = split.winners
       .sort((x, y) => (y.drawnAt || 0) - (x.drawnAt || 0)).slice(0, 10);
-    const cancelled = fresh.filter(d => d.status === "cancelled")
+    const cancelled = split.cancelled
       .sort((x, y) => (y.cancelledAt || 0) - (x.cancelledAt || 0)).slice(0, 3);
+    const createCheck = luckyCreateCheck(fresh, now(),
+      luckyMaxActiveDraws(coinControl));
+    // Preserve create-form + ticket qty inputs across live repaints.
+    const savedForm = {};
+    ["lucky-title", "lucky-ticket-price", "lucky-prize",
+      "lucky-max", "lucky-end", "lucky-max-active"].forEach(id => {
+      const el = $(id); if (el) savedForm[id] = el.value;
+    });
+    const savedQty = {};
+    body.querySelectorAll("[data-lucky-qty]").forEach(el => {
+      savedQty[el.dataset.luckyQty] = el.value;
+    });
+    const howEl = body.querySelector(".lucky-how");
+    const howOpen = howEl ? howEl.open : true;
+    const errEl = $("lucky-error");
+    const savedError = errEl && !errEl.classList.contains("hidden")
+      ? errEl.textContent : "";
     const defaultEnd = new Date(now() + 86400000);
     const pad = n => String(n).padStart(2, "0");
     const endVal = defaultEnd.getFullYear() + "-" +
@@ -5076,7 +5814,7 @@ async function renderLuckyDraw() {
         <p>Buy tickets with coins. One lucky ticket wins the prize pool.</p>
         <div class="vip-balance">🪙 ${fmtCredits(me.credits || 0)} coins</div>
       </div>
-      <details class="lucky-how" open>
+      <details class="lucky-how"${howOpen ? " open" : ""}>
         <summary>ⓘ How to play</summary>
         <ol>
           <li>Choose a live draw and buy 1 or more tickets. Everyone can buy — normal users, Merchant, Mentor, HMT, Admin, Staff and Owner.</li>
@@ -5087,7 +5825,13 @@ async function renderLuckyDraw() {
         </ol>
       </details>
       ${canCreateLuckyDraw() ? `<div class="hc-create-box lucky-create">
-        <h3>➕ Create Lucky Draw <small>(Owner / Staff only)</small></h3>
+        <h3>➕ Create Lucky Draw <small>(Owner / Staff only · ${createCheck.active}/${createCheck.max || "∞"} active)</small></h3>
+        <div class="lucky-limit-row">
+          <label>🎟️ Max active draws <small>(0 = unlimited · Owner/Staff edit anytime)</small>
+            <input id="lucky-max-active" class="field" type="number" min="0" step="1" inputmode="numeric" value="${createCheck.max}"></label>
+          <button type="button" id="lucky-limit-save" class="btn-soft">💾 Save limit</button>
+        </div>
+        ${createCheck.ok ? "" : `<p class="form-error">🎟️ Lucky Draw limit reached — max ${createCheck.max} active draws. Cancel, draw or delete one first, or raise the limit above.</p>`}
         <label class="field-label" for="lucky-title">Title</label>
         <input id="lucky-title" class="field" maxlength="80" placeholder="e.g. 🎉 Friday Mega Draw">
         <div class="coin-control-grid">
@@ -5097,7 +5841,7 @@ async function renderLuckyDraw() {
           <label>⏰ End time<input id="lucky-end" class="field" type="datetime-local" value="${endVal}"></label>
         </div>
         <p id="lucky-error" class="form-error hidden"></p>
-        <button type="button" id="lucky-create-btn" class="btn-primary" ${luckyBusy ? "disabled" : ""}>🎟️ Create draw</button>
+        <button type="button" id="lucky-create-btn" class="btn-primary" ${luckyBusy || !createCheck.ok ? "disabled" : ""}>🎟️ Create draw</button>
       </div>` : ""}
       <h3 class="section-title">🔴 Live draws</h3>
       <div class="lucky-list">${open.length ? open.map(luckyDrawCardHTML).join("")
@@ -5107,8 +5851,21 @@ async function renderLuckyDraw() {
         : `<p class="empty-note">No winners yet — be the first! 🏆</p>`}</div>
       ${cancelled.length ? `<h3 class="section-title">↩️ Cancelled</h3>
         <div class="lucky-list">${cancelled.map(luckyDrawCardHTML).join("")}</div>` : ""}`;
+    Object.keys(savedForm).forEach(id => {
+      const el = $(id); if (el && savedForm[id] !== "") el.value = savedForm[id];
+    });
+    body.querySelectorAll("[data-lucky-qty]").forEach(el => {
+      if (savedQty[el.dataset.luckyQty])
+        el.value = savedQty[el.dataset.luckyQty];
+    });
+    if (savedError && $("lucky-error")) {
+      $("lucky-error").textContent = savedError;
+      $("lucky-error").classList.remove("hidden");
+    }
     const createBtn = $("lucky-create-btn");
     if (createBtn) createBtn.addEventListener("click", createLuckyDraw);
+    const limitBtn = $("lucky-limit-save");
+    if (limitBtn) limitBtn.addEventListener("click", saveLuckyMaxActive);
     body.querySelectorAll("[data-lucky-buy]").forEach(btn =>
       btn.addEventListener("click", () => {
         const input = body.querySelector(
@@ -5130,15 +5887,63 @@ async function renderLuckyDraw() {
       }));
     body.querySelectorAll("[data-lucky-cancel]").forEach(btn =>
       btn.addEventListener("click", () => cancelLuckyDraw(btn, btn.dataset.luckyCancel)));
+    body.querySelectorAll("[data-lucky-delete]").forEach(btn =>
+      btn.addEventListener("click", () => deleteLuckyDraw(btn, btn.dataset.luckyDelete)));
+    ensureLuckyDrawSync();
     if (luckyTimer) clearInterval(luckyTimer);
     luckyTimer = setInterval(() => {
-      if (currentViewName !== "lucky-draw") {
-        clearInterval(luckyTimer); luckyTimer = null; return;
-      }
+      if (currentViewName !== "lucky-draw") { stopLuckyDrawSync(); return; }
       renderLuckyDraw();
     }, 30000);
   } catch (e) {
-    body.innerHTML = `<p class="empty-note">Could not load Lucky Draw. Try again.</p>`;
+    if (seq === luckyRenderSeq && !body.dataset.loaded)
+      body.innerHTML = `<p class="empty-note">Could not load Lucky Draw. Try again.</p>`;
+  }
+}
+/* Owner + Staff edit the active-draw limit anytime (Lucky page
+   here, Owner also in Coin Control). 0 = unlimited. Applies
+   immediately via the live coinControl listener + local apply,
+   and every change is audit-logged. Admin cannot edit. */
+async function saveLuckyMaxActive() {
+  if (!canCreateLuckyDraw()) {
+    toast("🚫 Only Owner/Staff can edit the Lucky Draw limit.");
+    return;
+  }
+  const input = $("lucky-max-active");
+  const value = Math.floor(Number(input && input.value));
+  if (!Number.isFinite(value) || value < 0) {
+    toast("Enter 0 (unlimited) or any number of active draws.");
+    return;
+  }
+  const before = luckyMaxActiveDraws(coinControl);
+  if (value === before) {
+    toast("🎟️ Lucky Draw limit already " +
+      (value ? value + " active" : "unlimited") + ".");
+    return;
+  }
+  const detail = "Lucky max active draws: " +
+    (before || "unlimited") + " → " + (value || "unlimited");
+  const auditKey = db.ref("adminLogs").push().key;
+  const audit = { action: "lucky_limit_update", adminUid: myUid,
+    adminName: me ? me.username : "", targetUid: "",
+    targetName: "Lucky Draw", amount: value, detail, ts: now(),
+    before: { luckyMaxActiveDraws: before },
+    after: { luckyMaxActiveDraws: value } };
+  try {
+    await db.ref().update({
+      "appSettings/coinControl/luckyMaxActiveDraws": value,
+      "appSettings/coinControl/updatedAt": now(),
+      "appSettings/coinControl/updatedBy": myUid,
+      "appSettings/coinControl/updatedByName": me ? me.username : "",
+      ["adminLogs/" + auditKey]: audit,
+      ["appSettings/coinControlAudit/" + auditKey]: audit
+    });
+    coinControlAudit = [{ id: auditKey, ...audit }, ...coinControlAudit];
+    applyCoinControl({ ...coinControl, luckyMaxActiveDraws: value });
+    toast("🎟️ Lucky Draw limit saved: " +
+      (value ? "max " + value + " active" : "unlimited") + " ✓");
+  } catch (e) {
+    toast("Could not save Lucky Draw limit. Check connection.");
   }
 }
 async function createLuckyDraw() {
@@ -5158,6 +5963,11 @@ async function createLuckyDraw() {
   if (!Number.isFinite(prizeCoins) || prizeCoins < 0)
     return fail("Prize coins cannot be negative.");
   if (!endsAt || endsAt <= now()) return fail("End time must be in the future.");
+  const preCheck = luckyCreateCheck(luckyDrawsCache, now(),
+    luckyMaxActiveDraws(coinControl));
+  if (!preCheck.ok) return fail("🎟️ Lucky Draw limit reached — max " +
+    preCheck.max + " active draws (" + preCheck.active + "/" +
+    preCheck.max + "). Cancel, draw or delete one first, or raise the limit.");
   luckyBusy = true;
   try {
     const ref = db.ref("luckyDraws").push();
@@ -5166,9 +5976,38 @@ async function createLuckyDraw() {
     const seedHash = await sha256Hex(seed);
     try { localStorage.setItem("heychum_lucky_seed_" + ref.key, seed); }
     catch (e) { /* seed reveal is optional; fingerprint verifies draw */ }
-    await ref.set({ title, ticketPrice, prizeCoins, endsAt,
+    const newDraw = { title, ticketPrice, prizeCoins, endsAt,
       maxTicketsPerUser, status: "open", seedHash, tickets: {},
-      createdAt: now(), createdBy: myUid, createdByName: me.username });
+      createdAt: now(), createdBy: myUid, createdByName: me.username };
+    // Max 10 active draws, enforced inside one transaction on
+    // the luckyDraws node so two creators cannot both slip past
+    // the limit. applyLocally=false (luckyTransaction): cur is
+    // the real server value — null only when no draws exist at
+    // all (e.g. every draw was deleted), which means 0 active.
+    let abortReason = "";
+    const tx = await luckyTransaction(db.ref("luckyDraws"), cur => {
+      abortReason = "";
+      const all = cur && typeof cur === "object" ? cur : {};
+      const list = Object.keys(all).map(id => ({ id, ...all[id] }));
+      if (!luckyCreateCheck(list, now(),
+          luckyMaxActiveDraws(coinControl)).ok) {
+        abortReason = "limit"; return undefined;
+      }
+      return { ...all, [ref.key]: newDraw };
+    });
+    const saved = tx.committed && tx.snapshot && tx.snapshot.exists()
+      ? tx.snapshot.val() : null;
+    if (!saved || !saved[ref.key]) {
+      try { localStorage.removeItem("heychum_lucky_seed_" + ref.key); }
+      catch (e) { /* ignore */ }
+      return fail(abortReason === "limit"
+        ? "🎟️ Lucky Draw limit reached — max " +
+          luckyMaxActiveDraws(coinControl) +
+          " active draws. Cancel, draw or delete one first, or raise the limit."
+        : "Could not create draw. Check connection.");
+    }
+    luckyDrawsCache = [...luckyDrawsCache.filter(d => d.id !== ref.key),
+      { id: ref.key, ...newDraw }];
     toast("🎟️ Lucky Draw created: " + title);
     writeAdminLog("lucky_draw_create",
       { uid: myUid, username: title }, prizeCoins,
@@ -5176,7 +6015,7 @@ async function createLuckyDraw() {
   } catch (e) {
     fail("Could not create draw. Check connection.");
   } finally {
-    luckyBusy = false; renderLuckyDraw();
+    luckyBusy = false; renderLuckyDraw(luckyDrawsCache);
   }
 }
 /* RTDB transaction helper (v20o): applyLocally=false so the
@@ -5298,11 +6137,14 @@ async function settleLuckyDraw(drawId, auto) {
   const tickets = luckyDrawTickets(before);
   const ts = now();
   if (!tickets.length) {
-    await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
+    const tx0 = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
       if (!cur || cur.status !== "open") return undefined;
       return { ...cur, status: "cancelled", cancelledAt: ts,
         cancelReason: "no_tickets" };
     });
+    if (tx0.committed && tx0.snapshot.exists())
+      luckyDrawsCache = luckyDrawsCache.map(d => d.id === drawId
+        ? { id: drawId, ...tx0.snapshot.val() } : d);
     return true;
   }
   const winner = luckyDrawWinner(before);
@@ -5324,6 +6166,8 @@ async function settleLuckyDraw(drawId, auto) {
   if (!tx.committed || !tx.snapshot.exists() ||
       tx.snapshot.val().status !== "drawn") return false;
   const finalDraw = tx.snapshot.val();
+  luckyDrawsCache = luckyDrawsCache.map(d => d.id === drawId
+    ? { id: drawId, ...finalDraw } : d);
   const winnerUid = finalDraw.winnerUid;
   const winnerCoins = Number(finalDraw.winnerCoins) || pay.winnerCoins;
   if (winnerCoins > 0) {
@@ -5362,9 +6206,17 @@ async function cancelLuckyDraw(btn, drawId) {
       return { ...cur, status: "cancelled", cancelledAt: now(),
         cancelReason: "staff_cancel" };
     });
-    if (!tx.committed || !tx.snapshot.exists())
+    if (!tx.committed || !tx.snapshot.exists()) {
+      // Already cancelled/drawn/deleted elsewhere: drop it from
+      // the LIVE list at once and resync from the server.
+      luckyDrawsCache = luckyDrawsCache.map(d => d.id === drawId
+        ? { ...d, status: "cancelled", cancelledAt: now() } : d);
+      renderLuckyDraw(luckyDrawsCache);
       return toast("🎟️ Draw already closed — winner drawn or cancelled.");
+    }
     const draw = { id: drawId, ...tx.snapshot.val() };
+    luckyDrawsCache = luckyDrawsCache.map(d =>
+      d.id === drawId ? draw : d);
     const byUser = {};
     luckyDrawTickets(draw).forEach(t => {
       byUser[t.uid] = (byUser[t.uid] || 0) + 1;
@@ -5383,7 +6235,53 @@ async function cancelLuckyDraw(btn, drawId) {
   } catch (e) {
     toast("Could not cancel draw. Try again.");
   } finally {
-    luckyBusy = false; renderLuckyDraw();
+    luckyBusy = false; renderLuckyDraw(luckyDrawsCache);
+  }
+}
+/* Delete a draw (Owner/Staff only): removes the node entirely
+   so it disappears from every list at once. Open draws with
+   sold tickets must be cancelled + refunded first. */
+async function deleteLuckyDraw(btn, drawId) {
+  if (!canCreateLuckyDraw() || luckyBusy) return;
+  const cached = luckyDrawsCache.find(d => d.id === drawId);
+  const pre = luckyDeleteCheck(cached);
+  if (cached && !pre.ok && pre.reason === "tickets")
+    return toast("🎟️ " + pre.tickets + " ticket(s) sold — tap " +
+      "Cancel + refund first, then Delete.");
+  if (!twoTapConfirm(btn, "⚠️ Tap again: delete this draw"))
+    return;
+  luckyBusy = true;
+  try {
+    let abortReason = "";
+    const tx = await luckyTransaction(
+      db.ref("luckyDraws/" + drawId), cur => {
+        abortReason = "";
+        if (!cur || typeof cur !== "object") {
+          abortReason = "notfound"; return undefined;
+        }
+        const check = luckyDeleteCheck(cur);
+        if (!check.ok) { abortReason = check.reason; return undefined; }
+        return null; // delete the node
+      });
+    if (abortReason === "tickets") {
+      toast("🎟️ Tickets were sold — Cancel + refund first, then Delete.");
+      return;
+    }
+    // Committed delete, or it was already gone: either way it
+    // must vanish from the list immediately.
+    luckyDrawsCache = luckyDrawsCache.filter(d => d.id !== drawId);
+    try { localStorage.removeItem("heychum_lucky_seed_" + drawId); }
+    catch (e) { /* ignore */ }
+    toast(abortReason === "notfound"
+      ? "🗑️ Draw already removed."
+      : "🗑️ Lucky Draw deleted. You can create a new draw now.");
+    writeAdminLog("lucky_draw_delete",
+      { uid: myUid, username: cached ? cached.title : drawId }, 0,
+      "Deleted lucky draw " + drawId).catch(() => {});
+  } catch (e) {
+    toast("Could not delete draw. Try again.");
+  } finally {
+    luckyBusy = false; renderLuckyDraw(luckyDrawsCache);
   }
 }
 
@@ -5397,7 +6295,9 @@ async function cancelLuckyDraw(btn, drawId) {
 let redEnvelopeBusy = false;
 let redEnvelopeContext = null; // {kind:"room",roomId} | {kind:"pm",uid}
 function openRedEnvelope(context) {
-  if (!me || !ensureNotBanned()) return;
+  // All users can send (sellers are users too) — no role gate.
+  if (!me || !redEnvelopeRoleAllowed(me.role) ||
+      !ensureNotBanned()) return;
   redEnvelopeContext = context;
   $("red-envelope-context").textContent = context.kind === "room"
     ? "🏠 " + (currentRoom ? currentRoom.name : "Chatroom") +
@@ -5434,7 +6334,8 @@ function showRedEnvelopeAnimation(caption) {
   setTimeout(() => overlay.classList.add("hidden"), 2600);
 }
 async function sendRedEnvelope() {
-  if (!me || redEnvelopeBusy || !redEnvelopeContext) return;
+  if (!me || !redEnvelopeRoleAllowed(me.role) ||
+      redEnvelopeBusy || !redEnvelopeContext) return;
   const err = $("red-envelope-error");
   const fail = msg => { err.textContent = msg;
     err.classList.remove("hidden"); };
@@ -5543,7 +6444,9 @@ async function refreshRedEnvelopeCard(envId) {
     .forEach(el => { el.textContent = label; });
 }
 async function grabRedEnvelope(envId) {
-  if (!me || !envId || redEnvelopeBusy) return;
+  // All users can grab — no role gate.
+  if (!me || !redEnvelopeRoleAllowed(me.role) ||
+      !envId || redEnvelopeBusy) return;
   redEnvelopeBusy = true;
   try {
     const snap = await db.ref("redEnvelopes/" + envId).once("value");
@@ -5562,8 +6465,11 @@ async function grabRedEnvelope(envId) {
       refreshRedEnvelopeCard(envId);
       return;
     }
-    let grabbed = null;
-    const tx = await db.ref("redEnvelopes/" + envId).transaction(cur => {
+    // luckyTransaction = applyLocally=false: with the default
+    // local apply an uncached envelope first reads as null and
+    // the grab aborted (same bug class as Lucky ticket buy).
+    const tx = await luckyTransaction(
+      db.ref("redEnvelopes/" + envId), cur => {
       if (!cur || typeof cur !== "object") return undefined;
       const c = redEnvelopeGrabCheck(cur, myUid, now());
       if (!c.ok) return undefined;
@@ -5572,10 +6478,18 @@ async function grabRedEnvelope(envId) {
         ts: now() };
       if (Object.keys(next.grabs).length >= cur.count)
         next.status = "empty";
-      grabbed = { amount: c.amount, senderUid: cur.senderUid,
-        senderName: cur.senderName, note: cur.note || "" };
       return next;
     });
+    // Derive the grab from the committed snapshot, never from
+    // a speculative update-fn run.
+    const committedEnv = tx.committed && tx.snapshot &&
+      tx.snapshot.exists() ? tx.snapshot.val() : null;
+    const myGrab = committedEnv && committedEnv.grabs &&
+      committedEnv.grabs[myUid];
+    const grabbed = myGrab ? { amount: Number(myGrab.amount) || 0,
+      senderUid: committedEnv.senderUid,
+      senderName: committedEnv.senderName,
+      note: committedEnv.note || "" } : null;
     if (!tx.committed || !grabbed) {
       toast("🧧 Someone grabbed faster — try again!");
       refreshRedEnvelopeCard(envId);
@@ -5603,15 +6517,15 @@ async function grabRedEnvelope(envId) {
   }
 }
 async function settleExpiredRedEnvelope(envId) {
-  let env = null;
-  const tx = await db.ref("redEnvelopes/" + envId).transaction(cur => {
+  const tx = await luckyTransaction(
+    db.ref("redEnvelopes/" + envId), cur => {
     if (!cur || cur.status !== "open" || !cur.expiresAt ||
         cur.expiresAt > now()) return undefined;
-    env = { id: envId, ...cur };
     return { ...cur, status: "expired", expiredAt: now(),
       refundedCoins: redEnvelopeUnclaimed(cur) };
   });
-  if (!tx.committed || !env) return false;
+  if (!tx.committed || !tx.snapshot.exists()) return false;
+  const env = { id: envId, ...tx.snapshot.val() };
   const refund = redEnvelopeUnclaimed(env);
   if (refund > 0) {
     await creditUserOnce(env.senderUid, refund, 0,
@@ -7217,6 +8131,9 @@ async function sendGift(gift) {
       awardCycleTask(target.uid, "giftReceivedValue", gift.price);
     }
     recordGiftSentLog(gift, target ? target.uid : "", toName);
+    if (currentRoom) recordMyContestActivity({ kind: "gift",
+      giftId: gift.id, giftName: gift.name,
+      coins: gift.price, gifts: 1 });
     db.ref("giftStats/" + gift.id + "/sentCount")
       .transaction(v => (Number(v) || 0) + 1).catch(() => {});
     recordGiftSentValue(gift.price);
@@ -9803,7 +10720,7 @@ async function playGame(game, animate, outcomeFn) {
       await paySoloHouseFee(game, bet - outcome.payout, bet, roomId);
     updateBalanceDisplays();
     recordGameLog({ game, name: soloLabel.replace(/^\S+\s/, ""),
-      icon: soloLabel.split(" ")[0], bet,
+      icon: soloLabel.split(" ")[0], bet, won: outcome.payout > bet,
       result: outcome.payout > bet ? "Won 🪙 " + fmtCredits(outcome.payout)
         : outcome.payout === bet ? "Bet back 🪙 " + fmtCredits(outcome.payout)
         : outcome.payout > 0 ? "Won 🪙 " + fmtCredits(outcome.payout)
@@ -11377,7 +12294,7 @@ async function placePattiBet(option, amountOverride) {
       recordGamePlayed();
     }
     recordGameLog({ game: "patti", name: "Gurkha Patti", icon: "🗡️",
-      bet: amount,
+      bet: amount, contestPlayed: firstBet ? 1 : 0,
       result: "Bet " + PATTI_OPTIONS[option].label });
     payTrailCommission(amount, "placed a game bet");
     gameState.patti.option = option;
@@ -11640,6 +12557,19 @@ async function processBotGameQueues(roomId) {
               : payout.reason === "xp"
               ? { type: "game_bot", label: gameLabel + " warrior XP ⚔️" }
               : { type: "game_bot", label: gameLabel + " winnings 🏆" });
+        }
+        if (paid && (payout.reason === "winner" ||
+            payout.reason === "patti") && payout.uid) {
+          const wp = game.players && game.players[payout.uid];
+          recordContestActivity(roomId, {
+            key: "win_" + payout.id, uid: payout.uid,
+            username: (wp && wp.name) ||
+              (allUsers[payout.uid] && allUsers[payout.uid].username) ||
+              "user",
+            country: (allUsers[payout.uid] &&
+              allUsers[payout.uid].country) || "",
+            kind: "game", game: game.type, coins: 0,
+            played: 0, won: 1, ts: payout.createdAt || now() });
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
         else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
@@ -12238,6 +13168,8 @@ const COIN_BIZ_TYPE_LABELS = {
   frame_buy: "🖼️ Frame", bubble_buy: "💬 Bubble",
   emoji_pack_buy: "😀 Emoji pack", vip_buy: "⭐ Star VIP",
   vip_daily: "⭐ VIP daily coins", lucky_ticket: "🎟️ Lucky Draw ticket",
+  contest_funding: "🎉 Contest prize pool", contest_prize: "🏆 Contest prize",
+  contest_refund: "↩️ Contest refund",
   lucky_win: "🏆 Lucky Draw prize", lucky_refund: "↩️ Lucky Draw refund", red_envelope_sent: "🧧 Red Envelope sent",
   red_envelope_grab: "🧧 Red Envelope grabbed", red_envelope_refund: "↩️ Red Envelope refund", gift_sent: "🎁 Gift sent",
   gift_received: "💝 Gift reward received", game_solo: "🎮 Solo game",
@@ -13473,6 +14405,7 @@ const COIN_CONTROL_LABELS = {
   vipSilverDaily: "VIP Silver daily", vipGoldDaily: "VIP Gold daily",
   vipDiamondDaily: "VIP Diamond daily",
   luckyDrawHouseFeePercent: "Lucky Draw house fee %",
+  luckyMaxActiveDraws: "Lucky max active draws",
   redEnvelopeHouseFeePercent: "Red Envelope house fee %"
 };
 function renderCoinControl() {
@@ -18651,14 +19584,9 @@ function init() {
     setContestBannerPhoto(""));
   $("announcement-create-btn").addEventListener("click", createAnnouncement);
   document.addEventListener("click", async (e) => {
-    const dc = e.target.closest("[data-delete-contest]");
     const da = e.target.closest("[data-delete-announcement]");
     const ub = e.target.closest("[data-unblock]");
-    if (dc && isStaff() && twoTapConfirm(dc, "⚠️ Tap again to delete")) {
-      await db.ref("contests/" + dc.dataset.deleteContest).remove()
-        .catch(() => toast("Could not delete contest."));
-      contestBannerAt = 0; renderContests();
-    } else if (da && isStaff() &&
+    if (da && isStaff() &&
         twoTapConfirm(da, "⚠️ Tap again to delete")) {
       await db.ref("announcements/" + da.dataset.deleteAnnouncement)
         .remove().catch(() => toast("Could not delete announcement."));
