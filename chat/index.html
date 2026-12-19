@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261219v20a">
+<link rel="stylesheet" href="styles.css?v=20261219v20c">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20a</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20c</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -698,7 +698,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20a</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.19v20c</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -803,6 +803,7 @@
       <button type="button" class="game-tab" data-game-tab="cricketbot">🏏 Cricket Bot</button>
       <button type="button" class="game-tab" data-game-tab="ludo">🏁 Ludo</button>
       <button type="button" class="game-tab" data-game-tab="gurkha">⚔️ Gurkha Battle</button>
+      <button type="button" class="game-tab" data-game-tab="patti">🗡️ Gurkha Patti</button>
       <button type="button" class="game-tab" data-game-tab="dice">🎲 Dice</button>
       <button type="button" class="game-tab" data-game-tab="cricket">🏏 Cricket Solo</button>
       <button type="button" class="game-tab" data-game-tab="lucky">🍀 Lucky</button>
@@ -810,6 +811,8 @@
     </div>
 
     <section id="game-lowcard" class="game-pane">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="lowcard" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="lowcard-winners" class="game-winners"></div>
       <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the pot (5% bot fee).</p>
       <label class="field-label">Start a LowCard game — bet per player</label>
       <div class="bet-row" id="lowcard-bets"><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="250">🪙 250</button></div>
@@ -824,6 +827,8 @@
     </section>
 
     <section id="game-cricketbot" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="cricketbot" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="cricketbot-winners" class="game-winners"></div>
       <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the pot (5% bot fee).</p>
       <label class="field-label">Start a Cricket Bot game — bet per player</label>
       <div class="bet-row" id="cricketbot-bets"><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="250">🪙 250</button></div>
@@ -838,6 +843,8 @@
     </section>
 
     <section id="game-ludo" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="ludo" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="ludo-winners" class="game-winners"></div>
       <p class="game-payouts bot-howto">Multiplayer pot race: everyone pays the same bet, the bot auto-rolls in turns, and the first token to reach <b>52</b> wins the pot (5% bot fee). Rolling a <b>6</b> gives an extra turn, landing on a rival <b>captures</b> them back to start, and the finish needs an exact roll (overshoot bounces back).</p>
       <label class="field-label">Start a Ludo game — bet per player</label>
       <div class="bet-row" id="ludo-bets"><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="250">🪙 250</button></div>
@@ -851,6 +858,8 @@
     </section>
 
     <section id="game-gurkha" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="gurkha" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="gurkha-winners" class="game-winners"></div>
       <div class="gurkha-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="gurkha-hero-title">🏔️🇳🇵 Gurkha Battle ⚔️</div><p>Khukuri warriors, HP 100 each. Attack a random rival — critical hits, shields and heal cards. Last warrior standing wins the pot (5% house fee).</p></div>
       <label class="field-label">Start Gurkha Battle — bet per warrior (2–20 players)</label>
       <div class="bet-row" id="gurkha-bets"><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="10000">🪙 10k</button></div>
@@ -864,7 +873,38 @@
       <p class="game-payouts">Chat commands: <b>!start gurkha 1000</b> · <b>!j</b> join · <b>!attack</b> on your turn (auto-attack if you wait)</p>
     </section>
 
+    <section id="game-patti" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="patti" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="patti-winners" class="game-winners"></div>
+      <div class="patti-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="patti-hero-title">🏔️🗡️ Gurkha Patti 🇳🇵</div><p>🔴 <b>Crimson</b> vs 🔵 <b>Himalaya Blue</b> — three cards each. Back a side, or bet on the winning hand. Anyone can open a round free; betting stays open 60 seconds.</p></div>
+      <button id="patti-start-btn" class="btn-primary game-play-btn">🗡️ Open Gurkha Patti Round (free)</button>
+      <div id="patti-status" class="bot-status"></div>
+      <label class="field-label">Your bet amount 🪙 (100 – 20,000 per bet)</label>
+      <div class="bet-row" id="patti-bets"><button type="button" class="bet-chip" data-game-bet="patti" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="20000">🪙 20k</button></div>
+      <div class="custom-bet-row"><label for="patti-custom-bet">Custom bet 🪙</label><input id="patti-custom-bet" class="field custom-bet-input" data-custom-bet="patti" type="number" inputmode="numeric" min="100" max="20000" step="1" value="500" aria-label="Custom bet amount"></div>
+      <div class="patti-tiles" id="patti-tiles">
+        <button type="button" class="patti-tile patti-tile-red" data-patti-option="red"><span class="patti-tile-name">🔴 Crimson</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="red"></span></button>
+        <button type="button" class="patti-tile patti-tile-blue" data-patti-option="blue"><span class="patti-tile-name">🔵 Himalaya Blue</span><span class="patti-tile-odds">1.8×</span><span class="patti-tile-total" data-patti-total="blue"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="jutt"><span class="patti-tile-name">👥 Pair · Jutt</span><span class="patti-tile-odds">2.5×</span><span class="patti-tile-total" data-patti-total="jutt"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="color"><span class="patti-tile-name">🎨 Color</span><span class="patti-tile-odds">10×</span><span class="patti-tile-total" data-patti-total="color"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="run"><span class="patti-tile-name">📈 Run</span><span class="patti-tile-odds">15×</span><span class="patti-tile-total" data-patti-total="run"></span></button>
+        <button type="button" class="patti-tile" data-patti-option="doublerun"><span class="patti-tile-name">💎 Double Run</span><span class="patti-tile-odds">100×</span><span class="patti-tile-total" data-patti-total="doublerun"></span></button>
+        <button type="button" class="patti-tile patti-tile-wide" data-patti-option="tirel"><span class="patti-tile-name">👑 Trio · Tirel</span><span class="patti-tile-odds">150×</span><span class="patti-tile-total" data-patti-total="tirel"></span></button>
+      </div>
+      <button id="patti-bet-btn" class="btn-primary game-play-btn">🎯 Place Bet</button>
+      <div id="patti-my-bets" class="patti-my-bets"></div>
+      <details class="patti-rules"><summary>ℹ️ Gurkha Patti rules</summary>
+        <p>Anyone opens a round free with <b>!start</b>. The deal is sealed before betting — its SHA-256 fingerprint is shown in the panel, and the secret seed is revealed after the result so anyone can verify the exact cards.</p>
+        <p>Bet for 60 seconds by tapping a tile + <b>Place Bet</b>, or type <b>!bet red 500</b>. Several bets are fine: each bet 🪙 100–20,000, up to 50 bets and 🪙 1,000,000 per player each round.</p>
+        <p>🔴 Crimson or 🔵 Himalaya Blue pays <b>1.8×</b> total (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: Pair/Jutt 2.5× · Color 10× · Run 15× · Double Run 100× · Trio/Tirel 150×.</p>
+        <p>Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card. Runs rank A-K-Q, then A-2-3, then K-Q-J down to 4-3-2. No ties — equal hands are split by their cards, then a fixed card order. Cards flip one by one, winnings land together, and a round that cannot settle refunds every bet.</p>
+      </details>
+      <p class="game-payouts">Chat commands: <b>!start</b> open round · <b>!bet red 500</b> · <b>!bet tirel 100</b> (also blue, jutt, color, run, doublerun)</p>
+    </section>
+
     <section id="game-dice" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="dice" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="dice-winners" class="game-winners"></div>
       <div id="dice-stage" class="game-stage">🎲</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="dice-bets"><button type="button" class="bet-chip" data-game-bet="dice" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="100">🪙 100</button></div>
@@ -879,6 +919,8 @@
     </section>
 
     <section id="game-cricket" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="cricket" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="cricket-winners" class="game-winners"></div>
       <div id="cricket-stage" class="game-stage">🏏</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="cricket-bets"><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="100">🪙 100</button></div>
@@ -888,6 +930,8 @@
     </section>
 
     <section id="game-lucky" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="lucky" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="lucky-winners" class="game-winners"></div>
       <div id="lucky-stage" class="game-stage">🍀</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="lucky-bets"><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="100">🪙 100</button></div>
@@ -899,6 +943,8 @@
     </section>
 
     <section id="game-slot" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="slot" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="slot-winners" class="game-winners"></div>
       <div id="slot-stage" class="game-stage slot-stage">
         <span id="slot-reel-1" class="slot-reel">🍒</span>
         <span id="slot-reel-2" class="slot-reel">⭐</span>
@@ -913,6 +959,19 @@
 
     <p id="games-result" class="game-result"></p>
     <p id="games-error" class="form-error hidden"></p>
+  </div>
+</div>
+
+<!-- Game help sheet (v20c): how to play + recent winners, per game -->
+<div id="game-help-modal" class="modal game-help-modal hidden" role="dialog" aria-modal="true" aria-labelledby="game-help-title">
+  <div class="modal-card game-help-card">
+    <button class="modal-close" data-close="game-help-modal">✕</button>
+    <div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+    <h3 id="game-help-title">ⓘ How to play</h3>
+    <p class="auth-sub" id="game-help-sub"></p>
+    <div id="game-help-body" class="game-help-body"></div>
+    <div id="game-help-winners" class="game-winners in-help"></div>
+    <button type="button" class="btn-primary game-help-gotit" data-close="game-help-modal">Got it, let's play 🎮</button>
   </div>
 </div>
 
@@ -967,6 +1026,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="cricketbot" checked> 🏏 Cricket Bot</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="ludo"> 🏁 Ludo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="gurkha"> ⚔️ Gurkha Battle</label>
+        <label class="check-row room-game-check"><input type="checkbox" data-cr-game="patti"> 🗡️ Gurkha Patti</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="dice"> 🎲 Dice</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="cricket"> 🏏 Cricket Solo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="lucky"> 🍀 Lucky Number</label>
@@ -989,6 +1049,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="cricketbot"> 🏏 Cricket Bot</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="ludo"> 🏁 Ludo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="gurkha"> ⚔️ Gurkha Battle</label>
+        <label class="check-row room-game-check"><input type="checkbox" data-room-game="patti"> 🗡️ Gurkha Patti</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="dice"> 🎲 Dice</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="cricket"> 🏏 Cricket Solo</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="lucky"> 🍀 Lucky Number</label>
@@ -1439,7 +1500,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.19v20a</b></p>
+    <p class="about-line">Version <b>2026.12.19v20c</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1575,6 +1636,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261219v20a"></script>
+<script src="app.js?v=20261219v20c"></script>
 </body>
 </html>

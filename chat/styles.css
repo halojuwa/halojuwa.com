@@ -1968,3 +1968,113 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .avatar.has-frame.frame-art-official .frame-deco{inset:-30% -34%;width:168%;height:160%}
 .avatar.has-frame.frame-art-official{box-shadow:0 0 0 3px var(--bg),0 0 24px rgba(250,204,21,.9),0 0 42px rgba(255,46,126,.6)}
 .avatar.has-frame.frame-art-official::after{inset:-7.5%;padding:max(3px,6.4%)}
+
+/* Gurkha Patti — Crimson vs Himalaya Blue, HeyChum own design */
+.patti-hero, .patti-banner {
+  position: relative; overflow: hidden; text-align: center;
+  background: linear-gradient(120deg, #7f1d2d 0%, #dc143c 38%, #1e3a8a 78%, #003893 100%);
+  border: 1px solid rgba(255,213,77,.55); border-radius: 18px;
+  padding: 14px 12px 12px; color: #fff; margin-bottom: 10px;
+  box-shadow: 0 10px 26px rgba(0,56,147,.3);
+}
+.patti-hero p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: #ffe9ec; }
+.patti-hero-title, .patti-banner-title { font-size: 21px; font-weight: 1000; text-shadow: 0 2px 10px rgba(0,0,0,.45); }
+.patti-banner-sub { font-size: 13px; color: #ffe9ec; margin-top: 4px; line-height: 1.45; }
+.patti-pot { font-size: 17px; font-weight: 1000; color: #ffd54d; margin-top: 6px; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.patti-winner {
+  margin-top: 10px; background: linear-gradient(90deg, #ffd54d, #ff9500);
+  color: #4a2c00; font-weight: 1000; border-radius: 999px; padding: 9px 12px;
+  animation: gurkhaWinnerPulse 1.2s ease-in-out infinite;
+}
+.patti-sides { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+.patti-side {
+  flex: 1; text-align: center; border-radius: 16px; padding: 12px 6px;
+  border: 1px solid rgba(255,255,255,.14);
+}
+.patti-side-red { background: linear-gradient(160deg, rgba(220,20,60,.35), rgba(127,29,45,.25)); }
+.patti-side-blue { background: linear-gradient(160deg, rgba(37,99,235,.35), rgba(0,56,147,.3)); }
+.patti-side.winner { outline: 2px solid #ffd54d; box-shadow: 0 0 22px rgba(255,213,77,.45); }
+.patti-side-name { font-weight: 1000; font-size: 15px; }
+.patti-cards { display: flex; justify-content: center; gap: 6px; margin: 10px 0 8px; }
+.patti-card {
+  display: grid; place-items: center; width: 44px; height: 62px;
+  background: #fff; color: #111827; border-radius: 8px;
+  font-weight: 1000; font-size: 17px; box-shadow: 0 4px 12px rgba(0,0,0,.4);
+}
+.patti-card.red { color: #dc143c; }
+.patti-card-back {
+  background: repeating-linear-gradient(45deg, #7f1d2d 0 6px, #003893 6px 12px);
+  color: #ffd54d; font-size: 26px;
+}
+.patti-side-hand { font-size: 13px; font-weight: 800; color: #ffd54d; }
+.patti-vs { align-self: center; font-weight: 1000; color: var(--muted); }
+.patti-seal {
+  margin-top: 10px; font-size: 12.5px; color: var(--muted);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.patti-seal code { color: #ffd54d; word-break: break-all; }
+.patti-verify-btn { padding: 6px 12px; font-size: 12.5px; }
+.patti-roadmap {
+  margin-top: 10px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+}
+.patti-roadmap-title { font-size: 12.5px; font-weight: 900; color: var(--muted); margin-right: 2px; }
+.patti-road-dot {
+  display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; font-size: 11px; font-weight: 1000; color: #fff;
+}
+.patti-road-dot.red { background: #dc143c; }
+.patti-road-dot.blue { background: #2563eb; }
+.patti-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.patti-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 12px 6px; border-radius: 16px; cursor: pointer;
+  background: rgba(255,255,255,.05); color: var(--text);
+  border: 1px solid rgba(255,255,255,.14); font: inherit;
+}
+.patti-tile-red { background: linear-gradient(160deg, rgba(220,20,60,.4), rgba(127,29,45,.25)); }
+.patti-tile-blue { background: linear-gradient(160deg, rgba(37,99,235,.4), rgba(0,56,147,.3)); }
+.patti-tile-wide { grid-column: span 2; }
+.patti-tile.selected { outline: 2px solid #ffd54d; box-shadow: 0 0 16px rgba(255,213,77,.4); }
+.patti-tile:disabled { opacity: .55; cursor: default; }
+.patti-tile-name { font-weight: 1000; font-size: 14.5px; }
+.patti-tile-odds { font-weight: 1000; color: #ffd54d; font-size: 16px; }
+.patti-tile-total { font-size: 12px; color: var(--muted); min-height: 15px; }
+.patti-my-bets { margin-top: 10px; }
+.patti-my-title { font-weight: 1000; margin-bottom: 6px; }
+.patti-my-row {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 7px 10px; border-radius: 12px; margin-bottom: 5px;
+  background: rgba(255,213,77,.08); border: 1px solid rgba(255,213,77,.25);
+  font-size: 13.5px;
+}
+.patti-rules {
+  margin-top: 12px; border-radius: 14px; padding: 10px 12px;
+  background: rgba(0,56,147,.18); border: 1px solid rgba(220,20,60,.35);
+  font-size: 13.5px; line-height: 1.55;
+}
+.patti-rules summary { font-weight: 1000; cursor: pointer; }
+.patti-rules p { margin: 8px 0 0; }
+
+/* v20c Game help (ⓘ How to play) + recent winners, HeyChum pink/navy */
+.game-help-row{display:flex;justify-content:flex-end;margin:2px 0 10px}
+.game-help-btn{flex:none;min-height:38px;padding:8px 16px;border-radius:999px;background:linear-gradient(120deg,rgba(220,20,60,.28),rgba(0,56,147,.35));border:1px solid rgba(255,213,77,.5);color:#ffe082;font:inherit;font-size:13.5px;font-weight:1000;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.game-help-btn:active{transform:scale(.97)}
+.game-winners{margin:0 0 12px;background:linear-gradient(160deg,rgba(255,46,126,.12),rgba(0,56,147,.16));border:1px solid rgba(255,213,77,.32);border-radius:16px;padding:11px 13px;text-align:left}
+.game-winners-title{font-weight:1000;font-size:14px;color:#ffd54d;margin-bottom:7px}
+.game-winners-empty{margin:0;color:var(--muted);font-size:13px;font-weight:700;line-height:1.5}
+.game-winner-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07);font-size:13.5px;line-height:1.45}
+.game-winner-row:first-of-type{border-top:none}
+.game-winner-row span{min-width:0;overflow-wrap:anywhere}
+.game-winner-amt{flex:none;color:#4ade80;white-space:nowrap}
+.game-help-modal{z-index:165}
+.game-help-card{text-align:left}
+.game-help-card h3{text-align:center}
+.game-help-card .auth-sub{text-align:center}
+.game-help-body{display:grid;gap:10px;margin-top:14px}
+.game-help-item{background:var(--field);border:1px solid rgba(255,255,255,.07);border-left:4px solid #ff2e7e;border-radius:16px;padding:13px 14px}
+.game-help-item>b{display:block;font-size:15.5px;margin-bottom:5px;color:#fff}
+.game-help-item span{color:var(--muted);font-size:13.5px;font-weight:650;line-height:1.6}
+.game-help-item b{color:#ffd54d}
+.game-help-item>b{color:#fff}
+.game-winners.in-help{margin-top:14px}
+.game-help-gotit{width:100%;margin-top:16px}
