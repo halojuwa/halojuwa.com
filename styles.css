@@ -772,7 +772,7 @@ textarea.field { font-family: inherit; resize: none; }
      pointer-events:none on a sticky header can swallow taps
      meant for its buttons). */
   position: sticky; top: 0; z-index: 160;
-  display: grid; grid-template-columns: 112px 1fr 112px;
+  display: grid; grid-template-columns: 64px 1fr 64px;
   align-items: center; gap: 7px;
   padding: 10px;
   background: rgba(11,16,38,.92);
@@ -795,19 +795,20 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .menu-btn:active { transform: scale(.95); }
 .app-header-title {
-  font-size: 17px; font-weight: 900; letter-spacing: .2px; flex: 1;
+  font-size: 23px; font-weight: 900; letter-spacing: .2px; flex: 1;
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
   background: none; color: #fff; font-family: inherit; text-align: center;
   justify-self: center; width: 100%;
   min-height: 52px; padding: 6px 2px; cursor: pointer; white-space: nowrap;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
+.logo-star { font-size: 27px; color: #ffd54d; }
 .header-version { font-size: 10px; font-weight: 700; color: #ffd54d; vertical-align: super; }
 /* 🔔 Notifications stays top-right; coin lives in ☰ menu. */
 .header-bell {
   position: relative; flex: none; justify-self: end;
-  width: 52px; height: 52px; min-width: 52px; min-height: 52px;
-  border-radius: 999px; font-size: 23px; line-height: 1;
+  width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+  border-radius: 999px; font-size: 17px; line-height: 1;
   background: var(--field); border: 1px solid rgba(255,255,255,.14);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; touch-action: manipulation;
@@ -815,20 +816,6 @@ textarea.field { font-family: inherit; resize: none; }
 }
 .header-bell:active { transform: scale(.94); }
 .header-right { display: flex; align-items: center; gap: 8px; justify-self: end; }
-/* Small circle profile photo top-right, tap -> own profile. */
-.header-avatar-btn {
-  width: 52px; height: 52px; min-width: 52px; min-height: 52px;
-  border-radius: 999px; padding: 0; background: none; border: none;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer; touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.header-avatar-btn:active { transform: scale(.94); }
-.avatar.header-avatar {
-  width: 44px; height: 44px; font-size: 23px;
-  border: 2px solid rgba(255,255,255,.85);
-  box-shadow: 0 4px 14px rgba(255,46,126,.4);
-}
 .header-badge {
   position: absolute; top: -3px; right: -3px;
   background: var(--red); color: #fff; font-style: normal;
@@ -1311,7 +1298,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .dob-row { display: grid; grid-template-columns: 1.1fr 1.4fr 1fr; gap: 8px; }
 .dob-field { min-width: 0; padding-left: 10px; padding-right: 6px; }
 
-/* Profiles v19p: role cover banner, hero, stats, tabs */
+/* Profiles v19q: role cover banner, hero, stats, tabs */
 .profile-hero { border-radius: 26px; overflow: hidden; background: var(--card); margin-bottom: 12px; text-align: center; padding-bottom: 18px; }
 .profile-cover { height: 92px; position: relative; }
 .profile-cover.cover-founder { background: linear-gradient(135deg,#7a4d00,#ffb300 45%,#ffe082 70%,#b8860b); }
@@ -1330,8 +1317,18 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .profile-xp-wrap { max-width:420px; margin:14px auto 0; padding:0 20px; }
 .profile-xp-label { display:flex; justify-content:space-between; font-size:12.5px; color:var(--muted); font-weight:700; margin-bottom:5px; }
 .profile-stats-row { display:grid; grid-template-columns:repeat(4,1fr); gap:9px; margin-bottom:12px; }
+.profile-stat { font-family:inherit; border:none; width:100%; }
+button.profile-stat { cursor:pointer; touch-action:manipulation; }
+button.profile-stat:active { transform:scale(.96); }
+.profile-actions .btn-follow { background:var(--grad); color:#fff; }
+.profile-actions .btn-follow.following { background:var(--field); color:var(--muted); }
+.profile-extra { margin-bottom:16px; }
+.profile-extra-title { font-size:19px; font-weight:900; margin:4px 0 10px; }
+.ymk-row { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:18px; padding:12px 14px; margin-bottom:9px; }
+.ymk-main { flex:1; min-width:0; display:flex; align-items:center; gap:12px; background:none; border:none; color:inherit; font-family:inherit; text-align:left; cursor:pointer; padding:0; }
+.footprint-row { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:18px; padding:12px 14px; margin-bottom:9px; width:100%; border:none; color:inherit; font-family:inherit; text-align:left; cursor:pointer; }
 .profile-stat { background:var(--card); border-radius:18px; padding:13px 4px; text-align:center; font-size:12px; color:var(--muted); font-weight:700; }
-.profile-stat b { display:block; font-size:16.5px; color:var(--text); margin-bottom:2px; word-break:break-all; }
+.profile-stat b { display:block; font-size:15px; white-space:nowrap; color:var(--text); margin-bottom:2px; word-break:break-all; }
 .profile-actions { display:flex; flex-wrap:wrap; gap:9px; margin-bottom:14px; }
 .profile-actions .btn-soft { flex:1 1 30%; min-height:48px; font-weight:800; }
 .profile-actions .btn-report { color:#ff8a80; }
@@ -1351,7 +1348,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .gift-log-info span { color:var(--muted); font-size:13px; }
 .gift-log-price { font-weight:900; color:#ffd54f; white-space:nowrap; }
 
-/* Profile photos (v19o, cleanup v19p): Facebook-style cover + circle avatar,
+/* Profile photos (v19o, cleanup v19q): Facebook-style cover + circle avatar,
    glowing ring, glass card, achievements, gift wall */
 .avatar { overflow: visible; }
 .avatar-photo { width:100%; height:100%; object-fit:cover; border-radius:50%; display:block; }

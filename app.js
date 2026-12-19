@@ -965,6 +965,22 @@ async function notifyOwner(icon, title, body, type) {
     if (uid) await notifyUser(uid, icon, title, body, type);
   } catch (e) { /* best effort */ }
 }
+
+/* Lifetime profile counters (v19q): games played + gift value
+   sent, for ALL users (cycle tasks only count sellers and reset
+   monthly). Best-effort transactions; never break the action. */
+function recordGamePlayed() {
+  if (!myUid) return;
+  if (me) me.gamesPlayedTotal = (Number(me.gamesPlayedTotal) || 0) + 1;
+  db.ref("users/" + myUid + "/gamesPlayedTotal")
+    .transaction(v => (Number(v) || 0) + 1).catch(() => {});
+}
+function recordGiftSentValue(price) {
+  if (!myUid || !price) return;
+  if (me) me.giftsSentValue = (Number(me.giftsSentValue) || 0) + price;
+  db.ref("users/" + myUid + "/giftsSentValue")
+    .transaction(v => (Number(v) || 0) + price).catch(() => {});
+}
 /* ---------------- Seller renewal, points, tags & trail ------
    Cycle record: users/{uid}/cycle {start, points, tasks:{...},
    trailCycle, warn7, warn1, lastTrailNotifyAt}. Points are always
@@ -1437,7 +1453,9 @@ async function openNotification(id) {
       .update({ read: true }).catch(() => {});
   }
   const type = n.type || "";
-  if (type === "friend_request" || type === "friend_accepted") {
+  if (type === "follow") {
+    if (n.fromUid) openUserModal(n.fromUid); else showView("profile");
+  } else if (type === "friend_request" || type === "friend_accepted") {
     showView("friends");
   } else if (type === "pm") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
@@ -1540,7 +1558,7 @@ function fmtShortCoins(n) {
   const trim = (x) => (Math.round(x * 10) / 10).toString().replace(/\.0$/, "");
   if (v >= 1e9) return trim(v / 1e9) + "B";
   if (v >= 1e6) return trim(v / 1e6) + "M";
-  if (v >= 1e4) return trim(v / 1e3) + "K";
+  if (v >= 1e3) return trim(v / 1e3) + "K";
   return fmtCredits(v);
 }
 // ROOM_PURE_END
@@ -1803,7 +1821,8 @@ async function doSignup() {
       avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)],
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
       bio: "", xp: 0, level: 1, credits: WELCOME_CREDITS,
-      giftsReceived: 0, friends: {}, emailVerified: false,
+      giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
+      friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: false,
       createdAt: now(), lastSeen: now(), online: true,
       lastSpin: ""
     };
@@ -1901,7 +1920,8 @@ async function enterApp(user) {
       username: base, email: user.email || "", gender: "Other", country: "Nepal", dob: "",
       referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1,
       credits: WELCOME_CREDITS,
-      giftsReceived: 0, friends: {}, emailVerified: !!user.emailVerified,
+      giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
+      friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: !!user.emailVerified,
       createdAt: now(), lastSeen: now(), online: true,
       lastSpin: ""
     };
@@ -1913,6 +1933,7 @@ async function enterApp(user) {
     me = snap.val();
   }
   me.friends = me.friends || {};
+  me.following = me.following || {}; me.followers = me.followers || {};
   if (me.banned) {
     await handleBannedAccount();
     return;
@@ -1950,6 +1971,7 @@ async function enterApp(user) {
     if (!s.exists()) return;
     me = s.val();
     me.friends = me.friends || {};
+  me.following = me.following || {}; me.followers = me.followers || {};
     if (me.banned) { handleBannedAccount(); return; }
     renderMe();
     if (!isFounder()) $("admin-modal").classList.add("hidden");
@@ -2264,7 +2286,6 @@ function renderMenuUser() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
   setAvatarEl($("menu-avatar"), me);
-  setAvatarEl($("header-avatar"), me);
   $("menu-username").innerHTML = esc(me.username) + roleBadge(me.role) + verifiedBadge(me);
   $("menu-user-level").textContent = "Lv " + lvl;
   $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
@@ -3398,6 +3419,7 @@ async function sendGift(gift) {
     }
     addXP(10, currentRoom && currentRoom.id);
     awardCycleTask(myUid, "giftsSentValue", gift.price);
+    recordGiftSentValue(gift.price);
     if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     payTrailCommission(gift.price, "sent a gift");
     $("gift-modal").classList.add("hidden");
@@ -3425,8 +3447,10 @@ async function sendGift(gift) {
     toast(gift.emoji + " " + gift.name + " sent to " + target.username + "!");
   }
   addXP(10, currentRoom && currentRoom.id);
+  if (!currentRoom) recordGiftSentValue(gift.price);
   if (currentRoom) {
     awardCycleTask(myUid, "giftsSentValue", gift.price);
+    recordGiftSentValue(gift.price);
     if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
     awardCycleTask(target.uid, "giftReceivedValue", gift.price);
   }
@@ -3579,6 +3603,9 @@ async function openUserModal(uid, returnOverride) {
   } catch (e) { /* fall back to cached profile */ }
   if (!u) return toast("User not found.");
   modalUser = { uid, ...u };
+  recordFootprint(uid);
+  modalUser.footprints = { ...(u.footprints || {}),
+    [myUid]: { username: me.username, ts: now() } };
   showView("user-profile");
   window.scrollTo(0, 0);
 }
@@ -3606,6 +3633,10 @@ function renderUserProfile() {
     : incoming ? "✅ Accept Friend"
     : requested ? "Request sent ✓" : "➕ Add Friend";
   friendBtn.disabled = isFriend || requested;
+  const followBtn = $("up-follow-btn");
+  const isFollowing = !!(me.following && me.following[u.uid]);
+  followBtn.textContent = isFollowing ? "✓ Following" : "➕ Follow";
+  followBtn.classList.toggle("following", isFollowing);
   $("up-buy-btn").classList.toggle("hidden", !isSellerRole(u.role));
   loadProfileSections("up", u.uid);
 }
@@ -4010,14 +4041,170 @@ function profileHeroHTML(u, isOwn) {
     </div>
   </div>`;
 }
+/* Profile stats (v19q, owner order): Friends, Following,
+   Followers, Footprints (profile visitors), Gift sent,
+   Gift received, Games played. No Level/XP cells — hero
+   already shows level + XP bar. Gift/game totals fall back
+   to seller cycle counters for pre-v19q activity. */
+const countOf = (obj) => obj ? Object.keys(obj).length : 0;
+function giftSentTotalOf(u) {
+  return Math.max(Number(u.giftsSentValue) || 0,
+    giftsSentValueOf(u.cycle && u.cycle.tasks));
+}
+function gamesPlayedTotalOf(u) {
+  return Math.max(Number(u.gamesPlayedTotal) || 0,
+    gamesCountOf(u.cycle && u.cycle.tasks));
+}
 function profileStatsHTML(u, isOwn) {
-  const giftValue = Number(u.giftsReceivedValue) || 0;
-  const giftCount = Number(u.giftsReceived) || 0;
-  return `
-    <div class="profile-stat"><b>🎁 ${giftValue ? "🪙 " + fmtCredits(giftValue) : fmtCredits(giftCount)}</b>Gifts received${giftValue && giftCount ? " (" + fmtCredits(giftCount) + ")" : ""}</div>
-    <div class="profile-stat"><b>🤝 ${fmtCredits(Object.keys(u.friends || {}).length)}</b>Friends</div>
-    <div class="profile-stat"><b>⭐ ${levelFromXP(u.xp)}</b>Level</div>
-    <div class="profile-stat"><b>${fmtCredits(u.xp)}</b>XP</div>`;
+  const giftReceived = Number(u.giftsReceivedValue) || 0;
+  const footprints = countOf(u.footprints);
+  const cell = (icon, value, label) =>
+    `<div class="profile-stat"><b>${icon} ${value}</b>${label}</div>`;
+  return [
+    cell("🤝", fmtCredits(countOf(u.friends)), "Friends"),
+    cell("➡️", fmtCredits(countOf(u.following)), "Following"),
+    cell("👥", fmtCredits(countOf(u.followers)), "Followers"),
+    isOwn
+      ? `<button type="button" class="profile-stat" id="footprints-stat" title="Who visited your profile"><b>👣 ${fmtCredits(footprints)}</b>Footprints ›</button>`
+      : cell("👣", fmtCredits(footprints), "Footprints"),
+    cell("🎁", "🪙 " + fmtShortCoins(giftSentTotalOf(u)), "Gift sent"),
+    cell("💝", "🪙 " + fmtShortCoins(giftReceived), "Gift received"),
+    cell("🎮", fmtCredits(gamesPlayedTotalOf(u)), "Games played")
+  ].join("");
+}
+/* Follow system: users/{me}/following/{uid} + mirrored
+   users/{uid}/followers/{me}, both timestamps. */
+async function toggleFollow() {
+  if (!ensureNotBanned() || !modalUser || modalUser.uid === myUid) return;
+  const target = modalUser;
+  const btn = $("up-follow-btn");
+  const isFollowing = !!(me.following && me.following[target.uid]);
+  btn.disabled = true;
+  try {
+    if (isFollowing) {
+      await db.ref("users/" + myUid + "/following/" + target.uid).remove();
+      await db.ref("users/" + target.uid + "/followers/" + myUid).remove();
+      if (me.following) delete me.following[target.uid];
+      if (target.followers) delete target.followers[myUid];
+      toast("Unfollowed " + target.username);
+    } else {
+      await db.ref("users/" + myUid + "/following/" + target.uid).set(now());
+      await db.ref("users/" + target.uid + "/followers/" + myUid).set(now());
+      me.following = me.following || {};
+      me.following[target.uid] = now();
+      target.followers = target.followers || {};
+      target.followers[myUid] = now();
+      notifyUser(target.uid, "👥", "New follower",
+        me.username + " started following you", "follow");
+      toast("Following " + target.username + " 👥");
+    }
+    if (allUsers[target.uid]) allUsers[target.uid].followers = target.followers;
+    if (allUsers[myUid]) allUsers[myUid].following = me.following;
+  } catch (e) {
+    toast("Could not update follow. Try again.");
+  }
+  btn.disabled = false;
+  renderUserProfile();
+}
+/* Footprints: visiting another profile records the visitor
+   (unique by uid, latest time) on that profile. */
+function recordFootprint(uid) {
+  if (!uid || uid === myUid || !me) return;
+  db.ref("users/" + uid + "/footprints/" + myUid).set({
+    username: me.username, avatar: me.avatar, color: me.color,
+    role: me.role || "", emailVerified: !!me.emailVerified, ts: now()
+  }).catch(() => {});
+}
+let footprintsOpen = false;
+function renderFootprints() {
+  const box = $("my-footprints");
+  if (!box || !me) return;
+  if (!footprintsOpen) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const visits = Object.entries(me.footprints || {})
+    .map(([uid, v]) => ({ uid, ...v }))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="profile-extra-title">👣 Footprints — who visited your profile</div>` +
+    (visits.length ? visits.map(v => `
+      <button type="button" class="footprint-row" data-user="${esc(v.uid)}">
+        ${avatarHTML(v)}
+        <span class="card-info">
+          <span class="card-name">${esc(v.username || "user")}${roleBadge(v.role)}${verifiedBadge(v)}</span>
+          <span class="card-sub">${v.ts ? fmtDate(v.ts) + " · " + fmtTime(v.ts) : ""}</span>
+        </span><span>›</span>
+      </button>`).join("")
+      : `<p class="empty-note">No profile visits yet 👣</p>`);
+  bindUserRows(box);
+}
+/* You may know (Facebook style, mutual friends only):
+   friends of my friends who are not me / not already my
+   friend, ranked by mutual-friend count. Last section. */
+let youMayKnowToken = 0;
+async function renderYouMayKnow() {
+  const box = $("you-may-know");
+  if (!box || !me) return;
+  // allUsers loads via Peoples/Friends listeners; on a direct
+  // profile landing it may be empty — fetch once so mutual
+  // friends still show.
+  const token = ++youMayKnowToken;
+  if (Object.keys(me.friends || {}).some(fid => !allUsers[fid])) {
+    try {
+      const snap = await db.ref("users").limitToLast(500).once("value");
+      if (token !== youMayKnowToken) return;
+      if (snap.exists()) allUsers = { ...snap.val(), ...allUsers };
+    } catch (e) { /* suggestions stay empty */ }
+  }
+  const myFriends = Object.keys(me.friends || {});
+  const mutual = {};
+  myFriends.forEach(fid => {
+    const friend = allUsers[fid];
+    Object.keys((friend && friend.friends) || {}).forEach(cid => {
+      if (cid === myUid || (me.friends && me.friends[cid])) return;
+      mutual[cid] = (mutual[cid] || 0) + 1;
+    });
+  });
+  const people = Object.entries(mutual)
+    .filter(([uid]) => allUsers[uid] && allUsers[uid].username)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+  box.innerHTML = `<div class="profile-extra-title">👋 You may know</div>` +
+    (people.length ? people.map(([uid, count]) => {
+      const u = { uid, ...allUsers[uid] };
+      const requested = !!sentFriendRequests[uid];
+      const incoming = !!incomingFriendRequests[uid];
+      const btn = incoming
+        ? `<button type="button" class="btn-soft" data-ymk-accept="${uid}">Accept</button>`
+        : requested
+          ? `<button type="button" class="btn-soft" disabled>Requested ✓</button>`
+          : `<button type="button" class="btn-soft" data-ymk-add="${uid}">➕ Add Friend</button>`;
+      return `<div class="ymk-row">
+        <button type="button" class="ymk-main" data-user="${uid}">
+          ${avatarHTML(u)}
+          <span class="card-info">
+            <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+            <span class="card-sub">${count} mutual friend${count === 1 ? "" : "s"} · Lv ${levelFromXP(u.xp)}</span>
+          </span>
+        </button>${btn}
+      </div>`;
+    }).join("")
+      : `<p class="empty-note">No suggestions yet — add friends and mutual friends will appear here 👋</p>`);
+  bindUserRows(box);
+  box.querySelectorAll("[data-ymk-add]").forEach(el =>
+    el.addEventListener("click", async () => {
+      const u = allUsers[el.dataset.ymkAdd];
+      if (!u) return;
+      el.disabled = true; el.textContent = "Sending…";
+      try {
+        await sendFriendRequestTo({ uid: el.dataset.ymkAdd, username: u.username });
+      } catch (e) { toast("Could not send request. Try again."); }
+      renderYouMayKnow();
+    }));
+  box.querySelectorAll("[data-ymk-accept]").forEach(el =>
+    el.addEventListener("click", async () => {
+      el.disabled = true;
+      await acceptRequest(el.dataset.ymkAccept).catch(() => {});
+      renderProfile();
+    }));
 }
 function profileAboutHTML(u, isOwn) {
   const rows = [
@@ -4227,6 +4414,14 @@ function renderProfile() {
       $(btn.dataset.photo + "-photo-input").click()));
   $("cover-remove-btn").classList.toggle("hidden", !validPhoto(me.coverPhoto));
   $("avatar-remove-btn").classList.toggle("hidden", !validPhoto(me.avatarPhoto));
+  const fpStat = $("footprints-stat");
+  if (fpStat) fpStat.addEventListener("click", () => {
+    footprintsOpen = !footprintsOpen;
+    renderFootprints();
+    if (footprintsOpen) $("my-footprints").scrollIntoView({ behavior: "smooth" });
+  });
+  renderFootprints();
+  renderYouMayKnow();
   loadProfileSections("my", myUid);
 }
 
@@ -4629,6 +4824,7 @@ async function playGame(game, animate, outcomeFn) {
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
     await changeCredits(-bet, "game_solo", soloLabel + " bet");
     awardCycleTask(myUid, "gamesCount", 1);
+    recordGamePlayed();
     payTrailCommission(bet, "placed a game bet");
     updateBalanceDisplays();
     await animate();
@@ -5422,6 +5618,7 @@ async function startBotGame(uiType, betOverride) {
         (debited ? " Your bet was refunded." : ""));
     }
     awardCycleTask(myUid, "gamesCount", 1);
+    recordGamePlayed();
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(uiType);
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
@@ -5483,6 +5680,7 @@ async function joinBotGame() {
         (debited ? " Your bet was refunded." : ""));
     }
     awardCycleTask(myUid, "gamesCount", 1);
+    recordGamePlayed();
     payTrailCommission(bet, "placed a game bet");
     selectGameTab(botUiType(game.type));
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
@@ -9107,7 +9305,6 @@ function init() {
   $("menu-btn").addEventListener("click", openMenu);
   $("home-logo-btn").addEventListener("click", goHome);
   $("notifications-btn").addEventListener("click", openNotifications);
-  $("header-avatar-btn").addEventListener("click", openOwnProfile);
   $("me-card").addEventListener("click", openOwnProfile);
   $("menu-back-btn").addEventListener("click", closeMenu);
   $("menu-close-btn").addEventListener("click", closeMenu);
@@ -9324,6 +9521,7 @@ function init() {
       renderUserProfile();
     } else sendFriendRequest();
   });
+  $("up-follow-btn").addEventListener("click", toggleFollow);
   $("up-pm-btn").addEventListener("click", () => { if (modalUser) openPM(modalUser.uid); });
   $("up-gift-btn").addEventListener("click", () => {
     if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
