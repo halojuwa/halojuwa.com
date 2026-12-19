@@ -934,8 +934,10 @@ function notifyUser(uid, icon, title, body, type) {
     type: type || "info", fromUid: myUid || "",
     fromName: me ? me.username : ""
   };
-  return db.ref("users/" + uid + "/notifications").push(entry)
-    .then(() => {}).catch(() => {});
+  try {
+    return Promise.resolve(db.ref("users/" + uid + "/notifications").push(entry))
+      .then(() => {}).catch(() => {});
+  } catch (e) { return Promise.resolve(); }
 }
 /* notifyUser skips self (no point alerting yourself about your
    own gift/PM). But both-sides events — application sent,
@@ -4131,7 +4133,8 @@ function profileHeroHTML(u, isOwn) {
     </div>
   </div>`;
 }
-/* Profile stats (v19q owner order + v19u streak): Friends,
+/* Profile stats (v19q owner order + v19u streak +
+   v19v tappable Friends/Following/Followers lists): Friends,
    Following, Followers, Footprints (profile visitors),
    Gift sent, Gift received, Games played, 🔥 Streak.
    No Level/XP cells — hero
@@ -4151,10 +4154,13 @@ function profileStatsHTML(u, isOwn) {
   const footprints = countOf(u.footprints);
   const cell = (icon, value, label) =>
     `<div class="profile-stat"><b>${icon} ${value}</b>${label}</div>`;
+  const ownerUid = u.uid || (isOwn ? myUid : "");
+  const socialCell = (icon, value, label, kind) =>
+    `<button type="button" class="profile-stat" data-social-list="${kind}" data-social-uid="${esc(ownerUid)}" title="${label} list"><b>${icon} ${value}</b>${label} ›</button>`;
   return [
-    cell("🤝", fmtCredits(countOf(u.friends)), "Friends"),
-    cell("➡️", fmtCredits(countOf(u.following)), "Following"),
-    cell("👥", fmtCredits(countOf(u.followers)), "Followers"),
+    socialCell("🤝", fmtCredits(countOf(u.friends)), "Friends", "friends"),
+    socialCell("➡️", fmtCredits(countOf(u.following)), "Following", "following"),
+    socialCell("👥", fmtCredits(countOf(u.followers)), "Followers", "followers"),
     isOwn
       ? `<button type="button" class="profile-stat" id="footprints-stat" title="Who visited your profile"><b>👣 ${fmtCredits(footprints)}</b>Footprints ›</button>`
       : cell("👣", fmtCredits(footprints), "Footprints"),
@@ -4281,12 +4287,9 @@ document.addEventListener("click", (e) => {
 });
 /* Follow system: users/{me}/following/{uid} + mirrored
    users/{uid}/followers/{me}, both timestamps. */
-async function toggleFollow() {
-  if (!ensureNotBanned() || !modalUser || modalUser.uid === myUid) return;
-  const target = modalUser;
-  const btn = $("up-follow-btn");
+async function toggleFollowUser(target) {
+  if (!ensureNotBanned() || !target || target.uid === myUid) return false;
   const isFollowing = !!(me.following && me.following[target.uid]);
-  btn.disabled = true;
   try {
     if (isFollowing) {
       await db.ref("users/" + myUid + "/following/" + target.uid).remove();
@@ -4307,9 +4310,17 @@ async function toggleFollow() {
     }
     if (allUsers[target.uid]) allUsers[target.uid].followers = target.followers;
     if (allUsers[myUid]) allUsers[myUid].following = me.following;
+    return true;
   } catch (e) {
     toast("Could not update follow. Try again.");
+    return false;
   }
+}
+async function toggleFollow() {
+  if (!modalUser || modalUser.uid === myUid) return;
+  const btn = $("up-follow-btn");
+  btn.disabled = true;
+  await toggleFollowUser(modalUser);
   btn.disabled = false;
   renderUserProfile();
 }
@@ -4534,6 +4545,131 @@ async function openStatDetail(kind, uid) {
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-stat-detail]");
   if (el) openStatDetail(el.dataset.statDetail, el.dataset.statUid);
+});
+
+/* Social lists (v19v): Friends / Following / Followers stats
+   are tappable on own + other profiles and open a list sheet
+   (avatar, name + badge, level, online, PM, tap = profile).
+   Own Following list has Unfollow, own Followers list has
+   Follow back, Friends list has PM. */
+let socialListState = null;
+const SOCIAL_LIST_TITLES = { friends: "🤝 Friends",
+  following: "➡️ Following", followers: "👥 Followers" };
+const SOCIAL_LIST_EMPTY = {
+  friends: "No friends yet 🤝",
+  following: "Not following anyone yet ➡️",
+  followers: "No followers yet 👥" };
+async function openSocialList(kind, ownerUid) {
+  if (!SOCIAL_LIST_TITLES[kind]) return;
+  ownerUid = ownerUid || myUid;
+  const body = $("social-list-body");
+  body.innerHTML = `<h3>${SOCIAL_LIST_TITLES[kind]}</h3>
+    <p class="empty-note">Loading…</p>`;
+  $("social-list-modal").classList.remove("hidden");
+  let owner = ownerUid === myUid ? me
+    : (modalUser && modalUser.uid === ownerUid ? modalUser
+      : allUsers[ownerUid]);
+  try {
+    const snap = await db.ref("users/" + ownerUid).once("value");
+    if (snap.exists()) owner = snap.val();
+  } catch (e) { /* fall back to cached profile */ }
+  if (!owner) {
+    body.innerHTML = `<h3>${SOCIAL_LIST_TITLES[kind]}</h3>
+      <p class="empty-note">User not found.</p>`;
+    return;
+  }
+  if (ownerUid === myUid) {
+    me.friends = owner.friends || me.friends;
+    me.following = owner.following || me.following;
+    me.followers = owner.followers || me.followers;
+  }
+  const ids = Object.keys(owner[kind] || {});
+  const users = await Promise.all(ids.map(async (uid) => {
+    let u = uid === myUid ? me : allUsers[uid];
+    if (!u) {
+      try {
+        const snap = await db.ref("users/" + uid).once("value");
+        if (snap.exists()) u = snap.val();
+      } catch (e) { /* row falls back to placeholder */ }
+    }
+    return { uid, ...(u || { username: "user", avatar: "😀" }) };
+  }));
+  users.sort((x, y) => ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
+    ((y.xp || 0) - (x.xp || 0)) ||
+    String(x.username || "").localeCompare(String(y.username || "")));
+  socialListState = { kind, ownerUid,
+    ownerName: owner.username || "user", users };
+  renderSocialList();
+}
+function renderSocialList() {
+  const st = socialListState;
+  if (!st) return;
+  const isOwn = st.ownerUid === myUid;
+  const rows = st.users.map(u => {
+    const isMe = u.uid === myUid;
+    const iFollow = !!(me.following && me.following[u.uid]);
+    let action = "";
+    if (isMe) action = `<span class="social-list-you">You</span>`;
+    else if (st.kind === "following" && isOwn)
+      action = `<button type="button" class="btn-soft social-list-action" data-social-unfollow="${esc(u.uid)}">Unfollow</button>`;
+    else if (st.kind === "followers" && isOwn)
+      action = iFollow
+        ? `<button type="button" class="btn-soft social-list-action" disabled>✓ Following</button>`
+        : `<button type="button" class="btn-soft social-list-action" data-social-followback="${esc(u.uid)}">➕ Follow back</button>`;
+    return `<div class="card-row social-list-row">
+      <button type="button" class="friend-search-info" data-social-profile="${esc(u.uid)}">
+        ${avatarHTML(u)}
+        <span class="card-info">
+          <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-sub">Level ${levelFromXP(u.xp)} · ${u.online ? "🟢 online" : "⚪ offline"}</span>
+        </span>
+      </button>
+      <span class="card-actions">
+        ${action}
+        ${isMe ? "" : `<button type="button" class="btn-soft social-list-pm" data-social-pm="${esc(u.uid)}" title="Private message">💬 PM</button>`}
+      </span>
+    </div>`;
+  }).join("");
+  $("social-list-body").innerHTML = `
+    <h3>${SOCIAL_LIST_TITLES[st.kind]}</h3>
+    <p class="stat-detail-total">${isOwn ? "Your" : "@" + esc(st.ownerName) + "’s"} ${st.kind} · ${fmtCredits(st.users.length)}</p>
+    ${st.users.length ? rows
+      : `<p class="empty-note">${SOCIAL_LIST_EMPTY[st.kind]}</p>`}`;
+  const body = $("social-list-body");
+  body.querySelectorAll("[data-social-profile]").forEach(el =>
+    el.addEventListener("click", () => {
+      $("social-list-modal").classList.add("hidden");
+      openUserModal(el.dataset.socialProfile);
+    }));
+  body.querySelectorAll("[data-social-pm]").forEach(el =>
+    el.addEventListener("click", () => {
+      $("social-list-modal").classList.add("hidden");
+      openPM(el.dataset.socialPm);
+    }));
+  body.querySelectorAll("[data-social-unfollow]").forEach(el =>
+    el.addEventListener("click", async () => {
+      const u = st.users.find(x => x.uid === el.dataset.socialUnfollow);
+      if (!u) return;
+      el.disabled = true; el.textContent = "…";
+      if (await toggleFollowUser(u)) {
+        st.users = st.users.filter(x => x.uid !== u.uid);
+        if (currentViewName === "profile") renderProfile();
+      }
+      renderSocialList();
+    }));
+  body.querySelectorAll("[data-social-followback]").forEach(el =>
+    el.addEventListener("click", async () => {
+      const u = st.users.find(x => x.uid === el.dataset.socialFollowback);
+      if (!u) return;
+      el.disabled = true; el.textContent = "…";
+      await toggleFollowUser(u);
+      if (currentViewName === "profile") renderProfile();
+      renderSocialList();
+    }));
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-social-list]");
+  if (el) openSocialList(el.dataset.socialList, el.dataset.socialUid);
 });
 
 /* Profile Posts (v19s), Facebook-style in English:
@@ -9814,11 +9950,6 @@ function init() {
   });
   window.addEventListener("beforeunload", () => saveViewState());
 
-  document.querySelectorAll("[data-home-link]").forEach(btn =>
-    btn.addEventListener("click", () => {
-      if (btn.dataset.homeLink === "invite") openReferral();
-      else showView(btn.dataset.homeLink);
-    }));
   $("refer-open-btn").addEventListener("click", openReferral);
   $("referral-copy-btn").addEventListener("click", copyReferralLink);
   $("referral-share-btn").addEventListener("click", shareReferralLink);
