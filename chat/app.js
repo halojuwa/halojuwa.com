@@ -8068,6 +8068,77 @@ async function recordHouseFee(key, entry) {
     return /permission|PERMISSION_DENIED/i.test(msg);
   }
 }
+/* v21f self-heal: before v21e, a non-founder ledger write could
+   fail silently while the House Bank balance still moved, so
+   Earned/Paid/Net stayed 0 for real play. appliedKeys on the
+   bank node proves every move; Founder opening Coin Business
+   rebuilds any missing houseFees row from it (idempotent:
+   same key, never double-counts, bank balance untouched). */
+let houseLedgerBackfillBusy = false;
+function houseLedgerEntryFromAppliedKey(key, val, fallbackTs) {
+  const meta = val && typeof val === "object" ? val : {};
+  const fee = Math.floor(Number(meta.a != null ? meta.a : val) || 0);
+  if (!fee) return null;
+  let type = meta.t || "";
+  if (!type) {
+    if (key.startsWith("hb_recharge_")) type = "house_recharge";
+    else if (key.startsWith("hb_transfer_")) type = "house_transfer_in";
+    else if (key.startsWith("hb_withdraw_") && key.endsWith("_refund"))
+      type = "house_transfer_in";
+    else if (key.startsWith("hb_withdraw_")) type = "house_transfer_out";
+    else if (key.startsWith("solo_")) type = "solo-game";
+    else if (key.startsWith("fee_")) type = "bot-game";
+    else if (key.startsWith("bank_")) type = "patti";
+    else if (key.startsWith("botwarrior_refund_"))
+      type = "gurkha-botwarrior-refund";
+    else if (key.startsWith("botwarrior_bet_")) type = "gurkha-botwarrior";
+    else if (key.startsWith("gift_house_")) type = "gift_house";
+    else if (key.startsWith("store_income_")) type = "store_income";
+    else if (key.startsWith("lucky_reserve_refund_"))
+      type = "lucky_reserve_refund";
+    else if (key.startsWith("lucky_reserve_")) type = "lucky_reserve";
+    else if (key.startsWith("lucky_prize_")) type = "lucky_prize";
+    else if (key.startsWith("lucky_ticket_")) type = "lucky_ticket";
+    else if (key.startsWith("lucky_fee_")) type = "lucky-draw";
+    else if (key.startsWith("red_fee_")) type = "red-envelope";
+    else type = "other";
+  }
+  const tsMatch = String(key).match(/_(\d{13})_/);
+  const ts = Number(meta.ts) || (tsMatch ? Number(tsMatch[1]) : 0) ||
+    fallbackTs || now();
+  const uidMatch = String(key).match(
+    /^(?:solo|gift_house|store_income)_([^_]+)_\d{13}_/);
+  return { type, source: type, fee, ts,
+    uid: meta.uid || (uidMatch ? uidMatch[1] : ""),
+    username: meta.un || "", gameId: meta.g || "",
+    roomId: meta.r || "", recovered: true,
+    label: "🏦 House Bank move (record recovered)" };
+}
+async function backfillMissingHouseLedger() {
+  if (!isFounder() || houseLedgerBackfillBusy) return 0;
+  houseLedgerBackfillBusy = true;
+  try {
+    const snap = await db.ref("houseBank").once("value");
+    const bank = snap.exists() ? snap.val() : {};
+    const applied = bank.appliedKeys || {};
+    const known = new Set((coinBizFees || []).map(f => f.id));
+    let healed = 0;
+    for (const [key, val] of Object.entries(applied)) {
+      if (known.has(key)) continue;
+      const entry = houseLedgerEntryFromAppliedKey(
+        key, val, Number(bank.updatedAt) || now());
+      if (!entry) continue;
+      try {
+        await db.ref("houseFees/" + key).set(entry);
+        coinBizFees.push({ id: key, ...entry });
+        healed += 1;
+      } catch (e) { /* retry next panel open */ }
+    }
+    if (healed) renderCoinBusiness();
+    return healed;
+  } catch (e) { return 0; }
+  finally { houseLedgerBackfillBusy = false; }
+}
 async function alertOwnerHouseBank(title, detail) {
   try {
     const founderUid = await resolveFounderUid();
@@ -8111,7 +8182,15 @@ async function moveHouseBank(amount, key, entry, opts) {
       next.balance += amount;
       if (amount > 0) next.totalIn += amount;
       else next.totalOut += -amount;
-      next.appliedKeys[key] = amount;
+      // v21f: keep entry metadata with the idempotency key so a
+      // missing ledger row can be rebuilt exactly (see
+      // backfillMissingHouseLedger). Old values were plain amounts.
+      next.appliedKeys[key] = { a: amount,
+        t: (entry && entry.type) || "", ts: (entry && entry.ts) || now(),
+        uid: (entry && entry.uid) || "",
+        un: (entry && entry.username) || "",
+        g: (entry && entry.gameId) || "",
+        r: (entry && entry.roomId) || "" };
       const keys = Object.keys(next.appliedKeys);
       if (keys.length > 500)
         keys.slice(0, keys.length - 500)
@@ -14511,7 +14590,7 @@ async function addBotWarrior() {
       if (botBetDone)
         await moveHouseBank(botBetAmount,
           "botwarrior_refund_" + before.gameId, {
-            type: "gurkha-botwarrior", source: "gurkha-botwarrior",
+            type: "gurkha-botwarrior-refund", source: "gurkha-botwarrior-refund",
             gameId: before.gameId, pot: botBetAmount, ts: now(), roomId,
             uid: myUid, username: me.username,
             label: "↩️ Bot Warrior bet returned to House Bank" });
@@ -14905,8 +14984,8 @@ async function processBotGameQueues(roomId) {
         } else if (payout.reason === "botwarrior_refund") {
           paid = await moveHouseBank(payout.amount,
             "botwarrior_refund_" + payout.gameId, {
-              gameId: payout.gameId, type: "gurkha-botwarrior",
-              source: "gurkha-botwarrior",
+              gameId: payout.gameId, type: "gurkha-botwarrior-refund",
+              source: "gurkha-botwarrior-refund",
               pot: payout.pot != null ? payout.pot : (game.pot || 0),
               ts: payout.createdAt || now(), roomId,
               label: "↩️ Bot Warrior bet returned to House Bank" });
@@ -15544,6 +15623,8 @@ const COIN_BIZ_SOURCE_LABELS = { lowcard: "🃏 LowCard",
   lucky_reserve_refund: "↩️ Lucky reserve returned",
   lucky_prize: "🏆 Lucky prize (House Bank)",
   "gurkha-botwarrior": "🤖 Bot Warrior (House Bank)",
+  "gurkha-botwarrior-refund": "↩️ Bot Warrior bet returned",
+  "solo-game": "🎮 Solo game", "bot-game": "🃏 Chatroom game fee",
   house_transfer_in: "🏦 Owner → House Bank",
   house_transfer_out: "🏦 House Bank → Owner",
   store_income: "🏪 Store / VIP to House Bank",
@@ -15920,7 +16001,9 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
     else if (src !== "house_recharge") {
       const payoutSource = src === "patti" || src === "lucky_prize" ||
         src === "gurkha-botwarrior" || src.startsWith("solo-");
-      if (fee > 0) totals.houseEarned += fee;
+      if (src === "gurkha-botwarrior-refund" && fee > 0)
+        totals.housePaidWins -= fee; // bet returned, not earnings
+      else if (fee > 0) totals.houseEarned += fee;
       else if (fee < 0 && payoutSource) totals.housePaidWins += -fee;
       else if (fee < 0) totals.houseEarned += fee; // clawback/refund
     }
@@ -16052,7 +16135,9 @@ function coinBizFlowReport(agg, settingsRaw) {
       r.source === "lucky_prize" ||
       r.source === "gurkha-botwarrior" ||
       String(r.source || "").startsWith("solo-");
-    if (amount > 0) day.earned += amount;
+    if (r.source === "gurkha-botwarrior-refund" && amount > 0)
+      day.paidWins -= amount;
+    else if (amount > 0) day.earned += amount;
     else if (amount < 0 && payoutSource) day.paidWins += -amount;
     else if (amount < 0) day.earned += amount;
   });
@@ -16406,20 +16491,23 @@ function coinBizDetailData(agg, key, settingsRaw) {
       (agg.houseTransactions || []).filter(r =>
         !["house_recharge", "house_transfer_in", "house_transfer_out",
           "lucky_reserve", "lucky_reserve_refund"].includes(r.source) &&
+        (r.source !== "gurkha-botwarrior-refund" &&
         (r.amount > 0 || !["patti", "lucky_prize",
           "gurkha-botwarrior"].includes(r.source) &&
-          !String(r.source || "").startsWith("solo-"))),
+          !String(r.source || "").startsWith("solo-")))),
       [["By source", sourceKey], ["By user", userKey],
        ["By Nepal date", dateKey]],
       { valueFn: signedVal, total: t.houseEarned,
         note: "Coins users spent or lost into House Bank: gift 95%, store/VIP 100%, game fees/losses, Lucky tickets, Red Envelope fee. Recharge and Owner transfers are not earnings." }],
     housePaidWins: ["🏆 Paid wins/prizes by House Bank",
-      (agg.houseTransactions || []).filter(r => r.amount < 0 &&
+      (agg.houseTransactions || []).filter(r =>
+        (r.amount < 0 &&
         (["patti", "lucky_prize", "gurkha-botwarrior"].includes(r.source) ||
-         String(r.source || "").startsWith("solo-"))),
+         String(r.source || "").startsWith("solo-"))) ||
+        (r.amount > 0 && r.source === "gurkha-botwarrior-refund")),
       [["By source", sourceKey], ["By user", userKey],
        ["By Nepal date", dateKey]],
-      { total: t.housePaidWins,
+      { total: t.housePaidWins, valueFn: r => -Number(r.amount) || 0,
         note: "Solo net winnings, Gurkha Patti winnings gap, Bot Warrior bet and unreserved Lucky prizes paid from House Bank available balance. Reserved Lucky prizes are paid from prize reserve held." }],
     luckyTickets: ["🎟️ Lucky Draw tickets bought", byCat("luckyTickets"),
       [["By user", userKey], ["By Nepal date", dateKey]]],
@@ -17517,6 +17605,7 @@ async function loadAdminData() {
       coinBizLuckyDraws = draws; renderCoinBusiness();
     }).catch(() => {});
     processHouseBankQueue().catch(() => {});
+    backfillMissingHouseLedger().catch(() => {});
     renderCoinBusiness();
     renderCoinControl();
     ensureMultiAccountWarningsLive();
