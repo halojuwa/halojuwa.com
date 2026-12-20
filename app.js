@@ -3008,7 +3008,7 @@ const canUseAdminPanel = () => isStaff();
 // Store management is Owner + Staff ONLY (never Admin/sellers).
 const canManageStore = () => isFounder() || isStaffRole();
 const canResolveReports = () => isFounder() || isStaffRole();
-/* ---------------- Block / Report safety (v21d) ----------------
+/* ---------------- Block / Report safety (v21e) ----------------
    users/{me}/blockedUsers/{uid} = {username, role, ts}.
    Blocking hides that user's PMs, posts, comments and room
    messages behind a placeholder and stops PM / gift / transfer /
@@ -4534,7 +4534,7 @@ async function doLogin() {
   }
 }
 
-/* Forgot password (v21d): username OR email -> Firebase reset
+/* Forgot password (v21e): username OR email -> Firebase reset
    link. Privacy: the success message is identical whether or
    not an account matches, and the account email is never shown,
    so this cannot be used to probe which usernames/emails exist.
@@ -8050,11 +8050,23 @@ async function fetchHouseBank() {
 }
 function houseBankBalance() { return Number(houseBankState.balance) || 0; }
 async function recordHouseFee(key, entry) {
-  let created = false;
+  // v21e: plain set(), NOT transaction(). Rules v2 made houseFees
+  // founder-read-only; a non-founder transaction cannot read the
+  // current value, so it failed silently and Earned Today stayed 0
+  // while the House Bank balance still moved. set() is create-only
+  // for non-founders under rules (!data.exists()); a duplicate key
+  // is denied and treated as already recorded. Founder overwrite of
+  // the same deterministic key writes the same fee/type.
   const clean = JSON.parse(JSON.stringify(entry || {}));
-  await db.ref("houseFees/" + key)
-    .transaction((cur) => { if (cur) return cur; created = true; return clean; });
-  return created;
+  try {
+    await db.ref("houseFees/" + key).set(clean);
+    return true;
+  } catch (e) {
+    // Permission denied on an existing key = already recorded.
+    // Other failures return false so caller queues a ledger retry.
+    const msg = String((e && (e.code || e.message)) || "");
+    return /permission|PERMISSION_DENIED/i.test(msg);
+  }
 }
 async function alertOwnerHouseBank(title, detail) {
   try {
@@ -8124,8 +8136,13 @@ async function moveHouseBank(amount, key, entry, opts) {
     houseBankState = { balance: Number(v.balance) || 0,
       totalIn: Number(v.totalIn) || 0, totalOut: Number(v.totalOut) || 0 };
     houseBankKnown = true;
-    await recordHouseFee(key, { ...(entry || {}), fee: amount,
-      ts: (entry && entry.ts) || now() }).catch(() => {});
+    const recorded = await recordHouseFee(key,
+      { ...(entry || {}), fee: amount,
+        ts: (entry && entry.ts) || now() }).catch(() => false);
+    if (!recorded)
+      // Bank moved but ledger missing: queue a retry. appliedKeys
+      // stops a second bank move; retry only writes the ledger row.
+      await enqueueHouseBank(amount, key, entry, "ledger");
     if (applied && amount < 0 && houseBankState.balance < HOUSE_BANK_LOW)
       alertOwnerHouseBank("House Bank low",
         "Balance 🪙 " + fmtCredits(houseBankState.balance) +
@@ -10245,7 +10262,7 @@ function renderUserProfile() {
   followBtn.textContent = isFollowing ? "✓ Following" : "➕ Follow";
   followBtn.classList.toggle("following", isFollowing);
   $("up-buy-btn").classList.toggle("hidden", !isSellerRole(u.role));
-  // Block/report state (v21d)
+  // Block/report state (v21e)
   const iBlocked = blockedByMe(u.uid);
   const blockBtn = $("up-block-btn");
   if (blockBtn) {
@@ -17024,7 +17041,9 @@ function renderCoinBizDetailSheet(keepTools) {
       ? `<div class="coin-biz-list">` +
         shown.map(r => coinBizDetailRowHTML(
           { ...r, rowKind: detail.rowKind }, agg)).join("") + `</div>`
-      : `<p class="empty-note">No rows match this period/search/filter.</p>`) +
+      : `<p class="empty-note">${key === "houseEarned" && !coinBizDetailQuery && !coinBizDetailFilter
+          ? "No House Bank earnings in this period yet. Recharge and Owner transfers are not earnings — tap All time to see older earnings."
+          : "No rows match this period/search/filter."}</p>`) +
     (filtered.length > shown.length
       ? `<button type="button" id="coin-biz-detail-more" class="btn-soft coin-biz-more">Show more (${filtered.length - shown.length} left)</button>`
       : "") + movement;
@@ -22511,7 +22530,7 @@ function init() {
   $("show-login").addEventListener("click", (e) => { e.preventDefault(); showAuth("login"); });
   // v21a: Terms/Rules are real pages (terms.html), linked from signup/footer.
   $("login-btn").addEventListener("click", doLogin);
-  // v21d forgot password + show/hide password eyes (login + signup).
+  // v21e forgot password + show/hide password eyes (login + signup).
   $("forgot-password-link").addEventListener("click", (e) => {
     e.preventDefault(); openForgotPassword();
   });
