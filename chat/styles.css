@@ -2580,3 +2580,15 @@ body[data-chat-bg="midnight"] #pm-messages {
 .coin-flow-help li{margin:6px 0}
 .coin-flow-example{background:rgba(255,209,102,.10);border-radius:12px;padding:9px 11px;margin:8px 0}
 @media(max-width:420px){.coin-flow-total b{font-size:29px}.coin-flow-part b{font-size:16px}.coin-flow-formula{gap:5px}}
+
+/* v20y broadcast banner + room lock icon */
+.broadcast-banner{flex:none;display:flex;align-items:center;gap:10px;margin:8px 10px 0;padding:10px 12px;border-radius:16px;background:linear-gradient(135deg,#ff2e7e,#ff7a18);color:#fff;box-shadow:0 8px 24px rgba(255,46,126,.35);z-index:154}
+.broadcast-banner.hidden{display:none!important}
+.broadcast-banner-icon{font-size:22px}
+.broadcast-banner-text{flex:1;min-width:0;font-weight:750;line-height:1.35;overflow-wrap:anywhere}
+.broadcast-banner-text small{display:block;opacity:.88;font-weight:650}
+.broadcast-banner-dismiss{flex:none;width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;font-weight:900}
+.chat-tab-lock{font-size:12px;margin-left:2px}
+.room-lock-badge{font-size:.82em}
+
+.role-badge.room-mod{background:rgba(20,184,166,.22);color:#5eead4;border:1px solid rgba(94,234,212,.45)}
