@@ -8,7 +8,15 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261220v21a">
+<meta name="theme-color" content="#0b1026">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HeyChum">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=20261220v21b">
 </head>
 <body>
 
@@ -100,7 +108,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21a</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21b</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -120,6 +128,12 @@
     <span class="broadcast-banner-icon" aria-hidden="true">📢</span>
     <span class="broadcast-banner-text"><b>Broadcast</b> <span id="broadcast-banner-body"></span><small id="broadcast-banner-meta"></small></span>
     <button type="button" id="broadcast-banner-dismiss" class="broadcast-banner-dismiss" aria-label="Dismiss broadcast">✕</button>
+  </div>
+
+  <div id="pwa-update-banner" class="pwa-update-banner hidden" role="status">
+    <span>✨ New HeyChum version ready</span>
+    <button type="button" id="pwa-update-btn">Refresh</button>
+    <button type="button" id="pwa-update-dismiss" aria-label="Dismiss update">✕</button>
   </div>
 
   <!-- CHATROOMS -->
@@ -480,6 +494,7 @@
   <div class="menu-section" data-menu-section>
     <h3 class="menu-section-title">MY HEYCHUM</h3>
     <nav class="menu-items">
+      <button type="button" id="menu-install-item" class="menu-item" data-search="install app download home screen pwa android iphone"><span class="menu-icon">📲</span><span id="menu-install-label">Install HeyChum app</span><span class="menu-chevron menu-item-chev">›</span></button>
       <button class="menu-item" data-menu="settings" data-search="settings preferences theme notifications sound privacy account mpin security pin about version"><span class="menu-icon">⚙️</span>Settings<span class="menu-chevron menu-item-chev">›</span></button>
       <button class="menu-item help" data-menu="help" data-search="help report problem support"><span class="menu-icon">🆘</span>Help &amp; Report<span class="menu-chevron menu-item-chev">›</span></button>
       <a class="menu-item policy-menu-item" data-menu="policies" data-search="rules regulations terms privacy policy community guidelines support 18 adult age" href="terms.html#community-rules" target="_blank" rel="noopener"><span class="menu-icon">📜</span>Rules &amp; Policies<span class="menu-chevron menu-item-chev">›</span></a>
@@ -811,6 +826,7 @@
     <p class="settings-note">Offline = appear offline to other people.</p>
     <h3 class="menu-section-title">APP</h3>
     <div class="settings-card">
+      <button type="button" id="settings-install-btn" class="settings-row settings-btn"><span>📲 Install HeyChum app<small id="settings-install-sub">Add icon to your home screen</small></span><span class="menu-chevron">›</span></button>
       <label class="settings-row"><span>🔔 Notifications<small>Show the unread badge on the bell</small></span><input type="checkbox" id="settings-notifications" class="settings-toggle"></label>
       <label class="settings-row"><span>🔊 Sound<small>Sound effects preference</small></span><input type="checkbox" id="settings-sound" class="settings-toggle"></label>
       <label class="settings-row"><span>🌙 Dark theme<small>Off = light theme</small></span><input type="checkbox" id="settings-theme" class="settings-toggle"></label>
@@ -838,7 +854,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v21a</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v21b</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -849,6 +865,29 @@
     </div>
   </section>
 
+</div>
+
+<!-- Install app modal (v21b PWA) -->
+<div id="install-modal" class="modal hidden">
+  <div class="modal-card install-card">
+    <button class="modal-close" data-close="install-modal">✕</button>
+    <img class="install-icon" src="icons/icon-192.png" alt="HeyChum app icon">
+    <h3>Install HeyChum</h3>
+    <p class="auth-sub" id="install-modal-sub">Add HeyChum to your home screen. It opens full-screen like a real app — free, no app store.</p>
+    <div id="install-ios-steps" class="install-steps hidden">
+      <p><b>iPhone / iPad (Safari):</b></p>
+      <ol>
+        <li>Tap the <b>Share</b> button <span aria-hidden="true">⬆️</span> at the bottom of Safari.</li>
+        <li>Scroll and tap <b>Add to Home Screen</b>.</li>
+        <li>Tap <b>Add</b> — HeyChum icon appears on your home screen.</li>
+      </ol>
+    </div>
+    <div id="install-generic-steps" class="install-steps hidden">
+      <p>Open your browser menu <b>⋮</b> and tap <b>Install app</b> or <b>Add to Home screen</b>.</p>
+    </div>
+    <button type="button" id="install-now-btn" class="btn-primary hidden">📲 Install now</button>
+    <button type="button" id="install-later-btn" class="btn-soft verify-btn">Later</button>
+  </div>
 </div>
 
 <!-- Gift modal -->
@@ -1855,7 +1894,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v21a</b></p>
+    <p class="about-line">Version <b>2026.12.20v21b</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1991,6 +2030,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v21a"></script>
+<script src="app.js?v=20261220v21b"></script>
 </body>
 </html>
