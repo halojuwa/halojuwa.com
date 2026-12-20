@@ -4154,20 +4154,26 @@ function dobDaysInMonth(year, month) { // month 1-12
   return new Date(year, month, 0).getDate();
 }
 /* Pure validation: parts -> {ok, iso} or {ok:false, error}.
-   Real date only, not in the future, exact 13th birthday reached. */
+   Real date only, not in the future, exact 18th birthday reached
+   (HeyChum is 18+ only; applies to new sign-ups, existing
+   accounts/logins are not re-checked or changed by this). */
 function dobFromParts(year, month, day, today) {
   year = Number(year); month = Number(month); day = Number(day);
   if (!year || !month || !day)
     return { ok: false, error: "Please choose your date of birth (year, month and day)." };
   if (month < 1 || month > 12 || day < 1 || day > dobDaysInMonth(year, month))
     return { ok: false, error: "That date of birth is not a real date. Please check it." };
-  const t = today ? new Date(today) : new Date();
+  const nowDate = today ? new Date(today) : new Date();
+  // Compare calendar dates only, so the 18th birthday itself passes
+  // at any time of day and the day before always fails.
+  const t = new Date(nowDate.getFullYear(), nowDate.getMonth(),
+    nowDate.getDate());
   const dob = new Date(year, month - 1, day);
   if (dob > t)
     return { ok: false, error: "Date of birth cannot be in the future." };
-  const thirteenth = new Date(year + 13, month - 1, day);
-  if (t < thirteenth)
-    return { ok: false, error: "You must be at least 13 years old to join HeyChum." };
+  const eighteenth = new Date(year + 18, month - 1, day);
+  if (t < eighteenth)
+    return { ok: false, error: "HeyChum is 18+ only. You must be at least 18 years old to join." };
   const iso = year + "-" + String(month).padStart(2, "0") + "-" +
     String(day).padStart(2, "0");
   return { ok: true, iso };
@@ -4176,7 +4182,9 @@ function fillDobSelects() {
   const ySel = $("su-dob-year"), mSel = $("su-dob-month"), dSel = $("su-dob-day");
   if (!ySel || !mSel || !dSel) return;
   const thisYear = new Date().getFullYear();
-  for (let y = thisYear; y >= 1950; y--) {
+  // 18+ only: the newest selectable birth year is 18 years ago
+  // (dobFromParts still checks the exact month/day on submit).
+  for (let y = thisYear - 18; y >= 1950; y--) {
     const o = document.createElement("option");
     o.value = String(y); o.textContent = String(y);
     ySel.appendChild(o);
@@ -4227,7 +4235,7 @@ async function doSignup() {
   if (!dobResult.ok)
     return authError("signup-error", dobResult.error);
   if (!$("su-agree").checked)
-    return authError("signup-error", "Please agree to the Terms of Service.");
+    return authError("signup-error", "Please confirm you are 18 or older and agree to the Terms & Community Rules.");
 
   loading(true);
   let multiSignup = null;
@@ -11407,6 +11415,7 @@ function renderProfilePosts(prefix) {
       ${st.photoData ? `<div class="fb-photo-preview">
         <img src="${st.photoData}" alt="Selected photo">
         <button type="button" data-fb-photo-remove aria-label="Remove photo">✕</button></div>` : ""}
+      <p class="composer-rules-note">Be kind. No spam, scams, harassment or private information. <a href="terms.html#community-rules" target="_blank" rel="noopener">Post rules</a></p>
       <div class="fb-composer-actions">
         <button type="button" class="fb-action-btn" data-fb-reel>🎬 Reel</button>
         <button type="button" class="fb-action-btn" data-fb-live>📹 Live video</button>
@@ -22029,10 +22038,7 @@ function init() {
 
   $("show-signup").addEventListener("click", (e) => { e.preventDefault(); showAuth("signup"); });
   $("show-login").addEventListener("click", (e) => { e.preventDefault(); showAuth("login"); });
-  $("terms-link").addEventListener("click", (e) => {
-    e.preventDefault();
-    toast("Be kind, no spam, no abuse. HeyChum is for ages 13+.");
-  });
+  // v21a: Terms/Rules are real pages (terms.html), linked from signup/footer.
   $("login-btn").addEventListener("click", doLogin);
   $("verify-check-btn").addEventListener("click", checkEmailVerified);
   $("verify-resend-btn").addEventListener("click", resendVerificationEmail);
