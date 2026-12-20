@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261220v20x">
+<link rel="stylesheet" href="styles.css?v=20261220v20y">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20x</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20y</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -114,6 +114,11 @@
     <span class="chat-tab-divider" aria-hidden="true"></span>
     <span id="chat-tab-list" class="chat-tab-list"></span>
   </nav>
+  <div id="broadcast-banner" class="broadcast-banner hidden" role="status">
+    <span class="broadcast-banner-icon" aria-hidden="true">📢</span>
+    <span class="broadcast-banner-text"><b>Broadcast</b> <span id="broadcast-banner-body"></span><small id="broadcast-banner-meta"></small></span>
+    <button type="button" id="broadcast-banner-dismiss" class="broadcast-banner-dismiss" aria-label="Dismiss broadcast">✕</button>
+  </div>
 
   <!-- CHATROOMS -->
   <section id="view-chatrooms" class="view hidden">
@@ -173,8 +178,8 @@
         <div id="room-more-mod" class="hidden">
           <button type="button" id="room-more-mod-btn" class="more-row"><span class="more-ico">🛡️</span><span class="more-main"><b>Moderation tools</b><small>Lock, silence, announce, kick, ban</small></span><span class="more-chev">›</span></button>
           <div id="room-more-mod-tools" class="more-detail hidden">
-            <div class="more-toggle-row"><span><b>🔒 Lock room</b><small>Only room owner + Owner/Staff/Admin can enter</small></span><button type="button" id="room-more-lock-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Lock room"><i></i></button></div>
-            <div class="more-toggle-row"><span><b>🔇 Silence room</b><small>Only room owner + Owner/Staff/Admin can chat</small></span><button type="button" id="room-more-silence-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Silence room"><i></i></button></div>
+            <div class="more-toggle-row"><span><b>🔒 Lock room</b><small>Creator, moderators + Owner/Staff/Admin can enter</small></span><button type="button" id="room-more-lock-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Lock room"><i></i></button></div>
+            <div class="more-toggle-row"><span><b>🔇 Silence room</b><small>Creator, moderators + Owner/Staff/Admin can chat</small></span><button type="button" id="room-more-silence-btn" class="more-switch" role="switch" aria-checked="false" aria-label="Silence room"><i></i></button></div>
             <button type="button" id="room-more-topic-btn" class="more-subrow">📌 Topic</button>
             <button type="button" id="room-more-welcome-btn" class="more-subrow hidden">👋 Edit welcome</button>
             <button type="button" id="room-more-announcement-btn" class="more-subrow hidden">📣 Announce / Edit announcement</button>
@@ -828,7 +833,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20x</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20y</small></span><span class="menu-chevron">›</span></button>
     </div>
   </section>
 
@@ -1545,7 +1550,7 @@
     <input id="admin-panel-rooms-search" class="field" type="text" placeholder="🔍 Search rooms by name or owner…">
     <div id="admin-panel-rooms-list" class="admin-list"></div>
 
-    <h4 class="admin-heading">📢 Broadcast announcement</h4>
+    <h4 class="admin-heading" id="admin-panel-broadcast-heading">📢 Broadcast announcement <small>(Owner + Staff only)</small></h4>
     <textarea id="admin-panel-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
     <button id="admin-panel-broadcast-btn" class="btn-primary">📢 Send to all rooms</button>
 
@@ -1837,7 +1842,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v20x</b></p>
+    <p class="about-line">Version <b>2026.12.20v20y</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -1973,6 +1978,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v20x"></script>
+<script src="app.js?v=20261220v20y"></script>
 </body>
 </html>

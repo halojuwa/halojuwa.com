@@ -2193,6 +2193,7 @@ let currentRoomTopic = "";
 let currentRoomWelcome = "";
 let currentRoomAnnouncement = "";
 let currentRoomLocked = false;
+let currentRoomModerators = {}; // uid -> {username,by,ts} (personal room)
 let currentRoomSilenced = false;
 let currentMutedUntil = 0;
 let roomEnteredAt = 0;
@@ -2923,10 +2924,23 @@ const verifiedBadge = (user, large) =>
    U user blue · V verified. A normal room owner moderating
    their own room keeps a teal room-mod S so it is not confused
    with the official Staff role. */
-const isRoomStaff = (role, uid) => !!(currentRoom && currentRoom.custom &&
-  uid && currentRoom.ownerUid === uid && !role);
-const staffBadge = (role, uid) => isRoomStaff(role, uid)
-  ? `<span class="role-badge room-mod" title="Room moderator">🛡️ S</span>` : "";
+const isPersonalRoom = (room) => !!(room && room.custom && !room.official);
+const isRoomCreator = (room, uid) => !!(room && room.custom &&
+  uid && room.ownerUid === uid);
+const isRoomModerator = (room, uid, mods) => !!(isPersonalRoom(room) &&
+  uid && mods && mods[uid]);
+const isRoomStaff = (role, uid) => !!(currentRoom && isPersonalRoom(currentRoom) &&
+  uid && !role && (currentRoom.ownerUid === uid ||
+    (currentRoomModerators && currentRoomModerators[uid])));
+const staffBadge = (role, uid) => {
+  if (!currentRoom || !isPersonalRoom(currentRoom) || !uid) return "";
+  if (currentRoom.ownerUid === uid && !role)
+    return `<span class="role-badge room-mod" title="Room creator">🛡️ S</span>`;
+  if (currentRoomModerators && currentRoomModerators[uid] &&
+      !["founder", "staff", "admin"].includes(role))
+    return `<span class="role-badge room-mod" title="Room moderator">🛡️ MOD</span>`;
+  return "";
+};
 // Chatroom badge set: S replaces U for a normal room moderator
 // (the only case isRoomStaff is true). V only for the Owner.
 function vipBadge(user, large) {
@@ -2944,6 +2958,7 @@ function roomBadgesHTML(user, uid) {
   const role = user && user.role;
   const staff = staffBadge(role, uid);
   const rolePart = staff && !ROLE_INFO[role] ? "" : roleBadge(role);
+  // seller moderator: MOD badge + seller badge; normal: MOD replaces U
   return staff + rolePart + verifiedBadge(user) + vipBadge(user);
 }
 function roomIdClass(role, uid, verified, cyclePoints) {
@@ -4460,6 +4475,7 @@ async function enterApp(user) {
     if (!canEditUsers()) $("admin-modal").classList.add("hidden");
   });
   setupNotifications();
+  setupBroadcastBanner();
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
@@ -4616,6 +4632,10 @@ function leaveApp() {
   hidePremiumGift();
   favRooms = {};
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
+  if (broadcastRef) { broadcastRef.off(); broadcastRef = null; }
+  broadcastItems = [];
+  if (broadcastTimer) { clearTimeout(broadcastTimer); broadcastTimer = null; }
+  if ($("broadcast-banner")) $("broadcast-banner").classList.add("hidden");
   myNotifications = [];
   pmNotifyAt = {};
   updateNotificationBadges();
@@ -4624,6 +4644,7 @@ function leaveApp() {
   lastRoomUsers = {};
   currentRoomTopic = "";
   currentRoomLocked = false;
+  currentRoomModerators = {};
   currentRoomSilenced = false;
   currentMutedUntil = 0;
   $("admin-modal").classList.add("hidden");
@@ -4682,13 +4703,16 @@ function renderChatTabs(scrollActive) {
       (currentViewName === "room" || currentViewName === "pm");
     const icon = tab.kind === "room"
       ? '<span class="chat-tab-icon" aria-hidden="true">' +
-        esc(tab.room.icon || "💬") + "</span>"
+        esc(tab.room.icon || "💬") + "</span>" +
+        (tab.locked ? '<span class="chat-tab-lock" title="Room locked" aria-label="Room locked">🔒</span>' : "")
       : avatarHTML(tab.pm);
-    const name = tab.kind === "room" ? tab.room.name : tab.pm.username;
+    const name = tab.kind === "room"
+      ? tab.room.name + (tab.locked ? " (locked)" : "") : tab.pm.username;
     return '<span class="chat-tab' + (active ? " active" : "") + '">' +
       '<button type="button" class="chat-tab-main" data-chat-tab="' +
         esc(tab.key) + '" title="' + esc(name) + '">' + icon +
-        '<span class="chat-tab-name">' + esc(name) + "</span>" +
+        '<span class="chat-tab-name">' +
+        esc(tab.kind === "room" ? tab.room.name : tab.pm.username) + "</span>" +
         (tab.unread > 0
           ? '<span class="chat-tab-unread">' +
             (tab.unread > 99 ? "99+" : tab.unread) + "</span>" : "") +
@@ -4729,6 +4753,7 @@ function syncActiveRoomGlobals(tab) {
   currentRoomWelcome = tab.welcome || "";
   currentRoomAnnouncement = tab.announcement || "";
   currentRoomLocked = !!tab.locked;
+  currentRoomModerators = tab.moderators || {};
   currentRoomSilenced = !!tab.silenced;
   currentMutedUntil = tab.mutedUntil || 0;
   lastRoomUsers = tab.users || {};
@@ -4858,7 +4883,7 @@ function createRoomTab(room) {
     key: chatTabKeyOf("room", room.id), kind: "room", room,
     unread: 0, enteredAt: now(), items: [], seen: {}, listeners: [],
     users: {}, topic: "", welcome: "", announcement: "",
-    locked: false, silenced: false,
+    locked: false, silenced: false, moderators: {},
     mutedUntil: 0, botGame: null
   };
   tab.items.push({ type: "entry", u: {
@@ -4947,17 +4972,33 @@ function createRoomTab(room) {
       tabListen(tab, db.ref("rooms/" + room.id + "/" + node),
         "value", (snap) => {
           tab[field] = snap.exists() && snap.val() === true;
+          renderChatTabs();
           if (isChatTabVisible(tab)) {
             syncActiveRoomGlobals(tab);
             updateMuteUI();
+            refreshRoomEntryBar();
             refreshRoomMoreSheet();
             renderRoomEntryCard();
           }
         });
     });
+  tabListen(tab, db.ref("rooms/" + room.id + "/moderators"),
+    "value", (snap) => {
+      tab.moderators = snap.exists() && snap.val() &&
+        typeof snap.val() === "object" ? snap.val() : {};
+      if (isChatTabVisible(tab)) {
+        syncActiveRoomGlobals(tab);
+        updateMuteUI();
+        refreshRoomEntryBar();
+        refreshRoomMoreSheet();
+        renderRoomUsers();
+        renderRoomEntryCard();
+      }
+    });
   tabListen(tab, db.ref("rooms/" + room.id + "/banned/" + myUid),
     "value", (snap) => {
-      if (isStaff() || (room.custom && room.ownerUid === myUid)) return;
+      if (isStaff() || isRoomCreator(room, myUid) ||
+          isRoomModerator(room, myUid, tab.moderators)) return;
       if (snap.exists() && snap.val()) {
         toast("🚫 You are banned from " + room.name + ".");
         closeChatTab(tab.key);
@@ -5981,10 +6022,10 @@ async function settleContestInner(id) {
 
 function announcementCardHTML(n) {
   return `<div class="hc-post-card">
-    <div class="hc-post-head"><b>📣 ${esc(n.title || "Announcement")}</b></div>
+    <div class="hc-post-head"><b>${n.broadcast ? "📢 Broadcast" : "📣 " + esc(n.title || "Announcement")}</b></div>
     ${n.body ? `<p class="hc-post-body">${esc(n.body)}</p>` : ""}
     <div class="hc-post-meta">by ${esc(n.createdByName || "HeyChum")}` +
-    `${n.createdAt ? " · " + fmtDate(n.createdAt) + " " + fmtTime(n.createdAt) : ""}</div>
+    `${n.createdAt ? " · " + fmtDate(n.createdAt) + " " + fmtTime(n.createdAt) : ""}${n.broadcast && n.expiresAt ? " · banner until " + fmtDate(n.expiresAt) + " " + fmtTime(n.expiresAt) : ""}</div>
     ${isStaff() ? `<button type="button" class="btn-soft hc-post-delete" data-delete-announcement="${esc(n.id)}">🗑️ Delete announcement</button>` : ""}
   </div>`;
 }
@@ -8273,24 +8314,98 @@ function myRoomCount(roomsMap) {
 const KICK_BAN_MS = 10 * 60 * 1000;
 const MUTE_MS = 10 * 60 * 1000;
 
-function canModerateRoom(room) {
+/* Permission rule (v20y): official/country/game rooms —
+   lock/announcement/kick/silence/ban only Owner/Staff/Admin.
+   Personal room — creator (room admin) + room moderators,
+   plus Owner/Staff/Admin. Moderators are assigned by the
+   creator or Owner/Staff/Admin (users panel, /mod, /unmod). */
+function roomModeratorsOf(room) {
+  if (room && currentRoom && room.id === currentRoom.id)
+    return currentRoomModerators || {};
+  const tab = typeof chatTabs !== "undefined"
+    ? chatTabs.find(t => t.kind === "room" && room && t.room.id === room.id)
+    : null;
+  return (tab && tab.moderators) || {};
+}
+function canModerateRoom(room, mods) {
   if (!me || !room) return false;
   if (isStaff()) return true;
-  return !!(room.custom && room.ownerUid === myUid);
+  if (!isPersonalRoom(room)) return false;
+  return isRoomCreator(room, myUid) ||
+    isRoomModerator(room, myUid, mods || roomModeratorsOf(room));
 }
-/* Lock/silence exemption: room owner + Owner/Staff/Admin team.
-   Pure form (role/uid passed in) so it is headless-testable. */
-function roomPrivileged(room, role, uid) {
+const canManageRoomSettings = (room) => !!(me && room &&
+  (isStaff() || isRoomCreator(room, myUid)));
+const canAssignRoomModerator = (room) => !!(me && room &&
+  isPersonalRoom(room) && (isStaff() || isRoomCreator(room, myUid)));
+/* Lock/silence exemption: creator + moderators (personal) and
+   Owner/Staff/Admin team. Pure form for headless tests. */
+function roomPrivileged(room, role, uid, mods) {
   if (["founder", "staff", "admin"].includes(role)) return true;
-  return !!(room && room.custom && uid && room.ownerUid === uid);
+  if (!isPersonalRoom(room)) return false;
+  return isRoomCreator(room, uid) || isRoomModerator(room, uid, mods);
 }
-const roomEntryAllowed = (room, locked, role, uid) =>
-  !locked || roomPrivileged(room, role, uid);
-const roomChatAllowed = (room, silenced, role, uid) =>
-  !silenced || roomPrivileged(room, role, uid);
+const roomEntryAllowed = (room, locked, role, uid, mods) =>
+  !locked || roomPrivileged(room, role, uid, mods);
+const roomChatAllowed = (room, silenced, role, uid, mods) =>
+  !silenced || roomPrivileged(room, role, uid, mods);
+async function setRoomModerator(uid, on, knownTarget) {
+  const room = currentRoom;
+  if (!room || !canAssignRoomModerator(room)) {
+    toast("🛡️ Only the room creator or Owner/Staff/Admin can assign moderators.");
+    return false;
+  }
+  const target = lastRoomUsers[uid] || knownTarget;
+  if (!target) { toast("👤 User not found."); return false; }
+  if (uid === myUid) { toast("You cannot change your own moderator role."); return false; }
+  if (isRoomCreator(room, uid)) {
+    toast("👑 The room creator is already the room admin.");
+    return false;
+  }
+  if (["founder", "staff", "admin"].includes(target.role)) {
+    toast("🛡️ Owner/Staff/Admin already can moderate every room.");
+    return false;
+  }
+  const already = !!(currentRoomModerators && currentRoomModerators[uid]);
+  if (already === !!on) {
+    toast(on ? "🛡️ " + target.username + " is already a moderator."
+      : "🛡️ " + target.username + " is not a moderator.");
+    return false;
+  }
+  try {
+    const ref = db.ref("rooms/" + room.id + "/moderators/" + uid);
+    if (on) await ref.set({ username: target.username, by: myUid,
+      byName: me.username, ts: now() });
+    else await ref.remove();
+    currentRoomModerators = { ...(currentRoomModerators || {}) };
+    if (on) currentRoomModerators[uid] = { username: target.username,
+      by: myUid, byName: me.username, ts: now() };
+    else delete currentRoomModerators[uid];
+    const tab = activeChatTab();
+    if (tab && tab.kind === "room") tab.moderators = currentRoomModerators;
+    await db.ref("rooms/" + room.id + "/messages").push({
+      system: true, ts: now(),
+      text: on
+        ? "🛡️ " + target.username + " is now a room moderator (by " +
+          me.username + ")."
+        : "🛡️ " + target.username + " is no longer a room moderator (by " +
+          me.username + ")."
+    }).catch(() => {});
+    notifyUser(uid, "🛡️", on ? "You are a room moderator" : "Moderator removed",
+      room.name, "room_moderator");
+    writeAdminLog(on ? "room_mod_add" : "room_mod_remove",
+      { uid, username: target.username }, 0, room.name).catch(() => {});
+    renderRoomUsers();
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
+    toast(on ? "🛡️ " + target.username + " is now a moderator"
+      : "🛡️ Moderator removed: " + target.username);
+    return true;
+  } catch (e) { toast("Could not update moderator. Try again."); return false; }
+}
 async function setRoomLockSilence(kind, on) {
   if (!currentRoom || !canModerateRoom(currentRoom))
-    return toast("🛡️ Only the room owner or Owner/Staff/Admin can do this.");
+    return toast("🛡️ Only the creator, moderators or Owner/Staff/Admin can do this.");
   const room = currentRoom;
   try {
     const ref = db.ref("rooms/" + room.id + "/" + kind);
@@ -8303,18 +8418,20 @@ async function setRoomLockSilence(kind, on) {
       system: true, ts: now(),
       text: kind === "locked"
         ? (on ? "🔒 Room locked by " + me.username +
-            ". Only the room owner and Owner/Staff/Admin can enter."
+            ". Only the creator, moderators and Owner/Staff/Admin can enter."
           : "🔓 Room unlocked by " + me.username + ".")
         : (on ? "🔇 Room silenced by " + me.username +
-            ". Only the room owner and Owner/Staff/Admin can chat."
+            ". Only the creator, moderators and Owner/Staff/Admin can chat."
           : "🔊 Room silence off by " + me.username + ".")
     }).catch(() => {});
     writeAdminLog(kind === "locked" ? "room_lock" : "room_silence",
       { uid: room.ownerUid || "", username: room.name }, 0,
       on ? "on" : "off").catch(() => {});
     updateMuteUI();
+    refreshRoomEntryBar();
     refreshRoomMoreSheet();
     renderRoomEntryCard();
+    renderChatTabs();
     toast(kind === "locked"
       ? (on ? "🔒 Room locked" : "🔓 Room unlocked")
       : (on ? "🔇 Room silenced" : "🔊 Silence off"));
@@ -8495,7 +8612,7 @@ async function saveRoomGames() {
   }
 }
 async function setRoomTopicById(room) {
-  if (!room || !canModerateRoom(room)) return false;
+  if (!room || !canManageRoomSettings(room)) return false;
   let existing = room.id === (currentRoom && currentRoom.id)
     ? currentRoomTopic : "";
   if (!existing) {
@@ -8533,13 +8650,19 @@ async function setRoomTopic() {
 // Sellers (HMT/Mentor/Merchant) are normal users here: admin and
 // room owners may kick/mute them. Nobody moderates the Owner, and
 // a room owner never moderates staff.
-function canModTarget(targetRole, targetUser) {
+function canModTarget(targetRole, targetUser, targetUid) {
   if (targetRole === "founder") return false;
   if (isStaff()) return modRank(me.role) > modRank(targetRole);
-  // Star VIP: room owner/moderator cannot kick/mute VIP.
+  // Creator/moderator: never creator, team, VIP; a moderator
+  // also never another moderator (creator can).
+  if (targetUid && isRoomCreator(currentRoom, targetUid)) return false;
+  if (modRank(targetRole) > 0) return false;
   if (targetUser && vipKickProtection(me && me.role, targetUser).protected)
     return false;
-  return modRank(targetRole) === 0; // room owner in own room
+  if (targetUid && isRoomModerator(currentRoom, targetUid,
+        currentRoomModerators) && !isRoomCreator(currentRoom, myUid))
+    return false;
+  return true;
 }
 function modTarget(uid, knownTarget) {
   const target = lastRoomUsers[uid] || knownTarget;
@@ -8549,12 +8672,16 @@ function modTarget(uid, knownTarget) {
     toast("👑 The owner cannot be kicked or muted.");
     return null;
   }
-  if (!canModTarget(target.role, target)) {
+  if (!canModTarget(target.role, target, uid)) {
     const vipProt = vipKickProtection(me.role, target);
     toast(vipProt.protected
       ? "⭐ Star VIP " + vipProt.vip.label +
-        " cannot be kicked or muted by a room owner/moderator."
-      : roleName(target.role) + " cannot be kicked or muted by you.");
+        " cannot be kicked or muted by a room creator/moderator."
+      : isRoomCreator(currentRoom, uid)
+        ? "👑 The room creator cannot be kicked or muted by you."
+        : isRoomModerator(currentRoom, uid, currentRoomModerators)
+          ? "🛡️ A room moderator cannot be kicked or muted by another moderator."
+          : roleName(target.role) + " cannot be kicked or muted by you.");
     return null;
   }
   return target;
@@ -8662,11 +8789,11 @@ async function staffDeleteRoom(roomId, btn) {
 function updateMuteUI() {
   const input = $("room-input");
   if (!input) return;
-  const left = isStaff() ? 0 : minutesLeft(currentMutedUntil, now());
+  const left = canModerateRoom(currentRoom) ? 0 : minutesLeft(currentMutedUntil, now());
   const silenced = currentRoomSilenced && currentRoom &&
-    !roomChatAllowed(currentRoom, true, me && me.role, myUid);
+    !roomChatAllowed(currentRoom, true, me && me.role, myUid, currentRoomModerators);
   input.placeholder = silenced
-    ? "🔇 Room silenced — owner/team only"
+    ? "🔇 Room silenced — creator/mods/team only"
     : left > 0
       ? "🔇 You are muted (" + left + " min left)"
       : "Type a message…";
@@ -8737,13 +8864,25 @@ function renderRoomEntryCard() {
       ? '<div class="room-entry-announce">📣 <b>Announcement:</b> ' +
         esc(currentRoomAnnouncement) + '</div>'
       : "") +
+    (isPersonalRoom(room) && Object.keys(currentRoomModerators || {}).length
+      ? '<div class="room-entry-line">🛡️ Moderators: <b>' +
+        esc(Object.values(currentRoomModerators)
+          .map(m => (m && m.username) || "user").join(", ")) + '</b></div>' : "") +
     (currentRoomLocked
       ? '<div class="room-entry-line">🔒 This room is locked.</div>' : "") +
     (currentRoomSilenced
       ? '<div class="room-entry-line">🔇 This room is silenced — only ' +
-        'the room owner and Owner/Staff/Admin can chat.</div>' : "");
+        'the creator, moderators and Owner/Staff/Admin can chat.</div>' : "");
 }
 function refreshRoomEntryBar() {
+  const titleEl = $("room-title");
+  if (titleEl && currentRoom) {
+    titleEl.innerHTML = esc(currentRoom.icon + " " + currentRoom.name) +
+      (currentRoomLocked
+        ? ' <span class="room-lock-badge" title="Room locked">🔒</span>' : "") +
+      (currentRoom.official
+        ? '<span class="official-badge">👑 OFFICIAL</span>' : "");
+  }
   const favBtn = $("room-fav-btn");
   if (favBtn && currentRoom) {
     const fav = isFavRoom(currentRoom.id);
@@ -8762,7 +8901,9 @@ function refreshRoomEntryBar() {
 /* Room owner (or Owner/Staff/Admin) edits welcome/announcement
    from the room More sheet; stored rooms/{id}/welcome|announcement. */
 async function setRoomEntryText(kind) {
-  if (!currentRoom || !canModerateRoom(currentRoom)) return false;
+  if (!currentRoom || !(kind === "announcement"
+      ? canModerateRoom(currentRoom) : canManageRoomSettings(currentRoom)))
+    return false;
   const isWelcome = kind === "welcome";
   const label = isWelcome ? "Welcome message" : "Room announcement";
   const existing = isWelcome ? currentRoomWelcome : currentRoomAnnouncement;
@@ -8804,19 +8945,23 @@ async function openRoom(room) {
   openingRoom = true;
   try {
     if (!roomPrivileged(room, me.role, myUid)) {
-      const [kickSnap, banSnap, lockSnap] = await Promise.all([
+      const [kickSnap, banSnap, lockSnap, modSnap] = await Promise.all([
         db.ref("rooms/" + room.id + "/kicked/" + myUid).once("value"),
         db.ref("rooms/" + room.id + "/banned/" + myUid).once("value"),
-        db.ref("rooms/" + room.id + "/locked").once("value")
+        db.ref("rooms/" + room.id + "/locked").once("value"),
+        db.ref("rooms/" + room.id + "/moderators/" + myUid).once("value")
       ]);
-      if (banSnap.exists() && banSnap.val()) {
+      const myMods = modSnap.exists() && modSnap.val()
+        ? { [myUid]: modSnap.val() } : {};
+      if (banSnap.exists() && banSnap.val() &&
+          !isRoomModerator(room, myUid, myMods)) {
         toast("🚫 You are banned from " + room.name + ".");
         return;
       }
       if (lockSnap.exists() && lockSnap.val() === true &&
-          !roomEntryAllowed(room, true, me.role, myUid)) {
-        toast("🔒 " + room.name + " is locked. Only the room owner " +
-          "and Owner/Staff/Admin can enter.");
+          !roomEntryAllowed(room, true, me.role, myUid, myMods)) {
+        toast("🔒 " + room.name + " is locked. Only the creator, " +
+          "moderators and Owner/Staff/Admin can enter.");
         return;
       }
       const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
@@ -8843,20 +8988,29 @@ function renderRoomUsers() {
   if (moderate) {
     html += `<div class="room-admin-bar">
       <span class="admin-bar-title">⚙️ Room admin${currentRoom.official ? " · 👑 Official room" : ""}</span>
-      <button type="button" class="btn-soft" id="room-topic-btn">📌 Set topic</button>
+      ${canManageRoomSettings(currentRoom) ? '<button type="button" class="btn-soft" id="room-topic-btn">📌 Set topic</button>' : ""}
       ${currentRoom.custom && canRenameDeleteRooms()
         ? '<button type="button" class="btn-soft" id="room-rename-btn">✏️ Rename room</button>' +
           '<button type="button" class="btn-soft danger-soft" id="room-delete-btn">🗑 Delete room</button>'
         : ""}
     </div>`;
   }
+  const canAssign = canAssignRoomModerator(currentRoom);
   html += Object.keys(users).map(uid => {
     const u = users[uid];
     const chip = `<button class="user-chip" data-user="${uid}">
         ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints, u)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${u.level || 1}</span>
       </button>`;
-    if (!moderate || uid === myUid || !canModTarget(u.role, u)) return chip;
-    return `<span class="user-chip-wrap">${chip}
+    const assignBtn = canAssign && uid !== myUid &&
+      !isRoomCreator(currentRoom, uid) &&
+      !["founder", "staff", "admin"].includes(u.role)
+      ? (currentRoomModerators[uid]
+        ? `<button type="button" class="mod-btn" data-unmod="${uid}" title="Remove moderator ${esc(u.username)}">🛡️−</button>`
+        : `<button type="button" class="mod-btn" data-mod="${uid}" title="Make ${esc(u.username)} moderator">🛡️+</button>`)
+      : "";
+    if (!moderate || uid === myUid || !canModTarget(u.role, u, uid))
+      return assignBtn ? `<span class="user-chip-wrap">${chip}${assignBtn}</span>` : chip;
+    return `<span class="user-chip-wrap">${chip}${assignBtn}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
       <button type="button" class="mod-btn" data-room-ban="${uid}" title="Ban ${esc(u.username)} from room">🚫</button>
@@ -8865,7 +9019,7 @@ function renderRoomUsers() {
   html += `<div class="room-id-legend">
       <span class="room-id-name id-founder" title="Owner">👑 O</span>
       <span class="room-id-name id-admin" title="Admin">⭐ A</span>
-      <span class="room-id-name id-staff" title="Staff (normal room owner in own room)">🛡️ S</span>
+      <span class="room-id-name id-staff" title="Room creator / moderator">🛡️ S/MOD</span>
       <span class="room-id-name id-head_mentor" title="Head Mentor">🎓 HMT</span>
       <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
       <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
@@ -8890,6 +9044,10 @@ function renderRoomUsers() {
     btn.addEventListener("click", () => muteRoomUser(btn.dataset.mute)));
   panel.querySelectorAll("[data-room-ban]").forEach(btn =>
     btn.addEventListener("click", () => banRoomUser(btn.dataset.roomBan)));
+  panel.querySelectorAll("[data-mod]").forEach(btn =>
+    btn.addEventListener("click", () => setRoomModerator(btn.dataset.mod, true)));
+  panel.querySelectorAll("[data-unmod]").forEach(btn =>
+    btn.addEventListener("click", () => setRoomModerator(btn.dataset.unmod, false)));
 }
 
 /* Entry bubble (Store > Bubbles): "username [level] has
@@ -8970,28 +9128,69 @@ function renderRoomMessage(m, key, animate) {
   box.appendChild(div);
 }
 
-/* Room slash commands (v20x), MigX-style typing, own wording:
+/* Room slash commands (v20y), MigX-style typing, own wording:
    /kick username · /silence username [minutes] · /ban username
    /unkick /unsilence /unban username · /bump username ·
-   /commands. Kick/silence/ban + undo need room owner or
-   Owner/Staff/Admin, hierarchy + VIP protection via
-   modTarget/canModTarget (room owner never touches team/VIP;
-   Admin never Staff/Owner; Staff never Owner). Bump is for
+   /lock · /unlock · /announcement message · /broadcast message ·
+   /commands. Kick/silence/ban + undo, lock/unlock and room
+   announcement need room owner or Owner/Staff/Admin, hierarchy
+   + VIP protection via modTarget/canModTarget (room owner never
+   touches team/VIP; Admin never Staff/Owner; Staff never
+   Owner). Broadcast is Owner + Staff only. Bump is for
    everyone, 60s cooldown per target. */
 const ROOM_COMMANDS_HELP = "⌨️ Room commands: /kick username · " +
-  "/silence username 10 · /ban username · /unkick username · " +
-  "/unsilence username · /unban username · /bump username";
+  "/silence username 10 · /ban username · /lock · /unlock · " +
+  "/announcement message · /broadcast message · /mod username · " +
+  "/unmod username · /bump username · " +
+  "/unkick username · /unsilence username · /unban username";
 const bumpCooldowns = {};
 function parseRoomCommand(text) {
-  const m = String(text || "").trim()
-    .match(/^\/(\w+)(?:\s+@?([\w.-]+))?(?:\s+(\d+))?\s*$/);
+  const m = String(text || "").trim().match(/^\/(\w+)(?:\s+([\s\S]*))?$/);
   if (!m) return null;
   const cmd = m[1].toLowerCase();
   const known = ["kick", "silence", "mute", "ban", "unkick",
-    "unsilence", "unmute", "unban", "bump", "commands", "help"];
+    "unsilence", "unmute", "unban", "bump", "commands", "help",
+    "lock", "unlock", "roomlock", "roomunlock",
+    "announcement", "announce", "broadcast", "mod", "unmod"];
   if (!known.includes(cmd)) return null;
-  return { cmd, username: (m[2] || "").toLowerCase(),
-    minutes: m[3] ? Number(m[3]) : null };
+  const rest = (m[2] || "").trim();
+  const parts = rest.split(/\s+/).filter(Boolean);
+  const username = (parts[0] || "").replace(/^@/, "").toLowerCase();
+  const minutes = parts[1] && /^\d+$/.test(parts[1])
+    ? Number(parts[1]) : null;
+  // Old user commands must be exactly "/cmd username [minutes]".
+  if (!["announcement", "announce", "broadcast"].includes(cmd) &&
+      rest && !/^@?[\w.-]+(?:\s+\d+)?$/.test(rest)) return null;
+  return { cmd, username, minutes, text: rest };
+}
+async function setRoomAnnouncementCommand(message) {
+  if (!currentRoom || !canModerateRoom(currentRoom)) {
+    toast("🛡️ Only the creator, moderators or Owner/Staff/Admin can use /announcement.");
+    return true;
+  }
+  const clean = String(message || "").trim().slice(0, 300);
+  const clear = !clean || /^(clear|off|remove)$/i.test(clean);
+  try {
+    const ref = db.ref("rooms/" + currentRoom.id + "/announcement");
+    if (clear) await ref.remove(); else await ref.set(clean);
+    currentRoomAnnouncement = clear ? "" : clean;
+    const tab = activeChatTab();
+    if (tab && tab.kind === "room") tab.announcement = currentRoomAnnouncement;
+    await db.ref("rooms/" + currentRoom.id + "/messages").push({
+      system: true, announcement: true, ts: now(),
+      text: clear
+        ? "📣 Room announcement cleared by " + me.username + "."
+        : "📣 Announcement by " + me.username + ": " + clean
+    }).catch(() => {});
+    writeAdminLog("set_room_announcement",
+      { uid: currentRoom.ownerUid || "", username: currentRoom.name }, 0,
+      clear ? "cleared" : clean).catch(() => {});
+    renderRoomEntryCard();
+    refreshRoomMoreSheet();
+    toast(clear ? "📣 Room announcement cleared"
+      : "📣 Room announcement pinned in welcome");
+  } catch (e) { toast("Could not save announcement. Try again."); }
+  return true;
 }
 async function resolveCommandTarget(username) {
   const name = String(username || "").replace(/^@/, "").toLowerCase();
@@ -9045,9 +9244,62 @@ async function undoRoomMod(kind, target) {
 async function handleRoomCommand(text) {
   const parsed = parseRoomCommand(text);
   if (!parsed || !currentRoom) return false;
-  const { cmd, username, minutes } = parsed;
+  const { cmd, username, minutes, text: cmdText } = parsed;
   if (cmd === "commands" || cmd === "help") {
     toast(ROOM_COMMANDS_HELP, 9000);
+    return true;
+  }
+  if (cmd === "lock" || cmd === "roomlock" ||
+      cmd === "unlock" || cmd === "roomunlock") {
+    const on = cmd === "lock" || cmd === "roomlock";
+    if (username) {
+      toast("Use /" + (on ? "lock" : "unlock") + " — no username needed.");
+      return true;
+    }
+    if (!canModerateRoom(currentRoom)) {
+      toast("🛡️ Only the creator, moderators or Owner/Staff/Admin can use /" +
+        (on ? "lock" : "unlock") + ".");
+      return true;
+    }
+    if (currentRoomLocked === on) {
+      toast(on ? "🔒 Room is already locked." : "🔓 Room is already unlocked.");
+      return true;
+    }
+    await setRoomLockSilence("locked", on);
+    return true;
+  }
+  if (cmd === "announcement" || cmd === "announce") {
+    if (!cmdText) {
+      toast("Use /announcement message — or /announcement clear.");
+      return true;
+    }
+    return setRoomAnnouncementCommand(cmdText);
+  }
+  if (cmd === "broadcast") {
+    if (!cmdText) {
+      toast("Use /broadcast message.");
+      return true;
+    }
+    if (!canBroadcast()) {
+      toast("📢 Only Owner and Staff can use /broadcast.");
+      return true;
+    }
+    if (await sendBroadcastAnnouncement(cmdText))
+      toast("📢 Broadcast sent to all users");
+    return true;
+  }
+  if ((cmd === "silence" || cmd === "mute" ||
+       cmd === "unsilence" || cmd === "unmute") && username === "room") {
+    if (!canModerateRoom(currentRoom)) {
+      toast("🛡️ Only the creator, moderators or Owner/Staff/Admin can silence the room.");
+      return true;
+    }
+    const on = cmd === "silence" || cmd === "mute";
+    if (currentRoomSilenced === on) {
+      toast(on ? "🔇 Room is already silenced." : "🔊 Room is not silenced.");
+      return true;
+    }
+    await setRoomLockSilence("silenced", on);
     return true;
   }
   if (!username) {
@@ -9064,6 +9316,10 @@ async function handleRoomCommand(text) {
   if (target.uid === myUid) {
     toast(cmd === "bump" ? "🔔 You cannot bump yourself."
       : "You cannot moderate yourself.");
+    return true;
+  }
+  if (cmd === "mod" || cmd === "unmod") {
+    await setRoomModerator(target.uid, cmd === "mod", target);
     return true;
   }
   if (cmd === "bump") {
@@ -9085,7 +9341,7 @@ async function handleRoomCommand(text) {
     return true;
   }
   if (!canModerateRoom(currentRoom)) {
-    toast("🛡️ Only the room owner or Owner/Staff/Admin can use /" +
+    toast("🛡️ Only the creator, moderators or Owner/Staff/Admin can use /" +
       cmd + ".");
     return true;
   }
@@ -9114,13 +9370,13 @@ async function sendRoomMessage() {
     return;
   }
   if (!roomChatAllowed(currentRoom, currentRoomSilenced,
-      me.role, myUid)) {
-    toast("🔇 This room is silenced. Only the room owner and " +
-      "Owner/Staff/Admin can chat.");
+      me.role, myUid, currentRoomModerators)) {
+    toast("🔇 This room is silenced. Only the creator, moderators " +
+      "and Owner/Staff/Admin can chat.");
     updateMuteUI();
     return;
   }
-  if (currentMutedUntil > now() && !isStaff()) {
+  if (currentMutedUntil > now() && !canModerateRoom(currentRoom)) {
     toast("🔇 You are muted in this room. " +
       minutesLeft(currentMutedUntil, now()) + " min left.");
     updateMuteUI();
@@ -17529,25 +17785,104 @@ async function adminToggleBan(btn) {
     setAdminBusy(false);
   }
 }
+/* Broadcast (v20y): Owner + Staff only (Admin cannot).
+   History in announcements/ (broadcast:true), banner in
+   feed/rooms until expiry (24h) or dismissed on this device,
+   system message in all rooms, notification to all users. */
+const BROADCAST_TTL_MS = 24 * 60 * 60 * 1000;
+const canBroadcast = () => !!(me &&
+  (me.role === "founder" || me.role === "staff"));
+const broadcastActive = (n, at) => !!(n && n.broadcast &&
+  (n.body || n.text) && (!n.expiresAt || n.expiresAt > (at || now())));
+let broadcastRef = null;
+let broadcastItems = [];
+let broadcastTimer = null;
+function renderBroadcastBanner() {
+  const banner = $("broadcast-banner");
+  if (!banner) return;
+  let dismissed = [];
+  try {
+    dismissed = JSON.parse(
+      localStorage.getItem("heychum_broadcast_dismissed") || "[]");
+    if (!Array.isArray(dismissed)) dismissed = [String(dismissed)];
+  } catch (e) { /* private mode / old value */ }
+  const item = broadcastItems
+    .filter(n => broadcastActive(n) && !dismissed.includes(n.id))
+    .sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0))[0];
+  if (!item || !me) { banner.classList.add("hidden"); return; }
+  $("broadcast-banner-body").textContent = item.body || item.text || "";
+  $("broadcast-banner-meta").textContent =
+    "by " + (item.createdByName || "HeyChum") +
+    (item.expiresAt ? " · until " + fmtTime(item.expiresAt) : "");
+  banner.dataset.broadcastId = item.id || "";
+  banner.classList.remove("hidden");
+  if (broadcastTimer) clearTimeout(broadcastTimer);
+  if (item.expiresAt) {
+    const wait = Math.min(item.expiresAt - now(), 2147483647);
+    if (wait > 0) broadcastTimer = setTimeout(renderBroadcastBanner, wait + 50);
+  }
+}
+function setupBroadcastBanner() {
+  if (broadcastRef) broadcastRef.off();
+  broadcastRef = db.ref("announcements").limitToLast(20);
+  broadcastRef.on("value", (snap) => {
+    broadcastItems = [];
+    if (snap.exists()) snap.forEach(c =>
+      broadcastItems.push({ id: c.key, ...(c.val() || {}) }));
+    renderBroadcastBanner();
+  }, () => {});
+  const btn = $("broadcast-banner-dismiss");
+  if (btn && !btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const id = $("broadcast-banner").dataset.broadcastId || "";
+      try {
+        let list = JSON.parse(
+          localStorage.getItem("heychum_broadcast_dismissed") || "[]");
+        if (!Array.isArray(list)) list = [];
+        if (id && !list.includes(id)) list.push(id);
+        localStorage.setItem("heychum_broadcast_dismissed",
+          JSON.stringify(list.slice(-50)));
+      } catch (e) { /* private mode */ }
+      renderBroadcastBanner();
+    });
+  }
+}
 async function sendBroadcastAnnouncement(text) {
+  const clean = String(text || "").trim().slice(0, 500);
+  if (!clean) return false;
+  if (!canBroadcast()) {
+    toast("📢 Only Owner and Staff can broadcast.");
+    return false;
+  }
   const ts = now();
+  const entry = {
+    title: "Broadcast", body: clean, broadcast: true,
+    createdAt: ts, expiresAt: ts + BROADCAST_TTL_MS,
+    createdBy: myUid, createdByName: me.username
+  };
+  const ref = await db.ref("announcements").push(entry);
+  entry.id = ref.key;
+  broadcastItems = [entry, ...broadcastItems.filter(n => n.id !== ref.key)];
+  renderBroadcastBanner();
   await Promise.all(allRoomIds().map(roomId =>
     db.ref("rooms/" + roomId + "/messages").push({
-      system: true, announcement: true, ts,
-      text: "📢 Announcement: " + text
-    })));
-  await writeAdminLog("broadcast", { uid: "", username: "All rooms" }, 0);
-  // Best-effort notification to online users (capped at 500).
+      system: true, announcement: true, broadcast: true, ts,
+      text: "📢 Broadcast by " + me.username + ": " + clean
+    }).catch(() => {})));
+  await writeAdminLog("broadcast", { uid: "", username: "All users" }, 0,
+    clean.slice(0, 120)).catch(() => {});
+  // Notification to all users (app loads up to 500 users).
   try {
     const snap = await db.ref("users").limitToLast(500).once("value");
     const targets = [];
     snap.forEach(child => {
-      const u = child.val();
-      if (u && u.online && child.key !== myUid) targets.push(child.key);
+      if (child.key !== myUid) targets.push(child.key);
     });
     await Promise.all(targets.slice(0, 500).map(uid =>
-      notifyUser(uid, "📢", "Announcement", text.slice(0, 160), "broadcast")));
-  } catch (e) { /* announcement itself already sent */ }
+      notifyUser(uid, "📢", "Broadcast", clean.slice(0, 160), "broadcast")));
+  } catch (e) { /* broadcast itself already sent */ }
+  return true;
 }
 async function adminBroadcast() {
   if (!requireFounder() || adminBusy) return;
@@ -18852,6 +19187,11 @@ function setAdminPanelBusy(busy) {
 }
 async function openAdminRoomPanel() {
   if (!canUseAdminPanel()) return;
+  ["admin-panel-broadcast-heading", "admin-panel-broadcast-input",
+   "admin-panel-broadcast-btn"].forEach(id => {
+    const el = $(id);
+    if (el) el.classList.toggle("hidden", !canBroadcast());
+  });
   adminPanelError("");
   $("admin-panel-modal").classList.remove("hidden");
   saveViewState();
@@ -19027,6 +19367,7 @@ async function adminPanelToggleBan(uid, btn) {
   }
 }
 async function adminPanelBroadcast() {
+  if (!canBroadcast()) return adminPanelError("📢 Only Owner and Staff can broadcast.");
   if (!canUseAdminPanel() || adminPanelBusy) return;
   const input = $("admin-panel-broadcast-input");
   const text = input.value.trim();
@@ -21435,6 +21776,9 @@ function refreshRoomMoreSheet() {
     "<div>🎮 Games: " + (games.length
       ? esc(games.map(k => GAME_DEFS[k].label).join(", "))
       : "Off in this room") + "</div>" +
+    (isPersonalRoom(room) && Object.keys(currentRoomModerators || {}).length
+      ? "<div>🛡️ Moderators: " + esc(Object.values(currentRoomModerators)
+          .map(m => (m && m.username) || "user").join(", ")) + "</div>" : "") +
     (currentRoomLocked ? "<div>🔒 Room is locked</div>" : "") +
     (currentRoomSilenced ? "<div>🔇 Room is silenced</div>" : "");
   const part = $("room-more-participants");
@@ -21455,7 +21799,7 @@ function refreshRoomMoreSheet() {
     gamesBtn.classList.toggle("hidden", !canEditRoomGames(room));
   const welcomeBtn = $("room-more-welcome-btn");
   if (welcomeBtn) {
-    welcomeBtn.classList.toggle("hidden", !canMod);
+    welcomeBtn.classList.toggle("hidden", !canManageRoomSettings(room));
     welcomeBtn.textContent = currentRoomWelcome
       ? "👋 Edit welcome" : "👋 Set welcome";
   }
@@ -21466,6 +21810,8 @@ function refreshRoomMoreSheet() {
       ? "📣 Announce / Edit announcement" : "📣 Announce";
   }
   const topicBtn = $("room-more-topic-btn");
+  if (topicBtn) topicBtn.classList.toggle("hidden",
+    !canManageRoomSettings(room));
   if (topicBtn) topicBtn.textContent = currentRoomTopic
     ? "📌 Topic: " + currentRoomTopic + " (tap to change)"
     : "📌 Set topic";
@@ -21917,7 +22263,7 @@ function init() {
     btn.addEventListener("click", () => pmChatAction(btn.dataset.pmAction, btn)));
   $("room-more-topic-btn").addEventListener("click", () => {
     closeChatPanels();
-    if (currentRoom && canModerateRoom(currentRoom)) setRoomTopic();
+    if (currentRoom && canManageRoomSettings(currentRoom)) setRoomTopic();
     else toast(currentRoomTopic ? "📌 " + currentRoomTopic : "📌 No topic set in this room.");
   });
   $("room-more-fav-btn").addEventListener("click", async () => {
