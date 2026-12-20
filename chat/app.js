@@ -22547,3 +22547,122 @@ function init() {
 }
 
 document.addEventListener("DOMContentLoaded", init);
+
+/* ===================== PWA install + update (v21b) ===================== */
+(function initPWA() {
+  let deferredInstallPrompt = null;
+  let refreshingForUpdate = false;
+  const $id = (id) => document.getElementById(id);
+  const isStandalone = () =>
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+  const isIOS = () =>
+    /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  function refreshInstallUI() {
+    const installed = isStandalone();
+    const menuLabel = $id("menu-install-label");
+    const settingsSub = $id("settings-install-sub");
+    if (menuLabel) menuLabel.textContent = installed ? "HeyChum app installed ✓" : "Install HeyChum app";
+    if (settingsSub) settingsSub.textContent = installed ? "Installed on this device ✓" : "Add icon to your home screen";
+  }
+
+  function openInstallModal() {
+    refreshInstallUI();
+    const modal = $id("install-modal");
+    if (!modal) return;
+    const iosSteps = $id("install-ios-steps");
+    const genericSteps = $id("install-generic-steps");
+    const nowBtn = $id("install-now-btn");
+    const sub = $id("install-modal-sub");
+    if (isStandalone()) {
+      if (sub) sub.textContent = "HeyChum is already installed on this device ✓ Open it from your home screen icon.";
+      iosSteps && iosSteps.classList.add("hidden");
+      genericSteps && genericSteps.classList.add("hidden");
+      nowBtn && nowBtn.classList.add("hidden");
+    } else if (deferredInstallPrompt) {
+      if (sub) sub.textContent = "Add HeyChum to your home screen. It opens full-screen like a real app — free, no app store.";
+      iosSteps && iosSteps.classList.add("hidden");
+      genericSteps && genericSteps.classList.add("hidden");
+      nowBtn && nowBtn.classList.remove("hidden");
+    } else if (isIOS()) {
+      if (sub) sub.textContent = "Add HeyChum to your home screen in Safari:";
+      iosSteps && iosSteps.classList.remove("hidden");
+      genericSteps && genericSteps.classList.add("hidden");
+      nowBtn && nowBtn.classList.add("hidden");
+    } else {
+      if (sub) sub.textContent = "Add HeyChum to your home screen:";
+      iosSteps && iosSteps.classList.add("hidden");
+      genericSteps && genericSteps.classList.remove("hidden");
+      nowBtn && nowBtn.classList.add("hidden");
+    }
+    modal.classList.remove("hidden");
+  }
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    refreshInstallUI();
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    refreshInstallUI();
+    const modal = $id("install-modal");
+    if (modal) modal.classList.add("hidden");
+    if (typeof toast === "function") toast("📲 HeyChum installed! Open it from your home screen.");
+  });
+
+  ["menu-install-item", "settings-install-btn"].forEach((id) => {
+    const el = $id(id);
+    if (el) el.addEventListener("click", openInstallModal);
+  });
+  const laterBtn = $id("install-later-btn");
+  if (laterBtn) laterBtn.addEventListener("click", () => $id("install-modal").classList.add("hidden"));
+  const nowBtn = $id("install-now-btn");
+  if (nowBtn) nowBtn.addEventListener("click", async () => {
+    if (!deferredInstallPrompt) return openInstallModal();
+    deferredInstallPrompt.prompt();
+    try { await deferredInstallPrompt.userChoice; } catch (e) {}
+    deferredInstallPrompt = null;
+    $id("install-modal").classList.add("hidden");
+    refreshInstallUI();
+  });
+  refreshInstallUI();
+
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", async () => {
+    try {
+      const registration = await navigator.serviceWorker.register("sw.js");
+      const showUpdate = (worker) => {
+        const banner = $id("pwa-update-banner");
+        if (!banner || !worker) return;
+        banner.classList.remove("hidden");
+        const updateBtn = $id("pwa-update-btn");
+        const dismissBtn = $id("pwa-update-dismiss");
+        if (updateBtn) updateBtn.onclick = () => worker.postMessage({ type: "SKIP_WAITING" });
+        if (dismissBtn) dismissBtn.onclick = () => banner.classList.add("hidden");
+      };
+      if (registration.waiting && navigator.serviceWorker.controller) showUpdate(registration.waiting);
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener("statechange", () => {
+          if (worker.state === "installed" && navigator.serviceWorker.controller) showUpdate(worker);
+        });
+      });
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (refreshingForUpdate) return;
+        refreshingForUpdate = true;
+        window.location.reload();
+      });
+      // Check for a newer HeyChum hourly + when returning to the app.
+      setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) registration.update().catch(() => {});
+      });
+    } catch (e) {
+      // PWA is an enhancement; the web app keeps working without it.
+    }
+  });
+})();
