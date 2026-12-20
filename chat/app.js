@@ -2193,7 +2193,7 @@ let currentRoomTopic = "";
 let currentRoomWelcome = "";
 let currentRoomAnnouncement = "";
 let currentRoomLocked = false;
-let currentRoomModerators = {}; // uid -> {username,by,ts} (personal room)
+let currentRoomModerators = {}; // uid -> {username,by,ts} (every room)
 let currentRoomSilenced = false;
 let currentMutedUntil = 0;
 let roomEnteredAt = 0;
@@ -2927,14 +2927,19 @@ const verifiedBadge = (user, large) =>
 const isPersonalRoom = (room) => !!(room && room.custom && !room.official);
 const isRoomCreator = (room, uid) => !!(room && room.custom &&
   uid && room.ownerUid === uid);
-const isRoomModerator = (room, uid, mods) => !!(isPersonalRoom(room) &&
+// v20z: moderators work in EVERY room — official, country,
+   // game and personal. Official rooms are created by chum, so
+   // Owner can /mod there too.
+const isRoomModerator = (room, uid, mods) => !!(room &&
   uid && mods && mods[uid]);
-const isRoomStaff = (role, uid) => !!(currentRoom && isPersonalRoom(currentRoom) &&
-  uid && !role && (currentRoom.ownerUid === uid ||
+const isRoomStaff = (role, uid) => !!(currentRoom &&
+  uid && !role && ((isPersonalRoom(currentRoom) &&
+    currentRoom.ownerUid === uid) ||
     (currentRoomModerators && currentRoomModerators[uid])));
 const staffBadge = (role, uid) => {
-  if (!currentRoom || !isPersonalRoom(currentRoom) || !uid) return "";
-  if (currentRoom.ownerUid === uid && !role)
+  if (!currentRoom || !uid) return "";
+  if (isPersonalRoom(currentRoom) &&
+      currentRoom.ownerUid === uid && !role)
     return `<span class="role-badge room-mod" title="Room creator">🛡️ S</span>`;
   if (currentRoomModerators && currentRoomModerators[uid] &&
       !["founder", "staff", "admin"].includes(role))
@@ -8314,11 +8319,13 @@ function myRoomCount(roomsMap) {
 const KICK_BAN_MS = 10 * 60 * 1000;
 const MUTE_MS = 10 * 60 * 1000;
 
-/* Permission rule (v20y): official/country/game rooms —
-   lock/announcement/kick/silence/ban only Owner/Staff/Admin.
-   Personal room — creator (room admin) + room moderators,
-   plus Owner/Staff/Admin. Moderators are assigned by the
-   creator or Owner/Staff/Admin (users panel, /mod, /unmod). */
+/* Permission rule (v20z): every room — official, country,
+   game and personal — lock/announcement/kick/silence/ban by
+   Owner/Staff/Admin, the personal-room creator, and room
+   moderators. All official rooms are created by chum.
+   Moderators are assigned by Owner + Staff in any room, and
+   by the creator in a personal room (users panel, /mod,
+   /unmod). Admin cannot assign moderators. */
 function roomModeratorsOf(room) {
   if (room && currentRoom && room.id === currentRoom.id)
     return currentRoomModerators || {};
@@ -8330,19 +8337,17 @@ function roomModeratorsOf(room) {
 function canModerateRoom(room, mods) {
   if (!me || !room) return false;
   if (isStaff()) return true;
-  if (!isPersonalRoom(room)) return false;
   return isRoomCreator(room, myUid) ||
     isRoomModerator(room, myUid, mods || roomModeratorsOf(room));
 }
 const canManageRoomSettings = (room) => !!(me && room &&
   (isStaff() || isRoomCreator(room, myUid)));
 const canAssignRoomModerator = (room) => !!(me && room &&
-  isPersonalRoom(room) && (isStaff() || isRoomCreator(room, myUid)));
-/* Lock/silence exemption: creator + moderators (personal) and
-   Owner/Staff/Admin team. Pure form for headless tests. */
+  (isFounder() || isStaffRole() || isRoomCreator(room, myUid)));
+/* Lock/silence exemption: creator + moderators (every room)
+   and Owner/Staff/Admin team. Pure form for headless tests. */
 function roomPrivileged(room, role, uid, mods) {
   if (["founder", "staff", "admin"].includes(role)) return true;
-  if (!isPersonalRoom(room)) return false;
   return isRoomCreator(room, uid) || isRoomModerator(room, uid, mods);
 }
 const roomEntryAllowed = (room, locked, role, uid, mods) =>
@@ -8352,7 +8357,7 @@ const roomChatAllowed = (room, silenced, role, uid, mods) =>
 async function setRoomModerator(uid, on, knownTarget) {
   const room = currentRoom;
   if (!room || !canAssignRoomModerator(room)) {
-    toast("🛡️ Only the room creator or Owner/Staff/Admin can assign moderators.");
+    toast("🛡️ Only Owner, Staff or the room creator can assign moderators.");
     return false;
   }
   const target = lastRoomUsers[uid] || knownTarget;
@@ -8822,10 +8827,10 @@ function leaveRoom() {
    styled welcome card (welcome/topic, created by, who is here,
    announcement) and entered/exit bubbles. No voice part yet. */
 function roomManagerName(room) {
-  if (!room) return "HeyChum Team";
-  if (room.custom && room.ownerName) return room.ownerName;
-  if (room.official) return "HeyChum Owner 👑";
-  return "HeyChum Team ⭐";
+  if (!room) return "chum";
+  // All official/country/game rooms are created by chum.
+  if (room.official || !room.custom) return "chum";
+  return room.ownerName || "chum";
 }
 function roomWelcomeText(room) {
   if (currentRoomWelcome) return currentRoomWelcome;
@@ -8864,7 +8869,7 @@ function renderRoomEntryCard() {
       ? '<div class="room-entry-announce">📣 <b>Announcement:</b> ' +
         esc(currentRoomAnnouncement) + '</div>'
       : "") +
-    (isPersonalRoom(room) && Object.keys(currentRoomModerators || {}).length
+    (Object.keys(currentRoomModerators || {}).length
       ? '<div class="room-entry-line">🛡️ Moderators: <b>' +
         esc(Object.values(currentRoomModerators)
           .map(m => (m && m.username) || "user").join(", ")) + '</b></div>' : "") +
@@ -8965,7 +8970,8 @@ async function openRoom(room) {
         return;
       }
       const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
-      if (kickedAt && now() - kickedAt < KICK_BAN_MS) {
+      if (kickedAt && now() - kickedAt < KICK_BAN_MS &&
+          !isRoomModerator(room, myUid, myMods)) {
         toast("👢 You were kicked from " + room.name + ". Try again in " +
           minutesLeft(kickedAt + KICK_BAN_MS, now()) + " min.");
         return;
@@ -9128,7 +9134,7 @@ function renderRoomMessage(m, key, animate) {
   box.appendChild(div);
 }
 
-/* Room slash commands (v20y), MigX-style typing, own wording:
+/* Room slash commands (v20z), MigX-style typing, own wording:
    /kick username · /silence username [minutes] · /ban username
    /unkick /unsilence /unban username · /bump username ·
    /lock · /unlock · /announcement message · /broadcast message ·
@@ -21776,7 +21782,7 @@ function refreshRoomMoreSheet() {
     "<div>🎮 Games: " + (games.length
       ? esc(games.map(k => GAME_DEFS[k].label).join(", "))
       : "Off in this room") + "</div>" +
-    (isPersonalRoom(room) && Object.keys(currentRoomModerators || {}).length
+    (Object.keys(currentRoomModerators || {}).length
       ? "<div>🛡️ Moderators: " + esc(Object.values(currentRoomModerators)
           .map(m => (m && m.username) || "user").join(", ")) + "</div>" : "") +
     (currentRoomLocked ? "<div>🔒 Room is locked</div>" : "") +
