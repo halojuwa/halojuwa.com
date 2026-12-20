@@ -4356,6 +4356,155 @@ async function doLogin() {
   }
 }
 
+/* Forgot password (v21c): username OR email -> Firebase reset
+   link. Privacy: the success message is identical whether or
+   not an account matches, and the account email is never shown,
+   so this cannot be used to probe which usernames/emails exist.
+   Only format, network and rate-limit errors are surfaced. */
+let forgotCooldownUntil = 0;
+let forgotCooldownTimer = null;
+const FORGOT_GENERIC_SUCCESS =
+  "📧 If an account matches, a password reset link is on its way " +
+  "to the email on that account. Open it to set a new password, " +
+  "then sign in. Please check your spam / junk folder too.";
+function togglePasswordVisibility(inputId, btn) {
+  const input = $(inputId);
+  if (!input || !btn) return;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  btn.textContent = show ? "🙈" : "👁️";
+  btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  btn.setAttribute("aria-pressed", show ? "true" : "false");
+  btn.title = show ? "Hide password" : "Show password";
+  input.focus();
+}
+function forgotMsg(kind, msg) {
+  const err = $("forgot-error"), ok = $("forgot-success");
+  if (err) {
+    err.textContent = kind === "error" ? msg : "";
+    err.classList.toggle("hidden", kind !== "error" || !msg);
+  }
+  if (ok) {
+    ok.textContent = kind === "success" ? msg : "";
+    ok.classList.toggle("hidden", kind !== "success" || !msg);
+  }
+}
+function updateForgotSendBtn() {
+  const btn = $("forgot-send-btn");
+  if (!btn) return;
+  const left = Math.ceil((forgotCooldownUntil - now()) / 1000);
+  if (left > 0) {
+    btn.disabled = true;
+    btn.textContent = "📧 Send again (" + left + "s)";
+  } else {
+    btn.disabled = false;
+    btn.textContent = "📧 Send reset link";
+    if (forgotCooldownTimer) {
+      clearInterval(forgotCooldownTimer);
+      forgotCooldownTimer = null;
+    }
+  }
+}
+function startForgotCooldown() {
+  forgotCooldownUntil = now() + 60000;
+  updateForgotSendBtn();
+  if (forgotCooldownTimer) clearInterval(forgotCooldownTimer);
+  forgotCooldownTimer = setInterval(updateForgotSendBtn, 1000);
+}
+function openForgotPassword() {
+  const modal = $("forgot-password-modal");
+  if (!modal) return;
+  const input = $("forgot-identifier");
+  const typed = $("login-username") ? $("login-username").value.trim() : "";
+  if (input && typed && !input.value.trim()) input.value = typed;
+  forgotMsg("", "");
+  modal.classList.remove("hidden");
+  updateForgotSendBtn();
+  setTimeout(() => { if (input) input.focus(); }, 60);
+}
+function closeForgotPassword() {
+  const modal = $("forgot-password-modal");
+  if (modal) modal.classList.add("hidden");
+}
+async function doForgotPassword() {
+  const input = $("forgot-identifier");
+  const identifier = input ? input.value.trim() : "";
+  if (!identifier)
+    return forgotMsg("error", "Enter your username or email.");
+  if (now() < forgotCooldownUntil) return updateForgotSendBtn();
+  const isEmail = identifier.includes("@") && !identifier.startsWith("@");
+  let candidates = [];
+  if (isEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier))
+      return forgotMsg("error", "Please enter a valid username or email.");
+    candidates = [identifier];
+  } else {
+    const username = identifier.replace(/^@/, "").toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(username))
+      return forgotMsg("error", "Please enter a valid username or email.");
+    try {
+      const snap = await db.ref("usernames/" + username).once("value");
+      if (snap.exists()) {
+        const mapping = snap.val() || {};
+        if (mapping.email) candidates.push(String(mapping.email).trim());
+        // Owner-approved email change may already be live in
+        // Firebase Auth while the mapping catches up (same
+        // fallback as login) — try it if the first is unknown.
+        const pending = String(mapping.pendingEmail || "").trim();
+        if (pending && !candidates.some(
+            c => c.toLowerCase() === pending.toLowerCase()))
+          candidates.push(pending);
+      }
+    } catch (e) {
+      const code = (e && e.code) || "";
+      if (code.includes("network") || code.includes("unavailable"))
+        return forgotMsg("error",
+          "Network problem. Check your connection and try again.");
+      // Any other lookup failure stays generic (privacy).
+    }
+  }
+  const btn = $("forgot-send-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
+  try {
+    if (!candidates.length) {
+      // No match: same message, similar timing, no email sent.
+      await new Promise(r => setTimeout(r, 600));
+    } else {
+      for (const email of candidates) {
+        try {
+          await auth.sendPasswordResetEmail(email);
+          break;
+        } catch (e) {
+          const code = (e && e.code) || "";
+          if (code.includes("user-not-found") ||
+              code.includes("invalid-email")) continue;
+          throw e;
+        }
+      }
+    }
+    forgotMsg("success", FORGOT_GENERIC_SUCCESS);
+    startForgotCooldown();
+  } catch (e) {
+    const code = (e && e.code) || "";
+    if (code.includes("too-many-requests")) {
+      forgotMsg("error",
+        "Too many reset emails. Please wait a few minutes and " +
+        "try again — and check spam / junk, a link may already " +
+        "be on its way.");
+      startForgotCooldown();
+    } else if (code.includes("network")) {
+      forgotMsg("error",
+        "Network problem. Check your connection and try again.");
+      updateForgotSendBtn();
+    } else {
+      // Unknown errors stay generic so nothing about the
+      // account leaks; support email is in the modal.
+      forgotMsg("success", FORGOT_GENERIC_SUCCESS);
+      startForgotCooldown();
+    }
+  }
+}
+
 async function doLogout() {
   // Logout always lands on the login page, and a refresh after
   // logout stays on login: clear the saved view first and block
@@ -22040,6 +22189,19 @@ function init() {
   $("show-login").addEventListener("click", (e) => { e.preventDefault(); showAuth("login"); });
   // v21a: Terms/Rules are real pages (terms.html), linked from signup/footer.
   $("login-btn").addEventListener("click", doLogin);
+  // v21c forgot password + show/hide password eyes (login + signup).
+  $("forgot-password-link").addEventListener("click", (e) => {
+    e.preventDefault(); openForgotPassword();
+  });
+  $("forgot-send-btn").addEventListener("click", doForgotPassword);
+  $("forgot-back-btn").addEventListener("click", closeForgotPassword);
+  $("forgot-identifier").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doForgotPassword();
+  });
+  $("login-password-toggle").addEventListener("click", (e) =>
+    togglePasswordVisibility("login-password", e.currentTarget));
+  $("su-password-toggle").addEventListener("click", (e) =>
+    togglePasswordVisibility("su-password", e.currentTarget));
   $("verify-check-btn").addEventListener("click", checkEmailVerified);
   $("verify-resend-btn").addEventListener("click", resendVerificationEmail);
   $("verify-logout-btn").addEventListener("click", doLogout);

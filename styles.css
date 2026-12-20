@@ -107,6 +107,38 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .auth-footer { text-align: center; margin-top: 26px; color: var(--muted); font-size: 13.5px; line-height: 1.9; }
 .auth-footer a { color: var(--muted); font-weight: 500; }
 
+/* v21c forgot password + show/hide password eye */
+.password-wrap { position: relative; }
+.password-wrap .field { padding-right: 52px; }
+.password-eye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 40px; height: 40px; border-radius: 999px; font-size: 18px;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+.password-eye:active { background: rgba(255,255,255,.08); }
+.login-options {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 14px;
+}
+.login-options .check-row { margin: 0; }
+.forgot-link {
+  color: var(--pink); font-weight: 700; font-size: 14px;
+  text-decoration: none; white-space: nowrap; padding: 6px 2px;
+}
+.forgot-link:active { opacity: .75; }
+.forgot-card { text-align: center; }
+.forgot-hero { font-size: 44px; line-height: 1.15; margin-bottom: 4px; }
+.forgot-label { text-align: left; }
+.form-success {
+  background: rgba(46,204,113,.14); color: #7be495;
+  border: 1px solid rgba(46,204,113,.45);
+  border-radius: 12px; padding: 10px 13px; font-size: 14px;
+  margin-top: 14px; text-align: left; line-height: 1.45;
+}
+.forgot-note { color: var(--muted); font-size: 13px; margin-top: 16px; line-height: 1.55; }
+.forgot-note a { color: var(--pink); font-weight: 700; text-decoration: none; }
+
 /* ---------- App shell ---------- */
 #app-screen { min-height: 100dvh; display: flex; flex-direction: column; }
 .view { flex: 1; min-height:0; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; }
