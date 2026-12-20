@@ -8,7 +8,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="HeyChum — chatrooms, peoples, feed, gifts, levels and new friends.">
-<link rel="stylesheet" href="styles.css?v=20261220v20z">
+<link rel="stylesheet" href="styles.css?v=20261220v21a">
 </head>
 <body>
 
@@ -44,7 +44,7 @@
     <!-- Signup -->
     <section id="signup-card" class="auth-card hidden">
       <h1>Create your account</h1>
-      <p class="auth-sub">Join HeyChum and start chatting in seconds. 🎁 New users get 🪙 30,000 free credits!</p>
+      <p class="auth-sub">🔞 HeyChum is <b>18+ only</b>. Join and start chatting in seconds. 🎁 New users get 🪙 30,000 free credits!</p>
       <label class="field-label" for="su-username">Username</label>
       <input id="su-username" class="field" type="text" autocomplete="username" placeholder="7–20 letters, numbers, _" minlength="7" maxlength="20">
       <p class="auth-sub">Username must be more than 6 characters.</p>
@@ -60,15 +60,17 @@
       </select>
       <label class="field-label" for="su-country">Country</label>
       <select id="su-country" class="field"></select>
-      <label class="field-label">Date of birth</label>
+      <label class="field-label">Date of birth <span class="optional">(18+ only)</span></label>
       <div class="dob-row">
         <select id="su-dob-year" class="field dob-field" aria-label="Birth year"><option value="">Year</option></select>
         <select id="su-dob-month" class="field dob-field" aria-label="Birth month"><option value="">Month</option></select>
         <select id="su-dob-day" class="field dob-field" aria-label="Birth day"><option value="">Day</option></select>
       </div>
+      <p class="auth-sub">You must be at least 18 years old to create an account.</p>
       <label class="field-label" for="su-referral">Referral code <span class="optional">(optional)</span></label>
       <input id="su-referral" class="field" type="text" placeholder="Friend's username — you both get +20,000" maxlength="20">
-      <label class="check-row"><input id="su-agree" type="checkbox"> I agree to the Terms of Service</label>
+      <div class="check-row signup-agree-row"><input id="su-agree" type="checkbox"><label for="su-agree">I am 18 or older and I agree to the Terms &amp; Community Rules</label></div>
+      <p class="policy-links">Read: <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a></p>
       <p id="signup-error" class="form-error hidden"></p>
       <button id="signup-btn" class="btn-primary">Create account</button>
       <p class="auth-switch">Already have an account? <a href="#" id="show-login">Sign in</a></p>
@@ -86,8 +88,8 @@
     </section>
 
     <footer class="auth-footer">
-      <a href="privacy.html">Privacy Policy</a> · <a href="#" id="terms-link">Terms</a> · <a href="mailto:support@halojuwa.com">Support</a>
-      <p>© 2026 HeyChum</p>
+      <a href="terms.html">Terms</a> · <a href="terms.html#community-rules">Rules</a> · <a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a>
+      <p>🔞 18+ only · © 2026 HeyChum</p>
     </footer>
   </main>
 </div>
@@ -98,7 +100,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v20z</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21a</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -220,6 +222,7 @@
         <div class="more-row more-static"><span class="more-ico">🎮</span><span class="more-main"><b>Game display</b><small id="room-more-game-sub">Full game panel</small></span><button type="button" id="room-more-game-btn" class="more-switch on" role="switch" aria-checked="true" aria-label="Full game panel"><i></i></button></div>
       </div>
       <div class="more-group">
+        <a class="more-row policy-more-row" href="terms.html#community-rules" target="_blank" rel="noopener"><span class="more-ico">📜</span><span class="more-main"><b>Room rules</b><small>18+ only · be kind · no spam, scams, harassment or private info</small></span><span class="more-chev">›</span></a>
         <button type="button" id="room-more-leave-btn" class="more-row danger"><span class="more-ico">🚪</span><span class="more-main"><b>Exit room</b></span></button>
       </div>
     </div>
@@ -262,6 +265,7 @@
     <h2 class="section-title">📰 Feed</h2>
     <div class="composer-card">
       <textarea id="feed-input" rows="2" maxlength="500" placeholder="Share something with everyone…"></textarea>
+      <p class="composer-rules-note">Be kind. No spam, scams, harassment or private information. <a href="terms.html#community-rules" target="_blank" rel="noopener">Post rules</a></p>
       <button id="feed-post-btn" class="btn-primary small">Post</button>
     </div>
     <div id="feed-list"></div>
@@ -478,6 +482,7 @@
     <nav class="menu-items">
       <button class="menu-item" data-menu="settings" data-search="settings preferences theme notifications sound privacy account mpin security pin about version"><span class="menu-icon">⚙️</span>Settings<span class="menu-chevron menu-item-chev">›</span></button>
       <button class="menu-item help" data-menu="help" data-search="help report problem support"><span class="menu-icon">🆘</span>Help &amp; Report<span class="menu-chevron menu-item-chev">›</span></button>
+      <a class="menu-item policy-menu-item" data-menu="policies" data-search="rules regulations terms privacy policy community guidelines support 18 adult age" href="terms.html#community-rules" target="_blank" rel="noopener"><span class="menu-icon">📜</span>Rules &amp; Policies<span class="menu-chevron menu-item-chev">›</span></a>
       <button class="menu-item danger" data-menu="logout" data-search="log out logout sign out"><span class="menu-icon">🚪</span>Log Out<span class="menu-chevron menu-item-chev">›</span></button>
     </nav>
   </div>
@@ -833,7 +838,14 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v20z</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v21a</small></span><span class="menu-chevron">›</span></button>
+    </div>
+    <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
+    <div class="settings-card">
+      <a class="settings-row settings-link-row" href="terms.html#community-rules" target="_blank" rel="noopener"><span>📜 Community Rules<small>18+ only · rooms, posts, gifts, games and conduct</small></span><span class="menu-chevron">›</span></a>
+      <a class="settings-row settings-link-row" href="terms.html" target="_blank" rel="noopener"><span>📄 Terms of Service<small>18+ only · coins, sellers, moderation and account rules</small></span><span class="menu-chevron">›</span></a>
+      <a class="settings-row settings-link-row" href="privacy.html" target="_blank" rel="noopener"><span>🔒 Privacy Policy<small>Your data, choices and account deletion</small></span><span class="menu-chevron">›</span></a>
+      <a class="settings-row settings-link-row" href="mailto:support@halojuwa.com"><span>✉️ Support<small>support@halojuwa.com</small></span><span class="menu-chevron">›</span></a>
     </div>
   </section>
 
@@ -1788,6 +1800,7 @@
     <textarea id="help-message" class="field" rows="5" maxlength="500" placeholder="Explain the problem clearly…"></textarea>
     <p id="help-error" class="form-error hidden"></p>
     <button id="help-submit-btn" class="btn-primary">🆘 Send to Staff</button>
+    <p class="policy-links help-policy-links"><a href="terms.html#community-rules" target="_blank" rel="noopener">Community Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="mailto:support@halojuwa.com">support@halojuwa.com</a></p>
   </div>
 </div>
 
@@ -1842,9 +1855,9 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v20z</b></p>
+    <p class="about-line">Version <b>2026.12.20v21a</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
-    <p class="about-line"><a href="privacy.html">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
+    <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
   </div>
 </div>
@@ -1978,6 +1991,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v20z"></script>
+<script src="app.js?v=20261220v21a"></script>
 </body>
 </html>

@@ -2592,3 +2592,13 @@ body[data-chat-bg="midnight"] #pm-messages {
 .room-lock-badge{font-size:.82em}
 
 .role-badge.room-mod{background:rgba(20,184,166,.22);color:#5eead4;border:1px solid rgba(94,234,212,.45)}
+
+/* v21a policy/rules links */
+.signup-agree-row label { cursor: pointer; }
+.policy-links { color: var(--muted); font-size: 13px; font-weight: 600; margin: 6px 0 2px 28px; }
+.policy-links a, .composer-rules-note a, .about-line a { color: var(--pink); font-weight: 800; text-decoration: none; }
+.help-policy-links { margin: 14px 0 2px; text-align: center; }
+.composer-rules-note { color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 1.45; margin: 8px 2px 0; }
+.policy-menu-item { text-decoration: none; }
+.settings-link-row { color: var(--text); text-decoration: none; cursor: pointer; }
+.policy-more-row { text-decoration: none; color: var(--text); }
