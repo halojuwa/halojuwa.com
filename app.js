@@ -650,10 +650,10 @@ const trailEarnedOf = (t) => t && t.trailAccrued != null
 /* ---------------- Owner Coin Control (v20g) + multi-account guard (v20h) ----------------
    Stored at appSettings/coinControl. Defaults exactly match the
    pre-v20g economy, so a missing/partial node changes nothing:
-   unlimited daily Owner creation/reload + bet max, spin max
+   unlimited daily Owner-added coins + bet max, spin max
    100,000, streak 5k/10k/15k/30k, referral 20,000, bot house
    fee 5%, gift receiver 5% (House Bank 95%), store/VIP/gift spend to House Bank
-   (no burn), no circulation target, bonuses/spin on. */
+   no total-coins warning level, bonuses/spin on. */
 // COIN_CONTROL_PURE_START
 const COIN_CONTROL_DEFAULTS = {
   dailyCreationLimit: 0, spinMax: 100000,
@@ -1656,9 +1656,11 @@ function applyCoinControl(raw) {
     housePct + "% · You get 80% XP";
   const coinBizIntro = document.getElementById("coin-biz-intro");
   if (coinBizIntro) coinBizIntro.innerHTML =
-    "🪙 <b>Coins in circulation</b> = every user's balance (Owner personal + Staff + Admin + sellers + users) <b>+ House Bank</b>. Gift " +
+    "🪙 <b>Total coins in HeyChum = coins with users + coins in House Bank.</b> " +
+    "“With users” is every account balance together, including Owner account. " +
+    "House Bank coins = available balance + Lucky prize reserve held. Gift " +
     housePct + "% (receiver " + giftPct +
-    "%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank — no burn. House Bank recharge mints new coins into House Bank (unlimited, Owner only).";
+    "%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank.";
   if (typeof renderCoinControl === "function") renderCoinControl();
   if (typeof renderVip === "function" &&
       document.getElementById("view-vip") &&
@@ -3000,8 +3002,8 @@ const canRenameDeleteRooms = () => canUseAdminPanel();
 // Merchant Panel.
 const isNormalUser = () => !!(me && !me.role);
 // Founder coins behave like everyone else's: bets, gifts and
-// transfers deduct normally. When the balance runs low the founder
-// reloads via the Owner Panel ("Reload my coins" / add-coins).
+// transfers deduct normally. Owner account gets coins by
+// House Bank withdraw in Owner Panel → Coin Business.
 const creditsLabel = (balance) => "🪙 " + fmtCredits(balance);
 const myCreditsLabel = () => creditsLabel(me && me.credits);
 
@@ -7807,8 +7809,8 @@ async function withdrawHouseBankToOwner(amountRaw) {
   renderCoinBusiness();
 }
 /* Owner-only unlimited House Bank recharge: mints NEW coins
-   directly into House Bank (not personal Owner balance),
-   audit-logged, and recorded as created circulation in
+   directly into House Bank (not Owner account),
+   audit-logged, and recorded as new coins created in
    Coin Business via the house_recharge ledger entry. */
 async function rechargeHouseBank(amountRaw) {
   if (!isFounder()) return toast("🚫 Owner only.");
@@ -14629,7 +14631,7 @@ function coinBizSourceLabel(source) {
   return COIN_BIZ_SOURCE_LABELS[source] || source;
 }
 const COIN_BIZ_TYPE_LABELS = {
-  admin_add: "🔄 Created / reloaded", admin_remove: "➖ Owner removed",
+  admin_add: "✨ Owner added new coins", admin_remove: "➖ Owner removed",
   signup: "🎉 Welcome bonus", spin: "🎡 Daily Spin", streak: "🔥 Streak bonus",
   referral: "🎁 Referral bonus", daily: "🎁 Daily bonus", bonus: "🎁 Bonus",
   frame_buy: "🖼️ Frame", bubble_buy: "💬 Bubble",
@@ -14648,9 +14650,10 @@ const COIN_BIZ_TYPE_LABELS = {
   stock_merge: "🏪 Stock merged", store_income: "🏪 Store income",
   other: "🪙 Other"
 };
-const COIN_BIZ_BONUS_TYPES = ["signup", "spin", "streak", "referral",
-  "daily", "bonus", "vip_daily", "lucky_win", "lucky_refund", "red_envelope_grab", "red_envelope_refund"];
-const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent"];
+const COIN_BIZ_BONUS_TYPES = ["signup", "daily", "spin", "referral",
+  "streak", "bonus", "vip_daily"];
+const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy",
+  "emoji_pack_buy", "vip_buy"];
 function coinBizGameName(label, type) {
   const text = String(label || "");
   const games = ["Gurkha Patti", "Gurkha Battle", "Cricket Solo",
@@ -14724,6 +14727,11 @@ function coinBizCategories(type, amount) {
   if (type === "role_fee" && amount < 0) cats.push("roleDeductions");
   if (type === "admin_remove" && amount < 0) cats.push("removed");
   if (type === "store_income" && amount > 0) cats.push("storeIncome");
+  if (type === "lucky_ticket" && amount < 0) cats.push("luckyTickets");
+  if (type === "red_envelope_sent" && amount < 0)
+    cats.push("redEnvelopeSent");
+  if (type === "contest_funding" && amount < 0)
+    cats.push("contestFunding");
   return cats;
 }
 function coinBizBreakdown(rows, keyFn, valueFn) {
@@ -14771,6 +14779,13 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
     houseBySource: {}, houseAllTime: 0, houseIn: 0, houseOut: 0,
     houseNet: 0, houseInAllTime: 0, houseOutAllTime: 0,
     houseCreated: 0, houseCreatedCount: 0, usersCirculation: 0,
+    allAccountsBalance: 0, otherUsersBalance: 0,
+    houseBankTotal: 0, luckyTicketSpent: 0, luckyTicketCount: 0,
+    redEnvelopeSent: 0, redEnvelopeCount: 0,
+    houseEarned: 0, housePaidWins: 0, houseBusinessNet: 0,
+    houseTransferIn: 0, houseTransferOut: 0,
+    houseReserveOut: 0, houseReserveReturned: 0,
+    createdNew: 0, createdNewCount: 0,
     houseBankBalance: Math.max(0,
       Math.floor(Number(houseBankBalanceRaw) || 0)),
     prizeReserve: 0, prizeReserveCount: 0, trailPaid: 0,
@@ -14888,9 +14903,12 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
         pu.bonuses += amt; totals.bonuses += amt; totals.bonusCount += 1;
         totals.bonusBreakdown[type] =
           (totals.bonusBreakdown[type] || 0) + amt;
-      } else if (["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent"]
-          .includes(type) && amt < 0) {
+      } else if (COIN_BIZ_STORE_TYPES.includes(type) && amt < 0) {
         pu.storeSpent += abs; totals.storeSpent += abs; totals.storeCount += 1;
+      } else if (type === "lucky_ticket" && amt < 0) {
+        totals.luckyTicketSpent += abs; totals.luckyTicketCount += 1;
+      } else if (type === "red_envelope_sent" && amt < 0) {
+        totals.redEnvelopeSent += abs; totals.redEnvelopeCount += 1;
       } else if (type === "gift_sent" && amt < 0) {
         pu.giftSpent += abs; totals.giftSpent += abs; totals.giftTxnCount += 1;
       } else if (type === "gift_received" && amt > 0) {
@@ -14934,13 +14952,18 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
     pu.entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   });
   totals.usersCirculation = totals.circulation;
-  totals.circulation += totals.houseBankBalance;
+  totals.allAccountsBalance = totals.circulation;
+  totals.otherUsersBalance = totals.usersBalance;
   (luckyDrawsArr || []).forEach(d => {
     if (d && d.status === "open" && luckyPrizeReserved(d) > 0) {
       totals.prizeReserve += luckyPrizeReserved(d);
       totals.prizeReserveCount += 1;
     }
   });
+  // House Bank coins = available + Lucky prize reserve held.
+  // Total = coins with users (all accounts) + House Bank coins.
+  totals.houseBankTotal = totals.houseBankBalance + totals.prizeReserve;
+  totals.circulation = totals.allAccountsBalance + totals.houseBankTotal;
   (feesArr || []).forEach((f, i) => {
     const fee = Number(f && f.fee) || 0;
     totals.houseAllTime += fee;
@@ -14956,6 +14979,26 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
     if (fee < 0) totals.houseOut += -fee;
     totals.houseNet = totals.houseIn - totals.houseOut;
     const src = (f && f.type) || "other";
+    // Plain flow classes: earned from users vs paid wins/prizes.
+    // Recharge (new coins), Owner transfers and Lucky reserve
+    // moves are NOT business earnings.
+    if (src === "house_transfer_in" && fee > 0)
+      totals.houseTransferIn += fee;
+    else if (src === "house_transfer_out" && fee < 0)
+      totals.houseTransferOut += -fee;
+    else if (src === "lucky_reserve" && fee < 0)
+      totals.houseReserveOut += -fee;
+    else if (src === "lucky_reserve_refund" && fee > 0)
+      totals.houseReserveReturned += fee;
+    else if (src !== "house_recharge") {
+      const payoutSource = src === "patti" || src === "lucky_prize" ||
+        src === "gurkha-botwarrior" || src.startsWith("solo-");
+      if (fee > 0) totals.houseEarned += fee;
+      else if (fee < 0 && payoutSource) totals.housePaidWins += -fee;
+      else if (fee < 0) totals.houseEarned += fee; // clawback/refund
+    }
+    totals.houseBusinessNet =
+      totals.houseEarned - totals.housePaidWins;
     totals.houseBySource[src] = (totals.houseBySource[src] || 0) + fee;
     const feeUid = (f && f.uid) || "";
     const feeUser = feeUid && perUser[feeUid];
@@ -14977,6 +15020,12 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
       roomId: (f && f.roomId) || "", gameId: (f && f.gameId) || "",
       categories: ["houseFees"] });
   });
+  // New coins that increase Total coins in HeyChum. Spending,
+  // gifts, transfers and wins mostly move existing coins.
+  totals.createdNew = totals.created + totals.bonuses +
+    totals.trailPaid;
+  totals.createdNewCount = totals.createdCount +
+    totals.bonusCount + totals.trailPaidCount;
   transactions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   houseTransactions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   trailPendingRows.sort((a, b) => (b.ts || 0) - (a.ts || 0) ||
@@ -15017,74 +15066,84 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
     topReceivers: top("received"),
     topBalances: top("balance") };
 }
-function coinBizBurnReport(agg, settingsRaw) {
-  const settings = normalizeCoinControl(settingsRaw);
+/* Simple coin flow (v20w). No "burn" estimate:
+   - New coins created increase Total coins in HeyChum.
+   - House Bank earned = coins users spent/lost into House Bank.
+   - House Bank paid wins = solo/Patti/Bot Warrior/Lucky payouts.
+   - Gift receiver coins, game winnings from a pot, refunds and
+     transfers move existing coins; they are not new coins. */
+function coinBizFlowReport(agg, settingsRaw) {
   const t = agg.totals;
-  const storeBurned = 0; // no burn: store spend -> House Bank
-  const storeToHouse = t.storeSpent;
   const createdParts = {
-    ownerCreated: t.created, bonuses: t.bonuses,
-    giftRewards: t.giftReceivedCoins, trailPaid: t.trailPaid,
-    gameWinnings: t.gameWon, refunds: t.refunds
+    houseRecharge: t.houseCreated || 0,
+    ownerAdded: Math.max(0, (t.created || 0) - (t.houseCreated || 0)),
+    bonuses: t.bonuses || 0,
+    trailPaid: t.trailPaid || 0
   };
-  const burnedParts = {
-    storeBurned, storeToHouse, giftSpent: t.giftSpent,
-    gameBets: t.gameBet, ownerRemoved: t.adminRemoved
-  };
-  const created = Object.values(createdParts).reduce((s, v) => s + v, 0);
-  const burned = storeToHouse + t.giftSpent + t.gameBet +
-    t.adminRemoved;
-  const ratio = created > 0 ? burned / created : (burned > 0 ? Infinity : 0);
-  const health = created <= 0 ? "healthy"
-    : ratio >= 0.8 ? "healthy" : ratio >= 0.5 ? "watch" : "warning";
+  const created = t.createdNew != null ? t.createdNew
+    : Object.values(createdParts).reduce((sum, v) => sum + v, 0);
+  const earned = t.houseEarned || 0;
+  const paidWins = t.housePaidWins || 0;
+  const businessNet = earned - paidWins;
+  const removed = t.adminRemoved || 0;
+  const netTotalChange = created - removed;
+  const houseAvailable = t.houseBankBalance || 0;
+  const reserve = t.prizeReserve || 0;
+  const queue = t.houseBankQueue || 0;
+  const houseStatus = queue > 0 ? "pending"
+    : houseAvailable < HOUSE_BANK_LOW ? "low" : "enough";
+  const creationStatus = created <= 0 ? "none"
+    : earned >= created ? "covered" : "more-created";
+  const health = houseStatus === "pending" ? "warning"
+    : houseStatus === "low" || creationStatus === "more-created"
+      ? "watch" : "healthy";
   const byDate = {};
+  const dayFor = (date) => byDate[date] = byDate[date] ||
+    { date, created: 0, earned: 0, paidWins: 0, removed: 0 };
   (agg.transactions || []).forEach(r => {
     const date = r.date || (r.ts ? nepalDateStr(r.ts) : "");
     if (!date) return;
-    const day = byDate[date] = byDate[date] || { date, created: 0,
-      burned: 0, ownerCreated: 0, bonuses: 0, storeBurned: 0,
-      giftSpent: 0, gameBets: 0, gameWinnings: 0 };
+    const day = dayFor(date);
     const abs = Math.abs(Number(r.amount) || 0);
-    if (r.categories.includes("created")) {
-      day.created += abs; day.ownerCreated += abs;
-    } else if (r.categories.includes("bonuses")) {
-      day.created += abs; day.bonuses += abs;
-    } else if (r.categories.includes("giftReceived") ||
-        r.categories.includes("trailPaid") ||
-        r.categories.includes("refunds")) {
-      day.created += abs;
-    } else if (r.categories.includes("gameWon")) {
-      day.created += abs; day.gameWinnings += abs;
-    }
-    if (r.categories.includes("store")) {
-      day.burned += abs; day.storeBurned += 0;
-    } else if (r.categories.includes("gift")) {
-      day.burned += abs; day.giftSpent += abs;
-    } else if (r.categories.includes("gameBets")) {
-      day.burned += abs; day.gameBets += abs;
-    } else if (r.categories.includes("removed")) {
-      day.burned += abs;
-    }
+    if (r.categories.includes("created") ||
+        r.categories.includes("bonuses") ||
+        r.categories.includes("trailPaid")) day.created += abs;
+    if (r.categories.includes("removed")) day.removed += abs;
   });
   (agg.houseTransactions || []).forEach(r => {
-    if (r.source !== "house_recharge" || !(r.amount > 0)) return;
     const date = r.date || (r.ts ? nepalDateStr(r.ts) : "");
     if (!date) return;
-    const day = byDate[date] = byDate[date] || { date, created: 0,
-      burned: 0, ownerCreated: 0, bonuses: 0, storeBurned: 0,
-      giftSpent: 0, gameBets: 0, gameWinnings: 0 };
-    day.created += r.amount; day.ownerCreated += r.amount;
+    const day = dayFor(date);
+    const amount = Number(r.amount) || 0;
+    if (r.source === "house_recharge" && amount > 0) {
+      day.created += amount;
+      return;
+    }
+    if (["house_transfer_in", "house_transfer_out", "lucky_reserve",
+        "lucky_reserve_refund"].includes(r.source)) return;
+    const payoutSource = r.source === "patti" ||
+      r.source === "lucky_prize" ||
+      r.source === "gurkha-botwarrior" ||
+      String(r.source || "").startsWith("solo-");
+    if (amount > 0) day.earned += amount;
+    else if (amount < 0 && payoutSource) day.paidWins += -amount;
+    else if (amount < 0) day.earned += amount;
   });
   const daily = Object.values(byDate).sort((a, b) =>
     b.date.localeCompare(a.date)).map(day => ({
-      ...day, net: day.created - day.burned,
-      ratio: day.created > 0 ? day.burned / day.created :
-        (day.burned > 0 ? Infinity : 0)
+      ...day,
+      businessNet: day.earned - day.paidWins,
+      netTotalChange: day.created - day.removed
     }));
-  return { created, burned, net: created - burned, ratio, health,
-    createdParts, burnedParts,
-    storeOwnerIncome: 0, storeToHouse,
-    storeBurnPercent: 0, daily };
+  return { created, createdParts, earned, paidWins, businessNet,
+    removed, netTotalChange, houseAvailable, reserve,
+    houseBankTotal: houseAvailable + reserve, queue,
+    houseStatus, creationStatus, health, daily,
+    // Back-compat names for older detail code paths.
+    burned: earned, net: businessNet, storeToHouse: t.storeSpent || 0 };
+}
+function coinBizBurnReport(agg, settingsRaw) {
+  return coinBizFlowReport(agg, settingsRaw);
 }
 function coinBizAlerts(agg, settingsRaw) {
   const settings = normalizeCoinControl(settingsRaw);
@@ -15132,13 +15191,13 @@ function coinBizAlerts(agg, settingsRaw) {
     amount: agg.totals.houseBankQueue });
   if (circulation.level === "exceeded") alerts.push({
     type: "circulation", severity: "danger",
-    title: "🌍 Circulation target exceeded",
+    title: "🌍 Total coins above warning level",
     detail: agg.totals.circulation + " / " + circulation.target +
       " coins (" + Math.round(circulation.percent) + "%)",
     amount: agg.totals.circulation });
   else if (circulation.level === "warning") alerts.push({
     type: "circulation", severity: "warning",
-    title: "🌍 Circulation near target",
+    title: "🌍 Total coins near warning level",
     detail: agg.totals.circulation + " / " + circulation.target +
       " coins (" + Math.round(circulation.percent) + "%)",
     amount: agg.totals.circulation });
@@ -15228,7 +15287,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
       breakdowns, summary: def.summary || [],
       period: agg.period, cutoff: agg.cutoff };
   };
-  const snapshot = (title, users, note) => {
+  const snapshot = (title, users, note, extra) => {
     const uids = new Set(users.map(u => u.uid));
     return finish({ title, note, rowKind: "balance",
       rows: users.map(u => ({ id: "balance:" + u.uid, uid: u.uid,
@@ -15240,7 +15299,8 @@ function coinBizDetailData(agg, key, settingsRaw) {
       movementRows: txns.filter(r => uids.has(r.uid)),
       breakdowns: [["By role", roleKey], ["By user", userKey]],
       filterKey: roleKey,
-      summary: [["Users", users.length],
+      total: extra && extra.total != null ? extra.total : undefined,
+      summary: (extra && extra.summary) || [["Users", users.length],
         ["Period coin in", users.reduce((s, u) => s + u.totalIn, 0)],
         ["Period coin out", users.reduce((s, u) => s + u.totalOut, 0)]] });
   };
@@ -15248,15 +15308,23 @@ function coinBizDetailData(agg, key, settingsRaw) {
     title, rows, breakdowns,
     filterKey: breakdowns && breakdowns[0] ? breakdowns[0][1] : null,
     ...(extra || {}) });
-  if (key === "circulation") return snapshot("🌍 Coins in circulation",
+  if (key === "circulation") return snapshot("🪙 Total coins in HeyChum",
     Object.values(agg.perUser),
-    "Balance now for every user. Period movements are listed below the balances.");
+    "Total = coins with users (every account, including Owner) + House Bank coins (available + Lucky prize reserve held).",
+    { total: t.circulation, summary: [
+      ["Coins with users", t.allAccountsBalance],
+      ["Owner account (inside users)", t.ownerBalance],
+      ["Other users", t.otherUsersBalance],
+      ["House Bank available", t.houseBankBalance || 0],
+      ["Lucky prize reserve held", t.prizeReserve],
+      ["House Bank coins", t.houseBankTotal],
+      ["Total coins in HeyChum", t.circulation]] });
   if (key === "ownerBalance") return snapshot("👑 Owner balance",
     Object.values(agg.perUser).filter(u => u.role === "founder"),
     "Owner balance now, with Owner coin movements in the selected period below.");
-  if (key === "usersBalance") return snapshot("👥 All users balance",
+  if (key === "usersBalance") return snapshot("👥 Other users balance",
     Object.values(agg.perUser).filter(u => u.role !== "founder"),
-    "Every non-Owner balance now, with period movements below.");
+    "Every account except Owner. Owner account is counted inside “coins with users” in the total.");
   if (key === "topBalances") return snapshot("💰 Top balances",
     ranked("balance"), "All users ranked by balance now — not only Top 10.");
   if (key.startsWith("role:")) {
@@ -15267,8 +15335,8 @@ function coinBizDetailData(agg, key, settingsRaw) {
   }
   if (key.startsWith("user:")) {
     const uid = key.slice(5), u = agg.perUser[uid];
-    if (!u) return finish({ title: "👤 User circulation", rows: [] });
-    return txnDef("👤 " + u.username + " circulation",
+    if (!u) return finish({ title: "👤 User coin details", rows: [] });
+    return txnDef("👤 " + u.username + " coin details",
       txns.filter(r => r.uid === uid),
       [["By type", typeKey], ["By game", gameKey], ["By gift", giftKey]],
       { valueFn: signedVal, total: u.totalIn - u.totalOut,
@@ -15288,17 +15356,25 @@ function coinBizDetailData(agg, key, settingsRaw) {
       { note: "Open Lucky Draws with prize reserved in House Bank. Winner paid from reserve; cancel returns it.",
         summary: [["Reserve held now", t.prizeReserve],
           ["Open reserved draws", t.prizeReserveCount],
-          ["House Bank balance", t.houseBankBalance || 0]] });
+          ["House Bank available", t.houseBankBalance || 0],
+          ["House Bank coins (available + reserve)", t.houseBankTotal]] });
     return txnDef("🏦 House Bank in / out / net",
       agg.houseTransactions || [],
       [[ "By source", sourceKey ], [ "By user", userKey ],
        [ "By Nepal date", dateKey ]],
       { valueFn: signedVal, total: t.houseNet,
-        note: "House income in, payouts/prizes out. Historical houseFeesTotal is separate.",
-        summary: [["House Bank balance now", t.houseBankBalance || 0],
-          ["In (period)", t.houseIn], ["Out (period)", t.houseOut],
-          ["Net (period)", t.houseNet],
+        note: "Earned = users spent/lost into House Bank. Paid wins = House Bank paid winners/prizes. Recharge, Owner transfers and reserve moves are shown separately.",
+        summary: [["House Bank available now", t.houseBankBalance || 0],
           ["Prize reserve held", t.prizeReserve],
+          ["House Bank coins", t.houseBankTotal],
+          ["Earned by House Bank (period)", t.houseEarned],
+          ["Paid wins/prizes (period)", t.housePaidWins],
+          ["House Bank business net", t.houseBusinessNet],
+          ["New recharge created (period)", t.houseCreated],
+          ["Owner → House Bank (period)", t.houseTransferIn],
+          ["House Bank → Owner (period)", t.houseTransferOut],
+          ["All House Bank in (period)", t.houseIn],
+          ["All House Bank out (period)", t.houseOut],
           ["Pending top-up queue", t.houseBankQueue || 0]] });
   }
   if (key === "houseFees" || key.startsWith("house:")) {
@@ -15325,24 +15401,27 @@ function coinBizDetailData(agg, key, settingsRaw) {
         summary: [["Pending now", t.trailPending],
           ["Due to pay", t.trailDue]] });
   }
-  if (key === "burnReport") {
-    const burn = coinBizBurnReport(agg, settingsRaw);
+  if (key === "burnReport" || key === "coinFlow") {
+    const flow = coinBizFlowReport(agg, settingsRaw);
     const rows = [...txns.filter(r => r.categories.some(c =>
-      ["created", "bonuses", "giftReceived", "trailPaid", "gameWon",
-       "refunds", "store", "gift", "gameBets", "removed"].includes(c))),
-      ...(agg.houseTransactions || [])
-        .filter(r => r.source === "house_recharge")];
-    return txnDef("🏦 Created vs House Bank sink", rows,
-      [["By Nepal date", dateKey], ["By type", typeKey], ["By user", userKey]],
-      { valueFn: signedVal, total: burn.net,
-        note: "Health: " + burn.health + " · burn ratio " +
-          (burn.ratio === Infinity ? "∞" : Math.round(burn.ratio * 100) + "%") +
-          " · store/gift/game spend goes to House Bank (no burn)",
-        summary: [["Coins created", burn.created],
-          ["Coins to House Bank / sink", burn.burned],
-          ["Net created", burn.net],
-          ["Store to House Bank", burn.storeToHouse],
-          ["House Bank recharge created", t.houseCreated]] });
+      ["created", "bonuses", "trailPaid", "removed"].includes(c))),
+      ...(agg.houseTransactions || [])];
+    return txnDef("🔁 How coins moved", rows,
+      [["By Nepal date", dateKey], ["By type/source", typeKey], ["By user", userKey]],
+      { valueFn: signedVal, total: flow.businessNet,
+        note: "New coins increase the total. Earned/paid wins move coins between users and House Bank. Gift receiver coins, pot winnings, refunds and transfers move existing coins — they are not new coins.",
+        summary: [["New coins created", flow.created],
+          ["House Bank recharge created", flow.createdParts.houseRecharge],
+          ["Owner added to users", flow.createdParts.ownerAdded],
+          ["Bonuses created", flow.createdParts.bonuses],
+          ["Trail paid (new coins)", flow.createdParts.trailPaid],
+          ["Earned by House Bank", flow.earned],
+          ["Paid wins/prizes by House Bank", flow.paidWins],
+          ["House Bank business net", flow.businessNet],
+          ["Coins removed by Owner", flow.removed],
+          ["Total coins change from create/remove", flow.netTotalChange],
+          ["House Bank available now", flow.houseAvailable],
+          ["Prize reserve held", flow.reserve]] });
   }
   if (key === "alerts" || key === "bigTransfers" ||
       key === "bonusFarming") {
@@ -15368,7 +15447,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
         summary: [["Alerts", report.alerts.length],
           ["Big transfers", report.bigTransfers.length],
           ["Bonus-farming users", report.bonusFarming.length],
-          ["Circulation", agg.totals.circulation]] });
+          ["Total coins in HeyChum", agg.totals.circulation]] });
   }
   if (key === "sellerLimits") {
     const rows = txns.filter(r => SELLER_LIMIT_ROLES[r.role] &&
@@ -15381,12 +15460,45 @@ function coinBizDetailData(agg, key, settingsRaw) {
             .filter(u => u.nearPercent >= 80).length]] });
   }
   const defs = {
-    created: ["🔄 Created / reloaded",
+    created: ["✨ Owner-created coins",
       [...byCat("created"),
         ...(agg.houseTransactions || [])
           .filter(r => r.source === "house_recharge")],
       [["By user", userKey], ["By Nepal date", dateKey]]],
-    bonuses: ["🎁 Bonuses given", byCat("bonuses"),
+    createdNew: ["✨ New coins created",
+      [...txns.filter(r => r.categories.some(c =>
+        ["created", "bonuses", "trailPaid"].includes(c))),
+        ...(agg.houseTransactions || [])
+          .filter(r => r.source === "house_recharge")],
+      [["By type/source", typeKey], ["By user", userKey],
+       ["By Nepal date", dateKey]],
+      { summary: [["New coins created (period)", t.createdNew],
+        ["House Bank recharge", t.houseCreated],
+        ["Bonuses", t.bonuses], ["Trail paid", t.trailPaid]] }],
+    houseEarned: ["🏦 Earned by House Bank",
+      (agg.houseTransactions || []).filter(r =>
+        !["house_recharge", "house_transfer_in", "house_transfer_out",
+          "lucky_reserve", "lucky_reserve_refund"].includes(r.source) &&
+        (r.amount > 0 || !["patti", "lucky_prize",
+          "gurkha-botwarrior"].includes(r.source) &&
+          !String(r.source || "").startsWith("solo-"))),
+      [["By source", sourceKey], ["By user", userKey],
+       ["By Nepal date", dateKey]],
+      { valueFn: signedVal, total: t.houseEarned,
+        note: "Coins users spent or lost into House Bank: gift 95%, store/VIP 100%, game fees/losses, Lucky tickets, Red Envelope fee. Recharge and Owner transfers are not earnings." }],
+    housePaidWins: ["🏆 Paid wins/prizes by House Bank",
+      (agg.houseTransactions || []).filter(r => r.amount < 0 &&
+        (["patti", "lucky_prize", "gurkha-botwarrior"].includes(r.source) ||
+         String(r.source || "").startsWith("solo-"))),
+      [["By source", sourceKey], ["By user", userKey],
+       ["By Nepal date", dateKey]],
+      { total: t.housePaidWins,
+        note: "Solo net winnings, Gurkha Patti winnings gap, Bot Warrior bet and unreserved Lucky prizes paid from House Bank available balance. Reserved Lucky prizes are paid from prize reserve held." }],
+    luckyTickets: ["🎟️ Lucky Draw tickets bought", byCat("luckyTickets"),
+      [["By user", userKey], ["By Nepal date", dateKey]]],
+    redEnvelopeSent: ["🧧 Red Envelopes sent", byCat("redEnvelopeSent"),
+      [["By sender", userKey], ["By Nepal date", dateKey]]],
+    bonuses: ["🎁 Bonuses given (new coins)", byCat("bonuses"),
       [["By bonus type", typeKey], ["By user", userKey]]],
     store: ["🛍️ Store spent", byCat("store"),
       [["By item", itemKey], ["By store type", typeKey], ["By user", userKey]]],
@@ -15564,12 +15676,55 @@ function renderCoinBusiness() {
     coinBizPeriod, now(), coinControl, coinBizLuckyDraws,
     houseBankBalance());
   agg.totals.houseBankBalance = houseBankBalance();
-  agg.totals.houseBankQueue = houseBankQueueCount;
   coinBizAgg = agg;
   const t = agg.totals;
+  if ($("admin-stat-coins")) {
+    $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(t.circulation);
+    $("admin-stat-coins-sub").textContent =
+      "users " + fmtCredits(t.allAccountsBalance) +
+      " + House Bank " + fmtCredits(t.houseBankTotal);
+  }
+  if ($("admin-stat-fees")) {
+    $("admin-stat-fees").textContent =
+      "🪙 " + fmtShortCoins(t.houseBankTotal);
+    $("admin-stat-fees-sub").textContent =
+      "available " + fmtCredits(houseBankBalance()) +
+      " + reserve " + fmtCredits(t.prizeReserve);
+  }
   const periodLabel = COIN_BIZ_PERIOD_LABELS[coinBizPeriod];
   const bonusSub = Object.entries(t.bonusBreakdown)
     .map(([k, v]) => k + " " + fmtShortCoins(v)).join(" · ");
+  agg.totals.houseBankQueue = houseBankQueueCount;
+  const flow = coinBizFlowReport(agg, coinControl);
+  const giftHousePct = formatCoinPercent(giftHouseBankPercent(coinControl));
+  const giftReceiverPct = formatCoinPercent(coinControl.giftReceiverPercent);
+  const flowHealthClass = flow.health === "warning" ? "bad"
+    : flow.health === "watch" ? "watch" : "good";
+  const flowHealthText =
+    (flow.houseStatus === "pending"
+      ? "🔴 House Bank needs top-up: " + flow.queue +
+        " payout(s) waiting. "
+      : flow.houseStatus === "low"
+      ? "🟡 House Bank is low: available 🪙 " +
+        fmtCredits(flow.houseAvailable) + ". Recharge House Bank. "
+      : "🟢 House Bank has enough available coins: 🪙 " +
+        fmtCredits(flow.houseAvailable) + ". ") +
+    (flow.creationStatus === "none"
+      ? "No new coins were created in this period."
+      : flow.creationStatus === "covered"
+      ? "House Bank earned 🪙 " + fmtCredits(flow.earned) +
+        ", covering new coins created 🪙 " + fmtCredits(flow.created) + "."
+      : "More new coins were created (🪙 " + fmtCredits(flow.created) +
+        ") than House Bank earned (🪙 " + fmtCredits(flow.earned) +
+        "). Total coins will grow.");
+  const flowDailyRows = flow.daily.slice(0, 7).map(day =>
+    `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
+    `data-coinbiz-detail="coinFlow"><span>📅 ${esc(day.date)} Nepal` +
+    `<small> new +🪙 ${fmtCredits(day.created)} · earned +🪙 ` +
+    `${fmtCredits(day.earned)} · paid wins −🪙 ${fmtCredits(day.paidWins)}</small></span><b>` +
+    `${day.businessNet >= 0 ? "+" : "−"}🪙 ${fmtCredits(Math.abs(day.businessNet))} ›</b></button>`
+  ).join("");
+
   const houseRows = Object.entries(t.houseBySource)
     .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .map(([k, v]) =>
@@ -15582,19 +15737,7 @@ function renderCoinBusiness() {
     `data-coinbiz-detail="role:${esc(r.role)}"><span>` +
     `${COIN_BIZ_ROLE_LABELS[r.role]} <small>(${r.users} users)</small></span>` +
     `<b>🪙 ${fmtCredits(r.balance)} ›</b></button>`).join("");
-  const burn = coinBizBurnReport(agg, coinControl);
   const alertReport = coinBizAlerts(agg, coinControl);
-  const burnHealth = { healthy: "🟢 Healthy", watch: "🟡 Watch",
-    warning: "🔴 Warning" }[burn.health];
-  const burnRatioText = burn.ratio === Infinity ? "∞"
-    : Math.round(burn.ratio * 100) + "%";
-  const burnDailyRows = burn.daily.slice(0, 7).map(day =>
-    `<button type="button" class="coin-biz-role-row coin-biz-row-btn" ` +
-    `data-coinbiz-detail="burnReport"><span>📅 ${esc(day.date)} Nepal` +
-    `<small> created 🪙 ${fmtCredits(day.created)} · burned 🪙 ` +
-    `${fmtCredits(day.burned)}</small></span><b>` +
-    `${day.ratio === Infinity ? "∞" : Math.round(day.ratio * 100) + "%"} ›</b></button>`
-  ).join("");
   const alertRows = alertReport.alerts.length
     ? alertReport.alerts.map(a => a.uid
         ? `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(a.uid)}">` +
@@ -15607,75 +15750,116 @@ function renderCoinBusiness() {
           `<b class="coin-biz-amt">🪙 ${fmtCredits(a.amount)}</b></button>`).join("")
     : `<p class="empty-note">🟢 No Owner alerts in this period.</p>`;
   const circulationWarning = alertReport.circulation.level === "exceeded"
-    ? `<div class="coin-biz-alert danger">🚨 Circulation target exceeded: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
+    ? `<div class="coin-biz-alert danger">🚨 Total coins above warning level: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
     : alertReport.circulation.level === "warning"
-    ? `<div class="coin-biz-alert warning">⚠️ Circulation near target: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
+    ? `<div class="coin-biz-alert warning">⚠️ Total coins near warning level: 🪙 ${fmtCredits(t.circulation)} / ${fmtCredits(alertReport.circulation.target)} (${Math.round(alertReport.circulation.percent)}%)</div>`
     : "";
   const q = search ? search.value.trim().toLowerCase() : "";
   const searchRows = q ? Object.values(agg.perUser)
     .filter(u => u.username.toLowerCase().includes(q))
     .sort((a, b) => b.balance - a.balance).slice(0, 20) : null;
   body.innerHTML =
-    `<p class="auth-sub">Showing: <b>${periodLabel}</b> · live from coin history + House Bank ledger · tap any card for details</p>` +
+    `<section class="coin-flow-hero">` +
+    `<h5>🪙 Total coins in HeyChum</h5>` +
+    `<button type="button" class="coin-flow-total" data-coinbiz-detail="circulation">` +
+    `<b>🪙 ${fmtCredits(t.circulation)}</b>` +
+    `<span>Tap for every account balance ›</span></button>` +
+    `<div class="coin-flow-formula">` +
+    `<button type="button" class="coin-flow-part" data-coinbiz-detail="circulation">` +
+    `<span>👥 Coins with users</span><b>🪙 ${fmtCredits(t.allAccountsBalance)}</b>` +
+    `<small>${t.usersCount} accounts together<br>Owner account inside: 🪙 ${fmtCredits(t.ownerBalance)}<br>Other users: 🪙 ${fmtCredits(t.otherUsersBalance)}</small></button>` +
+    `<div class="coin-flow-plus">+</div>` +
+    `<button type="button" class="coin-flow-part" data-coinbiz-detail="houseBank">` +
+    `<span>🏦 Coins in House Bank</span><b>🪙 ${fmtCredits(t.houseBankTotal)}</b>` +
+    `<small>Available: 🪙 ${fmtCredits(houseBankBalance())}<br>Prize reserve held: 🪙 ${fmtCredits(t.prizeReserve)}</small></button>` +
+    `</div>` +
+    `<div class="coin-flow-diagram"><span>✨ New coins</span><i>→</i>` +
+    `<span>👥 Users</span><i>spend / lose →</i><span>🏦 House Bank</span>` +
+    `<i>wins / prizes →</i><span>👥 Users</span></div>` +
+    `<p class="auth-sub">Simple rule: spending and winning mostly <b>move</b> coins. Only new coins created make the total bigger. Owner removing coins makes the total smaller.</p>` +
+    `</section>` +
+    `<h5 class="coin-biz-heading">📅 ${periodLabel} — what changed?</h5>` +
     `<div class="coin-biz-grid">` +
-    coinBizCard("🌍 Coins in circulation (now)", t.circulation,
-      t.usersCount + " users + House Bank", "circulation") +
-    coinBizCard("👑 Owner personal balance", t.ownerBalance,
-      "testing / gifting", "ownerBalance") +
-    coinBizCard("👥 All users balance", t.usersBalance, "", "usersBalance") +
-    coinBizCard("🏦 House Bank balance", houseBankBalance(),
-      houseBankBalance() < HOUSE_BANK_LOW ? "⚠️ LOW — top up" : "separate wallet",
+    coinBizCard("✨ New coins created +", flow.created,
+      "recharge + bonuses + trail + Owner added", "createdNew") +
+    coinBizCard("🏦 Earned by House Bank +", flow.earned,
+      "gift " + giftHousePct + "% · store/VIP · fees · tickets · losses", "houseEarned") +
+    coinBizCard("🏆 Paid wins/prizes −", flow.paidWins,
+      "solo · Patti · Bot Warrior · Lucky", "housePaidWins") +
+    coinBizCard("📈 House Bank business net", flow.businessNet,
+      "earned − paid wins", "coinFlow") +
+    `</div>` +
+    `<div class="coin-flow-health ${flowHealthClass}">${esc(flowHealthText)}</div>` +
+    `<details class="coin-flow-help"><summary>❓ How coins move — easy examples</summary>` +
+    `<div class="coin-flow-example"><b>Gift 🪙 100,000:</b> sender −100,000 · receiver +🪙 ${fmtCredits(Math.round(100000 * coinControl.giftReceiverPercent / 100))} (${giftReceiverPct}%) · House Bank +🪙 ${fmtCredits(100000 - Math.round(100000 * coinControl.giftReceiverPercent / 100))} (${giftHousePct}%). Total coins do not change.</div>` +
+    `<div class="coin-flow-example"><b>Store / VIP 🪙 100,000:</b> user −100,000 · House Bank +100,000. Total coins do not change.</div>` +
+    `<div class="coin-flow-example"><b>Lucky prize 🪙 100,000:</b> ticket 🪙 100 goes to House Bank. Prize 100,000 is held in reserve first, then paid to winner. Owner/Staff cannot buy tickets.</div>` +
+    `<div class="coin-flow-example"><b>Solo game bet 🪙 1,000:</b> lose all → House Bank +1,000. Win payout 🪙 2,000 → House Bank pays the extra 1,000 profit.</div>` +
+    `<ul>` +
+    `<li><b>New coins created (+ total):</b> House Bank recharge, Owner adds coins to a user, welcome/referral/Daily Spin/streak/VIP daily bonuses, and trail payout.</li>` +
+    `<li><b>Coins removed (− total):</b> Owner removes coins from a user.</li>` +
+    `<li><b>Users → House Bank:</b> gift ${giftHousePct}%, store/frames/bubbles/emoji/VIP 100%, bot-game fee, solo losses, Gurkha Patti house profit, Lucky tickets, Red Envelope fee.</li>` +
+    `<li><b>House Bank → users:</b> solo net winnings, Patti winnings gap, Bot Warrior bet, Lucky prizes, and withdraw to Owner account.</li>` +
+    `<li><b>User → user (total same):</b> transfers, seller coin sales, role coins from approver, gift receiver ${giftReceiverPct}%, chatroom game pot winnings, contest prizes from creator pool, Red Envelope grabs, coin-order escrow release.</li>` +
+    `<li><b>Held for a short time:</b> Lucky prize reserve is counted inside House Bank above. Contest pool, unclaimed Red Envelope coins, coin-order escrow and open game pots are held until paid/refunded, so they may not sit in a user or House Bank balance at this exact moment.</li>` +
+    `<li><b>Owner account:</b> gets coins only by House Bank withdraw (or normal user-to-user moves). Recharge creates new coins directly in House Bank, unlimited.</li>` +
+    `</ul></details>` +
+    `<h5 class="coin-biz-heading">🔍 Details — tap any card</h5>` +
+    `<div class="coin-biz-grid">` +
+    coinBizCard("👑 Owner account balance", t.ownerBalance,
+      "inside coins with users", "ownerBalance") +
+    coinBizCard("👥 Other users balance", t.otherUsersBalance,
+      "all accounts except Owner", "usersBalance") +
+    coinBizCard("🏦 House Bank available", houseBankBalance(),
+      houseBankBalance() < HOUSE_BANK_LOW ? "⚠️ LOW — recharge" : "ready to pay wins/prizes",
       "houseBank") +
-    coinBizCard("⬇️ House Bank in (period)", t.houseIn,
-      "gift " + formatCoinPercent(giftHouseBankPercent(coinControl)) + "% · store/VIP · fees · tickets · losses", "houseBank") +
-    coinBizCard("⬆️ House Bank out (period)", t.houseOut,
-      "payouts · prizes · reserves", "houseBank") +
-    coinBizCard("🏦 House Bank net (period)", t.houseNet,
-      "all-time net " + fmtCredits(t.houseAllTime), "houseBank") +
     coinBizCard("🎟️ Prize reserve held", t.prizeReserve,
-      t.prizeReserveCount + " open draw(s)", "prizeReserve") +
-    coinBizCard("🏦 House Bank recharge created", t.houseCreated,
-      t.houseCreatedCount + " recharge(s) · unlimited Owner mint",
-      "house:house_recharge") +
-    coinBizCard("🔄 Created / reloaded", t.created,
-      t.createdCount + " entries", "created") +
+      t.prizeReserveCount + " open draw(s) · counted in House Bank", "prizeReserve") +
+    coinBizCard("♾️ House Bank recharge created", t.houseCreated,
+      t.houseCreatedCount + " recharge(s) · new coins", "house:house_recharge") +
+    coinBizCard("✨ Owner added to users", Math.max(0, t.created - t.houseCreated),
+      "new coins · not Owner account", "created") +
     coinBizCard("🎁 Bonuses given", t.bonuses, bonusSub, "bonuses") +
-    coinBizCard("🛍️ Store spent", t.storeSpent,
-      t.storeCount + " purchases", "store") +
+    coinBizCard("🛍️ Store/VIP spent", t.storeSpent,
+      t.storeCount + " purchases · 100% to House Bank", "store") +
     coinBizCard("🎁 Gift spent", t.giftSpent, t.giftCount + " gifts", "gift") +
+    coinBizCard("🎟️ Lucky tickets bought", t.luckyTicketSpent,
+      t.luckyTicketCount + " buys · money to House Bank", "luckyTickets") +
+    coinBizCard("🧧 Red Envelopes sent", t.redEnvelopeSent,
+      t.redEnvelopeCount + " sent · fee to House Bank", "redEnvelopeSent") +
     coinBizCard("🎮 Game bets", t.gameBet, t.gameCount + " games", "gameBets") +
-    coinBizCard("🏆 Game winnings paid", t.gameWon,
-      t.gameWonCount + " payouts", "gameWon") +
-    coinBizCard("↩️ Game refunds", t.refunds,
-      t.refundCount + " refunds", "refunds") +
-    coinBizCard("💸 Transfers", t.transfersTotal,
-      t.transfersCount + " transfers", "transfers") +
+    coinBizCard("🏆 Game winnings received", t.gameWon,
+      t.gameWonCount + " payouts · pot/House Bank", "gameWon") +
+    coinBizCard("↩️ Refunds received", t.refunds,
+      t.refundCount + " refunds · existing coins back", "refunds") +
+    coinBizCard("💸 Transfers user → user", t.transfersTotal,
+      t.transfersCount + " transfers · total same", "transfers") +
     coinBizCard("🏪 Seller coin sales", t.sellerSales,
-      t.sellerSalesCount + " sales", "sellerSales") +
+      t.sellerSalesCount + " sales · total same", "sellerSales") +
     coinBizCard("🎖️ Role coins given", t.roleFees,
-      t.roleCount + " roles", "roleCoins") +
+      t.roleCount + " roles · paid by approver", "roleCoins") +
     coinBizCard("🧾 Trail paid", t.trailPaid,
-      t.trailPaidCount + " payouts", "trailPaid") +
+      t.trailPaidCount + " payouts · new coins", "trailPaid") +
     coinBizCard("⏳ Trail pending (now)", t.trailPending,
       "due " + fmtCredits(t.trailDue), "trailPending") +
-    coinBizCard("➖ Owner removed", t.adminRemoved,
-      t.removedCount + " entries", "removed") +
-    coinBizCard("⬇️ Total in / ⬆️ Total out", t.totalIn,
-      "out " + fmtCredits(t.totalOut), "inOut") +
+    coinBizCard("➖ Coins removed by Owner", t.adminRemoved,
+      t.removedCount + " entries · total goes down", "removed") +
+    coinBizCard("⬇️ All coin in / ⬆️ out", t.totalIn,
+      "out " + fmtCredits(t.totalOut) + " · user history only", "inOut") +
     `</div>` +
     `<div class="house-bank-box">` +
     `<h5 class="coin-biz-heading">🏦 House Bank wallet (Owner only)</h5>` +
     (houseBankBalance() < HOUSE_BANK_LOW
-      ? `<div class="coin-biz-alert warning">⚠️ House Bank low: 🪙 ${fmtCredits(houseBankBalance())} — top up so prizes/payouts can pay. Prize reserve held 🪙 ${fmtCredits(t.prizeReserve)}.</div>` : "") +
+      ? `<div class="coin-biz-alert warning">⚠️ House Bank available is low: 🪙 ${fmtCredits(houseBankBalance())} — recharge House Bank so wins/prizes can pay. Prize reserve held separately: 🪙 ${fmtCredits(t.prizeReserve)}.</div>` : "") +
     (houseBankQueueCount > 0
-      ? `<div class="coin-biz-alert danger">⏳ ${houseBankQueueCount} House Bank payout(s) pending top-up.</div>` : "") +
-    `<p class="auth-sub">👑 Owner personal 🪙 ${fmtCredits(t.ownerBalance)} (testing/gifting) · 🏦 House Bank 🪙 ${fmtCredits(houseBankBalance())} · in 🪙 ${fmtCredits(t.houseIn)} · out 🪙 ${fmtCredits(t.houseOut)} · net 🪙 ${fmtCredits(t.houseNet)} (${periodLabel})</p>` +
-    `<p class="auth-sub">All user spend/loss goes to House Bank: gift ${formatCoinPercent(giftHouseBankPercent(coinControl))}% (receiver ${formatCoinPercent(coinControl.giftReceiverPercent)}%), store/VIP/frames/bubbles/emoji 100%, game fees/losses, Lucky tickets, Red Envelope fee. No burn.</p>` +
+      ? `<div class="coin-biz-alert danger">⏳ ${houseBankQueueCount} House Bank payout(s) waiting for recharge.</div>` : "") +
+    `<p class="auth-sub">👑 Owner account 🪙 ${fmtCredits(t.ownerBalance)} · 🏦 House Bank available 🪙 ${fmtCredits(houseBankBalance())} · 🎟️ reserve held 🪙 ${fmtCredits(t.prizeReserve)} · business net ${flow.businessNet >= 0 ? "+" : "−"}🪙 ${fmtCredits(Math.abs(flow.businessNet))} (${periodLabel})</p>` +
+    `<p class="auth-sub">Users spend/lose → House Bank earns: gift ${giftHousePct}% (receiver ${giftReceiverPct}%), store/VIP/frames/bubbles/emoji 100%, game fees/losses, Lucky tickets, Red Envelope fee.</p>` +
     `<div class="house-bank-row"><input id="house-bank-amount" class="field" type="number" min="1" step="1" inputmode="numeric" placeholder="Coins e.g. 1000000" aria-label="House Bank transfer amount">` +
-    `<button type="button" class="btn-primary" id="house-bank-deposit-btn">⬇️ Transfer to House Bank</button>` +
-    `<button type="button" class="btn-soft" id="house-bank-withdraw-btn">⬆️ Withdraw to Owner personal</button>` +
+    `<button type="button" class="btn-primary" id="house-bank-deposit-btn">⬇️ Owner account → House Bank</button>` +
+    `<button type="button" class="btn-soft" id="house-bank-withdraw-btn">⬆️ House Bank → Owner account</button>` +
     `<button type="button" class="btn-primary" id="house-bank-recharge-btn">♾️ Recharge House Bank (new coins)</button></div>` +
-    `<p class="auth-sub">Transfer = Owner personal → House Bank · Withdraw = House Bank → Owner personal · Recharge = mint new coins straight into House Bank, unlimited, Owner only, audit-logged.</p>` +
+    `<p class="auth-sub">Transfer moves existing Owner coins into House Bank. Withdraw moves House Bank coins to Owner account — this is how Owner account gets coins. Recharge creates new coins directly in House Bank, unlimited, Owner only, audit-logged.</p>` +
     `<div class="house-bank-chips">${[100000,500000,1000000,5000000].map(v =>
       `<button type="button" class="btn-soft" data-house-bank-chip="${v}">🪙 ${fmtShortCoins(v)}</button>`).join("")}</div></div>` +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
@@ -15687,20 +15871,9 @@ function renderCoinBusiness() {
       '<p class="empty-note">No House Bank moves in this period.</p>'}</div>` +
     circulationWarning +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
-    `data-coinbiz-detail="burnReport">🏦 Created vs House Bank sink <span>›</span></button>` +
-    `<div class="coin-biz-grid">` +
-    coinBizCard("🪙 Coins created", burn.created,
-      "reload + bonuses + rewards", "burnReport") +
-    coinBizCard("🏦 To House Bank / sink", burn.burned,
-      burnHealth + " · ratio " + burnRatioText, "burnReport") +
-    coinBizCard("📈 Net created", burn.net,
-      burn.net > 0 ? "circulation pressure up" : "sink covering creation",
-      "burnReport") +
-    coinBizCard("🏪 Store to House Bank", burn.storeToHouse,
-      "100% · no burn", "store") +
-    `</div>` +
-    `<div class="coin-biz-roles">${burnDailyRows ||
-      '<p class="empty-note">No daily created/House Bank data in this period.</p>'}</div>` +
+    `data-coinbiz-detail="coinFlow">📅 Daily coin flow <span>›</span></button>` +
+    `<div class="coin-biz-roles">${flowDailyRows ||
+      '<p class="empty-note">No daily coin flow in this period.</p>'}</div>` +
     `<button type="button" class="coin-biz-heading coin-biz-heading-btn" ` +
     `data-coinbiz-detail="alerts">🚨 Owner alerts (${alertReport.alerts.length}) <span>›</span></button>` +
     `<div class="coin-biz-list">${alertRows}</div>` +
@@ -15730,7 +15903,7 @@ function renderCoinBusiness() {
       : `<p class="empty-note">No sellers yet.</p>`) + `</div>` +
     (searchRows
       ? coinBizTopHTML("🔍 Search results (" + searchRows.length + ")",
-          searchRows, "balance", u => "tap for circulation", "circulation")
+          searchRows, "balance", u => "tap for coin details", "circulation")
       : coinBizTopHTML("💸 Top 10 transfer senders",
             agg.topTransferSenders, "transferOut", null, "topTransfer") +
         coinBizTopHTML("🎮 Top 10 game spenders",
@@ -15930,7 +16103,7 @@ function renderCoinBizDetailSheet(keepTools) {
     : detail.rowKind === "pending" ? "⏳ Pending trail rows"
     : "🧾 Transactions (newest first)";
   $("coin-biz-detail-body").innerHTML =
-    `<div class="coin-biz-detail-total"><span>Period total</span>` +
+    `<div class="coin-biz-detail-total"><span>${detail.rowKind === "balance" ? "Total now" : "Period total"}</span>` +
     `<b>🪙 ${fmtCredits(detail.total)}</b>` +
     `<small>${detail.count} ${detail.rowKind === "balance" ? "users" : "entries"}` +
     ` · showing ${shown.length} of ${filtered.length} filtered` +
@@ -15984,12 +16157,12 @@ const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS)
   .filter(k => k !== "luckyDrawHouseFeePercent" &&
     k !== "storeBurnPercent");
 const COIN_CONTROL_LABELS = {
-  dailyCreationLimit: "Daily creation/reload limit", spinMax: "Spin max",
+  dailyCreationLimit: "Daily new coins Owner adds to users", spinMax: "Spin max",
   streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
   streak30: "Streak 30d", referralBonus: "Referral bonus",
   houseFeePercent: "Bot-game House Bank %", giftReceiverPercent: "Gift receiver % (House Bank gets the rest)",
   betMax: "Bet max",
-  circulationTarget: "Circulation target", pauseBonuses: "Pause bonuses",
+  circulationTarget: "Total coins warning level", pauseBonuses: "Pause bonuses",
   pauseSpin: "Pause spin", bigTransferThreshold: "Big-transfer alert",
   bonusFarmingThreshold: "Bonus-farming alert",
   hmtPerTransferMax: "HMT per-transfer max", hmtDailyMax: "HMT daily max",
@@ -16034,11 +16207,11 @@ function renderCoinControl() {
     statusEl.className = "coin-control-status " + status.level;
     statusEl.innerHTML = status.target
       ? `${status.level === "exceeded" ? "🚨" :
-          status.level === "warning" ? "⚠️" : "🟢"} Circulation ` +
-        `<b>🪙 ${fmtCredits(circulation)}</b> / target ` +
+          status.level === "warning" ? "⚠️" : "🟢"} Total coins ` +
+        `<b>🪙 ${fmtCredits(circulation)}</b> / warning level ` +
         `<b>🪙 ${fmtCredits(status.target)}</b> ` +
         `(${Math.round(status.percent)}%)`
-      : `🌍 Circulation <b>🪙 ${fmtCredits(circulation)}</b> · no target set` +
+      : `🌍 Total coins in HeyChum <b>🪙 ${fmtCredits(circulation)}</b> · no warning level set` +
         (coinControl.pauseBonuses ? " · ⏸️ bonuses paused" : "") +
         (coinControl.pauseSpin ? " · ⏸️ spin paused" : "");
   }
@@ -16256,11 +16429,6 @@ function ensureCoinBizLive() {
     const fees = [];
     snap.forEach(child => fees.push({ id: child.key, ...child.val() }));
     coinBizFees = fees;
-    const total = fees.reduce((s, f) => s + (Number(f.fee) || 0), 0);
-    if ($("admin-stat-fees")) {
-      $("admin-stat-fees").textContent = "🪙 " + fmtShortCoins(total);
-      $("admin-stat-fees-sub").textContent = fmtCredits(total) + " coins";
-    }
     if (!$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
@@ -16290,12 +16458,6 @@ function ensureCoinBizLive() {
     if (!isFounder() || $("admin-modal").classList.contains("hidden"))
       return;
     adminUsers = snap.exists() ? snap.val() : {};
-    const users = Object.values(adminUsers).filter(u => u && u.username);
-    const circulation = users.reduce((s, u) =>
-      s + (Number(u.credits) || 0), 0) + houseBankBalance();
-    $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
-    $("admin-stat-coins-sub").textContent =
-      fmtCredits(circulation) + " coins";
     renderCoinBusiness();
   });
 }
@@ -16330,7 +16492,7 @@ function applyAdminModalMode() {
   $("admin-modal-title").textContent = staffMode
     ? "🛡️ Staff · Edit user" : "👑 Owner Panel";
   $("admin-modal-sub").textContent = staffMode
-    ? "Rename ID, set Level/XP, country and pending email. Coin reload/minting, roles and Verified V go through the Owner."
+    ? "Rename ID, set Level/XP, country and pending email. Coin changes, roles and Verified V go through the Owner."
     : "All powers: members, coins, roles, rooms, reports and announcements.";
   $("admin-edit-scope").textContent = staffMode
     ? "(Owner/Staff)" : "(Owner only)";
@@ -16412,11 +16574,12 @@ async function loadAdminData() {
     $("admin-stat-online").textContent = users.filter(u => u.online).length;
     const circulation = users.reduce((sum, u) =>
       sum + (Number(u.credits) || 0), 0) + houseBankBalance();
-    const feesTotal = fees.reduce((sum, f) => sum + (Number(f.fee) || 0), 0);
     $("admin-stat-coins").textContent = "🪙 " + fmtShortCoins(circulation);
     $("admin-stat-coins-sub").textContent = fmtCredits(circulation) + " coins";
-    $("admin-stat-fees").textContent = "🪙 " + fmtShortCoins(feesTotal);
-    $("admin-stat-fees-sub").textContent = fmtCredits(feesTotal) + " coins";
+    $("admin-stat-fees").textContent =
+      "🪙 " + fmtShortCoins(houseBankBalance());
+    $("admin-stat-fees-sub").textContent =
+      "available " + fmtCredits(houseBankBalance());
     coinBizFees = fees;
     fetchHouseBank().then(() => renderCoinBusiness()).catch(() => {});
     db.ref("luckyDraws").once("value").then(snap => {
@@ -16699,26 +16862,19 @@ async function setUserRole(target, role, detailSuffix) {
     " → " + (role ? roleName(role) : "no role") +
     (detailSuffix ? " " + detailSuffix : "")).catch(() => {});
 }
-// reloadAmount (from the "🔄 Reload my coins" buttons) tops up the
-// founder's own account through this same path: transaction, coin
-// history and admin log included.
-async function adminChangeCoins(direction, reloadAmount) {
+// Owner adds/removes coins for OTHER users only. Owner account
+// gets coins by House Bank withdraw, never by personal reload.
+async function adminChangeCoins(direction) {
   if (!requireFounder() || adminBusy) return;
-  const target = reloadAmount
-    ? { uid: myUid, ...(adminUsers[myUid] || me) }
-    : adminTarget();
+  const target = adminTarget();
   if (!target) return adminError("Select a user first.");
-  const amount = reloadAmount
-    ? Math.floor(Number(reloadAmount))
-    : Math.floor(Number($("admin-coin-amount").value));
-  // Owner reload amount is any positive amount, subject to the
-  // Owner Coin Control daily creation/reload limit below; the
-  // 1,000,000 cap only applies to add/remove on other users.
-  if (!Number.isFinite(amount) || amount < 1 ||
-      (!reloadAmount && amount > 1000000))
-    return adminError(reloadAmount
-      ? "Enter a reload amount of at least 1 coin."
-      : "Enter a coin amount between 1 and 1,000,000.");
+  if (direction > 0 && (target.uid === myUid ||
+      target.role === "founder"))
+    return adminError("Owner account coins come from House Bank. " +
+      "Use Coin Business → House Bank → Owner account.");
+  const amount = Math.floor(Number($("admin-coin-amount").value));
+  if (!Number.isFinite(amount) || amount < 1 || amount > 1000000)
+    return adminError("Enter a coin amount between 1 and 1,000,000.");
   if (direction < 0 && !window.confirm(
       "Remove " + amount + " coins from " + target.username + "?"))
     return;
@@ -16735,8 +16891,8 @@ async function adminChangeCoins(direction, reloadAmount) {
       if (!existing || !existing.exists()) {
         const aggToday = aggregateCoinBusiness(
           adminUsers, coinBizFees, "today", now(), coinControl);
-        // House Bank recharge is unlimited: exclude from the
-        // personal daily creation/reload limit.
+        // House Bank recharge is unlimited and separate: exclude
+        // it from this daily limit for adding coins to users.
         const usedFromHistory = Math.max(0,
           aggToday.totals.created - aggToday.totals.houseCreated);
         await creationReserveRef.set(usedFromHistory).catch(() => {});
@@ -16748,7 +16904,7 @@ async function adminChangeCoins(direction, reloadAmount) {
       });
       if (!reserve.committed) {
         creationReserveRef = null;
-        return adminError("Daily creation/reload limit reached: 🪙 " +
+        return adminError("Daily limit for new coins added to users reached: 🪙 " +
           fmtCredits(check ? check.used : 0) + " / " +
           fmtCredits(coinControl.dailyCreationLimit) +
           " today (Nepal). Remaining 🪙 " +
@@ -16768,24 +16924,19 @@ async function adminChangeCoins(direction, reloadAmount) {
     const actual = direction > 0 ? amount : Math.max(0, before - after);
     recordCoinHistory(target.uid, direction > 0 ? actual : -actual,
       direction > 0 ? "admin_add" : "admin_remove",
-      reloadAmount ? "🔄 Reloaded coins (Admin)"
-        : direction > 0 ? "👑 Admin added coins" : "👑 Admin removed coins",
+      direction > 0 ? "👑 Owner added new coins" : "👑 Owner removed coins",
       { balanceAfter: after });
     await writeAdminLog(
-      reloadAmount ? "reload_coins"
-        : direction > 0 ? "add_coins" : "remove_coins", target, actual);
+      direction > 0 ? "add_coins" : "remove_coins", target, actual);
     if (target.uid === myUid && me) { me.credits = after; renderMe(); }
-    toast(reloadAmount
-      ? "🔄 Reloaded +" + fmtCredits(actual) +
-        " coins — balance 🪙 " + fmtCredits(after)
-      : direction > 0
-        ? "➕ Added " + actual + " coins to " + target.username
-        : "➖ Removed " + actual + " coins from " + target.username);
+    toast(direction > 0
+      ? "➕ Added " + actual + " new coins to " + target.username
+      : "➖ Removed " + actual + " coins from " + target.username);
     const circ = coinControlCirculationStatus(
       coinBizAgg ? coinBizAgg.totals.circulation + actual : 0,
       coinControl);
     if (direction > 0 && circ.level === "exceeded")
-      toast("🚨 Circulation target exceeded: 🪙 " +
+      toast("🚨 Total coins above warning level: 🪙 " +
         fmtCredits(circ.circulation) + " / " +
         fmtCredits(circ.target), 5000);
     await loadAdminDataAfterAction();
@@ -17324,7 +17475,7 @@ function renderAdminFees(fees) {
 function adminActionLabel(action) {
   return {
     add_coins: "➕ Added coins",
-    reload_coins: "🔄 Reloaded coins",
+    reload_coins: "🔄 Coins added (old record)",
     house_bank_recharge: "🏦 House Bank recharge",
     remove_coins: "➖ Removed coins",
     make_admin: "⭐ Made admin",
@@ -18170,7 +18321,7 @@ async function decideRoleApplicationCore(app, approve) {
           "Not enough coins — need 🪙 " + fmtCredits(amount) +
           ", you have 🪙 " + fmtCredits(deducted.after) +
           (isFounder()
-            ? ". Reload your coins first (🔄 Reload buttons above)."
+            ? ". Withdraw coins from House Bank to Owner account first (Owner Panel → Coin Business)."
             : ". Top up your coins first.") +
           " Application stays pending." };
       }
@@ -18718,7 +18869,7 @@ async function adminPanelBroadcast() {
 /* ---------------- Staff Panel (Owner + Staff role) --------
    Problems queue, supervision log, team list, PM + Edit user
    (ID/Level/country/email). Sellers/Admin never see this panel.
-   Coin reload/minting and roles stay Owner-only. */
+   Coin changes and roles stay Owner-only. */
 function staffError(msg) {
   const el = $("staff-error");
   el.textContent = msg || "";
@@ -18736,7 +18887,7 @@ async function openStaffPanel() {
     "You are " + roleBadge(me.role) +
     (isFounder()
       ? " — Owner: full control in the Owner Panel, plus Staff and Admin panels."
-      : " — Official Staff: solve problems, edit user ID/Level/country/email, help by PM. Coin reload goes through the Owner.");
+      : " — Official Staff: solve problems, edit user ID/Level/country/email, help by PM. Coin changes go through the Owner.");
   $("staff-modal").classList.remove("hidden");
   saveViewState();
   await loadStaffData();
@@ -21761,21 +21912,6 @@ function init() {
     }));
   $("admin-add-coins-btn").addEventListener("click", () => adminChangeCoins(1));
   $("admin-remove-coins-btn").addEventListener("click", () => adminChangeCoins(-1));
-  document.querySelectorAll("[data-admin-reload]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      adminChangeCoins(1, Number(btn.dataset.adminReload))));
-  $("admin-reload-custom-btn").addEventListener("click", () => {
-    if (!requireFounder()) return;
-    const raw = $("admin-reload-amount").value.trim();
-    const amount = Math.floor(Number(raw));
-    if (!raw || !Number.isFinite(amount) || amount < 1)
-      return adminError("Enter a reload amount of at least 1 coin.");
-    adminError("");
-    adminChangeCoins(1, amount);
-  });
-  $("admin-reload-amount").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") $("admin-reload-custom-btn").click();
-  });
   document.querySelectorAll("[data-admin-role]").forEach(btn =>
     btn.addEventListener("click", () =>
       adminSetRole(btn.dataset.adminRole || null, btn)));
