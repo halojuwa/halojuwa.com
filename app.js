@@ -3008,6 +3008,183 @@ const canUseAdminPanel = () => isStaff();
 // Store management is Owner + Staff ONLY (never Admin/sellers).
 const canManageStore = () => isFounder() || isStaffRole();
 const canResolveReports = () => isFounder() || isStaffRole();
+/* ---------------- Block / Report safety (v21d) ----------------
+   users/{me}/blockedUsers/{uid} = {username, role, ts}.
+   Blocking hides that user's PMs, posts, comments and room
+   messages behind a placeholder and stops PM / gift / transfer /
+   friend / follow in BOTH directions (client checks; the other
+   side is read from their blockedUsers). Owner/Staff/Admin (team)
+   cannot be blocked — report them instead; reporting works for
+   everyone. Unblock in Settings or on their profile. */
+const TEAM_ROLES = ["founder", "staff", "admin"];
+const isTeamRole = (role) => TEAM_ROLES.includes(role || "");
+const blockedByMe = (uid) => !!(uid && uid !== myUid && me &&
+  me.blockedUsers && me.blockedUsers[uid]);
+const blockedMeCache = {}; // uid -> {blocked, at} (they blocked me)
+async function theyBlockedMe(uid, knownProfile) {
+  if (!uid || uid === myUid || !myUid) return false;
+  if (knownProfile && knownProfile.blockedUsers)
+    return !!knownProfile.blockedUsers[myUid];
+  const c = blockedMeCache[uid];
+  if (c && now() - c.at < 60000) return c.blocked;
+  let blocked = false;
+  try {
+    const snap = await db.ref("users/" + uid + "/blockedUsers/" + myUid)
+      .once("value");
+    blocked = snap.exists();
+  } catch (e) { blocked = false; }
+  blockedMeCache[uid] = { blocked, at: now() };
+  return blocked;
+}
+async function blockStateWith(uid, knownProfile) {
+  return { iBlocked: blockedByMe(uid),
+    theyBlocked: await theyBlockedMe(uid, knownProfile) };
+}
+/* Guard for PM/gift/transfer/friend/follow. Returns true when the
+   action may continue; toasts and returns false when blocked. */
+async function ensureNotBlockedWith(target, action) {
+  if (!target || !target.uid || target.uid === myUid) return true;
+  const st = await blockStateWith(target.uid, target);
+  if (!st.iBlocked && !st.theyBlocked) return true;
+  toast(st.iBlocked
+    ? "🚫 You blocked @" + (target.username || "this user") +
+      ". Unblock in Settings to " + (action || "interact") + "."
+    : "🚫 You can't " + (action || "interact with") + " this user.");
+  return false;
+}
+const canBlockUser = (target) => !!target && !!target.uid &&
+  target.uid !== myUid && !isTeamRole(target.role);
+async function blockUser(target) {
+  if (!me || !ensureNotBanned() || !target || !target.uid) return false;
+  if (target.uid === myUid) { toast("You cannot block yourself."); return false; }
+  if (isTeamRole(target.role)) {
+    toast("🛡️ Owner/Staff/Admin cannot be blocked. Use 🚩 Report instead.");
+    return false;
+  }
+  if (blockedByMe(target.uid)) return true;
+  try {
+    const updates = {};
+    updates["users/" + myUid + "/blockedUsers/" + target.uid] = {
+      username: target.username || "", role: target.role || "", ts: now() };
+    // Blocking ends the connection both ways.
+    updates["users/" + myUid + "/friends/" + target.uid] = null;
+    updates["users/" + target.uid + "/friends/" + myUid] = null;
+    updates["users/" + myUid + "/following/" + target.uid] = null;
+    updates["users/" + target.uid + "/followers/" + myUid] = null;
+    updates["users/" + myUid + "/followers/" + target.uid] = null;
+    updates["users/" + target.uid + "/following/" + myUid] = null;
+    updates["friendRequests/" + myUid + "/" + target.uid] = null;
+    updates["friendRequests/" + target.uid + "/" + myUid] = null;
+    await db.ref().update(updates);
+    me.blockedUsers = me.blockedUsers || {};
+    me.blockedUsers[target.uid] = updates[
+      "users/" + myUid + "/blockedUsers/" + target.uid];
+    if (me.friends) delete me.friends[target.uid];
+    if (me.following) delete me.following[target.uid];
+    if (me.followers) delete me.followers[target.uid];
+    delete incomingFriendRequests[target.uid];
+    delete sentFriendRequests[target.uid];
+    const tab = findChatTab(chatTabKeyOf("pm", target.uid));
+    if (tab) closeChatTab(tab.key);
+    toast("🚫 Blocked @" + (target.username || "user") +
+      ". Their messages and posts are hidden. Unblock anytime in Settings.");
+    refreshAfterBlockChange(target.uid);
+    return true;
+  } catch (e) {
+    toast("Could not block. Check your connection and try again.");
+    return false;
+  }
+}
+async function unblockUser(uid, username) {
+  if (!me || !uid) return false;
+  try {
+    await db.ref("users/" + myUid + "/blockedUsers/" + uid).remove();
+    if (me.blockedUsers) delete me.blockedUsers[uid];
+    toast("✅ Unblocked @" + (username || "user") + ".");
+    refreshAfterBlockChange(uid);
+    return true;
+  } catch (e) {
+    toast("Could not unblock. Try again.");
+    return false;
+  }
+}
+function refreshAfterBlockChange(uid) {
+  try {
+    if (currentViewName === "settings") renderSettings();
+    if (currentViewName === "user-profile" && modalUser &&
+        modalUser.uid === uid) renderUserProfile();
+    if (currentViewName === "feed") renderFeed();
+    if (currentViewName === "friends") renderFriends();
+    refreshPmMoreSheet();
+  } catch (e) { /* block already saved; refresh is best-effort */ }
+}
+/* Report user / post / message -> reports/ queue for Owner+Staff.
+   Context carries target + evidence snippet so Staff can act
+   without hunting for the content. */
+let safetyReportCtx = null, safetyReportBusy = false;
+function openSafetyReport(ctx) {
+  if (!me || !ensureNotBanned() || !ctx || !ctx.targetUid) return;
+  if (ctx.targetUid === myUid) { toast("You cannot report yourself."); return; }
+  safetyReportCtx = ctx;
+  const kind = ctx.kind === "post" ? "post"
+    : ctx.kind === "message" ? "message" : "user";
+  $("safety-report-title").textContent = "🚩 Report " + kind;
+  $("safety-report-context").textContent =
+    "Reporting @" + (ctx.targetUsername || "user") +
+    (ctx.evidence ? " — “" + String(ctx.evidence).slice(0, 120) + "”" : "") +
+    ". Staff will check it. The other user is not told who reported.";
+  $("safety-report-details").value = "";
+  $("safety-report-error").classList.add("hidden");
+  $("safety-report-modal").classList.remove("hidden");
+  saveViewState();
+  if (!restoringView) $("safety-report-details").focus();
+}
+async function submitSafetyReport() {
+  if (!me || safetyReportBusy || !safetyReportCtx ||
+      !ensureNotBanned()) return;
+  const ctx = safetyReportCtx;
+  const reason = $("safety-report-category").value;
+  const details = $("safety-report-details").value.trim();
+  const err = $("safety-report-error");
+  if (details.length < 5) {
+    err.textContent = "Please add a few details for Staff (at least 5 characters).";
+    err.classList.remove("hidden");
+    return;
+  }
+  safetyReportBusy = true;
+  $("safety-report-submit-btn").disabled = true;
+  err.classList.add("hidden");
+  try {
+    const kind = ctx.kind || "user";
+    await db.ref("reports").push({
+      uid: myUid, username: me.username,
+      category: kind === "post" ? "Post"
+        : kind === "message" ? "Message" : "User",
+      reportType: kind, reason,
+      message: details.slice(0, 500),
+      targetUid: ctx.targetUid,
+      targetUsername: ctx.targetUsername || "",
+      targetRole: ctx.targetRole || "",
+      postId: ctx.postId || "", messageId: ctx.messageId || "",
+      roomId: ctx.roomId || "", roomName: ctx.roomName || "",
+      evidence: String(ctx.evidence || "").slice(0, 300),
+      status: "open", ts: now()
+    });
+    notifyOwner("🚩", "New " + kind + " report",
+      me.username + " reported @" + (ctx.targetUsername || "user") +
+      " (" + reason + ")", "safety_report");
+    $("safety-report-modal").classList.add("hidden");
+    safetyReportCtx = null;
+    toast("🚩 Report sent to Staff. Thank you for keeping HeyChum safe.");
+  } catch (e) {
+    err.textContent = "Could not send report. Check your connection and try again.";
+    err.classList.remove("hidden");
+  } finally {
+    safetyReportBusy = false;
+    $("safety-report-submit-btn").disabled = false;
+  }
+}
+
 const canEditUsers = () => isFounder() || isStaffRole();
 // Staff may edit Admin/seller/normal users, never Owner/Staff/self.
 // Owner may edit anyone (founder target protections stay in UI).
@@ -3771,7 +3948,8 @@ function setupNotifications() {
 function renderNotifications() {
   const list = $("notifications-list");
   if (!list) return;
-  list.innerHTML = myNotifications.length ? myNotifications.map(n => `
+  const visibleNotifs = myNotifications.filter(n => !blockedByMe(n.fromUid));
+  list.innerHTML = visibleNotifs.length ? visibleNotifs.map(n => `
     <button class="card-row notif-row${n.read ? "" : " unread"}" data-notif="${esc(n.id)}">
       <span class="notif-icon">${esc(n.icon || "🔔")}</span>
       <span class="card-info">
@@ -4356,7 +4534,7 @@ async function doLogin() {
   }
 }
 
-/* Forgot password (v21c): username OR email -> Firebase reset
+/* Forgot password (v21d): username OR email -> Firebase reset
    link. Privacy: the success message is identical whether or
    not an account matches, and the account email is never shown,
    so this cannot be used to probe which usernames/emails exist.
@@ -7654,9 +7832,13 @@ function renderSettings() {
     $("settings-blocked-note").textContent = ids.length
       ? ids.length + " blocked" : "No blocked users";
   const list = $("settings-blocked-list");
-  if (list) list.innerHTML = ids.map(uid =>
-    `<div class="settings-row"><span>🚫 ${esc(blocked[uid].username || uid)}</span>` +
-    `<button type="button" class="btn-soft" data-unblock="${esc(uid)}">Unblock</button></div>`
+  if (list) list.innerHTML = ids
+    .sort((a, b) => (blocked[b].ts || 0) - (blocked[a].ts || 0))
+    .map(uid =>
+    `<div class="settings-row"><span>🚫 @${esc(blocked[uid].username || uid)}` +
+    (blocked[uid].ts ? `<small>Blocked ${fmtDate(blocked[uid].ts)}</small>` : "") +
+    `</span>` +
+    `<button type="button" class="btn-soft" data-unblock="${esc(uid)}" data-unblock-name="${esc(blocked[uid].username || "")}">Unblock</button></div>`
   ).join("");
 }
 async function sendPasswordReset() {
@@ -9171,12 +9353,20 @@ function renderRoomUsers() {
         ? `<button type="button" class="mod-btn" data-unmod="${uid}" title="Remove moderator ${esc(u.username)}">🛡️−</button>`
         : `<button type="button" class="mod-btn" data-mod="${uid}" title="Make ${esc(u.username)} moderator">🛡️+</button>`)
       : "";
+    const safetyBtns = uid === myUid ? "" :
+      `<button type="button" class="mod-btn" data-report-user="${uid}" title="Report ${esc(u.username)}">🚩</button>` +
+      (canBlockUser({ uid, role: u.role })
+        ? (blockedByMe(uid)
+          ? `<button type="button" class="mod-btn" data-unblock-user="${uid}" title="Unblock ${esc(u.username)}">✅</button>`
+          : `<button type="button" class="mod-btn" data-block-user="${uid}" title="Block ${esc(u.username)}">🚫</button>`)
+        : "");
     if (!moderate || uid === myUid || !canModTarget(u.role, u, uid))
-      return assignBtn ? `<span class="user-chip-wrap">${chip}${assignBtn}</span>` : chip;
-    return `<span class="user-chip-wrap">${chip}${assignBtn}
+      return (assignBtn || safetyBtns)
+        ? `<span class="user-chip-wrap">${chip}${assignBtn}${safetyBtns}</span>` : chip;
+    return `<span class="user-chip-wrap">${chip}${assignBtn}${safetyBtns}
       <button type="button" class="mod-btn" data-kick="${uid}" title="Kick ${esc(u.username)}">👢</button>
       <button type="button" class="mod-btn" data-mute="${uid}" title="Mute ${esc(u.username)} 10 min">🔇</button>
-      <button type="button" class="mod-btn" data-room-ban="${uid}" title="Ban ${esc(u.username)} from room">🚫</button>
+      <button type="button" class="mod-btn" data-room-ban="${uid}" title="Ban ${esc(u.username)} from room">⛔</button>
     </span>`;
   }).join("") || `<span class="card-sub">Nobody here yet</span>`;
   html += `<div class="room-id-legend">
@@ -9211,6 +9401,28 @@ function renderRoomUsers() {
     btn.addEventListener("click", () => setRoomModerator(btn.dataset.mod, true)));
   panel.querySelectorAll("[data-unmod]").forEach(btn =>
     btn.addEventListener("click", () => setRoomModerator(btn.dataset.unmod, false)));
+  panel.querySelectorAll("[data-report-user]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const u = (lastRoomUsers || {})[btn.dataset.reportUser] || {};
+      openSafetyReport({ kind: "user", targetUid: btn.dataset.reportUser,
+        targetUsername: u.username || "", targetRole: u.role || "",
+        roomId: currentRoom ? currentRoom.id : "",
+        roomName: currentRoom ? currentRoom.name : "" });
+    }));
+  panel.querySelectorAll("[data-block-user]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      const u = (lastRoomUsers || {})[btn.dataset.blockUser] || {};
+      if (!twoTapConfirm(btn, "🚫 Tap again to block @" + (u.username || "user")))
+        return;
+      if (await blockUser({ uid: btn.dataset.blockUser,
+          username: u.username, role: u.role })) renderRoomUsers();
+    }));
+  panel.querySelectorAll("[data-unblock-user]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      const u = (lastRoomUsers || {})[btn.dataset.unblockUser] || {};
+      if (await unblockUser(btn.dataset.unblockUser, u.username))
+        renderRoomUsers();
+    }));
 }
 
 /* Entry bubble (Store > Bubbles): "username [level] has
@@ -9262,6 +9474,14 @@ function renderRoomEntryBubble(u) {
 }
 function renderRoomMessage(m, key, animate) {
   const box = $("room-messages");
+  const senderUid = m.uid || m.fromUid || "";
+  if (senderUid && blockedByMe(senderUid) && !isStaff()) {
+    const div = document.createElement("div");
+    div.className = "system-msg blocked-msg";
+    div.textContent = "🚫 Message from a blocked user hidden";
+    box.appendChild(div);
+    return;
+  }
   if (animate !== false) maybeAnimatePremium(m, key, roomEnteredAt - 2000);
   if (m.system) {
     const div = document.createElement("div");
@@ -9279,9 +9499,17 @@ function renderRoomMessage(m, key, animate) {
       <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${m.level || 1}</span></div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
         : `<div class="msg-text">${esc(m.text)}</div>`}
-      <div class="msg-time">${fmtTime(m.ts)}</div>
+      <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
+        ` <button type="button" class="msg-report-btn" data-report-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
   bindUserRows(div);
+  const repBtn = div.querySelector("[data-report-message]");
+  if (repBtn) repBtn.addEventListener("click", () =>
+    openSafetyReport({ kind: "message", targetUid: m.uid,
+      targetUsername: m.username || "", targetRole: m.role || "",
+      messageId: key || "", roomId: currentRoom ? currentRoom.id : "",
+      roomName: currentRoom ? currentRoom.name : "",
+      evidence: m.text || "" }));
   const redBtn = div.querySelector("[data-red-grab]");
   if (redBtn) {
     redBtn.addEventListener("click", () =>
@@ -9658,7 +9886,7 @@ function renderGiftRecipients(query) {
   const q = String(query || "").trim().toLowerCase();
   const users = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
-    .filter(u => u.username && u.uid !== myUid && !u.banned)
+    .filter(u => u.username && u.uid !== myUid && !u.banned && !blockedByMe(u.uid))
     .filter(u => !q || u.username.toLowerCase().includes(q))
     .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
       a.username.localeCompare(b.username))
@@ -9733,6 +9961,8 @@ async function sendGift(gift) {
     toast("You cannot send a gift to yourself 🎁");
     return;
   }
+  if (giftTarget &&
+      !(await ensureNotBlockedWith(giftTarget, "send a gift to"))) return;
   if ((me.credits || 0) < gift.price) {
     toast("Not enough coins for " + gift.name + " 🪙");
     return;
@@ -10015,11 +10245,40 @@ function renderUserProfile() {
   followBtn.textContent = isFollowing ? "✓ Following" : "➕ Follow";
   followBtn.classList.toggle("following", isFollowing);
   $("up-buy-btn").classList.toggle("hidden", !isSellerRole(u.role));
+  // Block/report state (v21d)
+  const iBlocked = blockedByMe(u.uid);
+  const blockBtn = $("up-block-btn");
+  if (blockBtn) {
+    blockBtn.classList.toggle("hidden", !canBlockUser(u) && !iBlocked);
+    blockBtn.textContent = iBlocked ? "✅ Unblock" : "🚫 Block";
+  }
+  const banner = $("up-block-banner");
+  const applyBlockUI = (theyBlocked) => {
+    const blocked = iBlocked || theyBlocked;
+    if (banner) {
+      banner.classList.toggle("hidden", !blocked);
+      banner.textContent = iBlocked
+        ? "🚫 You blocked @" + u.username +
+          ". Their posts and messages are hidden. Tap Unblock to undo."
+        : blocked ? "🚫 You can't interact with this user." : "";
+    }
+    ["up-pm-btn", "up-gift-btn", "up-transfer-btn", "up-buy-btn"]
+      .forEach(id => { const b = $(id); if (b) b.disabled = blocked; });
+    if (blocked) {
+      friendBtn.disabled = true;
+      followBtn.disabled = true;
+    } else {
+      followBtn.disabled = false;
+    }
+  };
+  applyBlockUI(false);
+  theyBlockedMe(u.uid, u).then(applyBlockUI).catch(() => {});
   loadProfileSections("up", u.uid);
 }
 
 async function sendFriendRequestTo(target) {
   if (!ensureNotBanned() || !target || target.uid === myUid) return false;
+  if (!(await ensureNotBlockedWith(target, "add"))) return false;
   if (me.friends && me.friends[target.uid]) return false;
   await db.ref("friendRequests/" + target.uid + "/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color, role: me.role || "",
@@ -10121,7 +10380,7 @@ function renderFriends() {
   listen(db.ref("friendRequests/" + myUid), "value", (snap) => {
     const reqs = snap.exists() ? snap.val() : {};
     incomingFriendRequests = reqs;
-    const ids = Object.keys(reqs);
+    const ids = Object.keys(reqs).filter(uid => !blockedByMe(uid));
     $("requests-list").innerHTML = ids.length ? ids.map(uid => `
       <div class="card-row">
         ${avatarHTML(reqs[uid])}
@@ -10164,7 +10423,9 @@ function renderFriends() {
   // PM threads
   listen(db.ref("pmThreads/" + myUid), "value", (snap) => {
     const threads = snap.exists() ? snap.val() : {};
-    const ids = Object.keys(threads).sort((a, b) => (threads[b].ts || 0) - (threads[a].ts || 0));
+    const ids = Object.keys(threads)
+      .filter(uid => !blockedByMe(uid))
+      .sort((a, b) => (threads[b].ts || 0) - (threads[a].ts || 0));
     $("pm-threads").innerHTML = ids.length ? ids.map(uid => `
       <button class="card-row" data-pm="${uid}">
         ${avatarHTML(threads[uid])}
@@ -10181,6 +10442,9 @@ function renderFriends() {
 }
 
 async function acceptRequest(fromUid) {
+  const fromUser = allUsers[fromUid] || incomingFriendRequests[fromUid] || {};
+  if (!(await ensureNotBlockedWith(
+      { uid: fromUid, username: fromUser.username }, "add"))) return;
   await db.ref("users/" + myUid + "/friends/" + fromUid).set(true);
   await db.ref("users/" + fromUid + "/friends/" + myUid).set(true);
   await db.ref("friendRequests/" + myUid + "/" + fromUid).remove();
@@ -10192,6 +10456,14 @@ async function acceptRequest(fromUid) {
 
 /* ---------------- Private chat ---------------- */
 function renderPMMessage(m, key, animate) {
+  const senderUid = m.uid || m.fromUid || "";
+  if (senderUid && blockedByMe(senderUid)) {
+    const div = document.createElement("div");
+    div.className = "system-msg blocked-msg";
+    div.textContent = "🚫 Message from a blocked user hidden";
+    $("pm-messages").appendChild(div);
+    return;
+  }
   if (animate !== false)
     maybeAnimatePremium(m, key, pmOpenedAt - 2000);
   const mine = m.uid === myUid;
@@ -10203,7 +10475,8 @@ function renderPMMessage(m, key, animate) {
     <div class="msg-body">
       <div class="msg-name" style="color:${esc(m.color || "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}</div>`}
-      <div class="msg-time">${fmtTime(m.ts)}</div>
+      <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
+        ` <button type="button" class="msg-report-btn" data-report-pm-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
   const redBtn = div.querySelector("[data-red-grab]");
   if (redBtn) {
@@ -10211,6 +10484,11 @@ function renderPMMessage(m, key, animate) {
       grabRedEnvelope(redBtn.dataset.redGrab));
     refreshRedEnvelopeCard(redBtn.dataset.redGrab);
   }
+  const repBtn = div.querySelector("[data-report-pm-message]");
+  if (repBtn) repBtn.addEventListener("click", () =>
+    openSafetyReport({ kind: "message", targetUid: m.uid,
+      targetUsername: m.username || "", targetRole: m.role || "",
+      messageId: key || "", evidence: m.text || "" }));
   $("pm-messages").appendChild(div);
 }
 async function openPM(uid) {
@@ -10224,6 +10502,9 @@ async function openPM(uid) {
     if (!snap.exists()) return toast("User not found.");
     u = snap.val();
   }
+  if (!(await ensureNotBlockedWith(
+      { uid, username: u.username, blockedUsers: u.blockedUsers },
+      "message"))) return;
   const pm = { uid, username: u.username, avatar: u.avatar,
     color: u.color, level: levelFromXP(u.xp), role: u.role || "",
     online: u.online, presenceStatus: u.presenceStatus,
@@ -10239,6 +10520,7 @@ async function sendPM() {
   const input = $("pm-input");
   const text = input.value.trim();
   if (!text || !currentPM) return;
+  if (!(await ensureNotBlockedWith(currentPM, "message"))) return;
   input.value = "";
   $("pm-emoji-bar").classList.add("hidden");
   const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", equippedFrame: me.equippedFrame || "", emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now() };
@@ -10278,6 +10560,15 @@ function postAuthorPublic(author, post, atTs) {
 }
 function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
   if (!post || !post.uid || !viewer || !viewer.uid) return false;
+  // Blocked either way: hidden (Owner/Staff still see for moderation).
+  const viewerTeam = viewer.role === "founder" || viewer.role === "staff";
+  if (!viewerTeam && post.uid !== viewer.uid) {
+    const vBlocked = viewer.blockedUsers || {};
+    const aBlocked = (author && author.blockedUsers) || {};
+    const origUid = post.sharedFrom && post.sharedFrom.uid;
+    if (vBlocked[post.uid] || aBlocked[viewer.uid] ||
+        (origUid && vBlocked[origUid])) return false;
+  }
   if (post.pinned) return true; // pinned: top of every feed
   if (viewer.role === "founder" || viewer.role === "staff")
     return true; // Owner/Staff see all (pin + moderation)
@@ -10422,6 +10713,7 @@ function postActionsHTML(p) {
       </span>
       <button type="button" data-comments="${esc(p.id)}">💬 ${commentCount || ""} Comment</button>
       <button type="button" data-share-post="${esc(p.id)}">↗️ Share${shareCount ? " " + shareCount : ""}</button>
+      ${p.uid && p.uid !== myUid ? `<button type="button" data-report-post="${esc(p.id)}" data-report-post-uid="${esc(p.uid)}" data-report-post-name="${esc(p.username || "")}" data-report-post-role="${esc(p.role || "")}" data-report-post-text="${esc(String(p.text || "").slice(0, 200))}">🚩 Report</button>` : ""}
       ${pinButtonHTML(p)}
     </div>`;
 }
@@ -10476,6 +10768,13 @@ function bindPostActions(container, onChange) {
     el.addEventListener("click", () => openComments(el.dataset.comments)));
   container.querySelectorAll("[data-share-post]").forEach(el =>
     el.addEventListener("click", () => openSharePost(el.dataset.sharePost)));
+  container.querySelectorAll("[data-report-post]").forEach(el =>
+    el.addEventListener("click", () =>
+      openSafetyReport({ kind: "post", postId: el.dataset.reportPost,
+        targetUid: el.dataset.reportPostUid,
+        targetUsername: el.dataset.reportPostName,
+        targetRole: el.dataset.reportPostRole,
+        evidence: el.dataset.reportPostText })));
   container.querySelectorAll("[data-pin-post]").forEach(el =>
     el.addEventListener("click", async () => {
       await togglePinPost(el.dataset.pinPost, !!el.dataset.pinned);
@@ -10673,6 +10972,13 @@ async function openComments(postId) {
   ref.on("child_added", (snap) => {
     const c = snap.val();
     const div = document.createElement("div");
+    if (c.uid && blockedByMe(c.uid) && !isStaff()) {
+      div.className = "comment blocked-msg";
+      div.textContent = "🚫 Comment from a blocked user hidden";
+      $("comments-list").appendChild(div);
+      scrollBottom($("comments-list"));
+      return;
+    }
     div.className = "comment";
     div.innerHTML = `${avatarHTML(c)}
       <div class="comment-body">
@@ -10941,6 +11247,8 @@ document.addEventListener("click", (e) => {
 async function toggleFollowUser(target) {
   if (!ensureNotBanned() || !target || target.uid === myUid) return false;
   const isFollowing = !!(me.following && me.following[target.uid]);
+  if (!isFollowing &&
+      !(await ensureNotBlockedWith(target, "follow"))) return false;
   try {
     if (isFollowing) {
       await db.ref("users/" + myUid + "/following/" + target.uid).remove();
@@ -19235,6 +19543,8 @@ function renderReports(listId, reports, context) {
         <span class="report-category">${esc(r.category || "Other")}</span>
       </div>
       <div class="card-sub">${r.ts ? fmtDate(r.ts) + " · " + fmtTime(r.ts) : ""}</div>
+      ${r.targetUsername ? `<div class="card-sub">🚩 Reported @${esc(r.targetUsername)}${r.reason ? " · " + esc(r.reason) : ""}${r.roomName ? " · in " + esc(r.roomName) : ""}${r.postId ? " · post " + esc(r.postId) : ""}</div>` : ""}
+      ${r.evidence ? `<p class="report-message report-evidence">“${esc(r.evidence)}”</p>` : ""}
       <p class="report-message">${esc(r.message || "")}</p>
       <input class="field report-note" type="text" maxlength="300"
         data-report-note="${esc(r.id)}"
@@ -21611,6 +21921,12 @@ async function submitTransferCoins() {
     const target = { uid: targetUid, ...targetSnap.val() };
     if (target.banned)
       return tcError("That user is banned and cannot receive coins.");
+    const blockSt = await blockStateWith(targetUid, target);
+    if (blockSt.iBlocked || blockSt.theyBlocked)
+      return tcError(blockSt.iBlocked
+        ? "🚫 You blocked @" + target.username +
+          ". Unblock in Settings to transfer coins."
+        : "🚫 You can't transfer coins to this user.");
     const block = transferBlockReason(me.role, me.uplineUid, target);
     if (block) return tcError(block);
     // MPIN: create-flow first when the user has none.
@@ -22003,7 +22319,16 @@ function refreshRoomMoreSheet() {
 }
 function refreshPmMoreSheet() {
   const btn = $("pm-more-friend-btn");
-  if (!currentPM) return;
+  if (!currentPM || !btn) return;
+  const blockBtn = $("pm-more-block-btn");
+  if (blockBtn) {
+    const iBlocked = blockedByMe(currentPM.uid);
+    blockBtn.classList.toggle("hidden",
+      !canBlockUser(currentPM) && !iBlocked);
+    blockBtn.textContent = iBlocked
+      ? "✅ Unblock " + currentPM.username
+      : "🚫 Block " + currentPM.username;
+  }
   const isFriend = !!(me && me.friends && me.friends[currentPM.uid]);
   if (isFriend) {
     btn.textContent = "✓ Friends with " + currentPM.username;
@@ -22137,10 +22462,7 @@ function init() {
         .remove().catch(() => toast("Could not delete announcement."));
       renderAnnouncements();
     } else if (ub) {
-      await db.ref("users/" + myUid + "/blockedUsers/" +
-        ub.dataset.unblock).remove().catch(() => {});
-      if (me.blockedUsers) delete me.blockedUsers[ub.dataset.unblock];
-      renderSettings(); toast("Unblocked ✓");
+      await unblockUser(ub.dataset.unblock, ub.dataset.unblockName);
     }
   });
   const prefToggle = (id, apply) => $(id).addEventListener("change", (e) => {
@@ -22189,7 +22511,7 @@ function init() {
   $("show-login").addEventListener("click", (e) => { e.preventDefault(); showAuth("login"); });
   // v21a: Terms/Rules are real pages (terms.html), linked from signup/footer.
   $("login-btn").addEventListener("click", doLogin);
-  // v21c forgot password + show/hide password eyes (login + signup).
+  // v21d forgot password + show/hide password eyes (login + signup).
   $("forgot-password-link").addEventListener("click", (e) => {
     e.preventDefault(); openForgotPassword();
   });
@@ -22554,8 +22876,42 @@ function init() {
     if (modalUser) openSellers(modalUser.uid, "user-profile");
   });
   $("up-report-btn").addEventListener("click", () => {
-    if (modalUser) openHelp({ category: "User",
-      message: "Report user @" + modalUser.username + ": " });
+    if (modalUser) openSafetyReport({ kind: "user",
+      targetUid: modalUser.uid, targetUsername: modalUser.username,
+      targetRole: modalUser.role || "" });
+  });
+  $("up-block-btn").addEventListener("click", async (e) => {
+    if (!modalUser) return;
+    if (blockedByMe(modalUser.uid)) {
+      await unblockUser(modalUser.uid, modalUser.username);
+      renderUserProfile();
+      return;
+    }
+    if (!twoTapConfirm(e.currentTarget,
+        "🚫 Tap again to block @" + modalUser.username)) return;
+    if (await blockUser(modalUser)) renderUserProfile();
+  });
+  $("safety-report-submit-btn").addEventListener("click",
+    submitSafetyReport);
+  $("pm-more-report-btn").addEventListener("click", () => {
+    if (!currentPM) return;
+    closeChatPanels();
+    openSafetyReport({ kind: "user", targetUid: currentPM.uid,
+      targetUsername: currentPM.username,
+      targetRole: currentPM.role || "" });
+  });
+  $("pm-more-block-btn").addEventListener("click", async (e) => {
+    if (!currentPM) return;
+    if (blockedByMe(currentPM.uid)) {
+      await unblockUser(currentPM.uid, currentPM.username);
+      refreshPmMoreSheet();
+      return;
+    }
+    if (!twoTapConfirm(e.currentTarget,
+        "🚫 Tap again to block @" + currentPM.username)) return;
+    const target = { ...currentPM };
+    closeChatPanels();
+    await blockUser(target); // also closes this PM tab
   });
   bindProfileTabs("data-my-tab", "my");
   bindProfileTabs("data-up-tab", "up");

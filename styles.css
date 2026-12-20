@@ -2645,3 +2645,21 @@ body[data-chat-bg="midnight"] #pm-messages {
 .install-steps{text-align:left;background:var(--field);border-radius:16px;padding:14px 16px;margin:14px 0;line-height:1.55}
 .install-steps ol{margin:8px 0 0 20px}
 .install-steps li{margin:7px 0}
+
+/* Block / Report safety (v21d) */
+.profile-actions .btn-block { color: #ff8a80; }
+.block-banner {
+  margin: 10px 14px 0; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255, 82, 82, .14); color: #ffab91;
+  border: 1px solid rgba(255, 82, 82, .45);
+  font-size: 13.5px; font-weight: 600; line-height: 1.45;
+}
+.blocked-msg { opacity: .75; font-style: italic; }
+.msg-report-btn {
+  background: none; border: 0; padding: 0 2px; cursor: pointer;
+  font-size: 11px; opacity: .55; vertical-align: middle;
+}
+.msg-report-btn:active { opacity: 1; }
+.report-evidence {
+  border-left: 3px solid var(--pink); padding-left: 8px; opacity: .9;
+}
