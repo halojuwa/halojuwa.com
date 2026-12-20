@@ -7549,11 +7549,24 @@ async function completePendingEmailChange() {
 
 /* ---------------- XP & credits ---------------- */
 async function addXP(amount, announceRoomId) {
-  if (!me) return;
-  const before = levelFromXP(me.xp);
-  const newXP = (me.xp || 0) + amount;
+  if (!me || !myUid || !amount) return;
+  const amt = Math.floor(Number(amount) || 0);
+  if (!amt) return;
+  // Transaction on the xp child (applyLocally=false so an
+  // uncached node reads the real server value, v20o lesson):
+  // concurrent XP gains in other tabs/rooms can never be
+  // overwritten by a stale local me.xp.
+  let beforeXP = null;
+  const result = await db.ref("users/" + myUid + "/xp")
+    .transaction((cur) => {
+      beforeXP = Number(cur) || 0;
+      return Math.max(0, beforeXP + amt);
+    }, null, false);
+  const newXP = Number(result.snapshot.val()) || 0;
+  const before = levelFromXP(beforeXP == null ? newXP - amt : beforeXP);
   const after = levelFromXP(newXP);
-  await db.ref("users/" + myUid).update({ xp: newXP, level: after });
+  me.xp = newXP; me.level = after;
+  await db.ref("users/" + myUid + "/level").set(after).catch(() => {});
   if (after > before) {
     toast("🎉 Level up! You are now level " + after);
     if (announceRoomId) {
@@ -7563,15 +7576,30 @@ async function addXP(amount, announceRoomId) {
       });
     }
   }
+  return newXP;
 }
 async function changeCredits(delta, type, label) {
   // Everyone pays the same way, founder included.
-  if (!delta) return me.credits || 0;
-  const newBal = Math.max(0, (me.credits || 0) + delta);
-  me.credits = newBal; // keep local copy in sync for back-to-back debit/credit
-  await db.ref("users/" + myUid).update({ credits: newBal });
-  recordCoinHistory(myUid, delta, type || (delta > 0 ? "bonus" : "other"),
-    label || (delta > 0 ? "Coins received" : "Coins spent"),
+  if (!me || !myUid) return 0;
+  const amt = Math.floor(Number(delta) || 0);
+  if (!amt) return me.credits || 0;
+  // Transaction on the credits child (applyLocally=false):
+  // the delta applies to the real server balance, so a
+  // concurrent credit/debit elsewhere is never overwritten
+  // by a stale local me.credits. Balance never goes below 0;
+  // history records the amount actually applied.
+  let beforeBal = null;
+  const result = await db.ref("users/" + myUid + "/credits")
+    .transaction((cur) => {
+      beforeBal = Number(cur) || 0;
+      return Math.max(0, beforeBal + amt);
+    }, null, false);
+  const newBal = Number(result.snapshot.val()) || 0;
+  const applied = beforeBal == null ? amt : newBal - beforeBal;
+  me.credits = newBal;
+  if (applied) recordCoinHistory(myUid, applied,
+    type || (applied > 0 ? "bonus" : "other"),
+    label || (applied > 0 ? "Coins received" : "Coins spent"),
     { balanceAfter: newBal });
   renderMe();
   return newBal;
@@ -8297,12 +8325,13 @@ async function setRoomLockSilence(kind, on) {
     return false;
   }
 }
-async function banRoomUser(uid) {
-  const target = modTarget(uid);
-  if (!target) return;
-  if (!window.confirm("Ban " + target.username + " from " +
-      currentRoom.name + "? They cannot re-enter this room."))
-    return;
+async function banRoomUser(uid, opts) {
+  opts = opts || {};
+  const target = modTarget(uid, opts.target);
+  if (!target) return false;
+  if (!opts.skipConfirm && !window.confirm("Ban " + target.username +
+      " from " + currentRoom.name + "? They cannot re-enter this room."))
+    return false;
   const roomId = currentRoom.id;
   try {
     await db.ref("rooms/" + roomId + "/banned/" + uid).set(now());
@@ -8316,7 +8345,8 @@ async function banRoomUser(uid) {
       { uid, username: target.username }, 0, currentRoom.name)
       .catch(() => {});
     toast("🚫 Banned " + target.username + " from this room");
-  } catch (e) { toast("Ban failed. Try again."); }
+    return true;
+  } catch (e) { toast("Ban failed. Try again."); return false; }
 }
 function createRoomError(msg) {
   const el = $("cr-error");
@@ -8511,8 +8541,8 @@ function canModTarget(targetRole, targetUser) {
     return false;
   return modRank(targetRole) === 0; // room owner in own room
 }
-function modTarget(uid) {
-  const target = lastRoomUsers[uid];
+function modTarget(uid, knownTarget) {
+  const target = lastRoomUsers[uid] || knownTarget;
   if (!target || !currentRoom || !canModerateRoom(currentRoom)) return null;
   if (uid === myUid) { toast("You cannot moderate yourself."); return null; }
   if (target.role === "founder") {
@@ -8529,11 +8559,13 @@ function modTarget(uid) {
   }
   return target;
 }
-async function kickRoomUser(uid) {
-  const target = modTarget(uid);
-  if (!target) return;
-  if (!window.confirm("Kick " + target.username + " from " +
-      currentRoom.name + "? They cannot re-enter for 10 minutes.")) return;
+async function kickRoomUser(uid, opts) {
+  opts = opts || {};
+  const target = modTarget(uid, opts.target);
+  if (!target) return false;
+  if (!opts.skipConfirm && !window.confirm("Kick " + target.username +
+      " from " + currentRoom.name +
+      "? They cannot re-enter for 10 minutes.")) return false;
   const roomId = currentRoom.id;
   try {
     await db.ref("rooms/" + roomId + "/kicked/" + uid).set(now());
@@ -8545,24 +8577,33 @@ async function kickRoomUser(uid) {
     writeAdminLog("kick_user", { uid, username: target.username }, 0,
       currentRoom.name).catch(() => {});
     toast("👢 Kicked " + target.username);
-  } catch (e) { toast("Kick failed. Try again."); }
+    return true;
+  } catch (e) { toast("Kick failed. Try again."); return false; }
 }
-async function muteRoomUser(uid) {
-  const target = modTarget(uid);
-  if (!target) return;
-  if (!window.confirm("Mute " + target.username + " for 10 minutes?")) return;
+async function muteRoomUser(uid, opts) {
+  opts = opts || {};
+  const minutes = Math.min(1440, Math.max(1,
+    Math.floor(Number(opts.minutes) || 10)));
+  const target = modTarget(uid, opts.target);
+  if (!target) return false;
+  if (!opts.skipConfirm &&
+      !window.confirm("Mute " + target.username + " for " +
+        minutes + " minutes?")) return false;
   const roomId = currentRoom.id;
   try {
-    await db.ref("rooms/" + roomId + "/muted/" + uid).set(now() + MUTE_MS);
+    await db.ref("rooms/" + roomId + "/muted/" + uid)
+      .set(now() + minutes * 60000);
     await db.ref("rooms/" + roomId + "/messages").push({
       system: true, ts: now(),
-      text: "🔇 " + target.username + " was muted for 10 minutes by " +
-        me.username + "."
+      text: "🔇 " + target.username + " was silenced for " + minutes +
+        " minutes by " + me.username + "."
     });
     writeAdminLog("mute_user", { uid, username: target.username }, 0,
       currentRoom.name).catch(() => {});
-    toast("🔇 Muted " + target.username + " for 10 minutes");
-  } catch (e) { toast("Mute failed. Try again."); }
+    toast("🔇 Silenced " + target.username + " for " + minutes +
+      " minutes");
+    return true;
+  } catch (e) { toast("Silence failed. Try again."); return false; }
 }
 // Rename/delete are Owner/Staff/Admin only. Room owners (incl. sellers
 // in their own room) keep topic/kick/mute there but cannot rename
@@ -8929,11 +8970,149 @@ function renderRoomMessage(m, key, animate) {
   box.appendChild(div);
 }
 
+/* Room slash commands (v20x), MigX-style typing, own wording:
+   /kick username · /silence username [minutes] · /ban username
+   /unkick /unsilence /unban username · /bump username ·
+   /commands. Kick/silence/ban + undo need room owner or
+   Owner/Staff/Admin, hierarchy + VIP protection via
+   modTarget/canModTarget (room owner never touches team/VIP;
+   Admin never Staff/Owner; Staff never Owner). Bump is for
+   everyone, 60s cooldown per target. */
+const ROOM_COMMANDS_HELP = "⌨️ Room commands: /kick username · " +
+  "/silence username 10 · /ban username · /unkick username · " +
+  "/unsilence username · /unban username · /bump username";
+const bumpCooldowns = {};
+function parseRoomCommand(text) {
+  const m = String(text || "").trim()
+    .match(/^\/(\w+)(?:\s+@?([\w.-]+))?(?:\s+(\d+))?\s*$/);
+  if (!m) return null;
+  const cmd = m[1].toLowerCase();
+  const known = ["kick", "silence", "mute", "ban", "unkick",
+    "unsilence", "unmute", "unban", "bump", "commands", "help"];
+  if (!known.includes(cmd)) return null;
+  return { cmd, username: (m[2] || "").toLowerCase(),
+    minutes: m[3] ? Number(m[3]) : null };
+}
+async function resolveCommandTarget(username) {
+  const name = String(username || "").replace(/^@/, "").toLowerCase();
+  if (!name) return null;
+  for (const uid of Object.keys(lastRoomUsers || {})) {
+    const u = lastRoomUsers[uid];
+    if (u && String(u.username || "").toLowerCase() === name)
+      return { uid, ...u };
+  }
+  for (const uid of Object.keys(allUsers || {})) {
+    const u = allUsers[uid];
+    if (u && String(u.username || "").toLowerCase() === name)
+      return { uid, ...u };
+  }
+  try {
+    const snap = await db.ref("usernames/" + name).once("value");
+    const val = snap.exists() ? snap.val() : null;
+    if (val && val.uid) {
+      const prof = await db.ref("users/" + val.uid).once("value");
+      if (prof.exists())
+        return { uid: val.uid, username: name, ...prof.val() };
+      return { uid: val.uid, username: name, role: "" };
+    }
+  } catch (e) { /* not found below */ }
+  return null;
+}
+async function undoRoomMod(kind, target) {
+  // kind: kicked | muted | banned
+  const checked = modTarget(target.uid, target);
+  if (!checked) return false;
+  const roomId = currentRoom.id;
+  const label = kind === "kicked" ? "unkicked"
+    : kind === "muted" ? "unsilenced" : "unbanned";
+  const icon = kind === "kicked" ? "👢" : kind === "muted" ? "🔊" : "✅";
+  try {
+    await db.ref("rooms/" + roomId + "/" + kind + "/" + target.uid)
+      .remove();
+    await db.ref("rooms/" + roomId + "/messages").push({
+      system: true, ts: now(),
+      text: icon + " " + target.username + " was " + label +
+        " by " + me.username + "."
+    });
+    writeAdminLog("room_" + label,
+      { uid: target.uid, username: target.username }, 0,
+      currentRoom.name).catch(() => {});
+    toast(icon + " " + target.username + " " + label);
+    return true;
+  } catch (e) { toast("Could not " + label.replace(/d$/, "") +
+    ". Try again."); return false; }
+}
+async function handleRoomCommand(text) {
+  const parsed = parseRoomCommand(text);
+  if (!parsed || !currentRoom) return false;
+  const { cmd, username, minutes } = parsed;
+  if (cmd === "commands" || cmd === "help") {
+    toast(ROOM_COMMANDS_HELP, 9000);
+    return true;
+  }
+  if (!username) {
+    toast("Use /" + cmd + " username" +
+      (cmd === "silence" || cmd === "mute" ? " [minutes]" : "") +
+      " — " + ROOM_COMMANDS_HELP, 7000);
+    return true;
+  }
+  const target = await resolveCommandTarget(username);
+  if (!target) {
+    toast("👤 User @" + username + " not found.");
+    return true;
+  }
+  if (target.uid === myUid) {
+    toast(cmd === "bump" ? "🔔 You cannot bump yourself."
+      : "You cannot moderate yourself.");
+    return true;
+  }
+  if (cmd === "bump") {
+    const last = bumpCooldowns[target.uid] || 0;
+    const wait = Math.ceil((60000 - (now() - last)) / 1000);
+    if (wait > 0) {
+      toast("🔔 Bump cooldown — try again in " + wait + "s.");
+      return true;
+    }
+    bumpCooldowns[target.uid] = now();
+    await db.ref("rooms/" + currentRoom.id + "/messages").push({
+      system: true, ts: now(),
+      text: "🔔 " + me.username + " bumped " + target.username +
+        " — come chat!"
+    }).catch(() => {});
+    notifyUser(target.uid, "🔔", me.username + " bumped you",
+      "Come chat in " + currentRoom.name, "bump");
+    toast("🔔 Bumped " + target.username);
+    return true;
+  }
+  if (!canModerateRoom(currentRoom)) {
+    toast("🛡️ Only the room owner or Owner/Staff/Admin can use /" +
+      cmd + ".");
+    return true;
+  }
+  const opts = { skipConfirm: true, target, minutes };
+  if (cmd === "kick") await kickRoomUser(target.uid, opts);
+  else if (cmd === "silence" || cmd === "mute")
+    await muteRoomUser(target.uid, opts);
+  else if (cmd === "ban") await banRoomUser(target.uid, opts);
+  else if (cmd === "unkick") await undoRoomMod("kicked", target);
+  else if (cmd === "unsilence" || cmd === "unmute")
+    await undoRoomMod("muted", target);
+  else if (cmd === "unban") await undoRoomMod("banned", target);
+  return true;
+}
+
 async function sendRoomMessage() {
   if (!ensureNotBanned()) return;
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !currentRoom) return;
+  if (text.startsWith("/")) {
+    input.value = "";
+    $("room-emoji-bar").classList.add("hidden");
+    if (await handleRoomCommand(text)) return;
+    toast("⌨️ Unknown command. " + ROOM_COMMANDS_HELP, 7000);
+    return;
+  }
   if (!roomChatAllowed(currentRoom, currentRoomSilenced,
       me.role, myUid)) {
     toast("🔇 This room is silenced. Only the room owner and " +
@@ -11535,12 +11714,17 @@ function storeFrameCardHTML(f) {
       ${f.vipTier ? "" : storeRemoveBtnHTML("frame", f.id)}
     </div>`;
 }
+function storePreviewUser() {
+  return { ...(me || {}), uid: myUid, online: undefined,
+    username: (me && me.username) || "you",
+    level: levelFromXP(me && me.xp) };
+}
 function storeBubbleCardHTML(b) {
   const owned = bubbleOwned(b, me);
   if (b.vipTier && !owned) {
     const tier = VIP_TIERS[b.vipTier];
     return `<div class="store-bubble-card vip-store-card">
-      <div class="store-bubble-stage">${entryBubbleHTML((me && me.username) || "you", levelFromXP(me && me.xp), b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
       <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
@@ -11553,8 +11737,7 @@ function storeBubbleCardHTML(b) {
       ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
       : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(b.price)}</button>`;
   return `<div class="store-bubble-card">
-      <div class="store-bubble-stage">${entryBubbleHTML((me && me.username) || "you",
-        levelFromXP(me && me.xp), b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${b.vipTier && owned ? "⭐ VIP · while active"
         : owned ? "Owned · Forever"
@@ -11632,8 +11815,7 @@ function renderStore() {
   $("store-bubble-wearing").innerHTML = `<div class="store-wearing-card bubble">
       <span class="store-wearing-text"><small>ENTERING ROOMS AS</small>
       ${wearingBubble
-        ? entryBubbleHTML((me && me.username) || "you",
-            levelFromXP(me && me.xp), wearingBubble)
+        ? entryBubbleHTML(storePreviewUser(), wearingBubble)
         : `<b>No bubble</b><span>Pick one below for your room entry.</span>`}</span>
       ${wearingBubble
         ? `<button type="button" class="btn-soft" data-bubble-equip="${esc(wearingBubble.id)}">Take off</button>` : ""}
