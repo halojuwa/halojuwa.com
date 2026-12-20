@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=20261220v21c">
+<link rel="stylesheet" href="styles.css?v=20261220v21e">
 </head>
 <body>
 
@@ -111,7 +111,7 @@
   </main>
 </div>
 
-<!-- Forgot password modal (v21c) — reachable logged out -->
+<!-- Forgot password modal (v21d) — reachable logged out -->
 <div id="forgot-password-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="forgot-password-title">
   <div class="modal-card forgot-card">
     <button type="button" class="modal-close" data-close="forgot-password-modal" aria-label="Close">✕</button>
@@ -134,7 +134,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21c</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21e</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -354,6 +354,8 @@
     </div>
     <div id="pm-more-sheet" class="chat-more-sheet hidden">
       <button type="button" id="pm-more-friend-btn">🤝 Add Friend</button>
+      <button type="button" id="pm-more-report-btn">🚩 Report user</button>
+      <button type="button" id="pm-more-block-btn" class="danger">🚫 Block user</button>
       <button type="button" id="pm-more-close-btn" class="danger">🚪 Close chat</button>
     </div>
     <nav id="pm-chat-bar" class="chat-action-bar" aria-label="Private chat actions">
@@ -429,6 +431,7 @@
     <div id="up-hero"></div>
     <div id="up-stats" class="profile-stats-row"></div>
     <div id="up-wall"></div>
+    <div id="up-block-banner" class="block-banner hidden"></div>
     <div class="profile-actions">
       <button type="button" id="up-follow-btn" class="btn-soft btn-follow">➕ Follow</button>
       <button type="button" id="up-pm-btn" class="btn-soft">💬 PM</button>
@@ -437,6 +440,7 @@
       <button type="button" id="up-transfer-btn" class="btn-soft">💸 Transfer Coins</button>
       <button type="button" id="up-buy-btn" class="btn-soft hidden">🏪 Buy Coins</button>
       <button type="button" id="up-report-btn" class="btn-soft btn-report">🚩 Report</button>
+      <button type="button" id="up-block-btn" class="btn-soft btn-block">🚫 Block</button>
     </div>
     <div class="profile-tabs" role="tablist">
       <button type="button" class="profile-tab active" data-up-tab="about">About</button>
@@ -880,7 +884,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v21c</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.20v21e</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -1869,6 +1873,31 @@
   </div>
 </div>
 
+<!-- Safety report modal (v21d): report user / post / message -->
+<div id="safety-report-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="safety-report-title">
+  <div class="modal-card">
+    <button class="modal-close" data-close="safety-report-modal">✕</button>
+    <h3 id="safety-report-title">🚩 Report</h3>
+    <p class="auth-sub" id="safety-report-context">Tell the Staff what happened. They will check it. The other user is not told who reported.</p>
+    <label class="field-label" for="safety-report-category">Reason</label>
+    <select id="safety-report-category" class="field">
+      <option value="Harassment">😡 Harassment / bullying</option>
+      <option value="Spam">📢 Spam</option>
+      <option value="Scam">💸 Scam / fraud</option>
+      <option value="Sexual content">🔞 Sexual content</option>
+      <option value="Hate">🚫 Hate speech</option>
+      <option value="Threats">⚠️ Threats / violence</option>
+      <option value="Fake account">🎭 Fake account</option>
+      <option value="Other">❓ Other</option>
+    </select>
+    <label class="field-label" for="safety-report-details">Details for Staff</label>
+    <textarea id="safety-report-details" class="field" rows="4" maxlength="500" placeholder="Explain what happened…"></textarea>
+    <p id="safety-report-error" class="form-error hidden"></p>
+    <button type="button" id="safety-report-submit-btn" class="btn-primary">🚩 Send report to Staff</button>
+    <p class="policy-links help-policy-links"><a href="terms.html#community-rules" target="_blank" rel="noopener">Community Rules</a> · <a href="mailto:support@halojuwa.com">support@halojuwa.com</a></p>
+  </div>
+</div>
+
 <!-- Banned account screen -->
 <div id="banned-screen" class="banned-screen hidden">
   <div class="banned-card">
@@ -1920,7 +1949,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.20v21c</b></p>
+    <p class="about-line">Version <b>2026.12.20v21e</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2056,6 +2085,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261220v21c"></script>
+<script src="app.js?v=20261220v21e"></script>
 </body>
 </html>
