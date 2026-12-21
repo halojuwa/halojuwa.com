@@ -2722,7 +2722,7 @@ body[data-chat-bg="midnight"] #pm-messages {
 .msg.gift-private-msg .msg-body{background:rgba(34,197,94,.16);border:1px solid rgba(74,222,128,.45)}
 .msg.gift-private-msg .msg-text{color:#4ade80;font-weight:800}
 
-/* v21o compact Gurkha Patti: one board above the composer,
+/* v21p compact Gurkha Patti: one board above the composer,
    chat messages visible above it. Own HeyChum pink/navy design. */
 #games-modal.patti-compact{align-items:flex-end;pointer-events:none;background:linear-gradient(180deg,rgba(4,6,20,.25),rgba(4,6,20,.55) 55%,rgba(4,6,20,.72));padding:0 6px calc(122px + env(safe-area-inset-bottom))}
 #games-modal.patti-compact .modal-card{pointer-events:auto;width:100%;max-width:440px;max-height:calc(100dvh - 235px);overflow-y:auto;border-radius:24px;padding:10px 10px 12px;text-align:left;box-shadow:0 18px 44px rgba(0,0,0,.55)}
@@ -2764,6 +2764,7 @@ body[data-chat-bg="midnight"] #pm-messages {
 .patti-hand-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
 .patti-hand-tile{padding:8px 2px 6px;min-height:56px;justify-content:center}
 .patti-hand-tile .patti-tile-name{font-size:12.5px;line-height:1.15;text-align:center}
+.patti-tile-short{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:linear-gradient(180deg,#ffd54d,#f59e0b);color:#451a03;font-size:13px;font-weight:1000;margin-bottom:2px}
 .patti-hand-tile .patti-tile-odds{font-size:13.5px}
 .patti-hand-tile .patti-tile-total{font-size:10px;min-height:12px}
 .patti-hand-note{margin:6px 0 0;text-align:center;color:var(--muted);font-size:12px;font-weight:700}
