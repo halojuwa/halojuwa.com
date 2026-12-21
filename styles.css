@@ -2041,7 +2041,21 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
   padding: 12px 6px; border-radius: 16px; cursor: pointer;
   background: rgba(255,255,255,.05); color: var(--text);
   border: 1px solid rgba(255,255,255,.14); font: inherit;
+  touch-action: manipulation; user-select: none;
+  -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
 }
+/* v21n: before Start only the Start button shows; betting controls
+   (chips, custom amount, tiles) appear once betting is open. */
+#game-patti.patti-pre-round .field-label,
+#game-patti.patti-pre-round #patti-bets,
+#game-patti.patti-pre-round .custom-bet-row,
+#game-patti.patti-pre-round #patti-tiles { display: none; }
+@keyframes pattiBidFlash {
+  0% { transform: scale(1); }
+  35% { transform: scale(.94); box-shadow: 0 0 0 3px #ffd54d, 0 0 26px rgba(255,213,77,.85); }
+  100% { transform: scale(1); }
+}
+.patti-tile-bid-flash { animation: pattiBidFlash .6s ease; }
 .patti-tile-red { background: linear-gradient(160deg, rgba(220,20,60,.4), rgba(127,29,45,.25)); }
 .patti-tile-blue { background: linear-gradient(160deg, rgba(37,99,235,.4), rgba(0,56,147,.3)); }
 .patti-tile-wide { grid-column: span 2; }
@@ -2707,3 +2721,71 @@ body[data-chat-bg="midnight"] #pm-messages {
 .system-msg.gift-shower-msg,.system-msg.gift-private-msg{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(74,222,128,.45);border-radius:14px;font-weight:800;line-height:1.45;max-width:94%}
 .msg.gift-private-msg .msg-body{background:rgba(34,197,94,.16);border:1px solid rgba(74,222,128,.45)}
 .msg.gift-private-msg .msg-text{color:#4ade80;font-weight:800}
+
+/* v21o compact Gurkha Patti: one board above the composer,
+   chat messages visible above it. Own HeyChum pink/navy design. */
+#games-modal.patti-compact{align-items:flex-end;pointer-events:none;background:linear-gradient(180deg,rgba(4,6,20,.25),rgba(4,6,20,.55) 55%,rgba(4,6,20,.72));padding:0 6px calc(122px + env(safe-area-inset-bottom))}
+#games-modal.patti-compact .modal-card{pointer-events:auto;width:100%;max-width:440px;max-height:calc(100dvh - 235px);overflow-y:auto;border-radius:24px;padding:10px 10px 12px;text-align:left;box-shadow:0 18px 44px rgba(0,0,0,.55)}
+#games-modal.patti-compact:not(.game-mini) .modal-card{max-height:calc(100dvh - 170px)}
+#games-modal.patti-compact h3{display:none}
+#games-modal.patti-compact .auth-sub{font-size:11.5px;margin:0 44px 4px 2px;text-align:left}
+#games-modal.patti-compact .games-room-note,#games-modal.patti-compact .games-off-note{font-size:11.5px;margin:2px}
+#games-modal.patti-compact .game-tabs{flex-wrap:nowrap;overflow-x:auto;margin:2px 0 6px;padding-bottom:2px;scrollbar-width:none}
+#games-modal.patti-compact .game-tabs::-webkit-scrollbar{display:none}
+#games-modal.patti-compact .game-tab{flex:0 0 auto;padding:6px 10px;font-size:12px}
+#games-modal.patti-compact .modal-close{top:6px;right:8px;width:34px;height:34px}
+#games-modal.patti-compact.game-mini .patti-full-only{display:none}
+.patti-compact-pane{display:block}
+.patti-compact-status{margin:0}
+.patti-compact-head{display:flex;align-items:center;gap:8px;padding-right:40px;min-height:40px}
+.patti-timer{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#38bdf8 var(--patti-timer,0%),rgba(255,255,255,.14) 0);position:relative}
+.patti-timer::before{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--card)}
+.patti-timer b{position:relative;font-size:15px;font-weight:1000;color:#7dd3fc;font-variant-numeric:tabular-nums}
+.patti-compact-title{font-size:19px;font-weight:1000;white-space:nowrap}
+.patti-phase-pill{flex:none;background:rgba(255,255,255,.12);border-radius:999px;padding:4px 9px;font-size:12px;font-weight:900;color:#dbeafe}
+.patti-pool{margin-left:auto;font-size:13px;font-weight:900;color:var(--muted);white-space:nowrap}
+.patti-compact-pane .patti-seal{margin:2px 2px 6px;font-size:11px}
+.patti-compact-pane .patti-winner{margin:4px 0 8px;padding:7px 10px;font-size:13.5px;text-align:center}
+.patti-side-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.patti-side-tile{padding:8px 6px 7px;min-height:96px;justify-content:flex-start}
+.patti-side-tile:disabled{opacity:1;cursor:default}
+.patti-side-tile .patti-cards{margin:2px 0 5px;gap:0}
+.patti-side-tile .patti-card{width:34px;height:46px;font-size:14px;border-radius:6px;transform:rotate(var(--tilt,0deg));margin:0 -3px}
+.patti-side-tile .patti-card-back{font-size:15px;background:repeating-linear-gradient(45deg,#7f1d2d 0 5px,#003893 5px 10px);border:1.5px solid rgba(255,213,77,.75)}
+.patti-card-face{animation:pattiFlip .45s ease}
+@keyframes pattiFlip{from{transform:rotateY(90deg) rotate(var(--tilt,0deg))}to{transform:rotateY(0) rotate(var(--tilt,0deg))}}
+.patti-side-line{display:flex;align-items:center;gap:7px;font-size:16px}
+.patti-side-name-red{color:#fda4af}.patti-side-name-blue{color:#93c5fd}
+.patti-side-line .patti-tile-odds{font-size:12.5px;background:rgba(0,0,0,.28);border-radius:999px;padding:1px 7px}
+.patti-side-tile .patti-tile-total{min-height:15px;font-size:11.5px}
+.patti-side-hand{font-size:11.5px;min-height:0}
+.patti-side-hand:empty{display:none}
+.patti-winner-tile{outline:2px solid #ffd54d;box-shadow:0 0 20px rgba(255,213,77,.5)}
+.patti-hand-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.patti-hand-tile{padding:8px 2px 6px;min-height:56px;justify-content:center}
+.patti-hand-tile .patti-tile-name{font-size:12.5px;line-height:1.15;text-align:center}
+.patti-hand-tile .patti-tile-odds{font-size:13.5px}
+.patti-hand-tile .patti-tile-total{font-size:10px;min-height:12px}
+.patti-hand-note{margin:6px 0 0;text-align:center;color:var(--muted);font-size:12px;font-weight:700}
+.patti-chip-row{flex-wrap:nowrap;gap:6px;margin-top:8px}
+.patti-chip-row .bet-chip{flex:1 1 0;min-width:0;padding:8px 1px;font-size:13px}
+.patti-bet-row{display:flex;gap:8px;margin-top:8px}
+.patti-bet-row .custom-bet-input{flex:1;min-width:0;margin:0;padding:12px 14px;border-radius:999px;font-size:15px}
+.patti-bet-btn{flex:1;margin:0;padding:12px 8px;border-radius:999px;font-size:15px;white-space:nowrap}
+.patti-start-btn{width:100%;margin-top:8px;padding:13px;border-radius:999px}
+.patti-compact-pane .patti-roadmap{margin-top:8px;background:rgba(255,255,255,.05);border-radius:999px;padding:5px 10px;min-height:34px;flex-wrap:nowrap;overflow:hidden}
+.patti-compact-pane .patti-road-dot{width:19px;height:19px;font-size:9.5px;flex:none}
+.patti-road-count{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:13px;font-weight:1000;white-space:nowrap}
+.patti-road-count .patti-road-dot{width:13px;height:13px}
+.patti-road-empty{color:var(--muted);font-size:12px;font-weight:700}
+.patti-hint{margin:6px 0 0;text-align:center;color:var(--muted);font-size:12px;font-weight:700}
+.patti-compact-pane .patti-my-bets{margin-top:6px;max-height:74px;overflow-y:auto}
+.patti-compact-pane .patti-my-title{font-size:12.5px;margin-bottom:4px}
+.patti-compact-pane .patti-my-row{padding:4px 9px;font-size:12px;margin-bottom:3px}
+/* Phase visibility: Start-only before round; betting board while
+   open; cards stay visible through reveal/result. */
+#game-patti.patti-phase-pre .patti-hand-tiles,#game-patti.patti-phase-pre .patti-hand-note,#game-patti.patti-phase-pre #patti-bets,#game-patti.patti-phase-pre .patti-bet-row,#game-patti.patti-phase-pre .patti-hint,#game-patti.patti-phase-pre .patti-my-bets{display:none}
+#game-patti.patti-phase-reveal .patti-hand-tiles,#game-patti.patti-phase-reveal .patti-hand-note,#game-patti.patti-phase-reveal #patti-bets,#game-patti.patti-phase-reveal .patti-bet-row,#game-patti.patti-phase-reveal .patti-hint{display:none}
+#game-patti.patti-phase-finished .patti-hand-tiles,#game-patti.patti-phase-finished .patti-hand-note,#game-patti.patti-phase-finished #patti-bets,#game-patti.patti-phase-finished .patti-bet-row,#game-patti.patti-phase-finished .patti-hint{display:none}
+#game-patti.patti-phase-betting .patti-start-btn{display:none}
+@media (max-width:380px){.patti-compact-title{font-size:16.5px}.patti-pool{font-size:11.5px}.patti-phase-pill{font-size:11px;padding:3px 7px}.patti-hand-tile .patti-tile-name{font-size:11px}}
