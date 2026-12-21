@@ -5116,6 +5116,45 @@ function syncActiveRoomGlobals(tab) {
   botGame = tab.botGame || null;
   botGameRoomId = tab.room.id;
 }
+/* v21r room chat: All chat / game-text-only filter (game rooms)
+   + "N new" pill when scrolled up instead of force-scrolling. */
+let roomGameTextOnly = (() => {
+  try { return localStorage.getItem("heychum_room_game_text") === "1"; }
+  catch (e) { return false; }
+})();
+let roomNewMsgCount = 0;
+function roomNearBottom() {
+  const box = $("room-messages");
+  if (!box) return true;
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+}
+function updateRoomNewPill() {
+  const pill = $("room-new-msg-pill");
+  if (!pill) return;
+  pill.classList.toggle("hidden", roomNewMsgCount <= 0);
+  const count = $("room-new-msg-count");
+  if (count) count.textContent =
+    roomNewMsgCount > 99 ? "99+" : roomNewMsgCount;
+}
+function resetRoomNewPill() { roomNewMsgCount = 0; updateRoomNewPill(); }
+function roomAfterAppend(stick, countIt) {
+  if (stick) { scrollBottom($("room-messages")); resetRoomNewPill(); }
+  else if (countIt) { roomNewMsgCount++; updateRoomNewPill(); }
+}
+function applyRoomGameFilter() {
+  const bar = $("room-chat-filter");
+  const box = $("room-messages");
+  const btn = $("room-game-filter-btn");
+  const hasGames = !!(currentRoom && roomGames(currentRoom).length);
+  if (bar) bar.classList.toggle("hidden", !hasGames);
+  if (box) box.classList.toggle("game-text-only",
+    hasGames && roomGameTextOnly);
+  if (btn) {
+    btn.textContent = roomGameTextOnly ? "🗡️ Game text" : "All chat";
+    btn.setAttribute("aria-pressed", roomGameTextOnly ? "true" : "false");
+    btn.classList.toggle("active", roomGameTextOnly);
+  }
+}
 function rebuildRoomMessages(tab) {
   const box = $("room-messages");
   box.innerHTML =
@@ -5127,6 +5166,8 @@ function rebuildRoomMessages(tab) {
     else if (item.type === "entry") renderRoomEntryBubble(item.u);
     else if (item.type === "exit") renderRoomExitBubble(item.u);
   });
+  applyRoomGameFilter();
+  resetRoomNewPill();
   scrollBottom(box);
 }
 function rebuildPMMessages(tab) {
@@ -5261,8 +5302,9 @@ function createRoomTab(room) {
     tab.items.push({ type: "msg", m, key: snap.key });
     if (tab.items.length > 300) tab.items.splice(0, tab.items.length - 300);
     if (isChatTabVisible(tab)) {
+      const stick = roomNearBottom() || m.uid === myUid;
       renderRoomMessage(m, snap.key, true);
-      scrollBottom($("room-messages"));
+      roomAfterAppend(stick, true);
     } else noteChatTabMessage(tab, m);
   });
   tabListen(tab, db.ref("rooms/" + room.id + "/botgame"), "value", (snap) => {
@@ -5290,8 +5332,9 @@ function createRoomTab(room) {
     if (!((Number(u.ts) || 0) > tab.enteredAt + 400)) return;
     tab.items.push({ type: "entry", u });
     if (isChatTabVisible(tab)) {
+      const stick = roomNearBottom();
       renderRoomEntryBubble(u);
-      scrollBottom($("room-messages"));
+      roomAfterAppend(stick, false);
     }
   });
   tabListen(tab, presRef, "child_removed", (snap) => {
@@ -5299,8 +5342,9 @@ function createRoomTab(room) {
     const u = snap.val() || {};
     tab.items.push({ type: "exit", u });
     if (isChatTabVisible(tab)) {
+      const stick = roomNearBottom();
       renderRoomExitBubble(u);
-      scrollBottom($("room-messages"));
+      roomAfterAppend(stick, false);
     }
   });
   [["topic", "topic"], ["welcome", "welcome"],
@@ -9558,6 +9602,7 @@ function refreshRoomEntryBar() {
     modBtn.title = canModerateRoom(currentRoom)
       ? "Room moderation" : "This room is created by " + roomManagerName(currentRoom);
   }
+  applyRoomGameFilter();
 }
 /* Room owner (or Owner/Staff/Admin) edits welcome/announcement
    from the room More sheet; stored rooms/{id}/welcome|announcement. */
@@ -9802,8 +9847,15 @@ function renderRoomMessage(m, key, animate) {
   if (animate !== false) maybeAnimatePremium(m, key, roomEnteredAt - 2000);
   if (m.system) {
     const div = document.createElement("div");
-    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "giftShower" ? " gift-shower-msg" : "") + (m.type === "giftPrivate" ? " gift-private-msg" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
-    div.textContent = m.text;
+    const pattiBot = m.botKind === "patti" ||
+      String(m.text || "").startsWith("🗡️ Gurkha Patti Bot:");
+    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "giftShower" ? " gift-shower-msg" : "") + (m.type === "giftPrivate" ? " gift-private-msg" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "") + (pattiBot ? " patti-bot-msg" : "");
+    if (pattiBot) {
+      const prefix = "🗡️ Gurkha Patti Bot:";
+      const rest = String(m.text || "").startsWith(prefix)
+        ? String(m.text).slice(prefix.length) : " " + (m.text || "");
+      div.innerHTML = `<b class="patti-bot-name">${prefix}</b>` + esc(rest);
+    } else div.textContent = m.text;
     box.appendChild(div);
     return;
   }
@@ -14007,8 +14059,12 @@ function cancelBotGameState(state, ts, reason) {
     // paid the full bet.
     addBotPayout(state, p.uid,
       p.betPaid != null ? p.betPaid : state.bet, 0, "refund", ts));
-  addBotEvent(state, "🤖 " + (reason || "Not enough players") +
-    " — " + botGameTitle(state.type) + " cancelled and bets refunded.", ts, "cancel");
+  addBotEvent(state, state.type === "patti"
+    ? "🗡️ Gurkha Patti Bot: " + (reason || "Round cancelled") +
+      " — round cancelled, every bet refunded."
+    : "🤖 " + (reason || "Not enough players") +
+      " — " + botGameTitle(state.type) + " cancelled and bets refunded.",
+    ts, "cancel");
   return state;
 }
 function resolveBotRoundState(state, ts) {
@@ -14302,8 +14358,9 @@ function advanceBotGameState(input, ts, rng) {
       state.phaseEndsAt = ts + BOT_PATTI_REVEAL_GRACE_MS;
       state.lastActionAt = ts;
       addBotEvent(state,
-        "🗡️ Betting closed — 🪙 " + state.pot + " on the table. " +
-        "Revealing the sealed cards…", ts, "round");
+        "🗡️ Gurkha Patti Bot: Betting closed — pool 🪙 " + state.pot +
+        " from " + pattiResultSummary(state).bettors +
+        " bettor(s). Revealing the cards…", ts, "round");
       return state;
     }
     if (state.phase === "revealWait") {
@@ -14403,11 +14460,11 @@ const BOT_PATTI_MAX_BET = 100000;
 const PATTI_OPTIONS = {
   red:       { label: "🔴 Red",           mult: 1.8 },
   blue:      { label: "🔵 Blue",          mult: 1.8 },
-  jutt:      { label: "J · Jutt",         mult: 2.5 },
-  color:     { label: "C · Color",        mult: 10 },
-  run:       { label: "R · Run",          mult: 15 },
-  doublerun: { label: "D · Double Run",   mult: 100 },
-  tirel:     { label: "T · Tirel",        mult: 150 }
+  jutt:      { label: "J · Jutt",         mult: 2.5, sub: "pair" },
+  color:     { label: "C · Color",        mult: 10,  sub: "flush" },
+  run:       { label: "R · Run",          mult: 15,  sub: "sequence" },
+  doublerun: { label: "D · Double Run",   mult: 100, sub: "pure sequence" },
+  tirel:     { label: "T · Tirel",        mult: 150, sub: "trio" }
 };
 const PATTI_ALIASES = {
   red: "red",
@@ -14517,6 +14574,35 @@ function pattiBetEntries(state) {
     .sort((a, b) => ((a.ts || 0) - (b.ts || 0)) ||
       String(a.id).localeCompare(String(b.id)));
 }
+// Pool / bettors / paid winners for the result card + bot text.
+// Payout recomputed from the bets exactly as settlePattiState
+// pays it (floor per bet), so old finished rounds render too.
+function pattiResultSummary(state) {
+  const bets = pattiBetEntries(state);
+  const byUser = {};
+  bets.forEach(bet => {
+    const entry = byUser[bet.uid] || (byUser[bet.uid] = {
+      uid: bet.uid,
+      name: bet.name || (state.players && state.players[bet.uid] &&
+        state.players[bet.uid].name) || "user",
+      stake: 0, payout: 0
+    });
+    entry.stake += bet.amount;
+    if (state.winningSide && (bet.option === state.winningSide ||
+        bet.option === state.winningHand))
+      entry.payout +=
+        Math.floor(bet.amount * PATTI_OPTIONS[bet.option].mult);
+  });
+  const winners = Object.values(byUser)
+    .filter(e => e.payout > 0)
+    .sort((a, b) => (b.payout - a.payout) ||
+      a.name.localeCompare(b.name));
+  return {
+    pool: (state && state.pot) || bets.reduce((s, b) => s + b.amount, 0),
+    bettors: Object.keys(byUser).length,
+    winners
+  };
+}
 function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) {
   const state = {
     gameId, type: "patti", hostUid, hostName: hostPlayer.name,
@@ -14535,10 +14621,8 @@ function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) 
     recentWinners: botClone((carry && carry.recentWinners) || [])
   };
   addBotEvent(state,
-    "🗡️ Gurkha Patti round started by " + hostPlayer.name +
-    "! 🔴 Red vs 🔵 Blue — betting open 60s: double-tap a tile, tap Bet, or type !bet red 500 / !bet blue 500 " +
-    "or tap a tile in 🎮 Games. Sealed deal 🔒 " +
-    String(seedHash).slice(0, 12) + "…",
+    "🗡️ Gurkha Patti Bot: New round! 🔴 Red vs 🔵 Blue — betting is open for 60 seconds. " +
+    "Type !bet red 500 or !bet blue 500, hands !bet j/c/r/d/t 500, or double-tap a tile in 🎮 Games.",
     ts, "start");
   return state;
 }
@@ -14569,8 +14653,9 @@ function placePattiBetState(input, uid, player, option, amount, ts, betId, betMa
   state.pot = (state.pot || 0) + amount;
   state.lastActionAt = ts;
   addBotEvent(state,
-    "🗡️ " + player.name + " bet 🪙 " + amount + " on " +
-    PATTI_OPTIONS[option].label + " (" + PATTI_OPTIONS[option].mult + "×).",
+    "🗡️ Gurkha Patti Bot: " + player.name + " placed 🪙 " + amount +
+    " on " + PATTI_OPTIONS[option].label + " (" +
+    PATTI_OPTIONS[option].mult + "×). Pool now 🪙 " + state.pot + ".",
     ts, "bet");
   return { state };
 }
@@ -14642,12 +14727,18 @@ function finishPattiState(state, ts) {
   const sideLabel = state.winningSide === "red"
     ? "🔴 Red" : "🔵 Blue";
   const cardsText = cards => cards.map(c => c.label).join(" ");
+  const summary = pattiResultSummary(state);
   addBotEvent(state,
-    "🗡️ Gurkha Patti result: 🔴 Red " + cardsText(state.cards.red) +
+    "🗡️ Gurkha Patti Bot: 🔴 Red " + cardsText(state.cards.red) +
     " (" + state.redHandName + ") vs 🔵 Blue " + cardsText(state.cards.blue) +
     " (" + state.blueHandName + ") — " + sideLabel + " wins with " +
-    state.winningHandName + "! Paid out 🪙 " + state.totalPayout +
-    " on 🪙 " + state.pot + " of bets. Seed revealed — verify in 🎮 Games 🔓",
+    state.winningHandName + "! " +
+    (summary.winners.length
+      ? "Winners: " + summary.winners
+          .map(w => w.name + " 🪙 " + w.payout).join(", ") + ". "
+      : "No winning bets this round. ") +
+    "Pool 🪙 " + summary.pool + " from " + summary.bettors +
+    " bettor(s). Verify the deal in 🎮 Games 🔓",
     ts, "finish");
   return state;
 }
@@ -15419,7 +15510,7 @@ async function processBotGameQueues(roomId) {
       try {
         await db.ref("rooms/" + roomId + "/messages").push({
           system: true, game: true, bot: true, botEventId: event.id,
-          text: event.text, ts: now()
+          botKind: game.type, text: event.text, ts: now()
         });
         await markBotQueueItem(roomId, "events", event.id, "announced");
       } catch (e) {
@@ -15665,6 +15756,20 @@ function pattiShownCount(game) {
       Math.floor((now() - (game.revealAt || now())) / 900) + 1);
   return 0;
 }
+function pattiResultCardHTML(active) {
+  const summary = pattiResultSummary(active);
+  const poolLine = `<div class="patti-result-pool">Pool 🪙 ${fmtCredits(summary.pool)} from ${summary.bettors} bettor${summary.bettors === 1 ? "" : "s"}${active.cancelled ? " · refunded" : ""}</div>`;
+  if (active.cancelled)
+    return `<div class="patti-result-card"><div class="patti-result-title">↩️ Round cancelled — every bet refunded</div>${poolLine}</div>`;
+  const side = active.winningSide === "red" ? "🔴 Red" : "🔵 Blue";
+  const body = summary.winners.length
+    ? summary.winners.map(w =>
+        `<div class="patti-result-row"><span>🏆 ${esc(w.name)}</span><b>🪙 ${fmtCredits(w.payout)}</b><small>bet 🪙 ${fmtCredits(w.stake)}</small></div>`).join("")
+    : `<div class="patti-result-none">No winning bets this round</div>`;
+  return `<div class="patti-result-card">
+    <div class="patti-result-title">👑 ${side} wins with ${esc(active.winningHandName)}</div>
+    ${body}${poolLine}</div>`;
+}
 function pattiStatusHTML(game) {
   const active = game && game.type === "patti" ? game : null;
   const seconds = !active || active.phase === "finished" ? 0
@@ -15675,6 +15780,13 @@ function pattiStatusHTML(game) {
       ? "Revealing"
       : active.cancelled ? "Cancelled" : "Result";
   const pool = active ? (active.pot || 0) : 0;
+  // Side vs hand breakdown so a hand-only pool (e.g. Tirel bets)
+  // never reads as "No bets yet" under a 300,000 pool.
+  let sidePool = 0, handPool = 0;
+  if (active) pattiBetEntries(active).forEach(b => {
+    if (b.option === "red" || b.option === "blue") sidePool += b.amount;
+    else handPool += b.amount;
+  });
   const pct = active && active.phase === "betting"
     ? Math.max(0, Math.min(100, seconds / 60 * 100)) : 0;
   return `
@@ -15682,15 +15794,17 @@ function pattiStatusHTML(game) {
       <span class="patti-timer" style="--patti-timer:${pct}%" aria-label="${seconds} seconds left"><b>${active && active.phase !== "finished" ? seconds : "–"}</b></span>
       <span class="patti-compact-title">🗡️ Gurkha Patti</span>
       <span class="patti-phase-pill">${phase}</span>
-      <span class="patti-pool">pool 🪙 ${fmtCredits(pool)}</span>
     </div>
-    ${active && active.phase === "finished" && !active.cancelled
-      ? `<div class="patti-winner">👑 ${active.winningSide === "red" ? "🔴 Red" : "🔵 Blue"} wins with ${esc(active.winningHandName)}! Paid 🪙 ${fmtCredits(active.totalPayout || 0)}</div>` : ""}
-    ${active && active.cancelled
-      ? `<div class="patti-winner">↩️ Round cancelled — every bet refunded</div>` : ""}
-    ${active ? `<div class="patti-seal">${active.seed
-      ? `🔓 Seed <code>${esc(String(active.seed).slice(0, 12))}…</code> <button type="button" class="btn-soft patti-verify-btn" data-patti-verify="1">✅ Verify</button>`
-      : `🔒 Sealed <code>${esc(String(active.seedHash || "").slice(0, 12))}…</code> · opened by ${esc(active.hostName || "")}`}</div>` : ""}`;
+    <div class="patti-pool-row" aria-label="Pool ${fmtCredits(pool)} coins">
+      <span class="patti-pool">Pool 🪙 ${fmtCredits(pool)}</span>
+      <span class="patti-pool-split">${pool > 0
+        ? `Side 🪙 ${fmtCredits(sidePool)} · Hand 🪙 ${fmtCredits(handPool)}`
+        : "No bets yet"}</span>
+    </div>
+    ${active && active.phase === "finished"
+      ? pattiResultCardHTML(active) : ""}
+    ${active && active.phase === "finished" && !active.cancelled && active.seed
+      ? `<div class="patti-seal"><button type="button" class="btn-soft patti-verify-btn" data-patti-verify="1">✅ Verify deal</button></div>` : ""}`;
 }
 function renderPattiTiles() {
   document.querySelectorAll("[data-patti-option]").forEach(tile =>
@@ -15698,15 +15812,42 @@ function renderPattiTiles() {
       gameState.patti.option === tile.dataset.pattiOption));
   const game = botGame && botGame.type === "patti" ? botGame : null;
   const totals = {};
+  const bettorsByOption = {};
   if (game) pattiBetEntries(game).forEach(b => {
     totals[b.option] = (totals[b.option] || 0) + b.amount;
+    const list = bettorsByOption[b.option] ||
+      (bettorsByOption[b.option] = []);
+    if (!list.includes(b.uid)) list.push(b.uid);
   });
+  const poolTotal = Object.values(totals).reduce((sum, v) => sum + v, 0);
   document.querySelectorAll("[data-patti-total]").forEach(el => {
     const total = totals[el.dataset.pattiTotal] || 0;
-    const side = el.dataset.pattiTotal === "red" ||
-      el.dataset.pattiTotal === "blue";
-    el.textContent = total ? "🪙 " + fmtCredits(total) + " bet"
-      : side ? "No bets yet" : "";
+    const sideName = el.dataset.pattiTotal === "red" ? "Red"
+      : el.dataset.pattiTotal === "blue" ? "Blue" : "";
+    const bettors = (bettorsByOption[el.dataset.pattiTotal] || []).length;
+    el.textContent = total
+      ? "🪙 " + fmtShortCoins(total).toLowerCase() + " in" +
+        (sideName ? " · " + bettors + " bettor" +
+          (bettors === 1 ? "" : "s") : "")
+      : sideName && poolTotal > 0 ? "No " + sideName + " bets"
+      : sideName ? "No bets yet" : "";
+    el.title = total ? "🪙 " + fmtCredits(total) + " bet in total" : "";
+  });
+  // Bettor avatars on the Red/Blue tiles (first 4 + "+N").
+  document.querySelectorAll("[data-patti-bettors]").forEach(el => {
+    const uids = bettorsByOption[el.dataset.pattiBettors] || [];
+    const html = uids.slice(0, 4).map(uid => {
+      const snap = (game && game.players && game.players[uid]) || {};
+      const profile = (typeof allUsers !== "undefined" && allUsers[uid]) || {};
+      return avatarHTML({ ...snap, ...profile,
+        avatar: profile.avatar || snap.avatar,
+        color: profile.color || snap.color }, "patti-bettor-avatar");
+    }).join("") + (uids.length > 4
+      ? `<span class="patti-bettor-more">+${uids.length - 4}</span>` : "");
+    if (el.dataset.html !== html) {
+      el.dataset.html = html;
+      el.innerHTML = html;
+    }
   });
   // Face-down cards sit inside the Red/Blue betting tiles while
   // bidding; reveal flips them in place, one by one.
@@ -15990,9 +16131,9 @@ const GAME_HELP = {
     title: "🗡️ Gurkha Patti — How to play",
     sub: "🏔️🇳🇵 Red vs Blue · three cards each",
     sections: [
-      ["▶️ Start first", "Tap <b>Start</b> (or type <b>!start</b>) — starting is free, nothing is deducted, and betting opens for <b>60 seconds</b>. The deal is sealed at Start: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards. No bets in 60 seconds? The round cancels with no charge."],
+      ["▶️ Start first", "Tap <b>Start</b> (or type <b>!start</b>) — starting is free, nothing is deducted, and betting opens for <b>60 seconds</b>. The deal is sealed at Start, and after the result anyone can tap <b>✅ Verify deal</b> to rebuild the exact cards. No bets in 60 seconds? The round cancels with no charge."],
       ["🎯 Place your bets (60 seconds)", "<b>Double-tap any tile</b> (Red, Blue, J Jutt, C Color, R Run, D Double Run, T Tirel) to bid your selected amount instantly — or single-tap a tile, pick an amount and tap <b>Bet</b>, or type <b>!bet red 500</b> / <b>!bet blue 500</b> in chat (hands: <b>!bet j</b> Jutt, <b>!bet c</b> Color, <b>!bet r</b> Run, <b>!bet d</b> Double Run, <b>!bet t</b> Tirel — R means Run, never Red). Each bet is 🪙 <b>100–100,000</b>; bid unlimited times — limited only by your balance. You may even back both sides."],
-      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>Red</b> or <b>Blue</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
+      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>Red</b> or <b>Blue</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand — the same hand on the losing side does not pay: <b>Jutt (pair) 2.5× · Color (flush) 10× · Run (sequence) 15× · Double Run (pure sequence) 100× · Tirel (trio) 150×</b>. The 🗡️ Gurkha Patti Bot announces the round, bets and result in chat — tap <b>Game text</b> above the chat to see game messages only. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
       ["💰 Payout & XP", "Winnings land together as one credit when the round settles. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
   },
@@ -23321,6 +23462,23 @@ function init() {
   $("spin-open-btn").addEventListener("click", openSpin);
   $("spin-btn").addEventListener("click", doSpin);
 
+  $("room-game-filter-btn").addEventListener("click", () => {
+    roomGameTextOnly = !roomGameTextOnly;
+    try {
+      localStorage.setItem("heychum_room_game_text",
+        roomGameTextOnly ? "1" : "0");
+    } catch (e) { /* private mode */ }
+    applyRoomGameFilter();
+    scrollBottom($("room-messages"));
+    resetRoomNewPill();
+  });
+  $("room-new-msg-pill").addEventListener("click", () => {
+    scrollBottom($("room-messages"));
+    resetRoomNewPill();
+  });
+  $("room-messages").addEventListener("scroll", () => {
+    if (roomNearBottom()) resetRoomNewPill();
+  }, { passive: true });
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
   $("room-emoji-btn").addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
