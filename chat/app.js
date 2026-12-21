@@ -3223,20 +3223,66 @@ const myCreditsLabel = () => creditsLabel(me && me.credits);
    Bot-game credits/debits write their entry inside the same profile
    transaction as the balance change (deterministic key), so retries
    can never double-record. */
+/* v22a: history/notification/log write failures are no longer
+   silent. Every failure is logged (console + capped localStorage
+   ring for support), and the row is queued under the owner's
+   botGameLedger so their app retries it on login/hourly until it
+   lands. Root cause of the v21z/v5 outage: rules v5 defined no
+   child rule nodes for the five log nodes, so every field fell
+   through to "$other": {".validate": false} and Firebase denied
+   every history/notification/log create; best-effort catches hid
+   it. Rules v6 adds the explicit child nodes. */
+function hcLogWriteFailure(kind, path, err) {
+  const rec = { kind, path, ts: now(),
+    error: String((err && (err.code || err.message)) || err || "unknown")
+      .slice(0, 200) };
+  try { console.error("[HeyChum write failed]", rec); } catch (e) {}
+  try {
+    const key = "hcWriteErrors";
+    const list = JSON.parse(localStorage.getItem(key) || "[]");
+    list.push(rec);
+    localStorage.setItem(key, JSON.stringify(list.slice(-20)));
+  } catch (e) {}
+  return rec;
+}
+async function queuePendingLogRetry(uid, ledgerKey, pending) {
+  if (!uid || !ledgerKey) return false;
+  return db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+    .set({ amount: 0, xp: 0, ts: now(), ...pending })
+    .then(() => true).catch((e) => {
+      hcLogWriteFailure("pending-log-queue",
+        "users/" + uid + "/botGameLedger/" + ledgerKey, e);
+      return false;
+    });
+}
 function recordCoinHistory(uid, amount, type, label, opts) {
   opts = opts || {};
-  if (!uid || (!amount && !opts.allowZero)) return Promise.resolve();
-  const entry = { amount: amount || 0,
+  if (!uid || (!amount && !opts.allowZero)) return Promise.resolve(false);
+  const entry = { amount: Math.max(-1000000000000, Math.min(1000000000000, Math.floor(Number(amount) || 0))),
     type: String(type || "other").slice(0, 40),
     label: String(label || "Coin change").slice(0, 200), ts: now() };
   if (opts.balanceAfter != null && Number(opts.balanceAfter) >= 0)
     entry.balanceAfter = Number(opts.balanceAfter);
   if (opts.remarks) entry.remarks = String(opts.remarks).slice(0, 120);
-  const ref = opts.key
-    ? db.ref("users/" + uid + "/coinHistory/" +
-        String(opts.key).replace(/[^a-zA-Z0-9_-]/g, "_"))
-    : db.ref("users/" + uid + "/coinHistory").push();
-  return ref.set(entry).then(() => true).catch(() => false);
+  const key = String(opts.key ||
+    ("hist_" + uid + "_" + now() + "_" +
+      Math.random().toString(36).slice(2, 8)))
+    .replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ref = db.ref("users/" + uid + "/coinHistory/" + key);
+  return ref.set(entry).then(() => true).catch(async (err) => {
+    const existing = await ref.once("value").catch(() => null);
+    if (existing && existing.exists()) return true;
+    hcLogWriteFailure("coinHistory",
+      "users/" + uid + "/coinHistory/" + key, err);
+    // Backfill queue: owner's app retries via processPendingCoinCredits
+    // (botGameLedger historyPending), idempotent history id h_<key>.
+    await queuePendingLogRetry(uid, "histpending_" + key, {
+      amount: entry.amount, historyPending: true,
+      history: { type: entry.type, label: entry.label },
+      ...(entry.balanceAfter != null
+        ? { balanceAfter: entry.balanceAfter } : {}) });
+    return false;
+  });
 }
 /* ---- Coins only: one-time stock -> coins migration ----
    Stock was removed: there is ONE balance (credits) for games,
@@ -3315,21 +3361,21 @@ async function mergeStockIntoCoins(uid, knownProfile) {
 function notifSenderSnapshot() {
   return {
     fromUid: myUid || "",
-    fromName: me ? me.username : "",
+    fromName: String(me ? me.username : "").slice(0, 128),
     fromAvatar: String(me ? (me.avatar || "😀") : "🔔").slice(0, 16),
-    fromColor: me ? (me.color || "#2a3460") : "#2a3460",
-    fromRole: me ? (me.role || "") : ""
+    fromColor: String(me ? (me.color || "#2a3460") : "#2a3460").slice(0, 128),
+    fromRole: String(me ? (me.role || "") : "").slice(0, 128)
   };
 }
 function notifEntry(icon, title, body, type, extra) {
   const entry = {
     icon: String(icon || "🔔").slice(0, 16), title: String(title || "Notification").slice(0, 80),
     body: String(body || "").slice(0, 200), ts: now(), read: false,
-    type: type || "info", ...notifSenderSnapshot()
+    type: String(type || "info").slice(0, 40), ...notifSenderSnapshot()
   };
   if (extra && typeof extra === "object") {
     if (Number.isFinite(Number(extra.amount)) && Number(extra.amount) !== 0)
-      entry.amount = Math.floor(Number(extra.amount));
+      entry.amount = Math.max(-1000000000000, Math.min(1000000000000, Math.floor(Number(extra.amount))));
     ["fromUid", "fromName", "fromAvatar", "fromColor", "fromRole",
      "roomId", "roomName", "orderId", "postId", "contestId",
      "level", "action"].forEach(k => {
@@ -3339,20 +3385,40 @@ function notifEntry(icon, title, body, type, extra) {
   }
   return entry;
 }
+async function queuePendingNotification(uid, key, entry) {
+  // Receiver-side retry: amount 0 + notif-only ledger key, so
+  // processPendingCoinCredits creates the notification exactly
+  // once and never moves coins for it.
+  return db.ref("users/" + uid + "/pendingCoinCredits/" + key)
+    .set({ id: key, ledgerKey: key + "_notifonly", amount: 0,
+      notification: entry, ts: now() })
+    .then(() => true).catch((e) => {
+      hcLogWriteFailure("pending-notification-queue",
+        "users/" + uid + "/pendingCoinCredits/" + key, e);
+      return false;
+    });
+}
 function notifyUser(uid, icon, title, body, type, extra) {
   if (!uid || uid === myUid) return Promise.resolve(false);
   try {
     const entry = notifEntry(icon, title, body, type, extra);
-    const ref = extra && extra.key
-      ? db.ref("users/" + uid + "/notifications/" +
-          String(extra.key).replace(/[^a-zA-Z0-9_-]/g, "_"))
-      : db.ref("users/" + uid + "/notifications").push();
-    return ref.set(entry).then(() => true).catch(async () => {
-      if (!(extra && extra.key)) return false;
+    const key = String((extra && extra.key) ||
+      ("notif_" + myUid + "_" + now() + "_" +
+        Math.random().toString(36).slice(2, 8)))
+      .replace(/[^a-zA-Z0-9_-]/g, "_");
+    const ref = db.ref("users/" + uid + "/notifications/" + key);
+    return ref.set(entry).then(() => true).catch(async (err) => {
       const existing = await ref.once("value").catch(() => null);
-      return !!(existing && existing.exists());
+      if (existing && existing.exists()) return true;
+      hcLogWriteFailure("notification",
+        "users/" + uid + "/notifications/" + key, err);
+      await queuePendingNotification(uid, key, entry);
+      return false;
     });
-  } catch (e) { return Promise.resolve(false); }
+  } catch (e) {
+    hcLogWriteFailure("notification", "users/" + uid + "/notifications", e);
+    return Promise.resolve(false);
+  }
 }
 /* notifyUser skips self (no point alerting yourself about your
    own gift/PM). But both-sides events — application sent,
@@ -3368,8 +3434,15 @@ function notifySelf(icon, title, body, type, fromUid, fromName, extra) {
     entry.fromAvatar = "🔔"; entry.fromColor = "#2a3460";
     entry.fromRole = "";
   }
-  return db.ref("users/" + myUid + "/notifications").push(entry)
-    .then(() => {}).catch(() => {});
+  const key = "notifself_" + myUid + "_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8);
+  return db.ref("users/" + myUid + "/notifications/" + key).set(entry)
+    .then(() => true).catch(async (err) => {
+      hcLogWriteFailure("notification-self",
+        "users/" + myUid + "/notifications/" + key, err);
+      await queuePendingNotification(myUid, key, entry);
+      return false;
+    });
 }
 function notifyEither(uid, icon, title, body, type, extra) {
   if (!uid) return Promise.resolve();
@@ -3402,7 +3475,12 @@ async function notifySelfOnce(key, icon, title, body, type, extra) {
       "/notifications/" + key)
       .transaction(cur => cur ? undefined : entry, null, false);
     return !!(result && result.committed);
-  } catch (e) { return false; }
+  } catch (e) {
+    hcLogWriteFailure("notification-self-once",
+      "users/" + myUid + "/notifications/" + key, e);
+    await queuePendingNotification(myUid, key, entry);
+    return false;
+  }
 }
 /* @mention notifications (v21y): parse @username in room chat,
    posts and comments; resolve from cache/usernames, cap 5,
@@ -3559,6 +3637,22 @@ function recordMyContestActivity(entry) {
   recordContestActivity(currentRoom.id, { ...entry, uid: myUid,
     username: me.username, country: me.country || "" });
 }
+async function writeUserLogOnce(uid, node, id, rec) {
+  const key = String(id).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ref = db.ref("users/" + uid + "/" + node + "/" + key);
+  const existing = await ref.once("value").catch(() => null);
+  if (existing && existing.exists()) return true;
+  return ref.set(rec).then(() => true).catch(async (err) => {
+    const again = await ref.once("value").catch(() => null);
+    if (again && again.exists()) return true;
+    hcLogWriteFailure(node, "users/" + uid + "/" + node + "/" + key, err);
+    await queuePendingLogRetry(uid,
+      "logpend_" + ({ gameLog: "gl", giftLog: "gf",
+        giftSentLog: "gs" }[node] || "log") + "_" + key,
+      { pendingLog: { node, id: key, rec } });
+    return false;
+  });
+}
 function recordGameLog(entry) {
   if (!myUid || !entry) return;
   recordMyContestActivity({ kind: "game", game: entry.game || "",
@@ -3578,18 +3672,20 @@ function recordGameLog(entry) {
     me.gameLog["local_" + rec.ts + "_" +
       Math.random().toString(36).slice(2, 7)] = rec;
   }
-  db.ref("users/" + myUid + "/gameLog").push(rec).catch(() => {});
+  writeUserLogOnce(myUid, "gameLog",
+    "game_" + now() + "_" + Math.random().toString(36).slice(2, 8), rec);
 }
 function recordGiftSentLog(gift, toUid, toName) {
   if (!myUid || !gift) return;
-  db.ref("users/" + myUid + "/giftSentLog").push({
+  writeUserLogOnce(myUid, "giftSentLog",
+    "giftsent_" + now() + "_" + Math.random().toString(36).slice(2, 8), {
     toUid: toUid || "",
     toName: String(toName || "the room").slice(0, 128),
     emoji: String(gift.emoji || "🎁").slice(0, 16),
     name: String(gift.name || "Gift").slice(0, 64),
     price: gift.price,
     premium: !!gift.premium, ts: now()
-  }).catch(() => {});
+  });
 }
 function recordGiftSentValue(price) {
   if (!myUid || !price) return;
@@ -3973,7 +4069,9 @@ async function settleTrailPending(uid) {
           ". See Merchant Panel → Tags & Trail.",
         ts: now(), read: false, type: "trail_payout", amount,
         fromUid: myUid, fromName: "HeyChum",
-        fromAvatar: "🏷️", fromColor: "#2a3460" }).catch(() => {});
+        fromAvatar: "🏷️", fromColor: "#2a3460" }).catch((err) =>
+        hcLogWriteFailure("trail-notification",
+          "users/" + uid + "/notifications/" + key, err));
       await db.ref("users/" + uid + "/trailPending/" + date)
         .remove().catch(() => {});
     }
@@ -8299,7 +8397,7 @@ async function sendRedEnvelope() {
     Math.floor(Number($("red-expiry").value) || 24));
   redEnvelopeBusy = true;
   $("red-envelope-send-btn").disabled = true;
-  let deducted = null, envId = "";
+  let deducted = null, envId = "", envSaved = false;
   try {
     deducted = await adjustUserCredits(myUid, -plan.total, true);
     if (!deducted.committed)
@@ -8316,7 +8414,7 @@ async function sendRedEnvelope() {
       grabs: {}, status: "open", note,
       context: redEnvelopeContext, createdAt: ts,
       expiresAt: ts + expiryHours * 3600000 };
-    await ref.set(env);
+    await ref.set(env); envSaved = true;
     me.credits = deducted.after;
     recordCoinHistory(myUid, -plan.total, "red_envelope_sent",
       "🧧 Red Envelope sent: 🪙 " + fmtCredits(plan.total) + " for " +
@@ -8351,8 +8449,14 @@ async function sendRedEnvelope() {
     toast("🧧 Red Envelope sent!");
     renderMe();
   } catch (e) {
-    if (deducted && deducted.committed && !envId)
-      await adjustUserCredits(myUid, plan.total, false).catch(() => {});
+    if (deducted && deducted.committed && !envSaved) {
+      const refunded = await creditUserOnce(myUid, plan.total, 0,
+        "red_refund_" + (envId || now()),
+        { type: "red_envelope_refund",
+          label: "🧧 Red Envelope send failed — refund" });
+      if (!refunded) fail("Envelope failed and refund is queued. " +
+        "Reopen HeyChum to complete it.");
+    }
     fail("Could not send envelope. Check connection.");
   } finally {
     redEnvelopeBusy = false;
@@ -8717,14 +8821,27 @@ async function changeCredits(delta, type, label) {
   // concurrent credit/debit elsewhere is never overwritten
   // by a stale local me.credits. Balance never goes below 0;
   // history records the amount actually applied.
-  let beforeBal = null;
-  const result = await db.ref("users/" + myUid + "/credits")
-    .transaction((cur) => {
-      beforeBal = Number(cur) || 0;
-      return Math.max(0, beforeBal + amt);
-    }, null, false);
-  const newBal = Number(result.snapshot.val()) || 0;
-  const applied = beforeBal == null ? amt : newBal - beforeBal;
+  // Rules cap one non-founder credit increase at 1B; chunk
+  // large solo-game payouts so they are not denied whole.
+  let beforeBal = null, newBal = me.credits || 0, applied = 0;
+  let remaining = amt;
+  while (remaining !== 0) {
+    const chunk = remaining > 0
+      ? Math.min(900000000, remaining) : remaining;
+    let chunkBefore = null;
+    const result = await db.ref("users/" + myUid + "/credits")
+      .transaction((cur) => {
+        chunkBefore = Number(cur) || 0;
+        if (beforeBal == null) beforeBal = chunkBefore;
+        return Math.max(0, chunkBefore + chunk);
+      }, null, false);
+    newBal = Number(result.snapshot.val()) || 0;
+    const chunkApplied = chunkBefore == null
+      ? chunk : newBal - chunkBefore;
+    applied += chunkApplied;
+    if (remaining < 0 || chunkApplied !== chunk) break;
+    remaining -= chunk;
+  }
   me.credits = newBal;
   if (applied) recordCoinHistory(myUid, applied,
     type || (applied > 0 ? "bonus" : "other"),
@@ -9326,7 +9443,8 @@ async function maybeClaimReferralReward(user) {
       fmtCredits(amount) + " credits. Invite friends to earn more!",
     ts: now(), read: false, type: "referral", amount,
     fromUid: referrerUid, fromName: referrerName
-  }).catch(() => {});
+  }).catch((err) => hcLogWriteFailure("referral-notification",
+    "users/" + myUid + "/notifications", err));
   awardCycleTask(referrerUid, "invitesVerified", 1);
   notifyUser(referrerUid, "🎁",
     "Referral reward +" + fmtCredits(amount),
@@ -11099,13 +11217,17 @@ async function notifyGiftOnce(uid, plan, reward) {
     ts: now(), read: false, type: "gift",
     amount: reward.coins,
     fromUid: plan.fromUid || myUid,
-    fromName: plan.fromName || me.username,
-    fromAvatar: plan.fromAvatar || me.avatar || "😀",
-    fromColor: plan.fromColor || me.color || "#2a3460",
-    fromRole: plan.fromRole != null ? plan.fromRole : (me.role || "")
-  }).then(() => true).catch(async () => {
+    fromName: String(plan.fromName || me.username).slice(0, 128),
+    fromAvatar: String(plan.fromAvatar || me.avatar || "😀").slice(0, 16),
+    fromColor: String(plan.fromColor || me.color || "#2a3460").slice(0, 128),
+    fromRole: String(plan.fromRole != null ? plan.fromRole
+      : (me.role || "")).slice(0, 128)
+  }).then(() => true).catch(async (err) => {
     const again = await ref.once("value").catch(() => null);
-    return !!(again && again.exists());
+    if (again && again.exists()) return true;
+    hcLogWriteFailure("gift-notification",
+      "users/" + uid + "/notifications/" + plan.id, err);
+    return false;
   });
 }
 
@@ -11157,17 +11279,13 @@ async function processPendingGiftRewards() {
           entry.gift.price);
         await finishLedgerKey(myUid, entry.id + "_fx");
       }
-      const logRef = db.ref("users/" + myUid + "/giftLog/" + entry.id);
-      const logSnap = await logRef.once("value").catch(() => null);
-      const logged = logSnap && logSnap.exists() ? true :
-        await logRef.set({
+      const logged = await writeUserLogOnce(myUid, "giftLog", entry.id, {
           fromUid: entry.fromUid,
           fromName: String(entry.fromName || "").slice(0, 32),
           emoji: String(entry.gift.emoji || "🎁").slice(0, 16),
           name: String(entry.gift.name || "Gift").slice(0, 64),
           price: entry.gift.price, premium: !!entry.gift.premium,
-          shower: entry.kind === "shower", ts: entry.ts || now()
-        }).then(() => true).catch(() => false);
+          shower: entry.kind === "shower", ts: entry.ts || now() });
       const notified = await notifyGiftOnce(myUid, entry, reward);
       if (logged && notified) {
         await db.ref("users/" + myUid + "/pendingGiftRewards/" +
@@ -11238,14 +11356,14 @@ async function executeGiftCommand(plan) {
         await awardCycleTask(r.uid, "giftReceivedValue", gift.price);
         await finishLedgerKey(r.uid, plan.id + "_fx");
       }
-      const logRef = db.ref("users/" + r.uid + "/giftLog/" + plan.id);
-      const logSnap = await logRef.once("value").catch(() => null);
-      const logged = logSnap && logSnap.exists() ? true :
-        await logRef.set({
-          fromUid: myUid, fromName: me.username, emoji: gift.emoji,
-          name: gift.name, price: gift.price,
+      const logged = await writeUserLogOnce(r.uid, "giftLog", plan.id, {
+          fromUid: myUid,
+          fromName: String(me.username).slice(0, 32),
+          emoji: String(gift.emoji || "🎁").slice(0, 16),
+          name: String(gift.name || "Gift").slice(0, 64),
+          price: gift.price,
           premium: !!gift.premium, shower: plan.kind === "shower",
-          ts: now() }).then(() => true).catch(() => false);
+          ts: now() });
       const notified = await notifyGiftOnce(r.uid, plan, reward);
       if (!logged || !notified) {
         if (await queuePendingGiftReward(r.uid, plan, reward))
@@ -11257,7 +11375,7 @@ async function executeGiftCommand(plan) {
     const sfx = await claimLedgerKey(myUid, plan.id + "_sfx",
       { amount: 0, xp: 0 }).catch(() => "pending");
     if (sfx === "claimed") {
-      await db.ref("users/" + myUid + "/giftSentLog/" + plan.id).set({
+      await writeUserLogOnce(myUid, "giftSentLog", plan.id, {
         toUid: plan.kind === "private" ? recipients[0].uid : "",
         toName: (plan.kind === "shower"
           ? "shower × " + n + " in " + plan.roomName
@@ -11266,7 +11384,7 @@ async function executeGiftCommand(plan) {
         name: String(gift.name || "Gift").slice(0, 64),
         price: total,
         premium: !!gift.premium, count: n, ts: now()
-      }).catch(() => {});
+      });
       recordGiftSentValue(total);
       awardCycleTask(myUid, "giftsSentValue", total);
       if (gift.premium)
@@ -11712,13 +11830,13 @@ function renderFriends() {
       .filter(uid => !blockedByMe(uid))
       .sort((a, b) => (threads[b].ts || 0) - (threads[a].ts || 0));
     $("pm-threads").innerHTML = ids.length ? ids.map(uid => `
-      <button class="card-row" data-pm="${uid}">
+      <button class="card-row pm-thread-row" data-pm="${uid}">
         ${avatarHTML(threads[uid])}
-        <span class="card-info">
-          <span class="card-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
-          <span class="card-sub">${esc(threads[uid].last || "")}</span>
+        <span class="card-info pm-thread-info">
+          <span class="card-name pm-thread-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
+          <span class="card-sub pm-thread-preview">${esc(threads[uid].last || "")}</span>
         </span>
-        <span class="card-sub">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
+        <span class="pm-thread-time">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
       </button>`).join("")
       : `<p class="empty-note">No private chats yet.</p>`;
     document.querySelectorAll("#pm-threads [data-pm]").forEach(el =>
@@ -12498,7 +12616,9 @@ async function checkDailyStreak() {
             " days in a row 🔥",
           ts, read: false, type: "streak", amount: plan.bonus,
           fromUid: myUid, fromName: "HeyChum",
-          fromAvatar: "🔥", fromColor: "#2a3460" }).catch(() => {});
+          fromAvatar: "🔥", fromColor: "#2a3460" }).catch((err) =>
+          hcLogWriteFailure("streak-notification",
+            "users/" + uid + "/notifications/" + plan.claimKey, err));
         await db.ref("users/" + uid + "/streak").update({
           lastBonusDate: today,
           lastBonusCycleDay: plan.cycleDay }).catch(() => {});
@@ -12638,7 +12758,11 @@ function notifyProfileView(uid) {
   return db.ref("users/" + uid + "/notifications/" +
       profileViewNotifKey(myUid, entry.ts))
     .transaction(cur => cur ? undefined : entry)
-    .then(r => !!(r && r.committed)).catch(() => false);
+    .then(r => !!(r && r.committed)).catch((err) => {
+      hcLogWriteFailure("profile-view-notification",
+        "users/" + uid + "/notifications", err);
+      return false;
+    });
 }
 /* v19w: Footprints open as a list sheet (same style as
    Friends/Following/Followers) from the profile stat — the
@@ -13962,17 +14086,27 @@ async function buyFrame(frameId) {
     return toast("🎄 " + frame.name + " season ended. Come back next season!");
   if ((me.credits || 0) < frame.price)
     return toast("Not enough coins for " + frame.name + " 🪙");
+  const balBeforeFrame = me.credits || 0;
   await changeCredits(-frame.price, "frame_buy",
     "🖼️ Frame: " + frame.name);
-  await applyStoreToHouseBank(frame.price, "Frame: " + frame.name);
+  if (balBeforeFrame - (me.credits || 0) < frame.price)
+    return toast("Not enough coins for " + frame.name + " 🪙");
   const record = frame.seasonal
     ? { boughtAt: now(), expiresAt: now() + (frame.days || 30) * 86400000 }
     : true;
+  const ownOk = await db.ref("users/" + myUid).update({
+    ["ownedFrames/" + frameId]: record, equippedFrame: frameId
+  }).then(() => true).catch((e) => {
+    hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
+  });
+  if (!ownOk) {
+    await changeCredits(frame.price, "frame_refund",
+      "🖼️ Frame purchase failed — refund");
+    return toast("Purchase failed — coins refunded. Try again.");
+  }
+  await applyStoreToHouseBank(frame.price, "Frame: " + frame.name);
   me.ownedFrames = { ...(me.ownedFrames || {}), [frameId]: record };
   me.equippedFrame = frameId;
-  await db.ref("users/" + myUid).update({
-    ["ownedFrames/" + frameId]: record, equippedFrame: frameId
-  }).catch(() => {});
   toast("🖼️ " + frame.name + " bought and equipped!" +
     (frame.seasonal ? " (" + (frame.days || 30) + " days)" : ""));
   renderStore(); renderMe(); refreshFrameViews();
@@ -14001,14 +14135,24 @@ async function buyBubble(bubbleId) {
     return toggleEquipBubble(bubbleId);
   if ((me.credits || 0) < bubble.price)
     return toast("Not enough coins for " + bubble.name + " 🪙");
+  const balBeforeBubble = me.credits || 0;
   await changeCredits(-bubble.price, "bubble_buy",
     "💬 Bubble: " + bubble.name);
+  if (balBeforeBubble - (me.credits || 0) < bubble.price)
+    return toast("Not enough coins for " + bubble.name + " 🪙");
+  const ownOk = await db.ref("users/" + myUid).update({
+    ["ownedBubbles/" + bubbleId]: true, equippedBubble: bubbleId
+  }).then(() => true).catch((e) => {
+    hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
+  });
+  if (!ownOk) {
+    await changeCredits(bubble.price, "bubble_refund",
+      "💬 Bubble purchase failed — refund");
+    return toast("Purchase failed — coins refunded. Try again.");
+  }
   await applyStoreToHouseBank(bubble.price, "Bubble: " + bubble.name);
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
   me.equippedBubble = bubbleId;
-  await db.ref("users/" + myUid).update({
-    ["ownedBubbles/" + bubbleId]: true, equippedBubble: bubbleId
-  }).catch(() => {});
   toast("💬 " + bubble.name + " bubble bought and equipped!");
   renderStore(); renderMe();
 }
@@ -14030,12 +14174,22 @@ async function buyEmojiPack(packId) {
     return toast("😀 " + pack.name + " already unlocked.");
   if ((me.credits || 0) < pack.price)
     return toast("Not enough coins for " + pack.name + " 🪙");
+  const balBeforePack = me.credits || 0;
   await changeCredits(-pack.price, "emoji_pack_buy",
     "😀 Emoji pack: " + pack.name);
+  if (balBeforePack - (me.credits || 0) < pack.price)
+    return toast("Not enough coins for " + pack.name + " 🪙");
+  const ownOk = await db.ref("users/" + myUid + "/ownedEmojiPacks/" + packId)
+    .set(true).then(() => true).catch((e) => {
+      hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
+    });
+  if (!ownOk) {
+    await changeCredits(pack.price, "emoji_pack_refund",
+      "😀 Emoji pack purchase failed — refund");
+    return toast("Purchase failed — coins refunded. Try again.");
+  }
   await applyStoreToHouseBank(pack.price, "Emoji pack: " + pack.name);
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
-  await db.ref("users/" + myUid + "/ownedEmojiPacks/" + packId)
-    .set(true).catch(() => {});
   rebuildEmojiBars();
   toast("😀 " + pack.name + " unlocked! Open the emoji picker 🎉");
   renderStore(); renderMe();
@@ -15574,18 +15728,33 @@ async function claimLedgerKey(uid, ledgerKey, entry) {
   return result.committed ? state : "pending";
 }
 async function finishLedgerKey(uid, ledgerKey) {
-  await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
-    .update({ pending: null, token: null }).catch(() => {});
-  pruneChildMap(uid, "botGameLedger").catch(() => {});
+  const ref = db.ref("users/" + uid + "/botGameLedger/" + ledgerKey);
+  let ok = await ref.update({ pending: null, token: null })
+    .then(() => true).catch(() => false);
+  if (!ok) ok = await ref.update({ pending: null, token: null })
+    .then(() => true).catch((e) => {
+      hcLogWriteFailure("ledger-finish",
+        "users/" + uid + "/botGameLedger/" + ledgerKey, e);
+      return false;
+    });
+  if (ok) pruneChildMap(uid, "botGameLedger").catch(() => {});
+  return ok;
 }
 async function pruneChildMap(uid, child) {
   const snap = await db.ref("users/" + uid + "/" + child)
     .once("value").catch(() => null);
   if (!snap || !snap.exists()) return;
+  // Never prune pending/retry rows or recent idempotency keys:
+  // deleting them can lose a queued payout or allow double-pay.
+  // Coin history is an audit trail; only the owner may prune it.
+  if (child === "coinHistory" && uid !== myUid) return;
+  const cap = child === "botGameLedger" ? 1000 : 1000;
   const entries = Object.entries(snap.val() || {})
+    .filter(([, v]) => !(v && (v.pending || v.historyPending ||
+      v.pendingLog)))
     .sort((a, b) => ((a[1] && a[1].ts) || 0) -
       ((b[1] && b[1].ts) || 0));
-  const excess = entries.slice(0, Math.max(0, entries.length - 200));
+  const excess = entries.slice(0, Math.max(0, entries.length - cap));
   if (!excess.length) return;
   const updates = {};
   excess.forEach(([key]) => {
@@ -15605,9 +15774,12 @@ async function writeLedgerHistory(uid, ledgerKey, amount,
     amount, type: String(history.type || "other").slice(0, 40),
     label: String(history.label || "Coin change").slice(0, 200),
     ...(Number(balanceAfter) >= 0 ? { balanceAfter } : {}),
-    ts: now() }).then(() => true).catch(async () => {
+    ts: now() }).then(() => true).catch(async (err) => {
       const again = await ref.once("value").catch(() => null);
-      return !!(again && again.exists());
+      if (again && again.exists()) return true;
+      hcLogWriteFailure("coinHistory-ledger",
+        "users/" + uid + "/coinHistory/" + key, err);
+      return false;
     });
   if (ok) pruneChildMap(uid, "coinHistory").catch(() => {});
   return ok;
@@ -15640,9 +15812,24 @@ async function processPendingCoinCredits() {
       "/botGameLedger").once("value").catch(() => null);
     const ledger = ledgerSnap && ledgerSnap.exists()
       ? ledgerSnap.val() || {} : {};
-    for (const [key, entry] of Object.entries(ledger))
+    for (const [key, entry] of Object.entries(ledger)) {
       if (entry && entry.historyPending)
         await retryLedgerHistory(myUid, key);
+      if (entry && entry.pendingLog && entry.pendingLog.node &&
+          entry.pendingLog.id && entry.pendingLog.rec) {
+        const p = entry.pendingLog;
+        const ref = db.ref("users/" + myUid + "/" + p.node + "/" + p.id);
+        const existing = await ref.once("value").catch(() => null);
+        const ok = existing && existing.exists() ? true :
+          await ref.set(p.rec).then(() => true).catch((err) => {
+            hcLogWriteFailure(p.node,
+              "users/" + myUid + "/" + p.node + "/" + p.id, err);
+            return false;
+          });
+        if (ok) await db.ref("users/" + myUid + "/botGameLedger/" + key)
+          .update({ pendingLog: null }).catch(() => {});
+      }
+    }
     const snap = await db.ref("users/" + myUid +
       "/pendingCoinCredits").once("value").catch(() => null);
     const entries = snap && snap.exists() ? snap.val() || {} : {};
@@ -15659,9 +15846,12 @@ async function processPendingCoinCredits() {
           entry.id);
         const existing = await ref.once("value").catch(() => null);
         notified = existing && existing.exists() ? true :
-          await ref.set(n).then(() => true).catch(async () => {
+          await ref.set(n).then(() => true).catch(async (err) => {
             const again = await ref.once("value").catch(() => null);
-            return !!(again && again.exists());
+            if (again && again.exists()) return true;
+            hcLogWriteFailure("notification-pending",
+              "users/" + myUid + "/notifications/" + entry.id, err);
+            return false;
           });
       }
       let pmOk = true;
@@ -15670,7 +15860,12 @@ async function processPendingCoinCredits() {
           "/messages/" + entry.id);
         const existing = await ref.once("value").catch(() => null);
         pmOk = existing && existing.exists() ? true :
-          await ref.set(entry.pm).then(() => true).catch(() => false);
+          await ref.set(entry.pm).then(() => true).catch((err) => {
+            hcLogWriteFailure("pm-pending",
+              "pm/" + pmKey(entry.pm.fromUid, myUid) +
+              "/messages/" + entry.id, err);
+            return false;
+          });
         if (pmOk) {
           await db.ref("pmThreads/" + myUid + "/" + entry.pm.fromUid)
             .set({ username: entry.pm.username,
@@ -15694,7 +15889,10 @@ async function processPendingCoinCredits() {
 async function debitCreditsOnce(amount, ledgerKey, history) {
   const state = await claimLedgerKey(myUid, ledgerKey,
     { amount: -amount, xp: 0 });
-  if (state === "done") return retryLedgerHistory(myUid, ledgerKey);
+  if (state === "done") {
+    await retryLedgerHistory(myUid, ledgerKey);
+    return true; // debit already applied; history retries separately
+  }
   if (state !== "claimed") return false;
   await db.ref("users/" + myUid + "/credits").once("value")
     .catch(() => null);
@@ -15746,14 +15944,22 @@ async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
     if (ok && history) {
       const balSnap = await db.ref("users/" + uid + "/credits")
         .once("value").catch(() => null);
-      ok = await writeLedgerHistory(uid, ledgerKey, amount,
-        balSnap ? Number(balSnap.val()) || 0 : 0, history);
+      const afterBal = balSnap ? Number(balSnap.val()) || 0 : 0;
+      const historyOk = await writeLedgerHistory(uid, ledgerKey,
+        amount, afterBal, history);
+      if (!historyOk)
+        await queuePendingLogRetry(uid, ledgerKey, {
+          amount, historyPending: true, history,
+          balanceAfter: afterBal });
     }
-    return ok;
+    return ok; // credit applied even if history is still pending
   }
   const state = await claimLedgerKey(uid, ledgerKey,
     { amount, xp: xp || 0 });
-  if (state === "done") return retryLedgerHistory(uid, ledgerKey);
+  if (state === "done") {
+    await retryLedgerHistory(uid, ledgerKey);
+    return true; // credit already applied; history retries separately
+  }
   if (state !== "claimed") return false;
   // Prime credits/XP: an uncached transaction otherwise starts
   // from null on this phone (the House Bank false-zero class).
@@ -15782,7 +15988,10 @@ async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
       .update({ historyPending: true, history, balanceAfter: after })
       .catch(() => {});
   await finishLedgerKey(uid, ledgerKey);
-  return historyOk;
+  // v22a: return credit success, not history success. Returning
+  // historyOk made transfer/gift skip the receiver notification
+  // whenever history was denied; historyPending retries instead.
+  return true;
 }
 
 function botError(msg) {
@@ -16518,7 +16727,9 @@ async function processBotGameQueues(roomId) {
           db.ref("users/" + payout.uid + "/notifications/game_win_" +
               payout.id)
             .transaction(cur => cur ? undefined : winEntry)
-            .catch(() => {});
+            .catch((err) => hcLogWriteFailure("game-win-notification",
+              "users/" + payout.uid + "/notifications/game_win_" +
+              payout.id, err));
         }
         if (paid && (payout.reason === "winner" ||
             payout.reason === "patti") && payout.uid) {
@@ -19523,7 +19734,7 @@ async function adminChangeCoins(direction) {
         // it from this daily limit for adding coins to users.
         const usedFromHistory = Math.max(0,
           aggToday.totals.created - aggToday.totals.houseCreated);
-        await creationReserveRef.set(usedFromHistory).catch(() => {});
+        await creationReserveRef.set(Math.min(1000000000000, usedFromHistory));
       }
       let check = null;
       const reserve = await creationReserveRef.transaction(cur => {
@@ -19554,8 +19765,10 @@ async function adminChangeCoins(direction) {
       direction > 0 ? "admin_add" : "admin_remove",
       direction > 0 ? "👑 Owner added new coins" : "👑 Owner removed coins",
       { balanceAfter: after });
+    // Coins already moved: log failure must not invite retry.
     await writeAdminLog(
-      direction > 0 ? "add_coins" : "remove_coins", target, actual);
+      direction > 0 ? "add_coins" : "remove_coins", target, actual)
+      .catch((e) => hcLogWriteFailure("admin-log", "adminLogs", e));
     if (actual > 0 && target.uid !== myUid)
       notifyUser(target.uid, direction > 0 ? "👑" : "➖",
         direction > 0 ? "Coins added" : "Coins removed",
@@ -22335,6 +22548,7 @@ async function merchantSell() {
     return merchantError("You cannot sell coins to yourself.");
   merchantError("");
   setMerchantBusy(true);
+  let sellerReserve = null;
   try {
     const nameSnap = await db.ref("usernames/" + buyerName).once("value");
     if (!nameSnap.exists() || !nameSnap.val().uid)
@@ -22373,11 +22587,13 @@ async function merchantSell() {
       throw e;
     }
     if (me) { me.credits = coinsAfter; renderMe(); }
+    // Coins already moved: a sales-record failure must not
+    // report sale failure (retry would double-sell).
     await db.ref("sales").push({
       merchantUid: myUid, merchantName: me.username,
       sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
       buyerUid, buyerName: buyer.username, amount, ts: now()
-    });
+    }).catch((e) => hcLogWriteFailure("sales-record", "sales", e));
     recordCoinHistory(myUid, -amount, "merchant_sale",
       "🏪 Sold coins to " + buyer.username,
       { balanceAfter: coinsAfter });
@@ -22827,13 +23043,22 @@ async function escrowReserve(order) {
   const guardRef = db.ref("users/" + order.sellerUid +
     "/escrowOrders/" + order.id);
   await guardRef.once("value").catch(() => null);
-  let claimed = false;
+  let claimed = false, existingState = "";
   const claim = await guardRef.transaction(cur => {
-    if (cur) { claimed = false; return cur; }
-    claimed = true; return order.totalCoins;
+    if (cur) {
+      claimed = false;
+      existingState = typeof cur === "object" ? (cur.state || "") : "debited";
+      return cur;
+    }
+    claimed = true;
+    return { amount: order.totalCoins, state: "claimed", ts: now() };
   }).catch(() => null);
   if (!claim || !claim.committed) return { ok: false, balanceAfter: null };
   if (!claimed) {
+    // A guard alone is NOT proof of debit. Only a debited guard
+    // (or legacy numeric guard) may be treated as funded.
+    if (existingState !== "debited")
+      return { ok: false, balanceAfter: null, unfunded: true };
     const snap = await db.ref("users/" + order.sellerUid + "/credits")
       .once("value").catch(() => null);
     return { ok: true,
@@ -22849,6 +23074,7 @@ async function escrowReserve(order) {
     await guardRef.remove().catch(() => {});
     return { ok: false, balanceAfter: null };
   }
+  await guardRef.update({ state: "debited", debitedAt: now() });
   await db.ref("users/" + order.sellerUid + "/escrowCoins")
     .transaction(cur => (Number(cur) || 0) + order.totalCoins,
       null, false).catch(() => {});
@@ -22863,7 +23089,9 @@ async function escrowTake(order) {
     "/escrowOrders/" + order.id);
   await guardRef.once("value").catch(() => null);
   const result = await guardRef.transaction(cur => {
-    if (!cur) { took = false; return cur; }
+    if (!cur || (typeof cur === "object" && cur.state !== "debited")) {
+      took = false; return cur;
+    }
     took = true; return null;
   }).catch(() => null);
   if (!result || !result.committed || !took) return false;
@@ -22874,16 +23102,13 @@ async function escrowTake(order) {
   return true;
 }
 async function escrowRefundToSeller(order) {
-  const took = await escrowTake(order);
-  if (!took) return false;
-  const result = await adjustUserCredits(order.sellerUid,
-    order.totalCoins, false);
-  recordCoinHistory(order.sellerUid, order.totalCoins, "refund",
-    "↩️ Escrow refunded (coin order with " + order.buyerName + ")",
-    { balanceAfter: result.after });
-  if (order.sellerUid === myUid && me) {
-    me.credits = result.after; renderMe();
-  }
+  const credited = await creditUserOnce(order.sellerUid,
+    order.totalCoins, 0, "escrow_refund_" + order.id,
+    { type: "refund",
+      label: "↩️ Escrow refunded (coin order with " +
+        order.buyerName + ")" });
+  if (!credited) return false;
+  await escrowTake(order); // guard cleanup; credit is idempotent
   await rollbackOrderSellerLimits(order);
   return true;
 }
@@ -22903,23 +23128,16 @@ async function rollbackOrderSellerLimits(order) {
   }).catch(() => {});
 }
 async function escrowReleaseToBuyer(order, resolverName) {
-  const took = await escrowTake(order);
-  if (!took) return false;
-  let buyerAfter;
-  try {
-    const credit = await db.ref("users/" + order.buyerUid + "/credits")
-      .transaction(cur => (Number(cur) || 0) + order.totalCoins);
-    buyerAfter = Number(credit.snapshot.val()) || 0;
-  } catch (e) {
-    // Put escrow back so the order can be retried (child writes).
-    await db.ref("users/" + order.sellerUid +
-      "/escrowOrders/" + order.id).set(order.totalCoins)
-      .catch(() => {});
-    await db.ref("users/" + order.sellerUid + "/escrowCoins")
-      .transaction(cur => (Number(cur) || 0) + order.totalCoins,
-        null, false).catch(() => {});
-    throw e;
-  }
+  const credited = await creditUserOnce(order.buyerUid,
+    order.totalCoins, 0, "escrow_release_" + order.id,
+    { type: "merchant_buy",
+      label: "🏪 Bought coins from merchant " + order.sellerName +
+        " (escrow order)" });
+  if (!credited) return false;
+  await escrowTake(order);
+  const buyerSnap = await db.ref("users/" + order.buyerUid + "/credits")
+    .once("value").catch(() => null);
+  const buyerAfter = buyerSnap ? Number(buyerSnap.val()) || 0 : 0;
   await db.ref("sales").push({
     merchantUid: order.sellerUid, merchantName: order.sellerName,
     sellerUid: order.sellerUid, sellerName: order.sellerName,
@@ -22928,9 +23146,6 @@ async function escrowReleaseToBuyer(order, resolverName) {
     orderId: order.id, ts: now() }).catch(() => {});
   recordCoinHistory(order.sellerUid, -order.totalCoins, "merchant_sale",
     "🏪 Sold coins to " + order.buyerName + " (escrow order)");
-  recordCoinHistory(order.buyerUid, order.totalCoins, "merchant_buy",
-    "🏪 Bought coins from merchant " + order.sellerName +
-    " (escrow order)", { balanceAfter: buyerAfter });
   await tagBuyerUnderSeller(order.buyerUid, order.buyerName,
     order.sellerUid, order.sellerName, order.buyerRole || "",
     order.sellerRole || "");
@@ -22976,9 +23191,12 @@ async function settleCoinOrder(orderId, action, note) {
   const claimed = await claimCoinOrder(orderId, [order.status], action);
   if (!claimed) return false;
   try {
-    if (check.escrow === "refund") await escrowRefundToSeller(claimed);
-    if (check.escrow === "release")
-      await escrowReleaseToBuyer(claimed, me.username);
+    if (check.escrow === "refund" &&
+        !(await escrowRefundToSeller(claimed)))
+      throw new Error("escrow refund not confirmed");
+    if (check.escrow === "release" &&
+        !(await escrowReleaseToBuyer(claimed, me.username)))
+      throw new Error("escrow release not confirmed");
     const patch = { status: check.status, settleFrom: null,
       settleAction: null, settlingAt: null };
     if (check.status === "completed") patch.completedAt = now();
@@ -23916,10 +24134,14 @@ async function doSpin() {
       me.lastSpin = todayStr();
       me.lastSpinPrize = prize;
       addXP(10);
-      recordCoinHistory(myUid, prize, "spin",
+      const historyOk = await recordCoinHistory(myUid, prize, "spin",
         SPIN_SEGMENTS[idx].amount === 100000
           ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
-        { balanceAfter: newBal });
+        { balanceAfter: newBal,
+          key: "spin_" + todayStr() + "_" + myUid });
+      if (!historyOk)
+        toast("⚠️ Spin prize credited, but coin history could not " +
+          "be saved yet. It will retry automatically.", 6000);
       if (typeof renderMe === "function") renderMe();
       const result = $("spin-result");
       if (SPIN_SEGMENTS[idx].amount === 100000) {

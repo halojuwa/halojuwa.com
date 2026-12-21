@@ -2979,3 +2979,57 @@ body[data-chat-bg="midnight"] #pm-messages {
   .notif-hero { padding: 15px; }
   .notif-hero-bell { width: 48px; height: 48px; font-size: 24px; }
 }
+
+/* v22b overnight audit: private-chat preview must never push
+   past its card or slide under the time. Generic card name/sub
+   spans are inline by default, which disables ellipsis. */
+.card-info { display: block; }
+.card-name, .card-sub { display: block; max-width: 100%; }
+.pm-thread-row { overflow: hidden; }
+.pm-thread-row > .avatar-wrap, .pm-thread-row > .avatar { flex: none; }
+.pm-thread-info { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.pm-thread-name, .pm-thread-preview {
+  display: block; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pm-thread-time {
+  flex: none; align-self: flex-start; margin-left: auto;
+  padding-left: 8px; color: var(--muted); font-size: 12.5px;
+  line-height: 1.35; white-space: nowrap; text-align: right;
+}
+@media (max-width: 380px) {
+  .pm-thread-row { gap: 10px; padding: 12px; }
+  .pm-thread-time { font-size: 11.5px; padding-left: 4px; }
+}
+
+/* v22b UI audit fixes (phone widths, duplicate controls) */
+.modal-card{max-height:calc(100dvh - 140px)}
+#games-modal.patti-compact .modal-card,.admin-modal .modal-card{max-height:calc(100dvh - 140px)}
+#room-users-btn,#room-bar-more-btn{display:none!important}
+.room-online-bar{min-width:0}.room-online-btn{min-width:0;overflow:hidden;text-overflow:ellipsis}.room-online-actions{flex:none}
+@media(max-width:380px){#room-red-pin-coins{display:none}}
+.user-chip-wrap{flex-wrap:wrap;max-width:100%}.user-chip{max-width:100%;min-width:0}
+.patti-compact-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.patti-compact-pane .patti-road-dot{width:15px;height:15px}
+.patti-road-count{flex:none}
+@media(max-width:380px){.patti-compact-pane .patti-road-dot{width:12px;height:12px}.patti-road-count{font-size:11.5px}}
+.menu-page-head{min-width:0}.menu-page-title{flex:1;min-width:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu-page-head .menu-close{display:none}
+.store-balance-card,.coin-history-balance-card{flex-wrap:wrap}
+.store-balance-card b,.coin-history-balance{white-space:normal;overflow-wrap:anywhere;text-align:right}
+.post-head .card-name{white-space:normal;line-height:1.35;overflow:visible;text-overflow:clip}
+@media(max-width:380px){.post-actions>button{padding-left:4px;padding-right:4px;font-size:12.5px}}
+.broadcast-banner{z-index:90}
+.lb-score{max-width:38%;white-space:normal;text-align:right;overflow-wrap:anywhere}
+.lb-my-rank{bottom:calc(12px + env(safe-area-inset-bottom))}
+.profile-stats-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+.coin-biz-grid,.contest-prizes{grid-template-columns:repeat(2,minmax(0,1fr))}
+.coin-biz-card b,.profile-stat b{overflow-wrap:anywhere}
+.contest-prizes input{min-width:0;width:100%}
+@media(max-width:360px){.store-tab{font-size:11.5px;padding-left:4px;padding-right:4px}.menu-status-pill{font-size:12.5px}}
+.store-wearing-card .btn-soft{flex:none}
+.bot-actions .btn-soft{flex:1 1 42%}
+.me-name,.referral-code{overflow-wrap:anywhere}
+.trail-amount{flex:0 1 auto;white-space:normal;max-width:96px}
+.gift-confirm-actions .btn-primary,.house-bank-actions .btn-primary,.seller-repeat-card .btn-primary{margin-top:0;width:auto}
+.emoji-bar{max-height:32dvh;overflow-y:auto}
