@@ -1646,14 +1646,13 @@ function applyCoinControl(raw) {
   const giftPct = formatCoinPercent(coinControl.giftReceiverPercent);
   const housePct = formatCoinPercent(giftHouseBankPercent(coinControl));
   const storeGiftNote = document.getElementById("store-gift-note");
-  if (storeGiftNote) storeGiftNote.textContent =
-    "Tap a gift to send it. Receiver gets " + giftPct +
-    "% coins back · House Bank gets " + housePct + "% 💝";
+  if (storeGiftNote) storeGiftNote.innerHTML =
+    "Gifts are sent by command in chat: <b>/gift all Rose</b> shower · " +
+    "<b>/gift username Rose</b> private. Tap a gift to see its command 💝";
   const giftRewardNote = document.getElementById("gift-reward-note");
-  if (giftRewardNote) giftRewardNote.innerHTML =
-    "💝 Receiver gets <b>" + giftPct +
-    "% of the gift price in coins</b> + 20% XP · House Bank gets " +
-    housePct + "% · You get 80% XP";
+  if (giftRewardNote) giftRewardNote.textContent =
+    "💝 Send gifts by command in chat: /gift all <gift name> or " +
+    "/gift username <gift name>.";
   const coinBizIntro = document.getElementById("coin-biz-intro");
   if (coinBizIntro) coinBizIntro.innerHTML =
     "🪙 <b>Total coins in HeyChum = coins with users + coins in House Bank.</b> " +
@@ -2160,9 +2159,8 @@ const chatTabCanOpen = (existing, count) =>
 let modalUser = null;     // user shown on user-profile page {uid, ...profile}
 let profileReturn = { view: "feed", roomId: null, pmUid: null };
 let profileLoadToken = 0;
-let giftTarget = null;    // {uid, username} or null = room gift picker chooses
-let giftPreselect = null;  // gift chosen in Store, awaiting receiver pick
 let giftBusy = false;
+let pendingGiftCommand = null; // parsed /gift plan awaiting confirm
 let premiumSeen = {};      // premium message keys already animated
 let premiumOverlayTimer = null;
 let pmOpenedAt = 0;
@@ -2352,10 +2350,12 @@ function twoTapConfirm(btn, label) {
 
 function listen(ref, event, cb) {
   ref.on(event, cb);
-  listeners.push({ ref, event });
+  listeners.push({ ref, event, cb });
 }
 function detachAll() {
-  listeners.forEach(l => l.ref.off(l.event));
+  listeners.forEach(l => {
+    try { l.ref.off(l.event, l.cb); } catch (e) { /* already off */ }
+  });
   listeners = [];
 }
 /* Profile photos: compressed JPEG data URLs stored in
@@ -4904,8 +4904,6 @@ async function enterApp(user) {
     storeGiftOverrides = snap.exists() && typeof snap.val() === "object"
       ? snap.val() : {};
     if (!$("view-store").classList.contains("hidden")) renderStore();
-    if (!$("gift-modal").classList.contains("hidden") && !giftPreselect)
-      renderGiftGrid();
   });
   storeFramesRef = db.ref("storeFrames");
   storeFramesRef.on("value", (snap) => {
@@ -5045,6 +5043,7 @@ function detachChatTab(tab) {
   });
   tab.listeners = [];
 }
+let tabPillFrame = 0;
 const isChatTabVisible = (tab) => !!tab &&
   tab.key === activeChatTabKey &&
   currentViewName === (tab.kind === "room" ? "room" : "pm");
@@ -5086,9 +5085,8 @@ function renderChatTabs(scrollActive) {
       e.stopPropagation();
       closeChatTab(btn.dataset.chatTabClose);
     }));
-  const activeEl = bar.querySelector(".chat-tab.active");
-  if (scrollActive && activeEl && activeEl.scrollIntoView)
-    activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (typeof scheduleTabPillUpdate === "function")
+    scheduleTabPillUpdate(!!scrollActive);
 }
 function noteChatTabMessage(tab, m) {
   if (!isChatTabVisible(tab) && m && m.uid !== myUid) {
@@ -5605,7 +5603,8 @@ function showView(name) {
   if (name !== "pm") currentPM = null;
   if (name !== "room" && name !== "pm") clearRedEnvelopePins();
   detachAll();
-  renderChatTabs();
+  renderChatTabs(["feed", "chatrooms", "friends", "room", "pm"]
+    .includes(name));
   // Save BEFORE rendering: a render error must never leave the
   // previous page saved, or refresh would return there (home).
   saveViewState();
@@ -5629,6 +5628,579 @@ function showView(name) {
   } catch (e) { /* page stays open; navigation already saved */ }
 }
 
+
+/* ---------------- Swipe slide pager (v21k) ----------------
+   Video-matched function, HeyChum design/order:
+   Feed → Chatrooms → Friends in the second top bar, with open
+   room/PM tabs after them. The adjacent page peeks in and both
+   pages drag together under the finger, while the single active
+   pill in the top bar stretches/slides between the current tab
+   and the target tab. Release snaps both pages + pill together,
+   or settles back. An open room sits under Chatrooms, so in a
+   room swipe right -> Feed and swipe left -> Friends. A PM sits
+   under Friends, so swipe right -> Chatrooms. Open room/PM tabs
+   themselves stay open; swipe only changes the visible page. */
+/* v21k swipe navigation logic:start */
+const SWIPE_PAGER_VIEWS = ["feed", "chatrooms", "friends"];
+const SWIPE_VIEW_INDEX = {
+  feed: 0, chatrooms: 1, room: 1, friends: 2, pm: 2
+};
+const SWIPE_VIEW_LABELS = {
+  feed: "Feed", chatrooms: "Chatrooms", friends: "Friends"
+};
+function swipePagerIndex(view) {
+  return Object.prototype.hasOwnProperty.call(SWIPE_VIEW_INDEX, view)
+    ? SWIPE_VIEW_INDEX[view] : -1;
+}
+function swipeTargetFor(view, direction) {
+  const index = swipePagerIndex(view);
+  if (index < 0 || !direction) return null;
+  const targetIndex = index + (direction > 0 ? 1 : -1);
+  return targetIndex >= 0 && targetIndex < SWIPE_PAGER_VIEWS.length
+    ? SWIPE_PAGER_VIEWS[targetIndex] : null;
+}
+function swipeThreshold(width, edge) {
+  const w = Number(width) > 0 ? Number(width) : 390;
+  return edge ? Math.round(w * 0.22)
+    : Math.max(96, Math.min(150, Math.round(w * 0.32)));
+}
+function swipePagerProgress(dx, width) {
+  const w = Number(width) > 0 ? Number(width) : 390;
+  return Math.max(0, Math.min(1, Math.abs(Number(dx) || 0) / w));
+}
+function swipePageOffsets(dx, width, direction, hasTarget) {
+  const w = Number(width) > 0 ? Number(width) : 390;
+  const raw = Number(dx) || 0;
+  if (!hasTarget || !direction) {
+    const resisted = Math.max(-92, Math.min(92, raw * 0.28));
+    return { current: resisted, target: null, progress: 0 };
+  }
+  const clamped = Math.max(-w, Math.min(w, raw));
+  return {
+    current: clamped,
+    target: clamped + (direction > 0 ? w : -w),
+    progress: swipePagerProgress(clamped, w)
+  };
+}
+function swipePillGeometry(from, to, progress) {
+  if (!from) return to || null;
+  if (!to) return from;
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  const lerp = (a, b) => a + (b - a) * p;
+  return {
+    left: lerp(from.left, to.left),
+    top: lerp(from.top, to.top),
+    width: lerp(from.width, to.width),
+    height: lerp(from.height, to.height)
+  };
+}
+function swipeGestureDecision(input) {
+  const opts = input || {};
+  const view = opts.view || "";
+  const dx = Number(opts.dx) || 0;
+  const dy = Number(opts.dy) || 0;
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+  const width = Number(opts.width) > 0 ? Number(opts.width) : 390;
+  const startX = Number.isFinite(Number(opts.startX))
+    ? Number(opts.startX) : width / 2;
+  const edge = startX <= 28 || startX >= width - 28;
+  const direction = dx < 0 ? 1 : dx > 0 ? -1 : 0; // left=next, right=prev
+  const target = swipeTargetFor(view, direction);
+  const threshold = swipeThreshold(width, edge);
+  const duration = Math.max(50, Number(opts.durationMs) || 50);
+  const velocity = Math.max(absDx / duration,
+    Math.abs(Number(opts.velocityPxMs) || 0));
+  const horizontal = absDx >= 12 && absDx > absDy * 1.35;
+  const ready = !!target && horizontal &&
+    (absDx >= threshold || (absDx >= 42 && velocity >= 0.5));
+  return {
+    view, dx, dy, direction, target, edge, threshold,
+    velocity, horizontal, ready,
+    progress: swipePagerProgress(dx, width)
+  };
+}
+/* v21k swipe navigation logic:end */
+
+let swipeNavState = null;
+let suppressSwipeClickUntil = 0;
+const swipeReducedMotion = () => !!(window.matchMedia &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+function tabGeometryInBar(el) {
+  const bar = $("chat-tab-bar");
+  if (!bar || !el) return null;
+  const barRect = bar.getBoundingClientRect();
+  const rect = el.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return {
+    left: rect.left - barRect.left + bar.scrollLeft - bar.clientLeft,
+    top: rect.top - barRect.top + bar.scrollTop - bar.clientTop,
+    width: rect.width,
+    height: rect.height
+  };
+}
+function activeTabElement() {
+  const bar = $("chat-tab-bar");
+  return bar ? bar.querySelector(".main-tab.active, .chat-tab.active")
+    : null;
+}
+function mainTabElement(view) {
+  const bar = $("chat-tab-bar");
+  return bar ? bar.querySelector(
+    '.main-tab[data-tab="' + view + '"]') : null;
+}
+function setTabPillGeometry(geometry, animate) {
+  const pill = $("tab-active-pill");
+  if (!pill) return;
+  pill.classList.toggle("no-transition", !animate);
+  if (!geometry) {
+    pill.classList.remove("show");
+    return;
+  }
+  pill.style.width = geometry.width + "px";
+  pill.style.height = geometry.height + "px";
+  pill.style.transform = "translate3d(" + geometry.left + "px," +
+    geometry.top + "px,0)";
+  pill.classList.add("show");
+  if (!animate) void pill.offsetWidth;
+}
+function desiredTabBarScroll(geometry) {
+  const bar = $("chat-tab-bar");
+  if (!bar || !geometry) return bar ? bar.scrollLeft : 0;
+  const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
+  return Math.max(0, Math.min(max,
+    geometry.left + geometry.width / 2 - bar.clientWidth / 2));
+}
+function updateTabPill(scrollActive, animate) {
+  const bar = $("chat-tab-bar");
+  if (!bar || bar.classList.contains("hidden")) {
+    setTabPillGeometry(null, false);
+    return;
+  }
+  if (swipeNavState && swipeNavState.locked) {
+    if (!swipeNavState.snapping)
+      applySwipePager(swipeNavState, swipeNavState.lastDx || 0);
+    return;
+  }
+  const active = activeTabElement();
+  const geometry = tabGeometryInBar(active);
+  setTabPillGeometry(geometry, animate !== false);
+  if (scrollActive && geometry) {
+    const left = desiredTabBarScroll(geometry);
+    if (Math.abs(left - bar.scrollLeft) > 2) {
+      try {
+        bar.scrollTo({ left,
+          behavior: swipeReducedMotion() ? "auto" : "smooth" });
+      } catch (e) { bar.scrollLeft = left; }
+    }
+  }
+}
+function scheduleTabPillUpdate(scrollActive) {
+  if (tabPillFrame) cancelAnimationFrame(tabPillFrame);
+  tabPillFrame = requestAnimationFrame(() => {
+    tabPillFrame = 0;
+    updateTabPill(!!scrollActive, true);
+  });
+}
+
+function swipeOverlayOpen() {
+  return !!document.querySelector(
+    ".modal:not(.hidden), .share-sheet-backdrop:not(.hidden), " +
+    ".premium-gift-overlay:not(.hidden), " +
+    ".red-envelope-overlay:not(.hidden), " +
+    ".chat-more-sheet:not(.hidden), .emoji-bar:not(.hidden), " +
+    ".users-panel:not(.hidden), .post-react-wrap.bar-open");
+}
+function swipeStartExcluded(target) {
+  if (!target || !target.closest) return true;
+  if (!target.closest(
+      "#view-feed, #view-chatrooms, #view-friends, #view-room, #view-pm"))
+    return true;
+  if (target.closest(
+      "input, textarea, select, [contenteditable], a[href], video, " +
+      "audio, canvas, iframe, [draggable='true'], [data-swipe-ignore], " +
+      ".chat-tab-bar, .composer, .chat-action-bar, .emoji-bar, " +
+      ".chat-more-sheet, .users-panel, .post-react-wrap, " +
+      ".share-sheet-backdrop, .modal, .game-pane"))
+    return true;
+  const selection = window.getSelection && window.getSelection();
+  if (selection && !selection.isCollapsed &&
+      String(selection).trim()) return true;
+  // Let any real horizontal scroller keep its own gesture.
+  let el = target;
+  while (el && el.id !== "app-screen") {
+    if (el.classList && el.classList.contains("view")) break;
+    if (el.scrollWidth > el.clientWidth + 4) {
+      const overflowX = window.getComputedStyle(el).overflowX;
+      if (overflowX === "auto" || overflowX === "scroll") return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+function renderSwipeTarget(view) {
+  try {
+    if (view === "feed") renderFeed();
+    else if (view === "chatrooms") renderChatrooms();
+    else if (view === "friends") renderFriends();
+  } catch (e) { /* last rendered page still peeks in */ }
+}
+function clearSwipePageElement(el, hide) {
+  if (!el) return;
+  el.classList.remove("swipe-page", "swipe-page-current",
+    "swipe-page-target", "swipe-snapping");
+  el.style.left = "";
+  el.style.top = "";
+  el.style.width = "";
+  el.style.height = "";
+  el.style.transform = "";
+  if (hide) el.classList.add("hidden");
+}
+function setSwipePageBox(el, state, top, height) {
+  el.style.left = state.pageLeft + "px";
+  el.style.top = top + "px";
+  el.style.width = state.pageWidth + "px";
+  el.style.height = height + "px";
+}
+function prepareSwipePager(state) {
+  const current = $("view-" + state.view);
+  const bar = $("chat-tab-bar");
+  if (!current || !bar) return false;
+  const rect = current.getBoundingClientRect();
+  state.pageLeft = rect.left;
+  state.pageTop = rect.top;
+  state.pageWidth = rect.width || window.innerWidth;
+  state.pageHeight = rect.height ||
+    Math.max(0, window.innerHeight - rect.top);
+  state.startBarScroll = bar.scrollLeft;
+  state.currentTabGeometry = tabGeometryInBar(activeTabElement());
+  state.listenerStart = listeners.length;
+  state.preparedTargets = {};
+  current.classList.add("swipe-page", "swipe-page-current");
+  setSwipePageBox(current, state, state.pageTop, state.pageHeight);
+  document.body.classList.add("swipe-nav-active");
+  // Room/PM hide the app header; Feed/Chatrooms/Friends show it.
+  // Grow it back in proportion to the drag so the snap has no jump.
+  const header = $("app-header");
+  state.headerWasHidden = !!(header &&
+    header.classList.contains("hidden"));
+  state.headerHeight = 0;
+  if (state.headerWasHidden && header) {
+    header.classList.remove("hidden");
+    header.classList.add("swipe-header-peek");
+    header.style.height = "0px";
+    header.style.opacity = "0";
+    state.headerHeight = header.scrollHeight || 73;
+  }
+  return true;
+}
+function prepareSwipeTarget(state, target, direction) {
+  if (state.target === target && state.direction === direction) return;
+  if (state.targetEl) clearSwipePageElement(state.targetEl, true);
+  state.target = target;
+  state.direction = direction;
+  state.targetEl = target ? $("view-" + target) : null;
+  state.targetTabGeometry = target
+    ? tabGeometryInBar(mainTabElement(target)) : null;
+  state.desiredBarScroll = state.targetTabGeometry
+    ? desiredTabBarScroll(state.targetTabGeometry)
+    : state.startBarScroll;
+  if (!state.targetEl) return;
+  const el = state.targetEl;
+  el.classList.remove("hidden");
+  el.classList.add("swipe-page", "swipe-page-target");
+  setSwipePageBox(el, state, state.pageTop, state.pageHeight);
+  el.style.transform = "translate3d(" +
+    (direction > 0 ? state.pageWidth : -state.pageWidth) + "px,0,0)";
+  if (!state.preparedTargets[target]) {
+    state.preparedTargets[target] = true;
+    renderSwipeTarget(target);
+  }
+}
+function applySwipePager(state, dx) {
+  if (!state || !state.locked) return;
+  const direction = dx < 0 ? 1 : dx > 0 ? -1 : state.direction || 0;
+  const target = direction ? swipeTargetFor(state.view, direction) : null;
+  prepareSwipeTarget(state, target, direction);
+  const offsets = swipePageOffsets(dx, state.pageWidth,
+    direction, !!target);
+  const progress = offsets.progress;
+  const headerDelta = state.headerWasHidden
+    ? state.headerHeight * progress : 0;
+  const top = state.pageTop + headerDelta;
+  const height = Math.max(0, state.pageHeight - headerDelta);
+  const current = $("view-" + state.view);
+  if (current) {
+    setSwipePageBox(current, state, top, height);
+    current.style.transform =
+      "translate3d(" + offsets.current + "px,0,0)";
+  }
+  if (state.targetEl && offsets.target != null) {
+    setSwipePageBox(state.targetEl, state, top, height);
+    state.targetEl.style.transform =
+      "translate3d(" + offsets.target + "px,0,0)";
+  }
+  if (state.headerWasHidden) {
+    const header = $("app-header");
+    if (header) {
+      header.style.height = headerDelta + "px";
+      header.style.opacity = String(progress);
+    }
+  }
+  // One pill only: it slides/stretches with the finger between
+  // the current tab (main or open chat) and the target main tab.
+  if (target && state.currentTabGeometry && state.targetTabGeometry) {
+    setTabPillGeometry(swipePillGeometry(
+      state.currentTabGeometry, state.targetTabGeometry, progress),
+      false);
+    const bar = $("chat-tab-bar");
+    if (bar) bar.scrollLeft = state.startBarScroll +
+      (state.desiredBarScroll - state.startBarScroll) * progress;
+  } else if (state.currentTabGeometry) {
+    setTabPillGeometry(state.currentTabGeometry, false);
+  }
+  state.lastDx = dx;
+  state.progress = progress;
+}
+function detachSwipePreRenderListeners(state) {
+  if (!state || state.listenerStart == null) return;
+  const added = listeners.splice(state.listenerStart);
+  added.forEach(l => {
+    try { l.ref.off(l.event, l.cb); } catch (e) { /* already off */ }
+  });
+  state.listenerStart = null;
+}
+function cleanupSwipePager(state, committedTarget) {
+  document.body.classList.remove("swipe-nav-active");
+  const current = $("view-" + state.view);
+  clearSwipePageElement(current, !!committedTarget);
+  if (state.targetEl)
+    clearSwipePageElement(state.targetEl,
+      state.target !== committedTarget);
+  const header = $("app-header");
+  if (header) {
+    header.classList.remove("swipe-header-peek");
+    header.style.height = "";
+    header.style.opacity = "";
+    if (!committedTarget && state.headerWasHidden)
+      header.classList.add("hidden");
+  }
+  if (!committedTarget) detachSwipePreRenderListeners(state);
+}
+function settleSwipePager(state, decision) {
+  const commit = !!(decision && decision.ready && decision.target);
+  const target = commit ? decision.target : state.target;
+  const direction = (decision && decision.direction) ||
+    state.direction || 1;
+  state.snapping = true;
+  const remaining = commit
+    ? state.pageWidth * (1 - (state.progress || 0))
+    : state.pageWidth * (state.progress || 0);
+  const duration = swipeReducedMotion() ? 0
+    : Math.max(170, Math.min(330, Math.round(remaining * 0.72)));
+  const current = $("view-" + state.view);
+  [current, state.targetEl].forEach(el => {
+    if (!el) return;
+    el.classList.add("swipe-snapping");
+    el.style.transitionDuration = duration + "ms";
+  });
+  const header = $("app-header");
+  if (header && state.headerWasHidden) {
+    header.classList.add("swipe-header-snapping");
+    header.style.transitionDuration = duration + "ms";
+    header.style.height = (commit ? state.headerHeight : 0) + "px";
+    header.style.opacity = commit ? "1" : "0";
+  }
+  const top = state.pageTop +
+    (commit && state.headerWasHidden ? state.headerHeight : 0);
+  const height = Math.max(0, state.pageHeight -
+    (commit && state.headerWasHidden ? state.headerHeight : 0));
+  if (current) {
+    setSwipePageBox(current, state, top, height);
+    current.style.transform = "translate3d(" +
+      (commit ? -direction * state.pageWidth : 0) + "px,0,0)";
+  }
+  if (state.targetEl) {
+    setSwipePageBox(state.targetEl, state, top, height);
+    state.targetEl.style.transform = "translate3d(" +
+      (commit ? 0 : direction * state.pageWidth) + "px,0,0)";
+  }
+  const pillGeometry = commit ? state.targetTabGeometry
+    : state.currentTabGeometry;
+  if (pillGeometry) {
+    const pill = $("tab-active-pill");
+    if (pill) pill.style.transitionDuration = duration + "ms";
+    setTabPillGeometry(pillGeometry, true);
+  }
+  const bar = $("chat-tab-bar");
+  if (bar) {
+    const left = commit ? state.desiredBarScroll
+      : state.startBarScroll;
+    try {
+      bar.scrollTo({ left,
+        behavior: duration ? "smooth" : "auto" });
+    } catch (e) { bar.scrollLeft = left; }
+  }
+  const done = () => {
+    if (swipeNavState !== state) return;
+    swipeNavState = null;
+    if (header) {
+      header.classList.remove("swipe-header-snapping");
+      header.style.transitionDuration = "";
+    }
+    [current, state.targetEl].forEach(el => {
+      if (el) el.style.transitionDuration = "";
+    });
+    const pill = $("tab-active-pill");
+    if (pill) pill.style.transitionDuration = "";
+    if (commit) {
+      const active = document.activeElement;
+      if (active && active.blur &&
+          active.matches("input, textarea, select, [contenteditable]"))
+        active.blur();
+      userNavSeq++;
+      showView(target);
+      cleanupSwipePager(state, target);
+      scheduleTabPillUpdate(true);
+    } else {
+      cleanupSwipePager(state, null);
+      scheduleTabPillUpdate(false);
+    }
+  };
+  if (duration) setTimeout(done, duration + 30);
+  else done();
+}
+function cancelSwipeNav(animate) {
+  const state = swipeNavState;
+  if (!state || state.snapping) return;
+  if (!state.locked) {
+    swipeNavState = null;
+    return;
+  }
+  settleSwipePager(state, {
+    ready: false, target: null,
+    direction: state.direction, dx: state.lastDx || 0
+  });
+  if (animate === false && swipeNavState === state) {
+    // Resize/orientation/visibility: finish the settle instantly.
+    state.progress = 0;
+  }
+}
+function finishSwipeNav(decision) {
+  const state = swipeNavState;
+  if (!state || state.snapping) return;
+  if (state.locked && Math.abs(decision.dx) >= 24)
+    suppressSwipeClickUntil = Date.now() + 320;
+  settleSwipePager(state, decision);
+}
+function initSwipeNavigation() {
+  const app = $("app-screen");
+  if (!app || app.dataset.swipeNavReady) return;
+  app.dataset.swipeNavReady = "1";
+
+  app.addEventListener("pointerdown", (e) => {
+    if (swipeNavState) return;
+    if (!me || app.classList.contains("hidden") ||
+        e.pointerType === "mouse" || !e.isPrimary ||
+        (e.button != null && e.button !== 0) ||
+        swipePagerIndex(currentViewName) < 0 ||
+        swipeOverlayOpen() || swipeStartExcluded(e.target)) return;
+    swipeNavState = {
+      pointerId: e.pointerId,
+      view: currentViewName,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastDx: 0,
+      progress: 0,
+      direction: 0,
+      target: null,
+      targetEl: null,
+      lastTime: e.timeStamp || Date.now(),
+      velocityX: 0,
+      startedAt: e.timeStamp || Date.now(),
+      locked: false,
+      snapping: false
+    };
+  }, { passive: true });
+
+  app.addEventListener("pointermove", (e) => {
+    const state = swipeNavState;
+    if (!state || e.pointerId !== state.pointerId || state.snapping)
+      return;
+    if (currentViewName !== state.view || swipeOverlayOpen()) {
+      cancelSwipeNav(false);
+      return;
+    }
+    const dx = e.clientX - state.startX;
+    const dy = e.clientY - state.startY;
+    if (!state.locked) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+      // Vertical/diagonal movement stays a normal page scroll.
+      if (Math.abs(dx) <= Math.abs(dy) * 1.15) {
+        swipeNavState = null;
+        return;
+      }
+      state.locked = true;
+      if (!prepareSwipePager(state)) {
+        swipeNavState = null;
+        return;
+      }
+    }
+    e.preventDefault();
+    const t = e.timeStamp || Date.now();
+    const dt = Math.max(1, t - state.lastTime);
+    const segmentVelocity = (e.clientX - state.lastX) / dt;
+    state.velocityX = state.velocityX * 0.65 + segmentVelocity * 0.35;
+    state.lastX = e.clientX;
+    state.lastTime = t;
+    applySwipePager(state, dx);
+  }, { passive: false });
+
+  const endPointer = (e, cancelled) => {
+    const state = swipeNavState;
+    if (!state || e.pointerId !== state.pointerId || state.snapping)
+      return;
+    if (cancelled || !state.locked) {
+      cancelSwipeNav(!cancelled);
+      return;
+    }
+    const t = e.timeStamp || Date.now();
+    const dx = e.clientX - state.startX;
+    applySwipePager(state, dx);
+    finishSwipeNav(swipeGestureDecision({
+      view: state.view, dx, dy: e.clientY - state.startY,
+      durationMs: t - state.startedAt,
+      width: state.pageWidth || window.innerWidth,
+      startX: state.startX,
+      velocityPxMs: Math.sign(state.velocityX) === Math.sign(dx)
+        ? Math.abs(state.velocityX) : 0
+    }));
+  };
+  app.addEventListener("pointerup", (e) => endPointer(e, false),
+    { passive: true });
+  app.addEventListener("pointercancel", (e) => endPointer(e, true),
+    { passive: true });
+  app.addEventListener("contextmenu", () => cancelSwipeNav(false));
+  document.addEventListener("click", (e) => {
+    if (Date.now() < suppressSwipeClickUntil &&
+        e.target.closest && e.target.closest("#app-screen")) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener("resize", () => {
+    if (swipeNavState && swipeNavState.locked) cancelSwipeNav(false);
+    else scheduleTabPillUpdate(false);
+  });
+  window.addEventListener("orientationchange", () =>
+    cancelSwipeNav(false));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelSwipeNav(false);
+  });
+  scheduleTabPillUpdate(false);
+}
 function renderMe() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
@@ -6690,11 +7262,11 @@ function luckyDrawCardHTML(d) {
       <span class="lucky-status">${drawn ? "🏆" : cancelled ? "↩️" : open ? "LIVE" : "…"}</span></div>
     <div class="lucky-stats">
       <span><small>Prize pool</small><b>🪙 ${fmtCredits(pay.winnerCoins)}</b></span>
-      <span><small>${pay.houseIncome ? "Ticket income to Owner" : "Ticket pot"}</small><b>🪙 ${fmtCredits(pay.pot)}</b></span>
+      <span><small>Ticket coins</small><b>🪙 ${fmtCredits(pay.pot)}</b></span>
       <span><small>Tickets</small><b>${fmtCredits(tickets.length)}</b></span>
       <span><small>My tickets</small><b>${fmtCredits(mine)}</b></span>
     </div>
-    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Prize pool 🪙 ${fmtCredits(pay.prize)} · ${pay.houseIncome ? "ticket coins go to House Bank · prize reserved in House Bank" : "house fee " + pay.feePercent + "% of pot"}${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""} · every users can buy</p>
+    <p class="lucky-meta">🎟️ Ticket 🪙 ${fmtCredits(d.ticketPrice)} · 🏆 Prize pool 🪙 ${fmtCredits(pay.prize)} · winner gets the prize pool${d.maxTicketsPerUser ? " · max " + fmtCredits(d.maxTicketsPerUser) + "/user" : ""} · every users can buy</p>
     <p class="lucky-hash">🔒 Sealed fingerprint <code>${esc(String(d.seedHash || "").slice(0, 18))}…</code>${d.seed ? " · seed revealed ✓" : ""}</p>
     ${drawn && d.winnerName ? `<div class="lucky-winner">🏆 Winner <b>${esc(d.winnerName)}</b> won 🪙 ${fmtCredits(d.winnerCoins || pay.winnerCoins)}${d.winningTicketId ? `<small>Winning ticket ${esc(String(d.winningTicketId).slice(-8))}</small>` : ""}</div>` : ""}
     ${open && !canBuyLuckyTickets() ? `<p class="lucky-no-buy">🚫 Owner and Staff cannot buy tickets.</p>` : ""}
@@ -6784,7 +7356,7 @@ async function renderLuckyDraw(providedItems) {
           <li>Choose a live draw and buy 1 or more tickets. Every users can buy. Owner and Staff cannot buy because they create the Lucky Draw.</li>
           <li>More tickets = more chances. Max per user is shown on each draw.</li>
           <li>At end time the winner is drawn automatically (Owner/Staff can draw early).</li>
-          <li>Winner gets the full prize pool shown on the draw (default 🪙 100,000), paid from the prize reserve held in House Bank since the draw was created — no new coins are created. Ticket price is auto 0.1% of the prize (🪙 100); ticket coins go to Owner house income and do not increase the prize.</li>
+          <li>Winner gets the full prize pool shown on the draw (default 🪙 100,000). Ticket price is shown on the draw (🪙 100 for a 🪙 100,000 prize) and tickets do not increase the prize.</li>
           <li>Draws created before this rule keep their old ticket-pot prize, shown on their card.</li>
           <li>🔒 A sealed fingerprint is published before tickets sell; the winner is derived from it + final ticket IDs, so anyone can verify.</li>
         </ol>
@@ -7531,8 +8103,7 @@ function openRedEnvelope(context) {
       " event · everyone taps to grab once"
     : "💬 Private envelope for " + (currentPM ? currentPM.username : "friend");
   $("red-envelope-fee-note").textContent =
-    "House fee " + coinControl.redEnvelopeHouseFeePercent +
-    "% from total · unclaimed coins refund after expiry · balance 🪙 " +
+    "Unclaimed coins refund after expiry · balance 🪙 " +
     fmtCredits(me.credits || 0);
   $("red-envelope-error").classList.add("hidden");
   renderRedEnvelopeHistory();
@@ -7571,7 +8142,7 @@ async function sendRedEnvelope() {
   if (!plan.ok) return fail(plan.reason === "total"
     ? "Total must be at least 🪙 10 coins."
     : plan.reason === "count" ? "Grabbers must be 1–100."
-    : "Total is too small for that many grabbers after house fee.");
+    : "Total is too small for that many grabbers.");
   if ((me.credits || 0) < plan.total)
     return fail("Not enough coins — need 🪙 " + fmtCredits(plan.total));
   const note = $("red-note").value.trim().slice(0, 80) ||
@@ -9590,7 +10161,7 @@ function renderRoomMessage(m, key, animate) {
   if (animate !== false) maybeAnimatePremium(m, key, roomEnteredAt - 2000);
   if (m.system) {
     const div = document.createElement("div");
-    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
+    div.className = "system-msg" + (m.gift ? " gift" : "") + (m.type === "giftShower" ? " gift-shower-msg" : "") + (m.type === "giftPrivate" ? " gift-private-msg" : "") + (m.type === "premiumGift" ? " premium-gift-msg" : "") + (m.game ? " game" : "") + (m.bot ? " bot" : "");
     div.textContent = m.text;
     box.appendChild(div);
     return;
@@ -9634,11 +10205,51 @@ function renderRoomMessage(m, key, animate) {
    touches team/VIP; Admin never Staff/Owner; Staff never
    Owner). Broadcast is Owner + Staff only. Bump is for
    everyone, 60s cooldown per target. */
-const ROOM_COMMANDS_HELP = "⌨️ Room commands: /kick username · " +
-  "/silence username 10 · /ban username · /lock · /unlock · " +
-  "/announcement message · /broadcast message · /mod username · " +
-  "/unmod username · /bump username · " +
-  "/unkick username · /unsilence username · /unban username";
+/* v21h: command list lives ONLY in Room More → Room rules.
+   No list is shown while typing or on unknown commands. */
+function roomRulesHTML() {
+  const giftRows = storeGifts().map(g =>
+    `<div class="room-cmd-row"><code>/gift all ${esc(g.name)}</code>` +
+    `<span>${esc(g.emoji)} 🪙 ${fmtCredits(g.price)} / person</span></div>`).join("");
+  return `<div class="room-rules-text">
+    <p><b>Room rules:</b> 18+ only · be kind · no spam, scams,
+    harassment or private info.
+    <a href="terms.html#community-rules" target="_blank" rel="noopener">Full Community Rules</a></p>
+    <h4>🎁 Gift commands</h4>
+    <div class="room-cmd-row"><code>/gift all &lt;gift name&gt;</code>
+      <span>Shower everyone in this room now (needs 2+ other people).
+      You pay gift price × people.</span></div>
+    <div class="room-cmd-row"><code>/gift username &lt;gift name&gt;</code>
+      <span>Private gift to one user — they do not need to be in
+      this room. Works in rooms and private chat.</span></div>
+    <p class="room-rules-note">Gift names (Store → Gifts has the
+    full catalogue with pictures):</p>${giftRows}
+    <h4>⌨️ Room commands</h4>
+    <div class="room-cmd-row"><code>/bump username</code><span>Everyone: bump a user</span></div>
+    <div class="room-cmd-row"><code>/kick username</code><span>Creator / moderators / Owner/Staff/Admin</span></div>
+    <div class="room-cmd-row"><code>/silence username [minutes]</code><span>Mute a user (default 10)</span></div>
+    <div class="room-cmd-row"><code>/ban username</code><span>Ban from this room</span></div>
+    <div class="room-cmd-row"><code>/unkick · /unsilence · /unban username</code><span>Undo moderation</span></div>
+    <div class="room-cmd-row"><code>/lock · /unlock</code><span>Lock / unlock this room</span></div>
+    <div class="room-cmd-row"><code>/silence room · /unsilence room</code><span>Silence whole room</span></div>
+    <div class="room-cmd-row"><code>/announcement message</code><span>Pin room announcement (clear = remove)</span></div>
+    <div class="room-cmd-row"><code>/mod username · /unmod username</code><span>Owner/Staff, or room creator in own room</span></div>
+    <div class="room-cmd-row"><code>/broadcast message</code><span>Owner + Staff only, all users</span></div>
+    <div class="room-cmd-row"><code>/commands</code><span>Open these Room rules</span></div>
+  </div>`;
+}
+function openRoomRules() {
+  if (!currentRoom) { toast("📜 Open a chatroom → ⋯ More → Room rules."); return; }
+  refreshRoomMoreSheet();
+  closeChatPanels();
+  $("room-more-sheet").classList.remove("hidden");
+  const detail = $("room-more-rules");
+  if (detail) {
+    detail.innerHTML = roomRulesHTML();
+    detail.classList.remove("hidden");
+    detail.scrollIntoView({ block: "nearest" });
+  }
+}
 const bumpCooldowns = {};
 function parseRoomCommand(text) {
   const m = String(text || "").trim().match(/^\/(\w+)(?:\s+([\s\S]*))?$/);
@@ -9742,7 +10353,7 @@ async function handleRoomCommand(text) {
   if (!parsed || !currentRoom) return false;
   const { cmd, username, minutes, text: cmdText } = parsed;
   if (cmd === "commands" || cmd === "help") {
-    toast(ROOM_COMMANDS_HELP, 9000);
+    openRoomRules();
     return true;
   }
   if (cmd === "lock" || cmd === "roomlock" ||
@@ -9801,7 +10412,7 @@ async function handleRoomCommand(text) {
   if (!username) {
     toast("Use /" + cmd + " username" +
       (cmd === "silence" || cmd === "mute" ? " [minutes]" : "") +
-      " — " + ROOM_COMMANDS_HELP, 7000);
+      ". See Room rules.");
     return true;
   }
   const target = await resolveCommandTarget(username);
@@ -9861,8 +10472,9 @@ async function sendRoomMessage() {
   if (text.startsWith("/")) {
     input.value = "";
     $("room-emoji-bar").classList.add("hidden");
+    if (await handleGiftCommand(text, { kind: "room" })) return;
     if (await handleRoomCommand(text)) return;
-    toast("⌨️ Unknown command. " + ROOM_COMMANDS_HELP, 7000);
+    toast("⌨️ Unknown command. See Room rules (⋯ More).");
     return;
   }
   if (!roomChatAllowed(currentRoom, currentRoomSilenced,
@@ -9925,249 +10537,367 @@ function hidePremiumGift() {
 // Play once per message key, only for fresh messages (PM history
 // replay on open must not animate old premium gifts).
 function maybeAnimatePremium(m, key, freshAfter) {
-  if (!m || m.type !== "premiumGift" || !m.premiumGift) return;
+  if (!m || !["premiumGift", "giftShower", "giftPrivate"].includes(m.type) ||
+      !m.premiumGift) return;
   if (key && premiumSeen[key]) return;
   if (key) premiumSeen[key] = true;
   if ((Number(m.ts) || 0) < (freshAfter || 0)) return;
   showPremiumGift(m.premiumGift, m.fromName || m.username,
-    m.toName || "");
+    m.type === "giftShower"
+      ? "everyone in the room (" + (m.recipientCount || "") + " people) 🎁"
+      : (m.toName || ""));
 }
-function giftItemHTML(g) {
-  return `<button type="button" class="gift-item${g.premium ? " premium" : ""}" data-gift="${esc(g.id)}">
-      <div class="g-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</div>
-      <div class="g-name">${esc(g.name)}</div>
-      <div class="g-price">🪙 ${fmtCredits(g.price)}</div>
-    </button>`;
-}
-function renderGiftGrid() {
-  const gifts = storeGifts();
-  const normal = gifts.filter(g => !g.premium);
-  const premium = gifts.filter(g => g.premium);
-  $("gift-grid").innerHTML =
-    (normal.length ? `<h4 class="gift-group-title">🎁 Gifts</h4>
-      <div class="gift-grid">${normal.map(giftItemHTML).join("")}</div>` : "") +
-    (premium.length ? `<h4 class="gift-group-title">💎 Premium animated</h4>
-      <div class="gift-grid premium">${premium.map(giftItemHTML).join("")}</div>` : "") +
-    (!gifts.length ? `<p class="empty-note">No gifts in the store right now.</p>` : "");
-  document.querySelectorAll("#gift-grid [data-gift]").forEach(el =>
-    el.addEventListener("click", () => {
-      const gift = giftById(el.dataset.gift);
-      if (gift) sendGift(gift);
-    }));
-}
-function openGiftPicker(target, opts) {
-  opts = opts || {};
-  giftTarget = target || null;
-  giftPreselect = opts.gift || null;
-  $("gift-balance").textContent = myCreditsLabel();
-  const recipientBox = $("gift-recipient");
-  if (giftPreselect) {
-    // From Store: gift chosen, now pick the receiver.
-    $("gift-title").textContent = "Send " + giftPreselect.emoji + " " +
-      giftPreselect.name + " (🪙 " + fmtCredits(giftPreselect.price) + ") to…";
-    $("gift-grid").innerHTML = "";
-    recipientBox.classList.remove("hidden");
-    $("gift-recipient-search").value = "";
-    renderGiftRecipients("");
-    loadGiftRecipients();
-  } else {
-    recipientBox.classList.add("hidden");
-    $("gift-title").textContent = giftTarget
-      ? "Send a gift to " + giftTarget.username
-      : "Send a gift in " + (currentRoom ? currentRoom.name : "chat");
-    renderGiftGrid();
-  }
-  $("gift-modal").classList.remove("hidden");
-}
-async function loadGiftRecipients() {
-  try {
-    const snap = await db.ref("users").limitToLast(500).once("value");
-    if (snap.exists()) allUsers = { ...snap.val(), ...allUsers };
-    if (giftPreselect && !$("gift-modal").classList.contains("hidden"))
-      renderGiftRecipients($("gift-recipient-search").value);
-  } catch (e) { /* list from cache still shows */ }
-}
-function renderGiftRecipients(query) {
-  const q = String(query || "").trim().toLowerCase();
-  const users = Object.keys(allUsers)
-    .map(uid => ({ uid, ...allUsers[uid] }))
-    .filter(u => u.username && u.uid !== myUid && !u.banned && !blockedByMe(u.uid))
-    .filter(u => !q || u.username.toLowerCase().includes(q))
-    .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
-      a.username.localeCompare(b.username))
-    .slice(0, 30);
-  $("gift-recipient-list").innerHTML = users.length ? users.map(u => `
-    <button type="button" class="gift-recipient-row" data-recipient="${esc(u.uid)}">
-      ${avatarHTML(u)}
-      <span class="card-info"><span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
-      <span class="card-sub">${u.online ? "🟢 Online" : "⚪ Offline"} · Lv ${levelFromXP(u.xp)}</span></span>
-      <span class="store-send-btn">Send ›</span>
-    </button>`).join("")
-    : `<p class="empty-note">No user found. Try another username.</p>`;
-  document.querySelectorAll("[data-recipient]").forEach(el =>
-    el.addEventListener("click", () => {
-      const u = allUsers[el.dataset.recipient];
-      if (!u || !giftPreselect) return;
-      giftTarget = { uid: el.dataset.recipient, username: u.username };
-      const gift = giftPreselect;
-      giftPreselect = null;
-      sendGift(gift);
-    }));
-}
-/* Gift receiver reward (final owner direction 2026-12-20):
-   sender pays the full price; by default the receiver gets 5%
-   of the price back in coins and the remaining 95% goes to
-   House Bank (room gift with no receiver: 100% to House Bank).
-   The Owner can change the receiver % in Coin Control; House
-   Bank always gets the rest. XP is unchanged: split sender 80%
-   / receiver 20% of a total pool floor(price/1000)*10, at least
-   10, capped at 500 — so a 100,000 gift = 500 XP pool (sender
-   400, receiver 100) and, at the default 5%, the receiver also
-   gets 5,000 coins while House Bank gets 95,000. This is
-   separate from the 5% trail pending paid to the sender's
-   tagger. */
 function giftReward(price, hasReceiver) {
   const p = Math.max(0, Math.floor(Number(price) || 0));
   const totalXP = Math.min(500, Math.max(10, Math.floor(p / 1000) * 10));
   const receiverXP = Math.round(totalXP * 0.2);
   const split = giftHouseBankSplit(p, coinControl, hasReceiver);
-  return {
-    coins: split.receiver, houseCoins: split.houseBank,
-    totalXP, receiverXP, senderXP: totalXP - receiverXP
-  };
+  return { coins: split.receiver, houseCoins: split.houseBank,
+    totalXP, receiverXP, senderXP: totalXP - receiverXP };
 }
-// Credit the receiver's gift coins (default 5%) + 20% XP in one profile
-// transaction (level recomputed from the new XP), then record
-// coin history. Best-effort like the other gift side-effects:
-// a failure here must not undo the gift itself.
-async function creditGiftReceiver(target, gift, reward) {
-  // v21g child writes: credits tx, then xp tx + level.
-  try {
-    const creditTx = await db.ref("users/" + target.uid + "/credits")
-      .transaction(cur => (Number(cur) || 0) + reward.coins,
-        null, false);
-    if (!creditTx.committed) return false;
-    const balanceAfter = Number(creditTx.snapshot.val()) || 0;
-    if (reward.receiverXP) {
-      const xpTx = await db.ref("users/" + target.uid + "/xp")
-        .transaction(cur => (Number(cur) || 0) + reward.receiverXP,
-          null, false).catch(() => null);
-      if (xpTx && xpTx.committed)
-        await db.ref("users/" + target.uid + "/level")
-          .set(levelFromXP(Number(xpTx.snapshot.val()) || 0))
-          .catch(() => {});
+/* ---- v21h gift commands (old picker/sheets deleted) ----
+   /gift all <gift name>      shower: everyone in room now,
+                              needs 2+ other people, sender pays
+                              price x recipients.
+   /gift username <gift name> private: recipient need not be
+                              in the room; works room + PM.
+   Each recipient gets 5% coins + 20% XP share, House Bank
+   95% of the total, sender 80% XP share (giftReward). */
+const normalizeGiftName = (s) => String(s || "").toLowerCase()
+  .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+function findGiftByName(raw) {
+  const q = normalizeGiftName(raw);
+  if (!q) return { gift: null, suggestions: [] };
+  const gifts = storeGifts();
+  const exact = gifts.find(g => normalizeGiftName(g.name) === q ||
+    normalizeGiftName(g.label) === q ||
+    normalizeGiftName(g.id.replace(/-/g, " ")) === q);
+  if (exact) return { gift: exact, suggestions: [] };
+  const scored = gifts.map(g => {
+    const n = normalizeGiftName(g.name);
+    let score = 99;
+    if (n.startsWith(q) || q.startsWith(n)) score = 1;
+    else if (n.includes(q) || q.includes(n)) score = 2;
+    else {
+      // small edit-distance for typos like "ros" / "helicoptar"
+      const a = q, b = n, dp = Array.from({ length: a.length + 1 },
+        (_, i) => [i, ...Array(b.length).fill(0)]);
+      for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+      for (let i = 1; i <= a.length; i++)
+        for (let j = 1; j <= b.length; j++)
+          dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1,
+            dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      score = dp[a.length][b.length];
     }
-    recordCoinHistory(target.uid, reward.coins, "gift_received",
-      "🎁 Gift reward (" + formatCoinPercent(coinControl.giftReceiverPercent) + "%): " + gift.emoji + " " + gift.name +
-      " from " + me.username, { balanceAfter });
-    return true;
-  } catch (e) { return false; }
+    return { g, score };
+  }).filter(x => x.score <= 3).sort((x, y) => x.score - y.score);
+  return { gift: null,
+    suggestions: [...new Set(scored.map(x => x.g.name))].slice(0, 3) };
 }
-async function sendGift(gift) {
-  if (!gift || giftBusy) return;
-  if (!ensureNotBanned()) return;
-  if (giftTarget && giftTarget.uid === myUid) {
+function parseGiftCommand(text) {
+  const m = String(text || "").trim().match(/^\/gift(?:\s+([\s\S]*))?$/i);
+  if (!m) return null;
+  const rest = (m[1] || "").trim();
+  if (!rest || /^(help|list)$/i.test(rest)) return { kind: "help" };
+  const parts = rest.split(/\s+/);
+  const target = parts[0].replace(/^@/, "");
+  const giftName = parts.slice(1).join(" ").trim();
+  if (!giftName) return { kind: "usage", target };
+  if (/^all$/i.test(target)) return { kind: "shower", giftName };
+  return { kind: "private", username: target.toLowerCase(), giftName };
+}
+async function showerRecipients(room) {
+  let presence = lastRoomUsers || {};
+  try {
+    const snap = await db.ref("rooms/" + room.id + "/presence")
+      .once("value");
+    if (snap.exists()) presence = snap.val() || {};
+  } catch (e) { /* cached presence fallback */ }
+  let banned = {};
+  try {
+    const snap = await db.ref("rooms/" + room.id + "/banned")
+      .once("value");
+    if (snap.exists()) banned = snap.val() || {};
+  } catch (e) { /* no ban list read */ }
+  const out = [];
+  for (const uid of Object.keys(presence || {})) {
+    if (uid === myUid || banned[uid] || blockedByMe(uid)) continue;
+    const u = presence[uid] || {};
+    // Reverse block + account ban check from profile when known.
+    const prof = allUsers[uid];
+    if (prof && prof.banned) continue;
+    if (await theyBlockedMe(uid, prof)) continue;
+    out.push({ uid, username: u.username ||
+      (prof && prof.username) || "user" });
+  }
+  return out.sort((a, b) => a.username.localeCompare(b.username));
+}
+/* v21j gift message wording (own HeyChum design): green room
+   shower line + sender congratulations. No House split shown. */
+function giftNamesText(names) {
+  const list = (names || []).filter(Boolean);
+  if (list.length > 4)
+    return list.slice(0, 4).join(", ") + " and " +
+      (list.length - 4) + " others";
+  if (list.length > 1)
+    return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  return list[0] || "everyone";
+}
+function giftShowerText(senderName, senderLevel, gift, recipientNames) {
+  return "<< ✳️ *GIFT SHOWER* " + senderName + " [" +
+    (Number(senderLevel) || 1) + "] gives a " + gift.emoji + " " +
+    gift.name + " to " + giftNamesText(recipientNames) +
+    "! Hurray! >>";
+}
+function giftPrivateText(senderName, senderLevel, gift, recipientName) {
+  return "<< ✳️ *GIFT* " + senderName + " [" +
+    (Number(senderLevel) || 1) + "] gives a " + gift.emoji + " " +
+    gift.name + " to " + recipientName + "! Hurray! >>";
+}
+function giftCongratsText(usedCoins, remainingCoins) {
+  return "Congratulations for sending gift! You have used " +
+    fmtCredits(usedCoins) + " coins and your estimated remaining " +
+    "balance after gifting will be " + fmtCredits(remainingCoins) +
+    " coins.";
+}
+function openGiftConfirm(plan) {
+  pendingGiftCommand = plan;
+  const gift = plan.gift, n = plan.recipients.length;
+  const total = gift.price * n;
+  plan.balanceBefore = Number(me.credits) || 0;
+  $("gift-title").textContent = plan.kind === "shower"
+    ? "🎁 Gift shower" : "🎁 Private gift";
+  $("gift-confirm-body").innerHTML =
+    `<div class="gift-confirm-hero">${esc(gift.emoji)}</div>
+     <p class="gift-confirm-main">${esc(gift.emoji)} <b>${esc(gift.name)}</b>
+     ${plan.kind === "shower"
+       ? "to <b>everyone in " + esc(plan.roomName) + "</b>"
+       : "to <b>@" + esc(plan.recipients[0].username) + "</b>"}</p>
+     <div class="gift-confirm-rows">
+       <div><span>People</span><b>${n}</b></div>
+       <div class="gift-confirm-total"><span>You pay total</span>
+         <b>🪙 ${fmtCredits(total)}</b></div>
+       <div><span>Your balance</span><b>${myCreditsLabel()}</b></div>
+     </div>
+     ${plan.kind === "shower" ? `<p class="gift-confirm-names">${
+       esc(plan.recipients.map(r => r.username).join(", "))}</p>` : ""}
+     ${(me.credits || 0) < total
+       ? `<p class="gift-confirm-warn">Not enough coins — need 🪙 ${fmtCredits(total)}.</p>` : ""}`;
+  const btn = $("gift-confirm-btn");
+  btn.disabled = (me.credits || 0) < total;
+  btn.textContent = "Send · 🪙 " + fmtCredits(total);
+  $("gift-modal").classList.remove("hidden");
+}
+async function handleGiftCommand(text, context) {
+  const parsed = parseGiftCommand(text);
+  if (!parsed) return false;
+  if (!ensureNotBanned()) return true;
+  if (parsed.kind === "help") {
+    if (context.kind === "room") openRoomRules();
+    else toast("🎁 Use /gift username <gift name>. Gift names in Store → Gifts.");
+    return true;
+  }
+  if (parsed.kind === "usage") {
+    toast("🎁 Use /gift all <gift name> or /gift username <gift name>.");
+    return true;
+  }
+  const { gift, suggestions } = findGiftByName(parsed.giftName);
+  if (!gift) {
+    toast("🎁 Gift \"" + parsed.giftName + "\" not found." +
+      (suggestions.length
+        ? " Did you mean: " + suggestions.join(", ") + "?" : "") +
+      " See Store → Gifts.", 5000);
+    return true;
+  }
+  const id = "giftcmd_" + myUid + "_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8);
+  if (parsed.kind === "shower") {
+    if (context.kind !== "room" || !currentRoom) {
+      toast("🎁 Shower works in a chatroom: /gift all " + gift.name);
+      return true;
+    }
+    const recipients = await showerRecipients(currentRoom);
+    if (recipients.length < 2) {
+      toast("🎁 Shower needs 2+ other people in the room. " +
+        "Use /gift username " + gift.name + " for one person.");
+      return true;
+    }
+    openGiftConfirm({ id, kind: "shower", gift, recipients,
+      roomId: currentRoom.id, roomName: currentRoom.name,
+      contextKind: "room" });
+    return true;
+  }
+  // Private: recipient need not be in the room.
+  const target = await resolveCommandTarget(parsed.username);
+  if (!target) {
+    toast("👤 User @" + parsed.username + " not found.");
+    return true;
+  }
+  if (target.uid === myUid) {
     toast("You cannot send a gift to yourself 🎁");
-    return;
+    return true;
   }
-  if (giftTarget &&
-      !(await ensureNotBlockedWith(giftTarget, "send a gift to"))) return;
-  if ((me.credits || 0) < gift.price) {
-    toast("Not enough coins for " + gift.name + " 🪙");
-    return;
+  if (target.banned) {
+    toast("🚫 @" + target.username + " is banned.");
+    return true;
   }
+  if (!(await ensureNotBlockedWith(target, "send a gift to")))
+    return true;
+  openGiftConfirm({ id, kind: "private", gift,
+    recipients: [{ uid: target.uid, username: target.username,
+      avatar: target.avatar, color: target.color,
+      role: target.role || "" }],
+    roomId: context.kind === "room" && currentRoom
+      ? currentRoom.id : "",
+    roomName: context.kind === "room" && currentRoom
+      ? currentRoom.name : "",
+    contextKind: context.kind });
+  return true;
+}
+function notifyGiftOnce(uid, plan, reward) {
+  const gift = plan.gift;
+  return db.ref("users/" + uid + "/notifications/" + plan.id).set({
+    icon: gift.premium ? "💎" : "🎁",
+    title: plan.kind === "shower" ? "Gift shower received"
+      : (gift.premium ? "Premium gift received" : "Gift received"),
+    body: (me.username + " sent you a " + gift.emoji + " " +
+      gift.name + "! You got 🪙 " + fmtCredits(reward.coins) +
+      " + " + reward.receiverXP + " XP 🎉").slice(0, 200),
+    ts: now(), read: false, type: "gift",
+    fromUid: myUid, fromName: me.username
+  }).catch(() => {});
+}
+async function executeGiftCommand(plan) {
+  if (!plan || giftBusy) return false;
+  if (!ensureNotBanned()) return false;
+  const gift = plan.gift, recipients = plan.recipients;
+  const n = recipients.length, total = gift.price * n;
+  const reward = giftReward(gift.price, true);
   giftBusy = true;
   try {
-    const target = giftTarget;
-    const reward = giftReward(gift.price, !!target);
-    const toName = target ? target.username : "the room";
-    await changeCredits(-gift.price, "gift_sent",
-      "🎁 Gift: " + gift.emoji + " " + gift.name + " to " + toName);
-    if (reward.houseCoins > 0) {
-      const hbKey = "gift_house_" + myUid + "_" + now() + "_" +
-        Math.random().toString(36).slice(2, 8);
-      await moveHouseBank(reward.houseCoins, hbKey, {
-        type: "gift_house", source: "gift_house", pot: gift.price,
-        receiverCoins: reward.coins, ts: now(), uid: myUid,
-        username: me.username,
-        toUid: target ? target.uid : "", toName,
-        label: "🎁 Gift to House Bank: " + gift.emoji + " " + gift.name +
-          " to " + toName });
+    // Atomic-ish: one idempotent debit of the FULL total first.
+    // Insufficient balance = no debit, no partial shower.
+    const debited = await debitCreditsOnce(total,
+      plan.id + "_debit", { type: "gift_sent",
+        label: "🎁 Gift: " + gift.emoji + " " + gift.name +
+          (plan.kind === "shower"
+            ? " shower × " + n + " in " + plan.roomName
+            : " to " + recipients[0].username) });
+    if (!debited) {
+      toast("Not enough coins — need 🪙 " + fmtCredits(total) +
+        " (" + fmtCredits(gift.price) + " × " + n + ").");
+      return false;
     }
-    const premiumMsg = gift.premium ? {
-      type: "premiumGift",
-      premiumGift: { id: gift.id, emoji: gift.emoji, name: gift.name,
-        price: gift.price, premium: true, anim: gift.anim || "bounce" },
-      fromUid: myUid, fromName: me.username,
-      toUid: target ? target.uid : "", toName: target ? target.username : ""
-    } : {};
-    if (target) {
-      await db.ref("users/" + target.uid + "/giftsReceived")
-        .transaction(v => (v || 0) + 1);
-      await db.ref("users/" + target.uid + "/giftsReceivedValue")
-        .transaction(v => (v || 0) + gift.price).catch(() => {});
-      await db.ref("users/" + target.uid + "/giftLog").push({
+    $("gift-modal").classList.add("hidden");
+    pendingGiftCommand = null;
+    if (reward.houseCoins > 0)
+      await moveHouseBank(reward.houseCoins * n, plan.id + "_house", {
+        type: "gift_house", source: "gift_house", pot: total,
+        receiverCoins: reward.coins * n, ts: now(), uid: myUid,
+        username: me.username,
+        label: "🎁 Gift to House Bank: " + gift.emoji + " " +
+          gift.name + (plan.kind === "shower"
+            ? " shower × " + n : " to " + recipients[0].username) });
+    for (const r of recipients) {
+      await creditUserOnce(r.uid, reward.coins, reward.receiverXP,
+        plan.id + "_" + r.uid, { type: "gift_received",
+          label: "🎁 Gift reward: " + gift.emoji + " " + gift.name +
+            " from " + me.username });
+      const fx = await claimLedgerKey(r.uid, plan.id + "_fx",
+        { amount: 0, xp: 0 }).catch(() => "pending");
+      if (fx === "claimed") {
+        await db.ref("users/" + r.uid + "/giftsReceived")
+          .transaction(v => (v || 0) + 1).catch(() => {});
+        await db.ref("users/" + r.uid + "/giftsReceivedValue")
+          .transaction(v => (v || 0) + gift.price).catch(() => {});
+        await awardCycleTask(r.uid, "giftReceivedValue", gift.price);
+        await finishLedgerKey(r.uid, plan.id + "_fx");
+      }
+      await db.ref("users/" + r.uid + "/giftLog/" + plan.id).set({
         fromUid: myUid, fromName: me.username, emoji: gift.emoji,
         name: gift.name, price: gift.price,
-        premium: !!gift.premium, ts: now()
-      }).catch(() => {});
-      await creditGiftReceiver(target, gift, reward);
-      notifyUser(target.uid, gift.premium ? "💎" : "🎁",
-        gift.premium ? "Premium gift received" : "Gift received",
-        me.username + " sent you a " + gift.emoji + " " + gift.name +
-        "! You got 🪙 " + fmtCredits(reward.coins) + " (" + formatCoinPercent(coinControl.giftReceiverPercent) + "%) + " +
-        reward.receiverXP + " XP 🎉",
-        "gift");
-      awardCycleTask(target.uid, "giftReceivedValue", gift.price);
+        premium: !!gift.premium, shower: plan.kind === "shower",
+        ts: now() }).catch(() => {});
+      await notifyGiftOnce(r.uid, plan, reward);
     }
-    recordGiftSentLog(gift, target ? target.uid : "", toName);
-    if (currentRoom) recordMyContestActivity({ kind: "gift",
-      giftId: gift.id, giftName: gift.name,
-      coins: gift.price, gifts: 1 });
-    db.ref("giftStats/" + gift.id + "/sentCount")
-      .transaction(v => (Number(v) || 0) + 1).catch(() => {});
-    recordGiftSentValue(gift.price);
-    awardCycleTask(myUid, "giftsSentValue", gift.price);
-    if (gift.premium) awardCycleTask(myUid, "premiumSentCount", 1);
-    payTrailCommission(gift.price, "sent a gift", "gift");
-    const announce = me.username + " sent " + gift.emoji + " " +
-      gift.name + " to " + toName + "!";
-    if (currentRoom) {
-      await db.ref("rooms/" + currentRoom.id + "/messages").push({
-        system: true, gift: true, ...premiumMsg, text: announce, ts: now()
-      });
-    } else if (currentPM && target && currentPM.uid === target.uid) {
-      await db.ref("pm/" + pmKey(myUid, target.uid) + "/messages").push({
-        uid: myUid, username: me.username, avatar: me.avatar,
-        color: me.color, role: me.role || "",
-        equippedFrame: me.equippedFrame || "",
-        emailVerified: !!me.emailVerified,
-        ...premiumMsg, text: announce, ts: now()
-      });
-      await db.ref("pmThreads/" + myUid + "/" + target.uid).set({
-        username: target.username, avatar: currentPM.avatar,
-        color: currentPM.color, role: currentPM.role || "",
-        last: "You: " + announce, ts: now()
+    // Sender side-effects once (stats / cycle / trail / contest).
+    const sfx = await claimLedgerKey(myUid, plan.id + "_sfx",
+      { amount: 0, xp: 0 }).catch(() => "pending");
+    if (sfx === "claimed") {
+      await db.ref("users/" + myUid + "/giftSentLog/" + plan.id).set({
+        toUid: plan.kind === "private" ? recipients[0].uid : "",
+        toName: plan.kind === "shower"
+          ? "shower × " + n + " in " + plan.roomName
+          : recipients[0].username,
+        emoji: gift.emoji, name: gift.name, price: total,
+        premium: !!gift.premium, count: n, ts: now()
       }).catch(() => {});
-      await db.ref("pmThreads/" + target.uid + "/" + myUid).set({
+      recordGiftSentValue(total);
+      awardCycleTask(myUid, "giftsSentValue", total);
+      if (gift.premium)
+        awardCycleTask(myUid, "premiumSentCount", n);
+      db.ref("giftStats/" + gift.id + "/sentCount")
+        .transaction(v => (Number(v) || 0) + n).catch(() => {});
+      if (plan.roomId)
+        recordContestActivity(plan.roomId, { uid: myUid,
+          username: me.username, country: me.country || "",
+          kind: "gift", giftId: gift.id, giftName: gift.name,
+          coins: total, gifts: n, key: plan.id, ts: now() });
+      payTrailCommission(total, "sent a gift", "gift");
+      await finishLedgerKey(myUid, plan.id + "_sfx");
+    }
+    await creditUserOnce(myUid, 0, reward.senderXP,
+      plan.id + "_senderxp", null);
+    if (me) me.xp = (Number(me.xp) || 0); // listener refreshes XP
+    const anim = { id: gift.id, emoji: gift.emoji, name: gift.name,
+      price: gift.price, premium: !!gift.premium,
+      anim: gift.anim || "bounce" };
+    const senderLevel = levelFromXP(me.xp);
+    if (plan.kind === "shower") {
+      const recipientNames = recipients.map(r => r.username);
+      const text = giftShowerText(me.username, senderLevel, gift,
+        recipientNames);
+      await db.ref("rooms/" + plan.roomId + "/messages/" + plan.id)
+        .set({ system: true, gift: true, type: "giftShower",
+          premiumGift: anim, fromUid: myUid, fromName: me.username,
+          senderLevel, recipientNames, recipientCount: n,
+          text, ts: now() }).catch(() => {});
+    } else {
+      const r = recipients[0];
+      const text = giftPrivateText(me.username, senderLevel, gift,
+        r.username);
+      const msg = { uid: myUid, username: me.username,
+        avatar: me.avatar, color: me.color, role: me.role || "",
+        equippedFrame: me.equippedFrame || "",
+        emailVerified: !!me.emailVerified, type: "giftPrivate",
+        premiumGift: anim, fromUid: myUid, fromName: me.username,
+        senderLevel, toUid: r.uid, toName: r.username, text, ts: now() };
+      await db.ref("pm/" + pmKey(myUid, r.uid) + "/messages/" +
+        plan.id).set(msg).catch(() => {});
+      await db.ref("pmThreads/" + myUid + "/" + r.uid).set({
+        username: r.username, avatar: r.avatar || "😀",
+        color: r.color || "#ff2e7e", role: r.role || "",
+        last: "You: " + text, ts: now() }).catch(() => {});
+      await db.ref("pmThreads/" + r.uid + "/" + myUid).set({
         username: me.username, avatar: me.avatar, color: me.color,
         role: me.role || "", emailVerified: !!me.emailVerified,
-        last: announce, ts: now()
-      }).catch(() => {});
-    } else if (gift.premium) {
-      // Store/profile send with no open chat: sender sees the
-      // animation now, receiver gets the notification above.
-      showPremiumGift(gift, me.username, toName);
+        last: text, ts: now() }).catch(() => {});
+      if (plan.contextKind === "room" && plan.roomId)
+        await db.ref("rooms/" + plan.roomId + "/messages/" + plan.id)
+          .set({ system: true, gift: true, type: "giftPrivate",
+            premiumGift: anim, fromUid: myUid,
+            fromName: me.username, senderLevel,
+            toUid: r.uid, toName: r.username,
+            text, ts: now() }).catch(() => {});
+      else showPremiumGift(gift, me.username, r.username);
     }
-    addXP(reward.senderXP, currentRoom && currentRoom.id);
-    $("gift-modal").classList.add("hidden");
-    giftPreselect = null;
-    toast(gift.emoji + " " + gift.name + " sent to " + toName +
-      "! +" + reward.senderXP + " XP");
+    const balanceBefore = plan.balanceBefore != null
+      ? Number(plan.balanceBefore) : (Number(me.credits) || 0) + total;
+    toast(giftCongratsText(total,
+      Math.max(0, balanceBefore - total)), 6000);
     if (!$("view-store").classList.contains("hidden")) renderStore();
-  } finally {
-    giftBusy = false;
-  }
+    return true;
+  } finally { giftBusy = false; }
 }
 
 /* ---------------- Peoples & user modal ---------------- */
@@ -10371,7 +11101,7 @@ function renderUserProfile() {
           ". Their posts and messages are hidden. Tap Unblock to undo."
         : blocked ? "🚫 You can't interact with this user." : "";
     }
-    ["up-pm-btn", "up-gift-btn", "up-transfer-btn", "up-buy-btn"]
+    ["up-pm-btn", "up-transfer-btn", "up-buy-btn"]
       .forEach(id => { const b = $(id); if (b) b.disabled = blocked; });
     if (blocked) {
       friendBtn.disabled = true;
@@ -10578,6 +11308,7 @@ function renderPMMessage(m, key, animate) {
   const mine = m.uid === myUid;
   const div = document.createElement("div");
   div.className = "msg" + (mine ? " mine" : "") +
+    (m.type === "giftPrivate" ? " gift-private-msg" : "") +
     (m.type === "premiumGift" ? " premium-gift-msg" : "");
   div.innerHTML = `
     ${avatarHTML(m)}
@@ -10629,6 +11360,17 @@ async function sendPM() {
   const input = $("pm-input");
   const text = input.value.trim();
   if (!text || !currentPM) return;
+  if (text.startsWith("/")) {
+    input.value = "";
+    $("pm-emoji-bar").classList.add("hidden");
+    if (await handleGiftCommand(text, { kind: "pm" })) return;
+    if (/^\/(commands|help)$/i.test(text)) {
+      toast("📜 Commands are in a chatroom: ⋯ More → Room rules.");
+      return;
+    }
+    toast("⌨️ Unknown command. See Room rules (chatroom ⋯ More).");
+    return;
+  }
   if (!(await ensureNotBlockedWith(currentPM, "message"))) return;
   input.value = "";
   $("pm-emoji-bar").classList.add("hidden");
@@ -11030,7 +11772,9 @@ function renderFeed() {
     const all = Object.values(byId);
     const authors = await fetchPostAuthors(all);
     if (myToken !== feedRenderToken || mySeq !== seq ||
-        currentViewName !== "feed") return;
+        (currentViewName !== "feed" &&
+         !(typeof swipeNavState !== "undefined" && swipeNavState &&
+           swipeNavState.target === "feed"))) return;
     const viewer = viewerForPosts();
     const posts = sortFeedPosts(all.filter(p =>
       postVisibleTo(p, authors[p.uid], viewer, null, authors))).slice(0, 50);
@@ -11504,7 +12248,7 @@ function xpSources() { return [
   ["💬", "Comment on a post", "+3 XP"],
   ["❤️", "Like a post", "+1 XP"],
   ["🎁", "Send a gift", "80% of gift XP"],
-  ["💝", "Receive a gift", "20% XP + " + formatCoinPercent(coinControl.giftReceiverPercent) + "% coins"],
+  ["💝", "Receive a gift", "20% XP + coins"],
   ["🎮", "Play a solo game", "+5 XP"],
   ["🏆", "Win a bot game (LowCard/Cricket/Ludo/Gurkha Battle/Gurkha Patti)", "+20 XP"],
   ["🎡", "Daily Spin (once a day)", "+10 XP"]
@@ -11525,7 +12269,7 @@ function openLevelGuide(u) {
     <p class="level-guide-text">XP never goes down and never expires. Every level needs more XP than the last: Level 2 at 100 XP, Level 3 at 400, Level 4 at 900, Level 5 at 1,600 — each level adds 100 XP more than the previous jump. Level up is announced in your chatroom 🎉</p>
     <h3>How to earn XP</h3>
     ${xpSources().map(([i, t, v]) => `<div class="xp-source-row"><span>${i} ${t}</span><b>${v}</b></div>`).join("")}
-    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>${formatCoinPercent(coinControl.giftReceiverPercent)}% of the gift price in coins (House Bank gets ${formatCoinPercent(giftHouseBankPercent(coinControl))}%)</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 ${fmtCredits(coinControlGiftCoins(100000, coinControl))}.</p>
+    <p class="level-guide-text">🎁 Gift XP: every 1,000 gift coins = 10 XP (minimum 10, maximum 500). Sender gets 80%, receiver gets 20% — and the receiver also gets <b>coins</b>. Example: a 100,000 gift gives sender 400 XP, receiver 100 XP + 🪙 ${fmtCredits(coinControlGiftCoins(100000, coinControl))}.</p>
     <h3>Level table</h3>${rows.join("")}
     <h3>💡 Tips</h3>
     <p class="level-guide-text">Chat every day, post and comment on Feed, send gifts, play games and spin daily. Big premium gifts give the biggest XP (up to 400 for the sender). Higher level shows in Peoples Top 20 and on your profile.</p>`;
@@ -12498,7 +13242,7 @@ function storeGiftCardHTML(g) {
   return `<div class="store-gift-card${g.premium ? " premium" : ""}">
       ${g.premium ? `<span class="store-diamond-badge" title="Premium">💎</span>` : ""}
       <button type="button" class="store-gift-tap" data-store-send="${esc(g.id)}"
-        aria-label="Send ${esc(g.name)}">
+        aria-label="Gift command for ${esc(g.name)}">
         <span class="store-gift-tile">
           <span class="store-card-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</span>
           ${g.label ? `<span class="store-gift-label">${esc(g.label)}</span>` : ""}
@@ -12677,7 +13421,9 @@ function renderStore() {
   document.querySelectorAll("[data-store-send]").forEach(el =>
     el.addEventListener("click", () => {
       const gift = giftById(el.dataset.storeSend);
-      if (gift) openGiftPicker(null, { gift });
+      if (gift) toast("🎁 In chat type: /gift all " + gift.name +
+        "  (shower)  or  /gift username " + gift.name +
+        "  (private) · 🪙 " + fmtCredits(gift.price) + " / person", 6000);
     }));
   document.querySelectorAll("[data-frame-buy]").forEach(el =>
     el.addEventListener("click", () => buyFrame(el.dataset.frameBuy)));
@@ -13130,10 +13876,8 @@ async function playGame(game, animate, outcomeFn) {
       soloLabelForHouseBank(game) + " bet 🪙 " + fmtCredits(bet) +
       " needs House Bank cover. Balance 🪙 " +
       fmtCredits(houseBankBalance()) + ".");
-    return gameError("🏦 House Bank low: max bet now 🪙 " +
-      fmtCredits(maxBet) + " (House Bank 🪙 " +
-      fmtCredits(houseBankBalance()) +
-      "). Lower your bet — Owner must top up House Bank.");
+    return gameError("Max bet now 🪙 " + fmtCredits(maxBet) +
+      ". Lower your bet and try again.");
   }
   const roomId = currentRoom.id;
   setGameBusy(true);
@@ -13596,8 +14340,7 @@ function finishBotGameState(state, winnerUids, ts) {
   });
   addBotEvent(state, (winners.length === 1
     ? "🤖 🏆 " + names + " wins " + share + " credits!"
-    : "🤖 🏆 " + names + " split the pot and win " + share + " credits each!") +
-    (fee > 0 ? " 🏦 House fee " + fee + " credits." : ""),
+    : "🤖 🏆 " + names + " split the pot and win " + share + " credits each!"),
     ts, "finish");
   return state;
 }
@@ -14611,9 +15354,8 @@ async function addBotWarrior() {
     }, { noQueue: true });
     if (!funded) {
       await fetchHouseBank();
-      return botError("🏦 House Bank low: Bot Warrior bet 🪙 " +
-        fmtCredits(botBetAmount) + ", House Bank 🪙 " +
-        fmtCredits(houseBankBalance()) + ". Owner must top up.");
+      return botError("🤖 Bot Warrior cannot join this battle now. " +
+        "Try a smaller bet or try again later.");
     }
     botBetDone = true;
     const result = await botGameRef(roomId).transaction((current) => {
@@ -14648,7 +15390,7 @@ async function addBotWarrior() {
             label: "↩️ Bot Warrior bet returned to House Bank" });
       return botError("Bot Warrior can be added by the host while joining is open.");
     }
-    toast("🤖 Bot Warrior added! Bet paid by House Bank 🏦");
+    toast("🤖 Bot Warrior added!");
     await processBotGameQueues(roomId);
   } catch (e) {
     botError("Could not add Bot Warrior. Please try again.");
@@ -15487,7 +16229,7 @@ const GAME_HELP = {
       ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start LowCard</b> — or type <b>!start lowcard 50</b> in chat. Joining stays open <b>30 seconds</b>; friends join with the <b>Join Game</b> button or <b>!j</b>. Everyone pays the same bet into the pot. Fewer than 2 players? The game cancels and every bet is refunded."],
       ["🃏 How a round works", "Each round, every player still in draws one card (tap <b>Draw Card</b> or type <b>!d</b>; you get 20 seconds, then the bot draws for you). Ace is high, 2 is the lowest card."],
       ["🏆 Win & lose", "The <b>lowest card is eliminated</b> each round. If everyone ties for lowest, nobody goes out and you redraw. The <b>last player standing wins the pot</b>."],
-      ["💰 Payout & XP", "Winner takes <b>95% of the pot</b> — a 5% house fee goes to the Owner. Winner also earns <b>+20 XP</b>."]
+      ["💰 Payout & XP", "Winner gets the <b>prize coins</b> and earns <b>+20 XP</b>."]
     ]
   },
   cricketbot: {
@@ -15497,7 +16239,7 @@ const GAME_HELP = {
       ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start Cricket Bot</b> — or type <b>!start cricket 50</b>. Joining stays open <b>30 seconds</b>; join with the button or <b>!j</b>. Everyone pays the same bet into the pot. Fewer than 2 players? Bets are refunded."],
       ["🏏 How a round works", "Each round you draw one card (tap <b>Draw Card</b> or type <b>!d</b>; 20 seconds, then the bot draws for you): <b>1, 2, 3, 4 or 6 runs</b> add to your score, <b>OUT</b> eliminates you, and a <b>3rd UMPIRE</b> card is a save you keep — it cancels your next OUT."],
       ["🏆 Win & lose", "Last player standing wins. If everyone goes out in the same round, the <b>highest runs</b> wins (ties split). After 30 rounds the highest score among players still in wins."],
-      ["💰 Payout & XP", "Winner takes <b>95% of the pot</b> — a 5% house fee goes to the Owner. Winner also earns <b>+20 XP</b>."]
+      ["💰 Payout & XP", "Winner gets the <b>prize coins</b> and earns <b>+20 XP</b>."]
     ]
   },
   ludo: {
@@ -15507,7 +16249,7 @@ const GAME_HELP = {
       ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start Ludo</b> — or type <b>!start ludo 50</b>. Joining stays open <b>30 seconds</b>; join with the button or <b>!j</b>. Everyone pays the same bet into the pot. Fewer than 2 players? Bets are refunded."],
       ["🎲 How the race works", "No buttons to press — the bot auto-rolls the dice in turn order, one roll every few seconds. Your token races along a <b>52-step track</b>. Rolling a <b>6 gives an extra turn</b>. Landing on a rival's square <b>captures</b> them back to start."],
       ["🏆 Win & lose", "First token to land <b>exactly on 52</b> wins — overshooting bounces back, so the last steps are tense! If 200 rolls pass with no finisher, the furthest token wins (ties split)."],
-      ["💰 Payout & XP", "Winner takes <b>95% of the pot</b> — a 5% house fee goes to the Owner. Winner also earns <b>+20 XP</b>."]
+      ["💰 Payout & XP", "Winner gets the <b>prize coins</b> and earns <b>+20 XP</b>."]
     ]
   },
   gurkha: {
@@ -15517,7 +16259,7 @@ const GAME_HELP = {
       ["▶️ Start & join", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance) and tap <b>Start Gurkha Battle</b> — or type <b>!start gurkha 1000</b> / <b>!bid 1000</b>. Joining stays open <b>30 seconds</b> for <b>2–20 warriors</b>; join with the button or <b>!j</b> / <b>!join</b>. Alone in the room? Host taps <b>🤖 Add Bot Warrior</b> to play solo, then <b>▶️ Start Battle Now</b> to skip the wait. Everyone pays the same bet into the pot. Fewer than 2 warriors? Bets are refunded."],
       ["⚔️ How battle works", "Every warrior starts with <b>HP 100</b>. In turn order, tap <b>⚔️ ATTACK</b> (or type <b>!attack</b>) to strike a random rival with your khukuri for <b>10–30 damage</b>. Wait too long (8 seconds) and the bot auto-attacks for you."],
       ["💥 Specials", "<b>Critical hit</b> (15% chance) doubles damage. A <b>shield</b> blocks half of one hit. After attacking you may gain a shield (15%) or a <b>heal card</b> (12%, +15 HP). HP 0 = eliminated 💀."],
-      ["🏆 Win, payout & XP", "The <b>last warrior standing wins 95% of the pot</b> — a 5% house fee goes to the Owner. Winner earns <b>+20 XP</b>, every other warrior earns <b>+5 XP</b> for fighting."]
+      ["🏆 Win, payout & XP", "The <b>last warrior standing gets the prize coins</b>. Winner earns <b>+20 XP</b>, every other warrior earns <b>+5 XP</b> for fighting."]
     ]
   },
   patti: {
@@ -15527,7 +16269,7 @@ const GAME_HELP = {
       ["▶️ Start & bet", "There is no free opening — <b>your first bet opens the round</b>. Pick a tile and an amount, then tap <b>Start &amp; Bet</b>, or type <b>!bet r 500</b> (R = Red) or <b>!bet b 500</b> (B = Blue) in chat and that bet opens the round for 60 seconds of betting. The deal is sealed before betting: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards."],
       ["🎯 Place your bets (60 seconds)", "Tap a tile, pick an amount, tap <b>Place Bet</b> (or <b>Start &amp; Bet</b> for the first bet) — or type <b>!bet r 500</b> / <b>!bet b 500</b> in chat (full names red/blue also work; hands: jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–20,000</b>; you can place several bets, up to 50 bets and 🪙 1,000,000 per round. You may even back both sides."],
       ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>R (Red · Crimson)</b> or <b>B (Blue · Himalaya)</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
-      ["💰 Payout & XP", "Winnings land together as one credit when the round settles. The house keeps losing bets and pays winnings from the house bank. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
+      ["💰 Payout & XP", "Winnings land together as one credit when the round settles. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
   },
   dice: {
@@ -15536,7 +16278,7 @@ const GAME_HELP = {
     sections: [
       ["▶️ How to play", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance), choose <b>Low (1–3)</b> or <b>High (4–6)</b>, then tap <b>Roll Dice</b>. No chat command — Dice is played from this panel, and your result is announced in the room."],
       ["🏆 Win & lose", "Guess the half correctly and you win <b>2× your bet</b> back (your stake plus the same amount again). Guess wrong and the bet is lost."],
-      ["💰 House & XP", "Lost bets go to the house (Owner). Every roll earns <b>+5 XP</b>, win or lose."]
+      ["💰 Payout & XP", "Every roll earns <b>+5 XP</b>, win or lose."]
     ]
   },
   cricket: {
@@ -15545,7 +16287,7 @@ const GAME_HELP = {
     sections: [
       ["▶️ How to play", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance), then tap <b>Bat!</b> One ball is bowled and your shot is decided. No chat command — played from this panel, result announced in the room."],
       ["🏆 Win & lose", "<b>SIX = 3×</b> your bet · <b>FOUR = 2×</b> · <b>2–3 runs = 1.5×</b> · <b>1 run = bet back</b> · <b>0 runs or OUT = bet lost</b>. Payouts are the total credited back."],
-      ["💰 House & XP", "Whatever part of the bet you lose goes to the house (Owner). Every ball earns <b>+5 XP</b>, win or lose."]
+      ["💰 Payout & XP", "Every ball earns <b>+5 XP</b>, win or lose."]
     ]
   },
   lucky: {
@@ -15554,7 +16296,7 @@ const GAME_HELP = {
     sections: [
       ["▶️ How to play", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance), tap your lucky number from <b>1 to 10</b>, then tap <b>Draw Number</b>. No chat command — played from this panel, result announced in the room."],
       ["🏆 Win & lose", "Exact match pays <b>8× your bet</b>. Off by one and your <b>bet comes back</b>. Anything else loses the bet."],
-      ["💰 House & XP", "Lost bets go to the house (Owner). Every draw earns <b>+5 XP</b>, win or lose."]
+      ["💰 Payout & XP", "Every draw earns <b>+5 XP</b>, win or lose."]
     ]
   },
   slot: {
@@ -15563,7 +16305,7 @@ const GAME_HELP = {
     sections: [
       ["▶️ How to play", "Pick a bet chip or type any custom amount (min 🪙 10, up to your balance), then tap <b>Spin Slot</b>. The three reels stop one by one. No chat command — played from this panel, result announced in the room."],
       ["🏆 Win & lose", "7️⃣7️⃣7️⃣ = <b>50× JACKPOT</b> · 💎💎💎 = <b>25×</b> · ⭐⭐⭐ = <b>15×</b> · any other three of a kind = <b>10×</b> · a pair of ⭐, 💎 or 7️⃣ = <b>2×</b> · any other pair = <b>bet back</b> · no pair = bet lost. Payouts are the total credited back."],
-      ["💰 House & XP", "Whatever part of the bet you lose goes to the house (Owner). Every spin earns <b>+5 XP</b>, win or lose."]
+      ["💰 Payout & XP", "Every spin earns <b>+5 XP</b>, win or lose."]
     ]
   }
 };
@@ -15635,11 +16377,7 @@ function openGameHelp(key) {
   $("game-help-title").textContent = help.title;
   $("game-help-sub").textContent = help.sub;
   $("game-help-body").innerHTML = help.sections.map(([head, body]) => {
-    const liveBody = body
-      .replace(/95% of the pot/g,
-        (100 - coinControl.houseFeePercent) + "% of the pot")
-      .replace(/a 5% house fee/g,
-        "a " + coinControl.houseFeePercent + "% house fee");
+    const liveBody = body;
     return `<div class="game-help-item"><b>${head}</b><span>${liveBody}</span></div>`;
   }).join("");
   $("game-help-winners").innerHTML = gameWinnersHTML(key);
@@ -15731,7 +16469,7 @@ function coinBizGiftName(label) {
   const text = String(label || "").trim();
   let m = text.match(/Gift:\s*(.+?)\s+to\s+.+$/i);
   if (m) return m[1].trim();
-  m = text.match(/Gift reward \([\d.]+%\):\s*(.+?)\s+from\s+.+$/i);
+  m = text.match(/Gift reward(?: \([\d.]+%\))?:\s*(.+?)\s+from\s+.+$/i);
   if (m) return m[1].trim();
   return "";
 }
@@ -22532,9 +23270,6 @@ function roomChatAction(action, btn) {
     $("room-input").focus();
   } else if (action === "emoji") {
     toggleEmojiPanel("room-emoji-bar", "room-messages");
-  } else if (action === "gift") {
-    closeChatPanels();
-    openGiftPicker(null);
   } else if (action === "games") {
     closeChatPanels();
     openGames();
@@ -22561,9 +23296,6 @@ function pmChatAction(action, btn) {
     $("pm-input").focus();
   } else if (action === "emoji") {
     toggleEmojiPanel("pm-emoji-bar", "pm-messages");
-  } else if (action === "gift") {
-    closeChatPanels();
-    openGiftPicker({ uid: currentPM.uid, username: currentPM.username });
   } else if (action === "coins") {
     closeChatPanels();
     modalUser = { uid: currentPM.uid, username: currentPM.username,
@@ -22709,6 +23441,7 @@ function init() {
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => showView(tab.dataset.tab)));
+  initSwipeNavigation(); // v21k pager + sliding top-tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
@@ -22843,8 +23576,20 @@ function init() {
       : storeGiftSort === "low" ? "high" : "featured";
     renderStore();
   });
-  $("gift-recipient-search").addEventListener("input", (e) =>
-    renderGiftRecipients(e.target.value));
+  $("gift-confirm-btn").addEventListener("click", () => {
+    if (pendingGiftCommand) executeGiftCommand(pendingGiftCommand);
+  });
+  $("gift-cancel-btn").addEventListener("click", () => {
+    pendingGiftCommand = null;
+    $("gift-modal").classList.add("hidden");
+  });
+  $("room-more-rules-btn").addEventListener("click", () => {
+    const detail = $("room-more-rules");
+    if (detail.classList.contains("hidden")) {
+      detail.innerHTML = roomRulesHTML();
+      detail.classList.remove("hidden");
+    } else detail.classList.add("hidden");
+  });
   $("premium-gift-overlay").addEventListener("click", hidePremiumGift);
   $("leaderboard-back-btn").addEventListener("click", closeLeaderboard);
   $("leaderboard-close-btn").addEventListener("click", closeLeaderboard);
@@ -22854,7 +23599,6 @@ function init() {
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendRoomMessage(); });
   $("room-emoji-btn").addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
-  $("room-gift-btn").addEventListener("click", () => openGiftPicker(null));
   $("room-envelope-btn").addEventListener("click", () =>
     openRedEnvelope({ kind: "room", roomId: currentRoom && currentRoom.id }));
   $("pm-envelope-btn").addEventListener("click", () =>
@@ -23044,9 +23788,6 @@ function init() {
   });
   $("up-follow-btn").addEventListener("click", toggleFollow);
   $("up-pm-btn").addEventListener("click", () => { if (modalUser) openPM(modalUser.uid); });
-  $("up-gift-btn").addEventListener("click", () => {
-    if (modalUser) openGiftPicker({ uid: modalUser.uid, username: modalUser.username });
-  });
   $("up-transfer-btn").addEventListener("click", openTransfer);
   $("up-buy-btn").addEventListener("click", () => {
     if (modalUser) openSellers(modalUser.uid, "user-profile");

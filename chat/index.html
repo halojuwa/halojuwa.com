@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=20261221v21g">
+<link rel="stylesheet" href="styles.css?v=20261221v21k">
 </head>
 <body>
 
@@ -134,7 +134,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21g</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21k</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -144,6 +144,7 @@
        room/PM tabs in one scrollable bar below the header.
        No bottom tab bar; in-chat action bar stays at bottom. -->
   <nav id="chat-tab-bar" class="chat-tab-bar" aria-label="Main and open chats">
+    <span id="tab-active-pill" class="tab-active-pill" aria-hidden="true"></span>
     <button type="button" class="main-tab active" data-tab="feed"><span aria-hidden="true">📰</span>Feed</button>
     <button type="button" class="main-tab" data-tab="chatrooms"><span aria-hidden="true">💬</span>Chatrooms</button>
     <button type="button" class="main-tab" data-tab="friends"><span aria-hidden="true">🤝</span>Friends<i id="friends-badge" class="tab-badge hidden">0</i></button>
@@ -203,7 +204,6 @@
     <div id="room-emoji-bar" class="emoji-bar hidden"></div>
     <div class="composer">
       <button id="room-emoji-btn" class="icon-btn">😀</button>
-      <button id="room-gift-btn" class="icon-btn" title="Send gift">🎁</button>
       <button id="room-games-btn" class="icon-btn" title="Room games">🎮</button>
       <button id="room-envelope-btn" class="icon-btn" title="Send Red Envelope">🧧</button>
       <input id="room-input" type="text" placeholder="Type a message…" maxlength="500">
@@ -262,14 +262,14 @@
         <div class="more-row more-static"><span class="more-ico">🎮</span><span class="more-main"><b>Game display</b><small id="room-more-game-sub">Full game panel</small></span><button type="button" id="room-more-game-btn" class="more-switch on" role="switch" aria-checked="true" aria-label="Full game panel"><i></i></button></div>
       </div>
       <div class="more-group">
-        <a class="more-row policy-more-row" href="terms.html#community-rules" target="_blank" rel="noopener"><span class="more-ico">📜</span><span class="more-main"><b>Room rules</b><small>18+ only · be kind · no spam, scams, harassment or private info</small></span><span class="more-chev">›</span></a>
+        <button type="button" id="room-more-rules-btn" class="more-row"><span class="more-ico">📜</span><span class="more-main"><b>Room rules &amp; commands</b><small>18+ only · be kind · no spam, scams, harassment or private info</small></span><span class="more-chev">›</span></button>
+        <div id="room-more-rules" class="more-detail room-rules-detail hidden"></div>
         <button type="button" id="room-more-leave-btn" class="more-row danger"><span class="more-ico">🚪</span><span class="more-main"><b>Exit room</b></span></button>
       </div>
     </div>
     <nav id="room-chat-bar" class="chat-action-bar" aria-label="Room actions">
       <button type="button" class="chat-action" data-room-action="chat"><span>💬</span>Chat</button>
       <button type="button" class="chat-action" data-room-action="emoji"><span>😀</span>Emoji</button>
-      <button type="button" class="chat-action" data-room-action="gift"><span>🎁</span>Gift</button>
       <button type="button" class="chat-action" data-room-action="games"><span>🎮</span>Games</button>
       <button type="button" class="chat-action" data-room-action="users"><span>👥</span>Users</button>
       <button type="button" class="chat-action" data-room-action="more"><span>⋯</span>More</button>
@@ -361,7 +361,6 @@
     <nav id="pm-chat-bar" class="chat-action-bar" aria-label="Private chat actions">
       <button type="button" class="chat-action" data-pm-action="chat"><span>💬</span>Chat</button>
       <button type="button" class="chat-action" data-pm-action="emoji"><span>😀</span>Emoji</button>
-      <button type="button" class="chat-action" data-pm-action="gift"><span>🎁</span>Gift</button>
       <button type="button" class="chat-action" data-pm-action="coins"><span>💸</span>Coins</button>
       <button type="button" class="chat-action" data-pm-action="profile"><span>👤</span>Profile</button>
       <button type="button" class="chat-action" data-pm-action="more"><span>⋯</span>More</button>
@@ -436,7 +435,6 @@
       <button type="button" id="up-follow-btn" class="btn-soft btn-follow">➕ Follow</button>
       <button type="button" id="up-pm-btn" class="btn-soft">💬 PM</button>
       <button type="button" id="up-friend-btn" class="btn-soft">➕ Add Friend</button>
-      <button type="button" id="up-gift-btn" class="btn-soft">🎁 Send Gift</button>
       <button type="button" id="up-transfer-btn" class="btn-soft">💸 Transfer Coins</button>
       <button type="button" id="up-buy-btn" class="btn-soft hidden">🏪 Buy Coins</button>
       <button type="button" id="up-report-btn" class="btn-soft btn-report">🚩 Report</button>
@@ -633,7 +631,7 @@
         <button type="button" class="store-filter-chip" data-gift-filter="special">⭐ Special</button>
         <button type="button" id="store-gift-sort-btn" class="store-filter-chip sort">↕ Sort</button>
       </div>
-      <p class="store-note" id="store-gift-note">Tap a gift to send it. Receiver gets 5% coins back · House Bank gets 95% 💝</p>
+      <p class="store-note" id="store-gift-note">Gifts are sent by command in chat: <b>/gift all Rose</b> shower · <b>/gift username Rose</b> private. Tap a gift to see its command 💝</p>
       <div id="store-gift-list" class="store-gift-grid"></div>
     </div>
     <div id="store-panel-frames" class="store-panel hidden">
@@ -884,7 +882,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21g</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21k</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -920,18 +918,16 @@
   </div>
 </div>
 
-<!-- Gift modal -->
+<!-- Gift command confirm modal (v21h) -->
 <div id="gift-modal" class="modal hidden">
   <div class="modal-card gift-sheet">
     <button class="modal-close" data-close="gift-modal">✕</button>
-    <h3 id="gift-title">Send a gift</h3>
-    <p class="auth-sub">Your balance: <span id="gift-balance">🪙 0</span></p>
-    <p class="gift-reward-note" id="gift-reward-note">💝 Receiver gets <b>5% of the gift price in coins</b> + 20% XP · House Bank gets 95% · You get 80% XP</p>
-    <div id="gift-recipient" class="hidden">
-      <input id="gift-recipient-search" class="field" placeholder="🔍 Search receiver username…">
-      <div id="gift-recipient-list" class="gift-recipient-list"></div>
+    <h3 id="gift-title">Confirm gift</h3>
+    <div id="gift-confirm-body" class="gift-confirm-body"></div>
+    <div class="gift-confirm-actions">
+      <button type="button" id="gift-cancel-btn" class="btn-soft">Cancel</button>
+      <button type="button" id="gift-confirm-btn" class="btn-primary">Send gift</button>
     </div>
-    <div id="gift-grid"></div>
   </div>
 </div>
 <div id="premium-gift-overlay" class="premium-gift-overlay hidden" role="status" aria-live="polite">
@@ -1071,7 +1067,7 @@
     <section id="game-lowcard" class="game-pane">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="lowcard" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="lowcard-winners" class="game-winners"></div>
-      <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the pot (5% bot fee).</p>
+      <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the prize coins.</p>
       <label class="field-label">Start a LowCard game — bet per player</label>
       <div class="bet-row" id="lowcard-bets"><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="250">🪙 250</button></div>
       <div class="custom-bet-row"><label for="lowcard-custom-bet">Custom bet 🪙</label><input id="lowcard-custom-bet" class="field custom-bet-input" data-custom-bet="lowcard" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
@@ -1087,7 +1083,7 @@
     <section id="game-cricketbot" class="game-pane hidden">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="cricketbot" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="cricketbot-winners" class="game-winners"></div>
-      <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the pot (5% bot fee).</p>
+      <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the prize coins.</p>
       <label class="field-label">Start a Cricket Bot game — bet per player</label>
       <div class="bet-row" id="cricketbot-bets"><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="250">🪙 250</button></div>
       <div class="custom-bet-row"><label for="cricketbot-custom-bet">Custom bet 🪙</label><input id="cricketbot-custom-bet" class="field custom-bet-input" data-custom-bet="cricketbot" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
@@ -1103,7 +1099,7 @@
     <section id="game-ludo" class="game-pane hidden">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="ludo" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="ludo-winners" class="game-winners"></div>
-      <p class="game-payouts bot-howto">Multiplayer pot race: everyone pays the same bet, the bot auto-rolls in turns, and the first token to reach <b>52</b> wins the pot (5% bot fee). Rolling a <b>6</b> gives an extra turn, landing on a rival <b>captures</b> them back to start, and the finish needs an exact roll (overshoot bounces back).</p>
+      <p class="game-payouts bot-howto">Multiplayer pot race: everyone pays the same bet, the bot auto-rolls in turns, and the first token to reach <b>52</b> wins the prize coins. Rolling a <b>6</b> gives an extra turn, landing on a rival <b>captures</b> them back to start, and the finish needs an exact roll (overshoot bounces back).</p>
       <label class="field-label">Start a Ludo game — bet per player</label>
       <div class="bet-row" id="ludo-bets"><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="250">🪙 250</button></div>
       <div class="custom-bet-row"><label for="ludo-custom-bet">Custom bet 🪙</label><input id="ludo-custom-bet" class="field custom-bet-input" data-custom-bet="ludo" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
@@ -1118,7 +1114,7 @@
     <section id="game-gurkha" class="game-pane hidden">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="gurkha" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="gurkha-winners" class="game-winners"></div>
-      <div class="gurkha-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="gurkha-hero-title">🏔️🇳🇵 Gurkha Battle ⚔️</div><p>Khukuri warriors, HP 100 each. Attack a random rival — critical hits, shields and heal cards. Last warrior standing wins the pot (5% house fee).</p></div>
+      <div class="gurkha-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="gurkha-hero-title">🏔️🇳🇵 Gurkha Battle ⚔️</div><p>Khukuri warriors, HP 100 each. Attack a random rival — critical hits, shields and heal cards. Last warrior standing gets the prize coins.</p></div>
       <label class="field-label">Start Gurkha Battle — bet per warrior (2–20 players)</label>
       <div class="bet-row" id="gurkha-bets"><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="10000">🪙 10k</button></div>
       <div class="custom-bet-row"><label for="gurkha-custom-bet">Custom bet 🪙</label><input id="gurkha-custom-bet" class="field custom-bet-input" data-custom-bet="gurkha" type="number" inputmode="numeric" min="10" step="1" value="1000" aria-label="Custom bet amount"></div>
@@ -1949,7 +1945,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.21v21g</b></p>
+    <p class="about-line">Version <b>2026.12.21v21k</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2085,6 +2081,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261221v21g"></script>
+<script src="app.js?v=20261221v21k"></script>
 </body>
 </html>
