@@ -5629,70 +5629,34 @@ function showView(name) {
 }
 
 
-/* ---------------- Swipe slide pager (v21l) ----------------
-   Video-matched function, HeyChum design/order:
-   Feed → Chatrooms → Friends in the second top bar, with open
-   room/PM tabs after them. The adjacent page peeks in and both
-   pages drag together under the finger, while the single active
-   pill in the top bar stretches/slides between the current tab
-   and the target tab. Release snaps both pages + pill together,
-   or settles back. An open room sits under Chatrooms, so in a
-   room swipe right -> Feed and swipe left -> Friends. A PM sits
-   under Friends, so swipe right -> Chatrooms. Open room/PM tabs
-   themselves stay open; swipe only changes the visible page. */
-/* v21l swipe navigation logic:start */
-const SWIPE_PAGER_VIEWS = ["feed", "chatrooms", "friends"];
+/* ---------------- Lightweight swipe navigation (v21m) ----------------
+   The old pager moved live pages into a DOM track and
+   pre-rendered both neighbours on swipe lock; that could hang
+   the phone. v21m does
+   NO work while the finger moves: touchstart records x/y/time,
+   touchend decides once, then normal showView() runs with a
+   simple 180ms fade/slide-in and the top-tab pill CSS transition.
+   Vertical scrolling is never touched (no touchmove handler,
+   no preventDefault). Order: Feed → Chatrooms → Friends.
+   Finger left = next, finger right = previous. An open room
+   sits under Chatrooms (swipe right -> Feed, left -> Friends);
+   a PM sits under Friends (swipe right -> Chatrooms). Open
+   room/PM tabs stay open; swipe only changes the visible page. */
+/* v21m swipe navigation logic:start */
+const SWIPE_VIEWS = ["feed", "chatrooms", "friends"];
 const SWIPE_VIEW_INDEX = {
   feed: 0, chatrooms: 1, room: 1, friends: 2, pm: 2
 };
-const SWIPE_VIEW_LABELS = {
-  feed: "Feed", chatrooms: "Chatrooms", friends: "Friends"
-};
-function swipePagerIndex(view) {
+function swipeViewIndex(view) {
   return Object.prototype.hasOwnProperty.call(SWIPE_VIEW_INDEX, view)
     ? SWIPE_VIEW_INDEX[view] : -1;
 }
 function swipeTargetFor(view, direction) {
-  const index = swipePagerIndex(view);
+  const index = swipeViewIndex(view);
   if (index < 0 || !direction) return null;
   const targetIndex = index + (direction > 0 ? 1 : -1);
-  return targetIndex >= 0 && targetIndex < SWIPE_PAGER_VIEWS.length
-    ? SWIPE_PAGER_VIEWS[targetIndex] : null;
-}
-function swipeThreshold(width, edge) {
-  const w = Number(width) > 0 ? Number(width) : 390;
-  return edge ? Math.round(w * 0.22)
-    : Math.max(96, Math.min(150, Math.round(w * 0.32)));
-}
-function swipePagerProgress(dx, width) {
-  const w = Number(width) > 0 ? Number(width) : 390;
-  return Math.max(0, Math.min(1, Math.abs(Number(dx) || 0) / w));
-}
-function swipePageOffsets(dx, width, direction, hasTarget) {
-  const w = Number(width) > 0 ? Number(width) : 390;
-  const raw = Number(dx) || 0;
-  if (!hasTarget || !direction) {
-    const resisted = Math.max(-92, Math.min(92, raw * 0.28));
-    return { current: resisted, target: null, progress: 0 };
-  }
-  const clamped = Math.max(-w, Math.min(w, raw));
-  return {
-    current: clamped,
-    target: clamped + (direction > 0 ? w : -w),
-    progress: swipePagerProgress(clamped, w)
-  };
-}
-function swipePillGeometry(from, to, progress) {
-  if (!from) return to || null;
-  if (!to) return from;
-  const p = Math.max(0, Math.min(1, Number(progress) || 0));
-  const lerp = (a, b) => a + (b - a) * p;
-  return {
-    left: lerp(from.left, to.left),
-    top: lerp(from.top, to.top),
-    width: lerp(from.width, to.width),
-    height: lerp(from.height, to.height)
-  };
+  return targetIndex >= 0 && targetIndex < SWIPE_VIEWS.length
+    ? SWIPE_VIEWS[targetIndex] : null;
 }
 function swipeGestureDecision(input) {
   const opts = input || {};
@@ -5701,32 +5665,23 @@ function swipeGestureDecision(input) {
   const dy = Number(opts.dy) || 0;
   const absDx = Math.abs(dx);
   const absDy = Math.abs(dy);
-  const width = Number(opts.width) > 0 ? Number(opts.width) : 390;
-  const startX = Number.isFinite(Number(opts.startX))
-    ? Number(opts.startX) : width / 2;
-  const edge = startX <= 28 || startX >= width - 28;
+  const duration = Math.max(1, Number(opts.durationMs) || 1);
+  const velocity = absDx / duration;
   const direction = dx < 0 ? 1 : dx > 0 ? -1 : 0; // left=next, right=prev
   const target = swipeTargetFor(view, direction);
-  const threshold = swipeThreshold(width, edge);
-  const duration = Math.max(50, Number(opts.durationMs) || 50);
-  const velocity = Math.max(absDx / duration,
-    Math.abs(Number(opts.velocityPxMs) || 0));
-  const horizontal = absDx >= 12 && absDx > absDy * 1.35;
+  const horizontal = absDx >= 36 && absDx > absDy * 1.4;
   const ready = !!target && horizontal &&
-    (absDx >= threshold || (absDx >= 42 && velocity >= 0.5));
-  return {
-    view, dx, dy, direction, target, edge, threshold,
-    velocity, horizontal, ready,
-    progress: swipePagerProgress(dx, width)
-  };
+    (absDx >= 64 || velocity >= 0.45);
+  return { view, dx, dy, direction, target, velocity, horizontal, ready };
 }
-/* v21l swipe navigation logic:end */
+/* v21m swipe navigation logic:end */
 
-let swipeNavState = null;
 let suppressSwipeClickUntil = 0;
 const swipeReducedMotion = () => !!(window.matchMedia &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
+/* Single active pill in the top tab bar. It only moves when the
+   active tab changes (tap or swipe), via CSS transition. */
 function tabGeometryInBar(el) {
   const bar = $("chat-tab-bar");
   if (!bar || !el) return null;
@@ -5745,15 +5700,9 @@ function activeTabElement() {
   return bar ? bar.querySelector(".main-tab.active, .chat-tab.active")
     : null;
 }
-function mainTabElement(view) {
-  const bar = $("chat-tab-bar");
-  return bar ? bar.querySelector(
-    '.main-tab[data-tab="' + view + '"]') : null;
-}
-function setTabPillGeometry(geometry, animate) {
+function setTabPillGeometry(geometry) {
   const pill = $("tab-active-pill");
   if (!pill) return;
-  pill.classList.toggle("no-transition", !animate);
   if (!geometry) {
     pill.classList.remove("show");
     return;
@@ -5761,30 +5710,21 @@ function setTabPillGeometry(geometry, animate) {
   pill.style.width = geometry.width + "px";
   pill.style.height = geometry.height + "px";
   pill.style.transform = "translate3d(" + geometry.left + "px," +
-    geometry.top + "px,0)" + (geometry.scaleX
-      ? " scaleX(" + geometry.scaleX + ")" : "");
+    geometry.top + "px,0)";
   pill.classList.add("show");
-  if (!animate) void pill.offsetWidth;
 }
-function desiredTabBarScroll(geometry) {
-  const bar = $("chat-tab-bar");
-  if (!bar || !geometry) return bar ? bar.scrollLeft : 0;
-  const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
-  return Math.max(0, Math.min(max,
-    geometry.left + geometry.width / 2 - bar.clientWidth / 2));
-}
-function updateTabPill(scrollActive, animate) {
+function updateTabPill(scrollActive) {
   const bar = $("chat-tab-bar");
   if (!bar || bar.classList.contains("hidden")) {
-    setTabPillGeometry(null, false);
+    setTabPillGeometry(null);
     return;
   }
-  if (swipeNavState && swipeNavState.locked) return; // drag owns pill
-  const active = activeTabElement();
-  const geometry = tabGeometryInBar(active);
-  setTabPillGeometry(geometry, animate !== false);
+  const geometry = tabGeometryInBar(activeTabElement());
+  setTabPillGeometry(geometry);
   if (scrollActive && geometry) {
-    const left = desiredTabBarScroll(geometry);
+    const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
+    const left = Math.max(0, Math.min(max,
+      geometry.left + geometry.width / 2 - bar.clientWidth / 2));
     if (Math.abs(left - bar.scrollLeft) > 2) {
       try {
         bar.scrollTo({ left,
@@ -5797,7 +5737,7 @@ function scheduleTabPillUpdate(scrollActive) {
   if (tabPillFrame) cancelAnimationFrame(tabPillFrame);
   tabPillFrame = requestAnimationFrame(() => {
     tabPillFrame = 0;
-    updateTabPill(!!scrollActive, true);
+    updateTabPill(!!scrollActive);
   });
 }
 
@@ -5816,7 +5756,7 @@ function swipeStartExcluded(target) {
     return true;
   if (target.closest(
       "input, textarea, select, [contenteditable], a[href], video, " +
-      "audio, canvas, iframe, [draggable='true'], [data-swipe-ignore], " +
+      "audio, canvas, iframe, [data-swipe-ignore], " +
       ".chat-tab-bar, .composer, .chat-action-bar, .emoji-bar, " +
       ".chat-more-sheet, .users-panel, .post-react-wrap, " +
       ".share-sheet-backdrop, .modal, .game-pane"))
@@ -5824,361 +5764,70 @@ function swipeStartExcluded(target) {
   const selection = window.getSelection && window.getSelection();
   if (selection && !selection.isCollapsed &&
       String(selection).trim()) return true;
-  // Let any real horizontal scroller keep its own gesture.
-  let el = target;
-  while (el && el.id !== "app-screen") {
-    if (el.classList && el.classList.contains("view")) break;
-    if (el.scrollWidth > el.clientWidth + 4) {
-      const overflowX = window.getComputedStyle(el).overflowX;
-      if (overflowX === "auto" || overflowX === "scroll") return true;
-    }
-    el = el.parentElement;
-  }
   return false;
 }
-function renderSwipeTarget(view) {
-  try {
-    if (view === "feed") renderFeed();
-    else if (view === "chatrooms") renderChatrooms();
-    else if (view === "friends") renderFriends();
-  } catch (e) { /* last rendered page still peeks in */ }
-}
-/* v21l track pager: adjacent pages are pre-rendered once at
-   lock into a horizontal track inside a fixed clip. During the
-   drag only transforms move (track, pill, header, tab bar) via
-   rAF — no left/top/width/height/scroll writes per move, which
-   was the v21l jank + blank side on the user's iPhone. */
-function prepareSwipePager(state) {
-  const current = $("view-" + state.view);
-  const bar = $("chat-tab-bar");
-  if (!current || !bar) return false;
-  const rect = current.getBoundingClientRect();
-  state.pageLeft = rect.left;
-  state.pageTop = rect.top;
-  state.pageWidth = rect.width || window.innerWidth;
-  state.pageHeight = rect.height ||
-    Math.max(0, window.innerHeight - rect.top);
-  state.index = swipePagerIndex(state.view);
-  state.baseX = -state.index * state.pageWidth;
-  state.startBarScroll = bar.scrollLeft;
-  state.currentTabGeometry = tabGeometryInBar(activeTabElement());
-  state.tabGeometries = {};
-  SWIPE_PAGER_VIEWS.forEach(v => {
-    state.tabGeometries[v] = tabGeometryInBar(mainTabElement(v));
-  });
-  state.listenerStart = listeners.length;
-  // Pre-render both neighbours BEFORE the first drag frame so
-  // no render work happens mid-drag; the track then always has
-  // a real page on each side — never a blank gap.
-  const slotViews = SWIPE_PAGER_VIEWS.slice();
-  slotViews[state.index] = state.view;
-  slotViews.forEach(v => {
-    if (v !== state.view) renderSwipeTarget(v);
-  });
-  const clip = document.createElement("div");
-  clip.className = "swipe-clip";
-  clip.style.left = state.pageLeft + "px";
-  clip.style.top = state.pageTop + "px";
-  clip.style.width = state.pageWidth + "px";
-  clip.style.height = state.pageHeight + "px";
-  const track = document.createElement("div");
-  track.className = "swipe-track";
-  track.style.width = (state.pageWidth * slotViews.length) + "px";
-  clip.appendChild(track);
-  document.body.appendChild(clip);
-  state.clip = clip;
-  state.track = track;
-  state.slots = slotViews.map(v => {
-    const el = $("view-" + v);
-    const placeholder = document.createComment("swipe-slot-" + v);
-    el.parentNode.insertBefore(placeholder, el);
-    const scrollTop = el.scrollTop;
-    el.classList.remove("hidden");
-    el.classList.add("swipe-slot");
-    el.style.width = state.pageWidth + "px";
-    track.appendChild(el);
-    el.scrollTop = scrollTop;
-    return { view: v, el, placeholder, scrollTop };
-  });
-  document.body.classList.add("swipe-nav-active");
-  // Room/PM hide the app header; it slides back as a fixed
-  // overlay (transform only) while the tab bar + clip shift
-  // down the same amount, so commit has no vertical jump.
-  const header = $("app-header");
-  state.headerWasHidden = !!(header &&
-    header.classList.contains("hidden"));
-  state.headerHeight = 0;
-  if (state.headerWasHidden && header) {
-    header.classList.remove("hidden");
-    header.classList.add("swipe-header-peek");
-    header.style.transform = "translate3d(0,-100%,0)";
-    state.headerHeight = header.offsetHeight || 73;
-    bar.classList.add("swipe-bar-shift");
-  }
-  track.style.transform =
-    "translate3d(" + state.baseX + "px,0,0)";
-  return true;
-}
-function applySwipePager(state, dx) {
-  if (!state || !state.locked || !state.track) return;
-  const direction = dx < 0 ? 1 : dx > 0 ? -1 : state.direction || 0;
-  const target = direction ? swipeTargetFor(state.view, direction) : null;
-  state.target = target;
-  state.direction = direction;
-  const offsets = swipePageOffsets(dx, state.pageWidth,
-    direction, !!target);
-  const progress = offsets.progress;
-  state.track.style.transform = "translate3d(" +
-    (state.baseX + offsets.current) + "px,0,0)";
-  if (state.headerWasHidden) {
-    const delta = state.headerHeight * progress;
-    state.clip.style.transform = "translate3d(0," + delta + "px,0)";
-    const header = $("app-header");
-    if (header) header.style.transform =
-      "translate3d(0," + (-(1 - progress) * 100) + "%,0)";
-    const bar = $("chat-tab-bar");
-    if (bar) bar.style.transform = "translate3d(0," + delta + "px,0)";
-  }
-  // Pill follows the same progress, transform-only: fixed width
-  // from the current tab, scaleX stretches to the target width.
-  const from = state.currentTabGeometry;
-  const to = target ? state.tabGeometries[target] : null;
-  if (from && to) {
-    const g = swipePillGeometry(from, to, progress);
-    setTabPillGeometry({
-      left: g.left, top: g.top, width: from.width,
-      height: g.height, scaleX: g.width / from.width
-    }, false);
-  } else if (from) {
-    setTabPillGeometry(from, false);
-  }
-  state.lastDx = dx;
-  state.progress = progress;
-}
-function scheduleSwipeApply(state, dx) {
-  state.pendingDx = dx;
-  if (state.raf) return;
-  state.raf = requestAnimationFrame(() => {
-    state.raf = 0;
-    if (swipeNavState === state && !state.snapping)
-      applySwipePager(state, state.pendingDx);
-  });
-}
-function detachSwipePreRenderListeners(state) {
-  if (!state || state.listenerStart == null) return;
-  const added = listeners.splice(state.listenerStart);
-  added.forEach(l => {
-    try { l.ref.off(l.event, l.cb); } catch (e) { /* already off */ }
-  });
-  state.listenerStart = null;
-}
-function cleanupSwipePager(state, committedTarget) {
-  document.body.classList.remove("swipe-nav-active");
-  (state.slots || []).forEach(slot => {
-    slot.placeholder.parentNode.insertBefore(slot.el, slot.placeholder);
-    slot.placeholder.remove();
-    slot.el.classList.remove("swipe-slot");
-    slot.el.style.width = "";
-    slot.el.classList.toggle("hidden",
-      slot.view !== (committedTarget || state.view));
-    slot.el.scrollTop = slot.scrollTop;
-  });
-  if (state.clip) state.clip.remove();
-  state.clip = state.track = null;
-  const header = $("app-header");
-  if (header) {
-    header.classList.remove("swipe-header-peek",
-      "swipe-header-snapping");
-    header.style.transform = "";
-    if (!committedTarget && state.headerWasHidden)
-      header.classList.add("hidden");
-  }
-  const bar = $("chat-tab-bar");
-  if (bar) {
-    bar.classList.remove("swipe-bar-shift", "swipe-bar-snapping");
-    bar.style.transform = "";
-  }
-  if (!committedTarget) detachSwipePreRenderListeners(state);
-}
-function settleSwipePager(state, decision) {
-  const commit = !!(decision && decision.ready && decision.target);
-  const target = commit ? decision.target : state.view;
-  state.snapping = true;
-  if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
-  const duration = (swipeReducedMotion() || state.instantSnap)
-    ? 0 : 240;
-  const targetIndex = commit
-    ? SWIPE_PAGER_VIEWS.indexOf(target) : state.index;
-  if (state.track) {
-    if (duration) state.track.classList.add("swipe-snapping");
-    state.track.style.transform = "translate3d(" +
-      (-targetIndex * state.pageWidth) + "px,0,0)";
-  }
-  const headerProgress = commit ? 1 : 0;
-  if (state.headerWasHidden) {
-    const delta = state.headerHeight * headerProgress;
-    const header = $("app-header");
-    const bar = $("chat-tab-bar");
-    if (duration) {
-      if (header) header.classList.add("swipe-header-snapping");
-      if (bar) bar.classList.add("swipe-bar-snapping");
-      if (state.clip) {
-        state.clip.style.transition =
-          "transform .24s cubic-bezier(.22,.8,.28,1)";
-      }
-    }
-    if (state.clip)
-      state.clip.style.transform = "translate3d(0," + delta + "px,0)";
-    if (header) header.style.transform =
-      "translate3d(0," + (-(1 - headerProgress) * 100) + "%,0)";
-    if (bar) bar.style.transform = "translate3d(0," + delta + "px,0)";
-  }
-  const from = state.currentTabGeometry;
-  const to = commit ? state.tabGeometries[target] : null;
-  if (from) {
-    setTabPillGeometry(to ? {
-      left: to.left, top: to.top, width: from.width,
-      height: to.height, scaleX: to.width / from.width
-    } : from, duration > 0);
-  }
-  const bar = $("chat-tab-bar");
-  if (bar && to) {
-    const left = desiredTabBarScroll(to);
-    try {
-      bar.scrollTo({ left, behavior: duration ? "smooth" : "auto" });
-    } catch (e) { bar.scrollLeft = left; }
-  }
-  const done = () => {
-    if (swipeNavState !== state) return;
-    swipeNavState = null;
-    if (commit) {
-      const active = document.activeElement;
-      if (active && active.blur &&
-          active.matches("input, textarea, select, [contenteditable]"))
-        active.blur();
-      cleanupSwipePager(state, target);
-      userNavSeq++;
-      showView(target);
-      scheduleTabPillUpdate(true);
-    } else {
-      cleanupSwipePager(state, null);
-      scheduleTabPillUpdate(false);
-    }
-  };
-  if (duration) setTimeout(done, duration + 30);
-  else done();
-}
-function cancelSwipeNav(animate) {
-  const state = swipeNavState;
-  if (!state || state.snapping) return;
-  if (!state.locked) {
-    swipeNavState = null;
-    return;
-  }
-  if (animate === false) state.instantSnap = true;
-  settleSwipePager(state, {
-    ready: false, target: null,
-    direction: state.direction, dx: state.lastDx || 0
-  });
-
-}
-function finishSwipeNav(decision) {
-  const state = swipeNavState;
-  if (!state || state.snapping) return;
-  if (state.locked && Math.abs(decision.dx) >= 24)
-    suppressSwipeClickUntil = Date.now() + 320;
-  settleSwipePager(state, decision);
+function animateSwipeIn(view, direction) {
+  if (swipeReducedMotion()) return;
+  const el = $("view-" + view);
+  if (!el) return;
+  const cls = direction > 0 ? "swipe-in-next" : "swipe-in-prev";
+  el.classList.remove("swipe-in-next", "swipe-in-prev");
+  // Restart the CSS animation without moving any DOM nodes.
+  void el.offsetWidth;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 220);
 }
 function initSwipeNavigation() {
   const app = $("app-screen");
   if (!app || app.dataset.swipeNavReady) return;
   app.dataset.swipeNavReady = "1";
+  let start = null;
 
-  app.addEventListener("pointerdown", (e) => {
-    if (swipeNavState) return;
+  app.addEventListener("touchstart", (e) => {
+    start = null;
     if (!me || app.classList.contains("hidden") ||
-        e.pointerType === "mouse" || !e.isPrimary ||
-        (e.button != null && e.button !== 0) ||
-        swipePagerIndex(currentViewName) < 0 ||
+        e.touches.length !== 1 ||
+        swipeViewIndex(currentViewName) < 0 ||
         swipeOverlayOpen() || swipeStartExcluded(e.target)) return;
-    swipeNavState = {
-      pointerId: e.pointerId,
+    const t = e.touches[0];
+    start = {
+      id: t.identifier,
       view: currentViewName,
-      startX: e.clientX,
-      startY: e.clientY,
-      lastX: e.clientX,
-      lastDx: 0,
-      progress: 0,
-      direction: 0,
-      target: null,
-      targetEl: null,
-      lastTime: e.timeStamp || Date.now(),
-      velocityX: 0,
-      startedAt: e.timeStamp || Date.now(),
-      locked: false,
-      snapping: false
+      x: t.clientX,
+      y: t.clientY,
+      at: e.timeStamp || Date.now()
     };
   }, { passive: true });
 
-  app.addEventListener("pointermove", (e) => {
-    const state = swipeNavState;
-    if (!state || e.pointerId !== state.pointerId || state.snapping)
-      return;
-    if (currentViewName !== state.view || swipeOverlayOpen()) {
-      cancelSwipeNav(false);
-      return;
-    }
-    const dx = e.clientX - state.startX;
-    const dy = e.clientY - state.startY;
-    if (!state.locked) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
-      // Vertical/diagonal movement stays a normal page scroll.
-      if (Math.abs(dx) <= Math.abs(dy) * 1.15) {
-        swipeNavState = null;
-        return;
-      }
-      state.locked = true;
-      if (!prepareSwipePager(state)) {
-        swipeNavState = null;
-        return;
-      }
-    }
-    e.preventDefault();
-    const t = e.timeStamp || Date.now();
-    const dt = Math.max(1, t - state.lastTime);
-    const segmentVelocity = (e.clientX - state.lastX) / dt;
-    state.velocityX = state.velocityX * 0.65 + segmentVelocity * 0.35;
-    state.lastX = e.clientX;
-    state.lastTime = t;
-    scheduleSwipeApply(state, dx);
-  }, { passive: false });
+  // No touchmove handler at all: the page scrolls normally and
+  // nothing renders or moves while the finger is down.
+  app.addEventListener("touchend", (e) => {
+    const s = start;
+    start = null;
+    if (!s || currentViewName !== s.view || swipeOverlayOpen()) return;
+    const t = Array.from(e.changedTouches || [])
+      .find(c => c.identifier === s.id);
+    if (!t) return;
+    const decision = swipeGestureDecision({
+      view: s.view,
+      dx: t.clientX - s.x,
+      dy: t.clientY - s.y,
+      durationMs: (e.timeStamp || Date.now()) - s.at
+    });
+    if (!decision.ready) return;
+    suppressSwipeClickUntil = Date.now() + 320;
+    const active = document.activeElement;
+    if (active && active.blur &&
+        active.matches("input, textarea, select, [contenteditable]"))
+      active.blur();
+    userNavSeq++;
+    showView(decision.target);
+    animateSwipeIn(decision.target, decision.direction);
+    scheduleTabPillUpdate(true);
+  }, { passive: true });
 
-  const endPointer = (e, cancelled) => {
-    const state = swipeNavState;
-    if (!state || e.pointerId !== state.pointerId || state.snapping)
-      return;
-    if (cancelled || !state.locked) {
-      cancelSwipeNav(!cancelled);
-      return;
-    }
-    const t = e.timeStamp || Date.now();
-    const dx = e.clientX - state.startX;
-    if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
-    applySwipePager(state, dx);
-    finishSwipeNav(swipeGestureDecision({
-      view: state.view, dx, dy: e.clientY - state.startY,
-      durationMs: t - state.startedAt,
-      width: state.pageWidth || window.innerWidth,
-      startX: state.startX,
-      velocityPxMs: Math.sign(state.velocityX) === Math.sign(dx)
-        ? Math.abs(state.velocityX) : 0
-    }));
-  };
-  app.addEventListener("pointerup", (e) => endPointer(e, false),
+  app.addEventListener("touchcancel", () => { start = null; },
     { passive: true });
-  app.addEventListener("pointercancel", (e) => endPointer(e, true),
-    { passive: true });
-  app.addEventListener("contextmenu", () => cancelSwipeNav(false));
   document.addEventListener("click", (e) => {
     if (Date.now() < suppressSwipeClickUntil &&
         e.target.closest && e.target.closest("#app-screen")) {
@@ -6186,17 +5835,13 @@ function initSwipeNavigation() {
       e.stopPropagation();
     }
   }, true);
-  window.addEventListener("resize", () => {
-    if (swipeNavState && swipeNavState.locked) cancelSwipeNav(false);
-    else scheduleTabPillUpdate(false);
-  });
+  window.addEventListener("resize", () =>
+    scheduleTabPillUpdate(false));
   window.addEventListener("orientationchange", () =>
-    cancelSwipeNav(false));
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) cancelSwipeNav(false);
-  });
+    scheduleTabPillUpdate(false));
   scheduleTabPillUpdate(false);
 }
+
 function renderMe() {
   if (!me) return;
   const lvl = levelFromXP(me.xp);
@@ -11768,9 +11413,7 @@ function renderFeed() {
     const all = Object.values(byId);
     const authors = await fetchPostAuthors(all);
     if (myToken !== feedRenderToken || mySeq !== seq ||
-        (currentViewName !== "feed" &&
-         !(typeof swipeNavState !== "undefined" && swipeNavState &&
-           swipeNavState.target === "feed"))) return;
+        currentViewName !== "feed") return;
     const viewer = viewerForPosts();
     const posts = sortFeedPosts(all.filter(p =>
       postVisibleTo(p, authors[p.uid], viewer, null, authors))).slice(0, 50);
@@ -23437,7 +23080,7 @@ function init() {
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => showView(tab.dataset.tab)));
-  initSwipeNavigation(); // v21l pager + sliding top-tab pill
+  initSwipeNavigation(); // v21m lightweight swipe + tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
