@@ -2275,7 +2275,7 @@ const loading = (on) => $("loading").classList.toggle("hidden", !on);
 const PREFS_KEY = "heychum_prefs_v1";
 function loadPrefs() {
   const d = { notifications: true, sound: true, theme: "dark",
-    footprints: true, chatStyle: "comfortable", chatFont: "medium",
+    footprints: true, friendOnline: false, chatStyle: "comfortable", chatFont: "medium",
     chatBg: "navy", gameDisplay: "full" };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
@@ -3300,19 +3300,45 @@ async function mergeStockIntoCoins(uid, knownProfile) {
 }
 /* ---------------- Notifications ----------------
    Stored at users/{uid}/notifications/{pushId}
-   {icon, title, body, ts, read, type, fromUid, fromName}.
+   {icon, title, body, ts, read, type, fromUid, fromName,
+    fromAvatar, fromColor, fromRole, amount?}.
+   Avatar photo is NOT copied into the notification (it can be a
+   large data URL); the list looks the live photo up by fromUid
+   and falls back to the stored emoji/color snapshot.
    notifyUser is best-effort: a notification failure must never
    break the main action (gift, transfer, decision, ...). */
-function notifyUser(uid, icon, title, body, type) {
-  if (!uid || uid === myUid) return Promise.resolve();
+function notifSenderSnapshot() {
+  return {
+    fromUid: myUid || "",
+    fromName: me ? me.username : "",
+    fromAvatar: me ? (me.avatar || "😀") : "🔔",
+    fromColor: me ? (me.color || "#2a3460") : "#2a3460",
+    fromRole: me ? (me.role || "") : ""
+  };
+}
+function notifEntry(icon, title, body, type, extra) {
   const entry = {
     icon: icon || "🔔", title: String(title || "Notification").slice(0, 80),
     body: String(body || "").slice(0, 200), ts: now(), read: false,
-    type: type || "info", fromUid: myUid || "",
-    fromName: me ? me.username : ""
+    type: type || "info", ...notifSenderSnapshot()
   };
+  if (extra && typeof extra === "object") {
+    if (Number.isFinite(Number(extra.amount)) && Number(extra.amount) !== 0)
+      entry.amount = Math.floor(Number(extra.amount));
+    ["fromUid", "fromName", "fromAvatar", "fromColor", "fromRole",
+     "roomId", "roomName", "orderId", "postId", "contestId",
+     "level", "action"].forEach(k => {
+      if (extra[k] != null && extra[k] !== "")
+        entry[k] = String(extra[k]).slice(0, 80);
+    });
+  }
+  return entry;
+}
+function notifyUser(uid, icon, title, body, type, extra) {
+  if (!uid || uid === myUid) return Promise.resolve();
   try {
-    return Promise.resolve(db.ref("users/" + uid + "/notifications").push(entry))
+    return Promise.resolve(db.ref("users/" + uid + "/notifications")
+      .push(notifEntry(icon, title, body, type, extra)))
       .then(() => {}).catch(() => {});
   } catch (e) { return Promise.resolve(); }
 }
@@ -3321,28 +3347,171 @@ function notifyUser(uid, icon, title, body, type) {
    decision confirmation, cancel, expiry — must also leave a
    record for ME, so notifySelf pushes directly, and
    notifyEither picks the right one per recipient. */
-function notifySelf(icon, title, body, type, fromUid, fromName) {
+function notifySelf(icon, title, body, type, fromUid, fromName, extra) {
   if (!myUid) return Promise.resolve();
-  const entry = {
-    icon: icon || "🔔", title: String(title || "Notification").slice(0, 80),
-    body: String(body || "").slice(0, 200), ts: now(), read: false,
-    type: type || "info", fromUid: fromUid || "",
-    fromName: fromName || ""
-  };
+  const entry = notifEntry(icon, title, body, type, extra);
+  entry.fromUid = fromUid || (extra && extra.fromUid) || "";
+  entry.fromName = fromName || (extra && extra.fromName) || "";
+  if (!entry.fromUid) {
+    entry.fromAvatar = "🔔"; entry.fromColor = "#2a3460";
+    entry.fromRole = "";
+  }
   return db.ref("users/" + myUid + "/notifications").push(entry)
     .then(() => {}).catch(() => {});
 }
-function notifyEither(uid, icon, title, body, type) {
+function notifyEither(uid, icon, title, body, type, extra) {
   if (!uid) return Promise.resolve();
   return uid === myUid
-    ? notifySelf(icon, title, body, type)
-    : notifyUser(uid, icon, title, body, type);
+    ? notifySelf(icon, title, body, type,
+        extra && extra.fromUid, extra && extra.fromName, extra)
+    : notifyUser(uid, icon, title, body, type, extra);
 }
-async function notifyOwner(icon, title, body, type) {
+async function notifyOwner(icon, title, body, type, extra) {
   try {
     const uid = await resolveFounderUid();
-    if (uid) await notifyUser(uid, icon, title, body, type);
+    if (uid) await notifyUser(uid, icon, title, body, type, extra);
   } catch (e) { /* best effort */ }
+}
+
+/* Deterministic self-notification: creates the row only if the
+   key is absent, so daily/expiry reminders never duplicate on
+   refresh, hourly sweep, or a second device. */
+async function notifySelfOnce(key, icon, title, body, type, extra) {
+  if (!myUid || !key) return false;
+  try {
+    const entry = notifEntry(icon, title, body, type, extra);
+    entry.fromUid = (extra && extra.fromUid) || "";
+    entry.fromName = (extra && extra.fromName) || "HeyChum";
+    if (!entry.fromUid) {
+      entry.fromAvatar = icon || "🔔"; entry.fromColor = "#2a3460";
+      entry.fromRole = "";
+    }
+    const result = await db.ref("users/" + myUid +
+      "/notifications/" + key)
+      .transaction(cur => cur ? undefined : entry, null, false);
+    return !!(result && result.committed);
+  } catch (e) { return false; }
+}
+/* @mention notifications (v21y): parse @username in room chat,
+   posts and comments; resolve from cache/usernames, cap 5,
+   skip self, banned and blocked-either-way. Best-effort. */
+function parseMentions(text) {
+  const names = [];
+  const re = /(?:^|[^\w@])@([A-Za-z0-9_.-]{3,20})/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) && names.length < 5) {
+    const name = m[1].replace(/[.-]+$/, "").toLowerCase();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+async function notifyMentions(text, context) {
+  const names = parseMentions(text)
+    .filter(n => !me || n !== String(me.username || "").toLowerCase());
+  if (!names.length) return 0;
+  let sent = 0;
+  for (const name of names) {
+    const target = await resolveCommandTarget(name).catch(() => null);
+    if (!target || target.uid === myUid || target.banned) continue;
+    if (blockedByMe(target.uid)) continue;
+    if (target.blockedUsers && target.blockedUsers[myUid]) continue;
+    const where = context && context.roomName
+      ? " in " + context.roomName
+      : context && context.postId ? " in a comment" : " in a post";
+    await notifyUser(target.uid, "💬", "You were mentioned",
+      me.username + " mentioned you" + where + ": " +
+      String(text).slice(0, 100), "mention", context || {});
+    sent++;
+  }
+  return sent;
+}
+/* Daily reminders checked on login + hourly: Daily Spin ready,
+   Star VIP ending soon / just ended. Deterministic keys. */
+async function checkDailyNotifReminders() {
+  if (!me || !myUid) return;
+  const day = todayStr().replace(/-/g, "");
+  if (!coinControl.pauseSpin && me.lastSpin !== todayStr())
+    await notifySelfOnce("spin_ready_" + day, "🎡",
+      "Daily Spin is ready",
+      "Your free Daily Spin is waiting. Tap to spin!",
+      "spin_ready", { action: "spin" });
+  const vip = me.vip && typeof me.vip === "object" ? me.vip : null;
+  const exp = vip ? Number(vip.expiresAt) || 0 : 0;
+  if (exp) {
+    const msLeft = exp - now();
+    const tier = VIP_TIERS[vip.tier];
+    const label = tier ? tier.label : "VIP";
+    if (msLeft > 0 && msLeft <= 3 * 86400000) {
+      const days = Math.max(1, Math.ceil(msLeft / 86400000));
+      await notifySelfOnce("vip_expiry_" + exp + "_" + days, "⭐",
+        "Star " + label + " VIP ends soon",
+        "Your Star " + label + " VIP ends in " + days +
+        " day(s), on " + fmtDate(exp) + ". Tap to renew.",
+        "vip_expiry", { action: "vip" });
+    } else if (msLeft <= 0 && msLeft > -7 * 86400000) {
+      await notifySelfOnce("vip_ended_" + exp, "⭐",
+        "Star " + label + " VIP ended",
+        "Your Star " + label + " VIP has ended. Tap to get it back.",
+        "vip_expiry", { action: "vip" });
+    }
+  }
+}
+/* Contest ending soon (<24h): creator + anyone viewing the
+   Contests page. Deterministic per contest + end time. */
+async function checkContestEndingNotifications(items) {
+  if (!me || !myUid || !Array.isArray(items)) return 0;
+  let sent = 0;
+  for (const c of items) {
+    if (!c || contestStatus(c) !== "approved") continue;
+    const left = (Number(c.endsAt) || 0) - now();
+    if (left <= 0 || left > 86400000) continue;
+    if (contestPhase(c, now()) !== "live") continue;
+    const hours = Math.max(1, Math.ceil(left / 3600000));
+    if (await notifySelfOnce(
+        "contest_ending_" + c.id + "_" + c.endsAt, "🎉",
+        "Contest ending soon",
+        "\u201c" + (c.title || "Contest") + "\u201d ends in about " +
+        hours + " hour(s). Tap to see the ranking.",
+        "contest_ending", { contestId: c.id, action: "contests" }))
+      sent++;
+  }
+  return sent;
+}
+/* Friend-online watcher (optional, Settings toggle, default
+   off). Receiver-side: while the app is open, watch friends'
+   online flag; initial state never notifies, only an
+   offline -> online change, throttled 30 min per friend. */
+let friendOnlineRefs = [];
+const friendOnlineState = {};
+const friendOnlineAt = {};
+function stopFriendOnlineWatcher() {
+  friendOnlineRefs.forEach(r => { try { r.off(); } catch (e) {} });
+  friendOnlineRefs = [];
+}
+function setupFriendOnlineWatcher() {
+  stopFriendOnlineWatcher();
+  if (!me || !myUid || !hcPrefs.friendOnline) return;
+  Object.keys(me.friends || {}).slice(0, 100).forEach(uid => {
+    if (blockedByMe(uid)) return;
+    const ref = db.ref("users/" + uid + "/online");
+    friendOnlineRefs.push(ref);
+    let first = true;
+    ref.on("value", (snap) => {
+      const online = snap.exists() && snap.val() === true;
+      const was = friendOnlineState[uid];
+      friendOnlineState[uid] = online;
+      if (first) { first = false; return; }
+      if (!online || was || !hcPrefs.friendOnline) return;
+      if (now() - (friendOnlineAt[uid] || 0) < 30 * 60000) return;
+      friendOnlineAt[uid] = now();
+      const u = allUsers[uid] || {};
+      notifySelf("🟢", "Friend online",
+        (u.username || "A friend") + " is online now. Say hello!",
+        "friend_online", uid, u.username || "", {
+          fromAvatar: u.avatar || "😀",
+          fromColor: u.color || "#2a3460", fromRole: u.role || "" });
+    });
+  });
 }
 
 /* Lifetime profile counters (v19q): games played + gift value
@@ -3785,8 +3954,9 @@ async function settleTrailPending(uid) {
         body: "You received 🪙 " + fmtCredits(amount) +
           " trail commission (5%) for " + date +
           ". See Merchant Panel → Tags & Trail.",
-        ts: now(), read: false, type: "renewal",
-        fromUid: "", fromName: "HeyChum" }).catch(() => {});
+        ts: now(), read: false, type: "trail_payout", amount,
+        fromUid: "", fromName: "HeyChum",
+        fromAvatar: "🏷️", fromColor: "#2a3460" }).catch(() => {});
       await db.ref("users/" + uid + "/trailPending/" + date)
         .remove().catch(() => {});
     }
@@ -3973,23 +4143,200 @@ function setupNotifications() {
       renderNotifications();
   });
 }
+/* HeyChum own categories (v21y): Everything / People / Coins /
+   Alerts as 2x2 icon cards — no full-width tab bar. Mentions
+   live inside People. */
+let notifTab = "everything";
+const NOTIF_TABS = ["everything", "people", "coins", "alerts"];
+const NOTIF_TAB_LABELS = { everything: "Everything",
+  people: "People", coins: "Coins", alerts: "Alerts" };
+function notifCategory(n) {
+  const type = String((n && n.type) || "info");
+  if (["mention", "bump", "follow", "friend_request",
+       "friend_accepted", "profile_view", "reaction", "share",
+       "pm", "room_invite", "friend_online"].includes(type))
+    return "people";
+  if (["gift", "credits", "merchant_buy", "coin_order", "referral",
+       "streak", "contest_prize", "lucky_win", "lucky_cancel",
+       "red_envelope", "red_envelope_grab", "red_envelope_refund",
+       "trail", "trail_payout", "game_win", "admin_add",
+       "admin_remove", "vip_daily", "spin", "spin_ready",
+       "daily"].includes(type))
+    return "coins";
+  return "alerts";
+}
+function notifAmount(n) {
+  const stored = Math.floor(Number(n && n.amount) || 0);
+  if (stored) return stored;
+  // Legacy rows (before amount was stored): recover the coin
+  // amount from the body text, e.g. "transferred you 🪙 13,600,000".
+  const m = String((n && n.body) || "")
+    .match(/🪙\s*([0-9][0-9,]*)/) ||
+    String((n && n.body) || "")
+      .match(/([0-9][0-9,]*)\s+coins?\b/i);
+  return m ? Math.floor(Number(m[1].replace(/,/g, "")) || 0) : 0;
+}
+function notifHeadline(n) {
+  const who = n.fromName || "Someone";
+  const amount = notifAmount(n);
+  switch (n.type) {
+    case "credits":
+      return who + " transferred " + fmtCredits(amount) +
+        " coins to you.";
+    case "merchant_buy":
+      return who + " transferred " + fmtCredits(amount) +
+        " coins to you.";
+    case "admin_add":
+      return who + " added " + fmtCredits(amount) +
+        " coins to your account.";
+    case "admin_remove":
+      return who + " removed " + fmtCredits(Math.abs(amount)) +
+        " coins from your account.";
+    case "follow": return who + " followed you.";
+    case "profile_view": return who + " viewed your profile";
+    case "friend_request": return who + " wants to be your friend";
+    case "friend_accepted":
+      return who + " accepted your friend request";
+    case "gift": return n.title || "Gift received";
+    case "mention": return who + " mentioned you";
+    case "room_invite":
+      return who + " invited you to " + (n.roomName || "a chatroom");
+    case "friend_online": return who + " is online now";
+    case "level_up":
+      return "Level up! You reached level " + (n.level || "");
+    case "spin_ready": return "Your Daily Spin is ready";
+    case "vip_expiry": return n.title || "Star VIP reminder";
+    case "contest_ending": return n.title || "Contest ending soon";
+    case "security": return n.title || "Account security";
+    default: return n.title || "Notification";
+  }
+}
+function notifRelativeTime(ts) {
+  const diff = Math.max(0, now() - (Number(ts) || 0));
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "now";
+  if (mins < 60) return mins + "m";
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + "h";
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days + "d";
+  return fmtDate(ts);
+}
+function notifDayGroup(ts) {
+  const d = new Date(Number(ts) || 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((today - day) / 86400000);
+  if (diffDays <= 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays < 7) return "Earlier this week";
+  return fmtDate(ts);
+}
+function notifAvatarUser(n) {
+  const live = n.fromUid && allUsers[n.fromUid];
+  if (live) return { uid: n.fromUid, ...live };
+  if (n.fromUid || n.fromName) return {
+    uid: n.fromUid || "", username: n.fromName || "",
+    avatar: n.fromAvatar || "😀",
+    color: n.fromColor || "#2a3460", role: n.fromRole || ""
+  };
+  return { avatar: n.icon || "🔔", color: "#2a3460" };
+}
 function renderNotifications() {
   const list = $("notifications-list");
   if (!list) return;
-  const visibleNotifs = myNotifications.filter(n => !blockedByMe(n.fromUid));
-  list.innerHTML = visibleNotifs.length ? visibleNotifs.map(n => `
-    <button class="card-row notif-row${n.read ? "" : " unread"}" data-notif="${esc(n.id)}">
-      <span class="notif-icon">${esc(n.icon || "🔔")}</span>
-      <span class="card-info">
-        <span class="card-name">${esc(n.title || "Notification")}</span>
-        <span class="card-sub">${esc(n.body || "")}</span>
-        <span class="card-sub">${n.ts ? fmtDate(n.ts) + " · " + fmtTime(n.ts) : ""}</span>
-      </span>
-      ${n.read ? "" : '<span class="notif-dot"></span>'}
-    </button>`).join("")
-    : `<p class="empty-note">No notifications yet 🔔</p>`;
+  document.querySelectorAll("[data-notif-tab]").forEach(btn => {
+    const active = btn.dataset.notifTab === notifTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    const tab = btn.dataset.notifTab;
+    const unread = myNotifications.filter(n => !n.read &&
+      !blockedByMe(n.fromUid) &&
+      (tab === "everything" || notifCategory(n) === tab)).length;
+    let badge = btn.querySelector(".notif-tab-count");
+    if (unread && !badge) {
+      badge = document.createElement("i");
+      badge.className = "notif-tab-count";
+      btn.appendChild(badge);
+    }
+    if (badge) {
+      badge.textContent = unread > 99 ? "99+" : unread;
+      badge.classList.toggle("hidden", !unread);
+    }
+  });
+  const visibleNotifs = myNotifications.filter(n =>
+    !blockedByMe(n.fromUid) &&
+    (notifTab === "everything" || notifCategory(n) === notifTab));
+  if (!visibleNotifs.length) {
+    list.innerHTML = `<p class="empty-note">No ${
+      notifTab === "everything" ? "" :
+      (NOTIF_TAB_LABELS[notifTab] || notifTab) + " "}notifications yet 🔔</p>`;
+    return;
+  }
+  let lastGroup = "";
+  list.innerHTML = visibleNotifs.map(n => {
+    const group = notifDayGroup(n.ts);
+    const head = group !== lastGroup
+      ? `<h3 class="notif-group">${esc(group)}</h3>` : "";
+    lastGroup = group;
+    const amount = notifAmount(n);
+    const showPill = amount !== 0 &&
+      notifCategory(n) === "coins";
+    const actionLabel = { room_invite: "Join room",
+      spin_ready: "Spin now", vip_expiry: "Renew VIP",
+      contest_ending: "View contest",
+      friend_online: "Say hello" }[n.type] || "";
+    const isFollow = n.type === "follow" && n.fromUid &&
+      n.fromUid !== myUid;
+    const following = isFollow &&
+      !!(me && me.following && me.following[n.fromUid]);
+    const headline = notifHeadline(n);
+    const detail = ["credits", "merchant_buy", "admin_add",
+      "admin_remove", "follow", "profile_view"].includes(n.type)
+      ? "" : (n.body || "");
+    return head + `
+    <div class="notif-row notif-row-${notifCategory(n)}${n.read ? "" : " unread"}" data-notif-row="${esc(n.id)}">
+      <button type="button" class="notif-main" data-notif="${esc(n.id)}">
+        <span class="notif-avatar-wrap">
+          ${avatarHTML(notifAvatarUser(n), "notif-avatar")}
+          <span class="notif-type-badge notif-badge-${notifCategory(n)}">${esc(n.icon || "🔔")}</span>
+        </span>
+        <span class="notif-text">
+          <span class="notif-title"><b>${esc(n.fromName || "")}</b>${esc(
+            n.fromName && headline.startsWith(n.fromName)
+              ? headline.slice(n.fromName.length) : headline)}</span>
+          ${detail ? `<span class="notif-body">${esc(detail)}</span>` : ""}
+          <span class="notif-time">${n.ts ? notifRelativeTime(n.ts) : ""}</span>
+        </span>
+        ${showPill ? `<span class="notif-coin-pill">🪙 ${amount > 0 ? "+" : "−"}${fmtCredits(Math.abs(amount))}</span>` : ""}
+        ${n.read ? "" : '<span class="notif-dot"></span>'}
+      </button>
+      ${isFollow ? `<button type="button" class="notif-follow-btn${following ? " following" : ""}" data-notif-follow="${esc(n.fromUid)}" ${following ? "disabled" : ""}>${following ? "Following" : "Follow back"}</button>` : ""}
+      ${actionLabel ? `<button type="button" class="notif-action-btn" data-notif-action="${esc(n.id)}">${esc(actionLabel)}</button>` : ""}
+    </div>`;
+  }).join("");
   list.querySelectorAll("[data-notif]").forEach(el =>
     el.addEventListener("click", () => openNotification(el.dataset.notif)));
+  list.querySelectorAll("[data-notif-action]").forEach(el =>
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openNotification(el.dataset.notifAction);
+    }));
+  list.querySelectorAll("[data-notif-follow]").forEach(el =>
+    el.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const uid = el.dataset.notifFollow;
+      const n = myNotifications.find(x => x.fromUid === uid);
+      const live = allUsers[uid] || {};
+      el.disabled = true;
+      el.textContent = "Following…";
+      const ok = await toggleFollowUser({
+        uid, username: live.username || (n && n.fromName) || "user",
+        followers: live.followers || {}
+      });
+      if (!ok) { el.disabled = false; el.textContent = "Follow back"; }
+      renderNotifications();
+    }));
 }
 async function openNotification(id) {
   const n = myNotifications.find(x => x.id === id);
@@ -4005,7 +4352,7 @@ async function openNotification(id) {
   if (type === "streak") {
     showView("profile");
     openStreakSheet(me, true);
-  } else if (type === "follow") {
+  } else if (["follow", "profile_view", "reaction", "share"].includes(type)) {
     if (n.fromUid) openUserModal(n.fromUid); else showView("profile");
   } else if (type === "friend_request" || type === "friend_accepted") {
     showView("friends");
@@ -4015,11 +4362,15 @@ async function openNotification(id) {
     if (isSeller()) { openMerchantPanel(); showMerchantTab("orders"); }
     else if (canUseStaffPanel()) openStaffPanel();
     else { sellersReturnView = "notifications"; showView("sellers"); }
-  } else if (["gift", "credits", "merchant_buy", "referral"].includes(type)) {
+  } else if (["gift", "credits", "merchant_buy", "referral",
+              "admin_add", "admin_remove", "trail",
+              "trail_payout", "game_win"].includes(type)) {
     openCoinHistory();
+  } else if (type === "contest_prize" || type === "contest") {
+    showView("contests");
+  } else if (type === "lucky_win" || type === "lucky_cancel") {
+    openLuckyDraw("notifications");
   } else if (type === "role_application") {
-    // Target upline → their panel queue; applicant's own
-    // "Application sent" confirmation → their status page.
     if (isFounder()) openAdminPanel();
     else if (isSeller()) openMerchantPanel();
     else if (isNormalUser()) openBecomeMerchant();
@@ -4041,14 +4392,33 @@ async function openNotification(id) {
     else showView("profile");
   } else if (type === "problem_solved") {
     openHelp();
-  } else if (type === "broadcast") {
+  } else if (type === "mention" || type === "room_invite") {
+    const room = n.roomId
+      ? allRooms().find(r => r.id === n.roomId) : null;
+    if (room) openRoom(room);
+    else if (n.postId) { showView("feed"); openComments(n.postId); }
+    else showView("chatrooms");
+  } else if (type === "friend_online") {
+    if (n.fromUid) openPM(n.fromUid); else showView("friends");
+  } else if (type === "level_up") {
+    showView("profile");
+  } else if (type === "spin_ready") {
+    openSpin();
+  } else if (type === "vip_expiry") {
+    openVip("notifications");
+  } else if (type === "contest_ending") {
+    showView("contests");
+  } else if (type === "security") {
+    showView("settings"); renderSettings();
+  } else if (type === "broadcast" || type === "bump") {
     showView("chatrooms");
   } else {
     showView("feed");
   }
 }
 async function markAllNotificationsRead() {
-  const unread = myNotifications.filter(n => !n.read);
+  const unread = myNotifications.filter(n => !n.read &&
+    (notifTab === "everything" || notifCategory(n) === notifTab));
   if (!unread.length) return toast("No unread notifications 🔔");
   const updates = {};
   unread.forEach(n => { updates[n.id + "/read"] = true; n.read = true; });
@@ -4056,7 +4426,7 @@ async function markAllNotificationsRead() {
   renderNotifications();
   try {
     await db.ref("users/" + myUid + "/notifications").update(updates);
-    toast("🔔 All notifications marked read");
+    toast("🔔 Notifications marked read");
   } catch (e) { /* live listener will re-sync the true state */ }
 }
 /* Coins wallet categories (owner sample idea, HeyChum design):
@@ -4935,6 +5305,8 @@ async function enterApp(user) {
     if (!canEditUsers()) $("admin-modal").classList.add("hidden");
   });
   setupNotifications();
+  setupFriendOnlineWatcher();
+  checkDailyNotifReminders().catch(() => {});
   setupBroadcastBanner();
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
@@ -5021,6 +5393,7 @@ async function enterApp(user) {
     expireOldApplications();
     checkMyRenewal().catch(() => {});
     checkDailyStreak().catch(() => {}); // app left open past midnight
+    checkDailyNotifReminders().catch(() => {});
     processHouseBankQueue().catch(() => {});
     settleTrailPending(myUid).catch(() => {});
   }, 60 * 60 * 1000);
@@ -5049,6 +5422,7 @@ function leaveApp() {
   hidePremiumGift();
   favRooms = {};
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
+  stopFriendOnlineWatcher();
   if (broadcastRef) { broadcastRef.off(); broadcastRef = null; }
   broadcastItems = [];
   if (broadcastTimer) { clearTimeout(broadcastTimer); broadcastTimer = null; }
@@ -6402,6 +6776,7 @@ async function renderContests() {
     await fetchContestRankings(items);
     const visible = items.filter(c =>
       contestVisibleTo(c, myUid, me.role));
+    checkContestEndingNotifications(visible).catch(() => {});
     const pending = visible.filter(c => c.status === "pending")
       .sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
     const approved = visible.filter(c =>
@@ -6679,7 +7054,8 @@ async function settleContestInner(id) {
         label: "🏆 Contest prize #" + w.place + ": " + c.title });
     notifyEither(w.uid, "🏆", "You won a contest!",
       "🎉 “" + c.title + "” place #" + w.place + " — 🪙 " +
-      fmtCredits(w.prize) + " coins!", "contest_prize").catch(() => {});
+      fmtCredits(w.prize) + " coins!", "contest_prize",
+      { amount: w.prize, fromName: "HeyChum" }).catch(() => {});
     if (w.uid === myUid && me) {
       const fresh = await db.ref("users/" + myUid + "/credits")
         .once("value").catch(() => null);
@@ -7598,7 +7974,8 @@ async function settleLuckyDraw(drawId, auto) {
   }
   notifyUser(winnerUid, "🏆", "You won Lucky Draw!",
     "🎟️ " + before.title + " — you won 🪙 " +
-    fmtCredits(winnerCoins) + " coins!", "lucky_win").catch(() => {});
+    fmtCredits(winnerCoins) + " coins!", "lucky_win",
+    { amount: winnerCoins, fromName: "HeyChum" }).catch(() => {});
   toast("🏆 Lucky Draw winner: " + (finalDraw.winnerName || "user") +
     " won 🪙 " + fmtCredits(winnerCoins), 5000);
   return true;
@@ -8055,7 +8432,8 @@ async function grabRedEnvelope(envId) {
     toast("🧧 You grabbed 🪙 " + fmtCredits(grabbed.amount) + " 🎉", 4500);
     notifyUser(grabbed.senderUid, "🧧", "Envelope grabbed",
       me.username + " grabbed 🪙 " + fmtCredits(grabbed.amount) +
-      " from your Red Envelope.", "red_envelope").catch(() => {});
+      " from your Red Envelope.", "red_envelope_grab",
+      { amount: grabbed.amount }).catch(() => {});
     renderMe();
     refreshRedEnvelopeCard(envId);
     renderRedEnvelopePins();
@@ -8083,7 +8461,8 @@ async function settleExpiredRedEnvelope(envId) {
         label: "↩️ Red Envelope unclaimed refund" });
     notifyUser(env.senderUid, "↩️", "Red Envelope refund",
       "Unclaimed 🪙 " + fmtCredits(refund) +
-      " returned to your balance.", "red_envelope").catch(() => {});
+      " returned to your balance.", "red_envelope_refund",
+      { amount: refund, fromName: "HeyChum" }).catch(() => {});
     if (env.senderUid === myUid && me) {
       const fresh = await db.ref("users/" + myUid + "/credits")
         .once("value").catch(() => null);
@@ -8138,6 +8517,7 @@ function renderSettings() {
   renderStatusPills();
   const set = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
   set("settings-notifications", hcPrefs.notifications);
+  set("settings-friend-online", hcPrefs.friendOnline);
   set("settings-sound", hcPrefs.sound);
   set("settings-theme", hcPrefs.theme !== "light");
   set("settings-footprints", hcPrefs.footprints);
@@ -8177,6 +8557,10 @@ async function sendPasswordReset() {
   if (!email) { toast("No email on this account."); return; }
   try {
     await auth.sendPasswordResetEmail(email);
+    notifySelf("🔐", "Password reset requested",
+      "A password reset link was sent to your email. " +
+      "If this was not you, secure your account.",
+      "security", "", "HeyChum", { action: "settings" });
     toast("📧 Password reset link sent to " + email, 4500);
   } catch (e) { toast("Could not send reset email. Try again."); }
 }
@@ -8241,6 +8625,9 @@ async function completePendingEmailChange() {
     $("settings-pending-email-password").value = "";
     try { await user.sendEmailVerification(); } catch (e) {}
     startVerifyResendCooldown();
+    notifySelf("📧", "Account email changed",
+      "Your HeyChum login email was changed. Verify the new email.",
+      "security", "", "HeyChum", { action: "settings" });
     toast("📧 Email changed. Verify the link sent to " + pending, 5000);
     showVerifyScreen(user, pending);
   } catch (e) {
@@ -8284,6 +8671,9 @@ async function addXP(amount, announceRoomId) {
   await db.ref("users/" + myUid + "/level").set(after).catch(() => {});
   if (after > before) {
     toast("🎉 Level up! You are now level " + after);
+    notifySelf("🎉", "Level up!",
+      "You reached level " + after + ". Keep going!",
+      "level_up", "", "HeyChum", { level: String(after) });
     if (announceRoomId) {
       db.ref("rooms/" + announceRoomId + "/messages").push({
         system: true, ts: now(),
@@ -8893,14 +9283,15 @@ async function maybeClaimReferralReward(user) {
     icon: "🎁", title: "Referral bonus +" + fmtCredits(amount),
     body: "You and " + referrerName + " both got 🪙 " +
       fmtCredits(amount) + " credits. Invite friends to earn more!",
-    ts: now(), read: false, type: "referral",
+    ts: now(), read: false, type: "referral", amount,
     fromUid: referrerUid, fromName: referrerName
   }).catch(() => {});
   awardCycleTask(referrerUid, "invitesVerified", 1);
   notifyUser(referrerUid, "🎁",
     "Referral reward +" + fmtCredits(amount),
     me.username + " joined with your code and verified email — " +
-    "you got 🪙 " + fmtCredits(amount) + " credits!", "referral");
+    "you got 🪙 " + fmtCredits(amount) + " credits!", "referral",
+    { amount });
   toast("🎁 Referral bonus! +🪙 " + fmtCredits(amount) +
     " credits — you and " + referrerName + " both earned.", 4500);
 }
@@ -10082,6 +10473,7 @@ function roomRulesHTML() {
     full catalogue with pictures):</p>${giftRows}
     <h4>⌨️ Room commands</h4>
     <div class="room-cmd-row"><code>/bump username</code><span>Everyone: bump a user</span></div>
+    <div class="room-cmd-row"><code>/invite username</code><span>Everyone: invite a user to this room</span></div>
     <div class="room-cmd-row"><code>/kick username</code><span>Creator / moderators / Owner/Staff/Admin</span></div>
     <div class="room-cmd-row"><code>/silence username [minutes]</code><span>Mute a user (default 10)</span></div>
     <div class="room-cmd-row"><code>/ban username</code><span>Ban from this room</span></div>
@@ -10107,6 +10499,7 @@ function openRoomRules() {
   }
 }
 const bumpCooldowns = {};
+const inviteCooldowns = {};
 function parseRoomCommand(text) {
   const m = String(text || "").trim().match(/^\/(\w+)(?:\s+([\s\S]*))?$/);
   if (!m) return null;
@@ -10114,7 +10507,8 @@ function parseRoomCommand(text) {
   const known = ["kick", "silence", "mute", "ban", "unkick",
     "unsilence", "unmute", "unban", "bump", "commands", "help",
     "lock", "unlock", "roomlock", "roomunlock",
-    "announcement", "announce", "broadcast", "mod", "unmod"];
+    "announcement", "announce", "broadcast", "mod", "unmod",
+    "invite"];
   if (!known.includes(cmd)) return null;
   const rest = (m[2] || "").trim();
   const parts = rest.split(/\s+/).filter(Boolean);
@@ -10281,6 +10675,32 @@ async function handleRoomCommand(text) {
       : "You cannot moderate yourself.");
     return true;
   }
+  if (cmd === "invite") {
+    if (target.banned) {
+      toast("🚫 @" + target.username + " is banned.");
+      return true;
+    }
+    if (blockedByMe(target.uid) ||
+        (target.blockedUsers && target.blockedUsers[myUid])) {
+      toast("🚫 Cannot invite @" + target.username + ".");
+      return true;
+    }
+    const key = currentRoom.id + ":" + target.uid;
+    const lastInvite = inviteCooldowns[key] || 0;
+    if (now() - lastInvite < 60000) {
+      toast("💌 Already invited @" + target.username +
+        " — wait a minute.");
+      return true;
+    }
+    inviteCooldowns[key] = now();
+    await notifyUser(target.uid, "💌", "Room invitation",
+      me.username + " invited you to join " + currentRoom.name,
+      "room_invite", { roomId: currentRoom.id,
+        roomName: currentRoom.name, action: "room" });
+    toast("💌 Invited @" + target.username + " to " +
+      currentRoom.name);
+    return true;
+  }
   if (cmd === "mod" || cmd === "unmod") {
     await setRoomModerator(target.uid, cmd === "mod", target);
     return true;
@@ -10356,6 +10776,8 @@ async function sendRoomMessage() {
     equippedFrame: me.equippedFrame || "",
     emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now()
   });
+  notifyMentions(text, { roomId: currentRoom.id,
+    roomName: currentRoom.name }).catch(() => {});
   addXP(5, currentRoom.id);
 }
 
@@ -10621,7 +11043,10 @@ function notifyGiftOnce(uid, plan, reward) {
       gift.name + "! You got 🪙 " + fmtCredits(reward.coins) +
       " + " + reward.receiverXP + " XP 🎉").slice(0, 200),
     ts: now(), read: false, type: "gift",
-    fromUid: myUid, fromName: me.username
+    amount: reward.coins,
+    fromUid: myUid, fromName: me.username,
+    fromAvatar: me.avatar || "😀", fromColor: me.color || "#2a3460",
+    fromRole: me.role || ""
   }).catch(() => {});
 }
 async function executeGiftCommand(plan) {
@@ -11678,12 +12103,13 @@ async function createPost() {
   const text = input.value.trim();
   if (!text) return toast("Write something first ✍️");
   input.value = "";
-  await db.ref("posts").push({
+  const postRef = await db.ref("posts").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "", emailVerified: !!me.emailVerified,
     equippedFrame: me.equippedFrame || "", ...vipSnapshot(me),
     vipBoost: !!vipOf(me), text, ts: now(), likes: {}, comments: {}
   });
+  notifyMentions(text, { postId: postRef.key }).catch(() => {});
   addXP(10);
   toast(postAuthorPublic(me, { uid: myUid })
     ? "Posted! 📰 Everyone can see it"
@@ -11733,6 +12159,7 @@ async function sendComment() {
   await db.ref("posts/" + commentsPostId + "/comments").push({
     uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
   });
+  notifyMentions(text, { postId: commentsPostId }).catch(() => {});
   addXP(3);
 }
 
@@ -11909,8 +12336,9 @@ async function checkDailyStreak() {
           body: "You received 🪙 " + fmtCredits(plan.bonus) +
             " coins for logging in " + plan.count +
             " days in a row 🔥",
-          ts, read: false, type: "streak",
-          fromUid: "", fromName: "HeyChum" }).catch(() => {});
+          ts, read: false, type: "streak", amount: plan.bonus,
+          fromUid: "", fromName: "HeyChum",
+          fromAvatar: "🔥", fromColor: "#2a3460" }).catch(() => {});
         await db.ref("users/" + uid + "/streak").update({
           lastBonusDate: today,
           lastBonusCycleDay: plan.cycleDay }).catch(() => {});
@@ -12024,11 +12452,33 @@ async function toggleFollow() {
 /* Footprints: visiting another profile records the visitor
    (unique by uid, latest time) on that profile. */
 function recordFootprint(uid) {
+  // Footprints privacy: if the visitor turned footprints off,
+  // neither the footprint nor the "viewed your profile"
+  // notification is recorded — the visit stays invisible.
   if (!uid || uid === myUid || !me || !hcPrefs.footprints) return;
   db.ref("users/" + uid + "/footprints/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color,
     role: me.role || "", emailVerified: !!me.emailVerified, ts: now()
   }).catch(() => {});
+  notifyProfileView(uid);
+}
+/* "username viewed your profile" — at most ONE per viewer per
+   day (Nepal date, same day boundary as the rest of HeyChum).
+   Deterministic key + transaction: repeat visits the same day
+   neither duplicate the row nor re-mark it unread. */
+function profileViewNotifKey(viewerUid, ts) {
+  return "profile_view_" + nepalDateStr(ts || now())
+    .replace(/-/g, "") + "_" + viewerUid;
+}
+function notifyProfileView(uid) {
+  if (!uid || uid === myUid || !me || !hcPrefs.footprints)
+    return Promise.resolve(false);
+  const entry = notifEntry("👁️", "Profile viewed",
+    me.username + " viewed your profile", "profile_view");
+  return db.ref("users/" + uid + "/notifications/" +
+      profileViewNotifKey(myUid, entry.ts))
+    .transaction(cur => cur ? undefined : entry)
+    .then(r => !!(r && r.committed)).catch(() => false);
 }
 /* v19w: Footprints open as a list sheet (same style as
    Friends/Following/Followers) from the profile stat — the
@@ -15761,6 +16211,23 @@ async function processBotGameQueues(roomId) {
               : { type: "game_bot", label: gameLabel + " winnings 🏆" });
         }
         if (paid && (payout.reason === "winner" ||
+            payout.reason === "patti") && payout.uid &&
+            Number(payout.amount) > 0) {
+          // Rewards-tab record of the win, once per payout id.
+          const winEntry = notifEntry(botGameIcon(game.type),
+            "You won " + botGameTitle(game.type) + "!",
+            "🏆 You won 🪙 " + fmtCredits(payout.amount) +
+              " coins in " + botGameTitle(game.type) + ".",
+            "game_win", { amount: payout.amount,
+              fromUid: "", fromName: "HeyChum",
+              fromAvatar: botGameIcon(game.type),
+              fromColor: "#2a3460", roomId });
+          db.ref("users/" + payout.uid + "/notifications/game_win_" +
+              payout.id)
+            .transaction(cur => cur ? undefined : winEntry)
+            .catch(() => {});
+        }
+        if (paid && (payout.reason === "winner" ||
             payout.reason === "patti") && payout.uid) {
           const wp = game.players && game.players[payout.uid];
           recordContestActivity(roomId, {
@@ -18796,6 +19263,16 @@ async function adminChangeCoins(direction) {
       { balanceAfter: after });
     await writeAdminLog(
       direction > 0 ? "add_coins" : "remove_coins", target, actual);
+    if (actual > 0 && target.uid !== myUid)
+      notifyUser(target.uid, direction > 0 ? "👑" : "➖",
+        direction > 0 ? "Coins added" : "Coins removed",
+        direction > 0
+          ? me.username + " added " + fmtCredits(actual) +
+            " coins to your account."
+          : me.username + " removed " + fmtCredits(actual) +
+            " coins from your account.",
+        direction > 0 ? "admin_add" : "admin_remove",
+        { amount: direction > 0 ? actual : -actual });
     if (target.uid === myUid && me) { me.credits = after; renderMe(); }
     toast(direction > 0
       ? "➕ Added " + actual + " new coins to " + target.username
@@ -21621,8 +22098,8 @@ async function merchantSell() {
       toast("⚠️ Sale done, but tagging " + buyer.username +
         " failed — it will repair when you reopen the panel.");
     notifyUser(buyerUid, "🏪", "Coins received",
-      "Merchant " + me.username + " sold you 🪙 " + amount + " coins",
-      "merchant_buy");
+      me.username + " transferred " + fmtCredits(amount) +
+      " coins to you.", "merchant_buy", { amount });
     // PM notification to buyer (best effort).
     try {
       const text = "🏪 I sold you 🪙 " + amount +
@@ -21995,7 +22472,8 @@ async function pmOrderUser(uid, text) {
 async function notifyOrderParties(order, icon, title, body) {
   const text = icon + " " + title + " — " + body;
   [order.buyerUid, order.sellerUid].forEach(uid =>
-    notifyEither(uid, icon, title, body, "coin_order"));
+    notifyEither(uid, icon, title, body, "coin_order",
+      { amount: order.totalCoins || 0, orderId: order.id || "" }));
   if (order.buyerUid !== myUid) await pmOrderUser(order.buyerUid, text);
   if (order.sellerUid !== myUid) await pmOrderUser(order.sellerUid, text);
 }
@@ -22721,6 +23199,9 @@ async function mpinSubmit() {
         encodeURIComponent(email) +
         "?subject=" + encodeURIComponent("My HeyChum MPIN") +
         "&body=" + encodeURIComponent(body);
+      notifySelf("🔐", "MPIN updated",
+        "Your MPIN was saved. Never share it with anyone.",
+        "security", "", "HeyChum", { action: "settings" });
       toast("🔐 MPIN saved — transfers unlocked for 5 minutes.");
       mpinShow("email");
     } catch (e) {
@@ -22948,8 +23429,8 @@ async function submitTransferCoins() {
       amount, remarks, ts: now()
     }).catch(() => {});
     notifyUser(targetUid, "💸", "Coins received",
-      me.username + " transferred you 🪙 " + fmtCredits(amount) +
-      " coins" + remarkText, "credits");
+      me.username + " transferred " + fmtCredits(amount) +
+      " coins to you." + remarkText, "credits", { amount });
     // PM to receiver (best effort).
     try {
       const text = "💸 I transferred you 🪙 " + fmtCredits(amount) +
@@ -23439,6 +23920,11 @@ function init() {
   prefToggle("settings-notifications", (on) => {
     hcPrefs.notifications = on; updateNotificationBadges();
     toast(on ? "🔔 Notifications on" : "🔕 Notifications off");
+  });
+  prefToggle("settings-friend-online", (on) => {
+    hcPrefs.friendOnline = on;
+    setupFriendOnlineWatcher();
+    toast(on ? "🟢 Friend online alerts on" : "⚪ Friend online alerts off");
   });
   prefToggle("settings-sound", (on) => {
     hcPrefs.sound = on;
@@ -24040,6 +24526,12 @@ function init() {
     openAdminPanel();
   });
   $("notif-mark-all-btn").addEventListener("click", markAllNotificationsRead);
+  document.querySelectorAll("[data-notif-tab]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      if (!NOTIF_TABS.includes(btn.dataset.notifTab)) return;
+      notifTab = btn.dataset.notifTab;
+      renderNotifications();
+    }));
   $("help-submit-btn").addEventListener("click", submitHelpReport);
   $("admin-ban-btn").addEventListener("click", (e) => adminToggleBan(e.currentTarget));
   $("admin-rename-btn").addEventListener("click", (e) => adminRenameUser(e.currentTarget));
