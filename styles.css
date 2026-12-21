@@ -2428,11 +2428,11 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
    HeyChum pink/navy own style. */
 #app-screen{height:100dvh}
 #view-room,#view-pm{height:auto;flex:1;min-height:0}
-.chat-tab-bar{flex:none;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:8px 10px;background:rgba(11,16,38,.96);border-bottom:1px solid rgba(255,255,255,.08);scrollbar-width:none;-webkit-overflow-scrolling:touch;z-index:155}
+.chat-tab-bar{position:relative;isolation:isolate;flex:none;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:8px 10px;background:rgba(11,16,38,.96);border-bottom:1px solid rgba(255,255,255,.08);scrollbar-width:none;-webkit-overflow-scrolling:touch;z-index:155}
 .chat-tab-bar::-webkit-scrollbar{display:none}
 .chat-tab-bar.hidden{display:none!important}
-.chat-tab{flex:0 0 auto;display:flex;align-items:center;gap:2px;max-width:190px;background:var(--field);border:1.5px solid rgba(255,255,255,.1);border-radius:999px;padding:3px 4px 3px 5px;color:var(--muted)}
-.chat-tab.active{background:var(--grad);color:#fff;border-color:rgba(255,255,255,.45);box-shadow:0 6px 18px rgba(255,46,126,.4)}
+.chat-tab{position:relative;z-index:1;flex:0 0 auto;display:flex;align-items:center;gap:2px;max-width:190px;background:var(--field);border:1.5px solid rgba(255,255,255,.1);border-radius:999px;padding:3px 4px 3px 5px;color:var(--muted);transition:color .2s ease,border-color .2s ease,background-color .2s ease}
+.chat-tab.active{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
 .chat-tab-main{display:flex;align-items:center;gap:7px;min-width:0;color:inherit;font-weight:900;font-size:14px;padding:4px 2px 4px 6px;white-space:nowrap}
 .chat-tab-icon{font-size:18px;flex:none}
 .chat-tab .avatar{width:28px;height:28px;font-size:15px;flex:none}
@@ -2441,12 +2441,12 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .chat-tab.active .chat-tab-unread{background:#ffd54d;color:#5b2c00}
 .chat-tab-close{flex:none;width:27px;height:27px;border-radius:50%;background:rgba(0,0,0,.22);color:inherit;font-weight:1000;display:flex;align-items:center;justify-content:center}
 .chat-tab-close:active{background:rgba(0,0,0,.45)}
-.main-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1.5px solid transparent;border-radius:999px;color:var(--muted);font-weight:900;font-size:14px;padding:8px 12px;min-height:40px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;position:relative}
+.main-tab{position:relative;z-index:1;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1.5px solid transparent;border-radius:999px;color:var(--muted);font-weight:900;font-size:14px;padding:8px 12px;min-height:40px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:color .2s ease}
 .main-tab span{font-size:17px}
-.main-tab.active{background:rgba(255,46,126,.16);color:#ff7eb0;border-color:rgba(255,46,126,.45)}
-.main-tab:active{transform:scale(.96)}
-.chat-tab-divider{flex:0 0 auto;width:1px;align-self:stretch;margin:4px 2px;background:rgba(255,255,255,.16)}
-.chat-tab-list{display:flex;gap:8px;flex:0 0 auto}
+.main-tab.active{background:transparent;color:#fff;border-color:transparent}
+.main-tab:active{color:#fff}
+.chat-tab-divider{position:relative;z-index:1;flex:0 0 auto;width:1px;align-self:stretch;margin:4px 2px;background:rgba(255,255,255,.16)}
+.chat-tab-list{position:relative;z-index:1;display:flex;gap:8px;flex:0 0 auto}
 .chat-tab-list:empty{display:none}
 .chat-tab-bar:has(.chat-tab-list:empty) .chat-tab-divider{display:none}
 
@@ -2663,3 +2663,55 @@ body[data-chat-bg="midnight"] #pm-messages {
 .report-evidence {
   border-left: 3px solid var(--pink); padding-left: 8px; opacity: .9;
 }
+
+/* v21h gift command confirm + room rules commands */
+.gift-confirm-hero{font-size:64px;text-align:center;line-height:1.15}
+.gift-confirm-main{text-align:center;font-size:16px;margin:6px 0 12px}
+.gift-confirm-rows{display:grid;gap:8px;background:var(--card2);border-radius:16px;padding:14px}
+.gift-confirm-rows>div{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.gift-confirm-rows span{color:var(--muted)}
+.gift-confirm-total{border-top:1px solid rgba(255,255,255,.12);padding-top:8px;font-size:16px}
+.gift-confirm-total b{color:#ffd54d}
+.gift-confirm-names{color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}
+.gift-confirm-warn{color:#ff8a80;font-weight:800;text-align:center}
+.gift-confirm-actions{display:flex;gap:10px;margin-top:14px}
+.gift-confirm-actions .btn-soft{flex:1}
+.gift-confirm-actions .btn-primary{flex:2}
+.gift-confirm-actions .btn-primary:disabled{opacity:.45}
+.room-rules-detail{flex-direction:column;align-items:stretch}
+.room-rules-text h4{margin:14px 0 6px;font-size:15px}
+.room-rules-text p{font-size:13.5px;line-height:1.5;margin:4px 0}
+.room-rules-note{color:var(--muted)}
+.room-cmd-row{display:flex;flex-direction:column;gap:2px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.room-cmd-row code{font-weight:900;color:#ffb4d5;overflow-wrap:anywhere}
+.room-cmd-row span{color:var(--muted);font-size:12.5px;line-height:1.4}
+.system-msg.gift{border:1px solid rgba(255,213,77,.45);font-weight:800}
+
+/* v21k swipe slide pager: Feed ↔ Chatrooms ↔ Friends.
+   Adjacent page peeks in and both pages follow the finger;
+   the single top-bar pill slides/stretches between tabs.
+   pan-y keeps normal vertical scrolling in the browser while
+   horizontal finger movement is delivered to the pager. */
+.tab-active-pill{position:absolute;left:0;top:0;z-index:0;width:0;height:40px;border-radius:999px;background:linear-gradient(120deg,#ff2e7e 0%,#ff7a18 100%);border:1px solid rgba(255,255,255,.4);box-shadow:0 6px 18px rgba(255,46,126,.42);pointer-events:none;opacity:0;transform:translate3d(0,0,0);transition:transform .28s cubic-bezier(.22,.8,.28,1),width .28s cubic-bezier(.22,.8,.28,1),height .28s cubic-bezier(.22,.8,.28,1),opacity .18s ease;will-change:transform,width}
+.tab-active-pill.show{opacity:1}
+.tab-active-pill.no-transition{transition:none!important}
+#view-feed,#view-chatrooms,#view-friends,#view-room,#view-pm,#room-messages,#pm-messages{touch-action:pan-y}
+#view-feed img,#view-chatrooms img,#view-friends img,#view-room img,#view-pm img{-webkit-user-drag:none;user-drag:none}
+.view.swipe-page{position:fixed;z-index:120;flex:none;margin:0;background:var(--bg);overflow-y:auto;overscroll-behavior:contain;will-change:transform;box-shadow:0 0 34px rgba(0,0,0,.42)}
+.view.swipe-page-current{z-index:121}
+.view.swipe-page-target{z-index:120;pointer-events:none}
+.view.swipe-snapping{transition:transform .28s cubic-bezier(.22,.8,.28,1),top .28s cubic-bezier(.22,.8,.28,1),height .28s cubic-bezier(.22,.8,.28,1)}
+#app-header.swipe-header-peek{display:grid!important;overflow:hidden}
+#app-header.swipe-header-snapping{transition:height .28s cubic-bezier(.22,.8,.28,1),opacity .28s ease}
+body.swipe-nav-active{user-select:none;-webkit-user-select:none}
+body.swipe-nav-active #app-screen{overflow:hidden}
+@media (prefers-reduced-motion:reduce){
+  .tab-active-pill{transition:none}
+  .view.swipe-snapping{transition:none}
+  #app-header.swipe-header-snapping{transition:none}
+}
+
+/* v21j gift shower/private green message (HeyChum own style) */
+.system-msg.gift-shower-msg,.system-msg.gift-private-msg{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(74,222,128,.45);border-radius:14px;font-weight:800;line-height:1.45;max-width:94%}
+.msg.gift-private-msg .msg-body{background:rgba(34,197,94,.16);border:1px solid rgba(74,222,128,.45)}
+.msg.gift-private-msg .msg-text{color:#4ade80;font-weight:800}
