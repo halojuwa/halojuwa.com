@@ -2743,7 +2743,11 @@ body[data-chat-bg="midnight"] #pm-messages {
 .patti-timer b{position:relative;font-size:15px;font-weight:1000;color:#7dd3fc;font-variant-numeric:tabular-nums}
 .patti-compact-title{font-size:19px;font-weight:1000;white-space:nowrap}
 .patti-phase-pill{flex:none;background:rgba(255,255,255,.12);border-radius:999px;padding:4px 9px;font-size:12px;font-weight:900;color:#dbeafe}
-.patti-pool{margin-left:auto;font-size:13px;font-weight:900;color:var(--muted);white-space:nowrap}
+/* v21q: pool on its own full-width pill row so the full amount
+   (e.g. 300,000) is never clipped beside the title/phase. */
+.patti-pool-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0 8px;padding:7px 12px;border-radius:999px;background:linear-gradient(90deg,rgba(255,46,126,.22),rgba(245,158,11,.20));border:1px solid rgba(250,204,21,.45)}
+.patti-pool{font-size:16px;font-weight:1000;color:#fde68a;white-space:nowrap;font-variant-numeric:tabular-nums}
+.patti-pool-split{font-size:12px;font-weight:900;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .patti-compact-pane .patti-seal{margin:2px 2px 6px;font-size:11px}
 .patti-compact-pane .patti-winner{margin:4px 0 8px;padding:7px 10px;font-size:13.5px;text-align:center}
 .patti-side-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -2789,4 +2793,31 @@ body[data-chat-bg="midnight"] #pm-messages {
 #game-patti.patti-phase-reveal .patti-hand-tiles,#game-patti.patti-phase-reveal .patti-hand-note,#game-patti.patti-phase-reveal #patti-bets,#game-patti.patti-phase-reveal .patti-bet-row,#game-patti.patti-phase-reveal .patti-hint{display:none}
 #game-patti.patti-phase-finished .patti-hand-tiles,#game-patti.patti-phase-finished .patti-hand-note,#game-patti.patti-phase-finished #patti-bets,#game-patti.patti-phase-finished .patti-bet-row,#game-patti.patti-phase-finished .patti-hint{display:none}
 #game-patti.patti-phase-betting .patti-start-btn{display:none}
-@media (max-width:380px){.patti-compact-title{font-size:16.5px}.patti-pool{font-size:11.5px}.patti-phase-pill{font-size:11px;padding:3px 7px}.patti-hand-tile .patti-tile-name{font-size:11px}}
+@media (max-width:380px){.patti-compact-title{font-size:16.5px}.patti-pool{font-size:15px}.patti-pool-split{font-size:11px}.patti-phase-pill{font-size:11px;padding:3px 7px}.patti-hand-tile .patti-tile-name{font-size:11px}}
+
+/* v21r: Patti bettor avatars, hand subtitles, result card,
+   Gurkha Patti Bot chat text, All chat/Game text filter, new pill */
+.patti-bettors{display:flex;align-items:center;justify-content:center;min-height:0;margin-top:2px}
+.patti-bettors:empty{display:none}
+.patti-bettor-avatar{width:24px;height:24px;font-size:13px;border:2px solid rgba(10,14,39,.85);margin:0 -4px;flex:none}
+.patti-bettor-more{display:grid;place-items:center;min-width:24px;height:24px;padding:0 4px;border-radius:999px;background:rgba(255,255,255,.16);border:2px solid rgba(10,14,39,.85);font-size:10.5px;font-weight:1000;margin:0 -4px}
+.patti-tile-sub{font-size:10.5px;font-weight:800;color:var(--muted);line-height:1.1;text-align:center}
+.patti-hand-tile{min-height:74px}
+.patti-hand-note{line-height:1.4;padding:0 4px}
+.patti-result-card{margin:4px 0 8px;padding:10px 12px;border-radius:16px;background:linear-gradient(160deg,rgba(255,46,126,.16),rgba(245,158,11,.14));border:1px solid rgba(250,204,21,.4);text-align:center}
+.patti-result-title{font-size:15px;font-weight:1000}
+.patti-result-none{font-size:14.5px;font-weight:900;margin-top:5px}
+.patti-result-row{display:flex;align-items:center;gap:8px;justify-content:center;margin-top:5px;font-size:13.5px;font-weight:800;flex-wrap:wrap}
+.patti-result-row b{color:#4ade80;font-variant-numeric:tabular-nums}
+.patti-result-row small{color:var(--muted);font-weight:700}
+.patti-result-pool{margin-top:6px;font-size:12.5px;font-weight:900;color:var(--muted);font-variant-numeric:tabular-nums}
+.system-msg.patti-bot-msg{background:rgba(34,197,94,.13);border:1px solid rgba(74,222,128,.35);color:#d9fbe7;border-radius:14px;text-align:left;align-self:stretch;max-width:100%}
+.patti-bot-name{color:#4ade80;font-weight:1000}
+.room-chat-filter{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px 2px}
+.room-chat-filter-label{font-size:13.5px;font-weight:1000}
+.room-game-filter-btn{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:var(--text);border-radius:999px;padding:5px 13px;font-size:12.5px;font-weight:900;cursor:pointer}
+.room-game-filter-btn.active{background:linear-gradient(90deg,#ff2e7e,#f59e0b);border-color:transparent;color:#fff}
+#room-messages.game-text-only .msg,
+#room-messages.game-text-only .system-msg:not(.game),
+#room-messages.game-text-only .room-entry-card{display:none}
+.room-new-msg-pill{position:absolute;right:14px;bottom:132px;z-index:30;border:0;border-radius:999px;padding:8px 14px;background:linear-gradient(90deg,#ff2e7e,#f59e0b);color:#fff;font-size:13px;font-weight:1000;box-shadow:0 8px 22px rgba(0,0,0,.45);cursor:pointer}

@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=20261221v21p">
+<link rel="stylesheet" href="styles.css?v=20261221v21r">
 </head>
 <body>
 
@@ -134,7 +134,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21p</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21r</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -200,7 +200,12 @@
       <div id="room-topic" class="room-topic hidden"></div>
     </div>
     <div id="room-users-panel" class="users-panel hidden"></div>
+    <div id="room-chat-filter" class="room-chat-filter hidden">
+      <span class="room-chat-filter-label">💬 Chat</span>
+      <button type="button" id="room-game-filter-btn" class="room-game-filter-btn" aria-pressed="false" title="Show all chat or game text only">All chat</button>
+    </div>
     <div id="room-messages" class="messages"></div>
+    <button type="button" id="room-new-msg-pill" class="room-new-msg-pill hidden" aria-label="Jump to newest messages">↓ <span id="room-new-msg-count">0</span> new</button>
     <div id="room-emoji-bar" class="emoji-bar hidden"></div>
     <div class="composer">
       <button id="room-emoji-btn" class="icon-btn">😀</button>
@@ -882,7 +887,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21p</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21r</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -1137,23 +1142,25 @@
           <span class="patti-cards" data-patti-cards="red" aria-hidden="true"></span>
           <span class="patti-side-line"><b class="patti-side-name-red">Red</b><span class="patti-tile-odds">1.8×</span></span>
           <span class="patti-tile-total" data-patti-total="red">No bets yet</span>
+          <span class="patti-bettors" data-patti-bettors="red" aria-hidden="true"></span>
           <span class="patti-side-hand" data-patti-hand="red"></span>
         </button>
         <button type="button" class="patti-tile patti-side-tile patti-tile-blue" data-patti-option="blue" aria-label="Blue side, double-tap to bid">
           <span class="patti-cards" data-patti-cards="blue" aria-hidden="true"></span>
           <span class="patti-side-line"><b class="patti-side-name-blue">Blue</b><span class="patti-tile-odds">1.8×</span></span>
           <span class="patti-tile-total" data-patti-total="blue">No bets yet</span>
+          <span class="patti-bettors" data-patti-bettors="blue" aria-hidden="true"></span>
           <span class="patti-side-hand" data-patti-hand="blue"></span>
         </button>
       </div>
       <div class="patti-hand-tiles" id="patti-tiles">
-        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="jutt" aria-label="J — Jutt hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">J</span><span class="patti-tile-name">Jutt</span><span class="patti-tile-odds">2.5×</span><span class="patti-tile-total" data-patti-total="jutt"></span></button>
-        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="color" aria-label="C — Color hand, all three cards same suit, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">C</span><span class="patti-tile-name">Color</span><span class="patti-tile-odds">10×</span><span class="patti-tile-total" data-patti-total="color"></span></button>
-        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="run" aria-label="R — Run hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">R</span><span class="patti-tile-name">Run</span><span class="patti-tile-odds">15×</span><span class="patti-tile-total" data-patti-total="run"></span></button>
-        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="doublerun" aria-label="D — Double Run hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">D</span><span class="patti-tile-name">Double Run</span><span class="patti-tile-odds">100×</span><span class="patti-tile-total" data-patti-total="doublerun"></span></button>
-        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="tirel" aria-label="T — Tirel hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">T</span><span class="patti-tile-name">Tirel</span><span class="patti-tile-odds">150×</span><span class="patti-tile-total" data-patti-total="tirel"></span></button>
+        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="jutt" aria-label="J — Jutt hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">J</span><span class="patti-tile-name">Jutt</span><span class="patti-tile-odds">2.5×</span><span class="patti-tile-sub">pair</span><span class="patti-tile-total" data-patti-total="jutt"></span></button>
+        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="color" aria-label="C — Color hand, all three cards same suit, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">C</span><span class="patti-tile-name">Color</span><span class="patti-tile-odds">10×</span><span class="patti-tile-sub">flush</span><span class="patti-tile-total" data-patti-total="color"></span></button>
+        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="run" aria-label="R — Run hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">R</span><span class="patti-tile-name">Run</span><span class="patti-tile-odds">15×</span><span class="patti-tile-sub">sequence</span><span class="patti-tile-total" data-patti-total="run"></span></button>
+        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="doublerun" aria-label="D — Double Run hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">D</span><span class="patti-tile-name">Double Run</span><span class="patti-tile-odds">100×</span><span class="patti-tile-sub">pure sequence</span><span class="patti-tile-total" data-patti-total="doublerun"></span></button>
+        <button type="button" class="patti-tile patti-hand-tile" data-patti-option="tirel" aria-label="T — Tirel hand, double-tap to bid"><span class="patti-tile-short" aria-hidden="true">T</span><span class="patti-tile-name">Tirel</span><span class="patti-tile-odds">150×</span><span class="patti-tile-sub">trio</span><span class="patti-tile-total" data-patti-total="tirel"></span></button>
       </div>
-      <p class="patti-hand-note">ⓘ Hand bets win only on the winning side</p>
+      <p class="patti-hand-note">ⓘ Hand bets pay only if the winning side holds that hand — the same hand on the losing side does not pay.</p>
       <div class="bet-row patti-chip-row" id="patti-bets"><button type="button" class="bet-chip" data-game-bet="patti" data-amount="100">100</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="500">500</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="1000">1k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="5000">5k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="20000">20k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="50000">50k</button><button type="button" class="bet-chip" data-game-bet="patti" data-amount="100000">100k</button></div>
       <div class="patti-bet-row">
         <input id="patti-custom-bet" class="field custom-bet-input" data-custom-bet="patti" type="number" inputmode="numeric" min="100" max="100000" step="1" value="500" placeholder="Custom amount" aria-label="Custom bet amount, 100 to 100000">
@@ -1166,7 +1173,7 @@
       <div class="game-help-row patti-full-only"><button type="button" class="game-help-btn" data-game-help="patti" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="patti-winners" class="game-winners patti-full-only"></div>
       <details class="patti-rules patti-full-only"><summary>ℹ️ Gurkha Patti rules</summary>
-        <p>First tap <b>Start</b> (or type <b>!start</b>) — starting is free and opens betting for 60 seconds. Then pick a tile + amount and tap <b>Bet</b>, double-tap any tile to bid instantly, or type <b>!bet red 500</b> / <b>!bet blue 500</b> (hands: <b>!bet j</b> Jutt, <b>!bet c</b> Color, <b>!bet r</b> Run, <b>!bet d</b> Double Run, <b>!bet t</b> Tirel). The deal is sealed at Start — its SHA-256 fingerprint is shown in the panel, and the secret seed is revealed after the result so anyone can verify the exact cards. No bets in 60 seconds? The round cancels with no charge.</p>
+        <p>First tap <b>Start</b> (or type <b>!start</b>) — starting is free and opens betting for 60 seconds. Then pick a tile + amount and tap <b>Bet</b>, double-tap any tile to bid instantly, or type <b>!bet red 500</b> / <b>!bet blue 500</b> (hands: <b>!bet j</b> Jutt, <b>!bet c</b> Color, <b>!bet r</b> Run, <b>!bet d</b> Double Run, <b>!bet t</b> Tirel). The deal is sealed at Start, and after the result anyone can tap Verify deal to check the exact cards. No bets in 60 seconds? The round cancels with no charge.</p>
         <p>Keep betting for 60 seconds: single-tap a tile to select it, then <b>Bet</b> — or <b>double-tap Red / Blue / J / C / R / D / T</b> to bid your selected amount instantly. Bid unlimited times: each bet 🪙 100–100,000, limited only by your balance.</p>
         <p><b>Red</b> or <b>Blue</b> pays <b>1.8×</b> total (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×.</p>
         <p>Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card. Runs rank A-K-Q, then A-2-3, then K-Q-J down to 4-3-2. No ties — equal hands are split by their cards, then a fixed card order. Cards flip one by one, winnings land together, and a round that cannot settle refunds every bet.</p>
@@ -1961,7 +1968,7 @@
     <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.21v21p</b></p>
+    <p class="about-line">Version <b>2026.12.21v21r</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2097,6 +2104,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261221v21p"></script>
+<script src="app.js?v=20261221v21r"></script>
 </body>
 </html>
