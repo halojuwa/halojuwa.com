@@ -1660,7 +1660,10 @@ function applyCoinControl(raw) {
     "House Bank coins = available balance + Lucky prize reserve held. Gift " +
     housePct + "% (receiver " + giftPct +
     "%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank.";
-  if (typeof renderCoinControl === "function") renderCoinControl();
+  const adminOpen = document.getElementById("admin-modal") &&
+    !document.getElementById("admin-modal").classList.contains("hidden");
+  if (adminOpen && typeof renderCoinControl === "function")
+    renderCoinControl();
   if (typeof renderVip === "function" &&
       document.getElementById("view-vip") &&
       !document.getElementById("view-vip").classList.contains("hidden"))
@@ -1669,25 +1672,32 @@ function applyCoinControl(raw) {
       document.getElementById("view-lucky-draw") &&
       !document.getElementById("view-lucky-draw").classList.contains("hidden"))
     renderLuckyDraw();
-  if (typeof renderMultiAccountWarnings === "function")
+  if (adminOpen && typeof renderMultiAccountWarnings === "function")
     renderMultiAccountWarnings();
-  if (typeof renderCoinBusiness === "function" &&
+  if (adminOpen && typeof renderCoinBusiness === "function" &&
       typeof isFounder === "function" && isFounder() &&
       document.getElementById("coin-biz-body"))
     renderCoinBusiness();
   return coinControl;
 }
-async function loadCoinControl() {
-  try {
-    const snap = await db.ref("appSettings/coinControl").once("value");
-    applyCoinControl(snap.exists() ? snap.val() : null);
-  } catch (e) { applyCoinControl(null); }
-  if (!coinControlRef) {
-    coinControlRef = db.ref("appSettings/coinControl");
-    coinControlRef.on("value", snap =>
-      applyCoinControl(snap.exists() ? snap.val() : null));
-  }
-  return coinControl;
+let coinControlPromise = null;
+function loadCoinControl() {
+  // v21s: enterApp asked twice (multi-account + await); share one
+  // fetch + one live listener instead of two round-trips.
+  if (coinControlPromise) return coinControlPromise;
+  coinControlPromise = (async () => {
+    try {
+      const snap = await db.ref("appSettings/coinControl").once("value");
+      applyCoinControl(snap.exists() ? snap.val() : null);
+    } catch (e) { applyCoinControl(null); }
+    if (!coinControlRef) {
+      coinControlRef = db.ref("appSettings/coinControl");
+      coinControlRef.on("value", snap =>
+        applyCoinControl(snap.exists() ? snap.val() : null));
+    }
+    return coinControl;
+  })();
+  return coinControlPromise;
 }
 
 
@@ -2661,7 +2671,7 @@ function avatarHTML(user, cls) {
   const dot = user && "online" in user
     ? `<span class="online-dot ${presenceOf(user)}"></span>` : "";
   const inner = photo
-    ? `<img class="avatar-photo" src="${photo}" alt="">` : esc(emoji);
+    ? `<img class="avatar-photo" decoding="async" src="${photo}" alt="">` : esc(emoji);
   const frame = equippedFrameOf(user);
   const art = frameArtOf(frame);
   const frameCls = frame ? " has-frame" +
@@ -2677,7 +2687,7 @@ function setAvatarEl(el, user) {
   const frame = equippedFrameOf(user);
   const art = frameArtOf(frame);
   el.innerHTML = (photo
-    ? `<img class="avatar-photo" src="${photo}" alt="">`
+    ? `<img class="avatar-photo" decoding="async" src="${photo}" alt="">`
     : esc(user.avatar || "😀")) + frameDecoSVG(art);
   el.style.background = (user.color || "#2a3460") + "55";
   el.classList.toggle("has-frame", !!frame);
@@ -4733,6 +4743,98 @@ function setupPresence() {
   });
 }
 
+
+/* ---------------- Deferred startup listeners (v21s) ----------------
+   Store catalogue (5 listeners), country roomSettings and the 18
+   room-presence counters are not needed for first paint. They now
+   attach on idle after restore, or immediately on first use
+   (Store / Chatrooms / Games / gift command), whichever is first.
+   No feature change: defaults render first, live data fills in. */
+let storeListenersStarted = false;
+let storeCatalogueLoaded = false;
+let roomSettingsRef = null;
+let roomCountsStarted = false;
+function scheduleIdle(fn, timeout) {
+  if (typeof requestIdleCallback === "function")
+    requestIdleCallback(fn, { timeout: timeout || 2500 });
+  else setTimeout(fn, 1200);
+}
+function ensureStoreListeners() {
+  if (storeListenersStarted || !myUid) return;
+  storeListenersStarted = true;
+  [storeGiftsRef, storeFramesRef, storeBubblesRef,
+    storeEmojiPacksRef, giftStatsRef].forEach(r => { if (r) r.off(); });
+  storeGiftsRef = db.ref("storeGifts");
+  storeGiftsRef.on("value", (snap) => {
+    storeGiftOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    storeCatalogueLoaded = true;
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+  });
+  storeFramesRef = db.ref("storeFrames");
+  storeFramesRef.on("value", (snap) => {
+    storeFrameOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+    renderMe();
+  });
+  storeBubblesRef = db.ref("storeBubbles");
+  storeBubblesRef.on("value", (snap) => {
+    storeBubbleOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+  });
+  storeEmojiPacksRef = db.ref("storeEmojiPacks");
+  storeEmojiPacksRef.on("value", (snap) => {
+    storeEmojiPackOverrides = snap.exists() &&
+      typeof snap.val() === "object" ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden")) renderStore();
+    rebuildEmojiBars();
+  });
+  giftStatsRef = db.ref("giftStats");
+  giftStatsRef.on("value", (snap) => {
+    storeGiftStats = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    if (!$("view-store").classList.contains("hidden") &&
+        storeGiftFilter === "popular") renderStore();
+  });
+}
+async function ensureStoreCatalogue() {
+  ensureStoreListeners();
+  if (storeCatalogueLoaded) return;
+  try {
+    const snap = await db.ref("storeGifts").once("value");
+    storeGiftOverrides = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    storeCatalogueLoaded = true;
+  } catch (e) { /* defaults still work */ }
+}
+function ensureRoomSettingsListener() {
+  if (roomSettingsRef || !myUid) return;
+  roomSettingsRef = db.ref("roomSettings");
+  roomSettingsRef.on("value", (snap) => {
+    roomSettings = (snap.exists() && typeof snap.val() === "object")
+      ? snap.val() : {};
+    refreshRoomMoreSheet();
+    if (currentRoom && currentRoom.kind === "country" &&
+        !$("games-modal").classList.contains("hidden") && !gameBusy)
+      openGames();
+  });
+}
+function ensureRoomCounts() {
+  if (roomCountsStarted || !myUid) return;
+  roomCountsStarted = true;
+  ROOMS.forEach(room => watchRoomCount(room.id));
+  Object.keys(customRooms || {}).forEach(watchRoomCount);
+}
+function deferNoncriticalListeners() {
+  scheduleIdle(() => {
+    ensureStoreListeners();
+    ensureRoomSettingsListener();
+    ensureRoomCounts();
+  }, 3000);
+}
+
 async function enterApp(user) {
   loggingOut = false;
   myUid = user.uid;
@@ -4841,12 +4943,11 @@ async function enterApp(user) {
     badge.textContent = n;
     badge.classList.toggle("hidden", n === 0);
   });
-  // Room online counts (real presence) + custom/official rooms list.
-  ROOMS.forEach(room => watchRoomCount(room.id));
+  // Room online counts deferred (v21s): attach on Chatrooms/idle.
   db.ref("customRooms").on("value", (s) => {
     customRooms = s.exists() ? s.val() : {};
     customRoomsLoaded = true;
-    Object.keys(customRooms).forEach(watchRoomCount);
+    if (roomCountsStarted) Object.keys(customRooms).forEach(watchRoomCount);
     // v20s: keep every open custom-room tab fresh; a deleted
     // room closes its tab (next tab opens if it was active).
     let deletedOpenRoom = false;
@@ -4886,52 +4987,8 @@ async function enterApp(user) {
     refreshRoomMoreSheet();
     refreshRoomEntryBar();
   });
-  // Country-room game switches (Owner/Staff/Admin controlled), live so
-  // enabling/disabling a game applies to everyone in the room.
-  db.ref("roomSettings").on("value", (s) => {
-    roomSettings = (s.exists() && typeof s.val() === "object") ? s.val() : {};
-    refreshRoomMoreSheet();
-    if (currentRoom && currentRoom.kind === "country" &&
-        !$("games-modal").classList.contains("hidden") && !gameBusy)
-      openGames();
-  });
-  // Store catalogue (custom gifts/frames + removed defaults),
-  // live for everyone; only Owner+Staff can write it (UI guard).
-  [storeGiftsRef, storeFramesRef, storeBubblesRef,
-    storeEmojiPacksRef, giftStatsRef].forEach(r => { if (r) r.off(); });
-  storeGiftsRef = db.ref("storeGifts");
-  storeGiftsRef.on("value", (snap) => {
-    storeGiftOverrides = snap.exists() && typeof snap.val() === "object"
-      ? snap.val() : {};
-    if (!$("view-store").classList.contains("hidden")) renderStore();
-  });
-  storeFramesRef = db.ref("storeFrames");
-  storeFramesRef.on("value", (snap) => {
-    storeFrameOverrides = snap.exists() && typeof snap.val() === "object"
-      ? snap.val() : {};
-    if (!$("view-store").classList.contains("hidden")) renderStore();
-    renderMe();
-  });
-  storeBubblesRef = db.ref("storeBubbles");
-  storeBubblesRef.on("value", (snap) => {
-    storeBubbleOverrides = snap.exists() && typeof snap.val() === "object"
-      ? snap.val() : {};
-    if (!$("view-store").classList.contains("hidden")) renderStore();
-  });
-  storeEmojiPacksRef = db.ref("storeEmojiPacks");
-  storeEmojiPacksRef.on("value", (snap) => {
-    storeEmojiPackOverrides = snap.exists() &&
-      typeof snap.val() === "object" ? snap.val() : {};
-    if (!$("view-store").classList.contains("hidden")) renderStore();
-    rebuildEmojiBars();
-  });
-  giftStatsRef = db.ref("giftStats");
-  giftStatsRef.on("value", (snap) => {
-    storeGiftStats = snap.exists() && typeof snap.val() === "object"
-      ? snap.val() : {};
-    if (!$("view-store").classList.contains("hidden") &&
-        storeGiftFilter === "popular") renderStore();
-  });
+  // roomSettings listener deferred (v21s).
+  // Store catalogue listeners deferred (v21s).
   renderMe();
   // Refresh restore: reopen saved tab/room/PM/panel (feed if none).
   // restoringView stops the intermediate navigation overwriting it.
@@ -4951,6 +5008,7 @@ async function enterApp(user) {
   // Daily streak: counts today's open (local date); milestone
   // bonus auto-claims with popup. After restore so showView's
   // closeAllModals cannot hide the popup.
+  deferNoncriticalListeners();
   checkDailyStreak().catch(() => {});
   fetchHouseBank().catch(() => {});
   processHouseBankQueue().catch(() => {});
@@ -4982,6 +5040,9 @@ function leaveApp() {
     storeEmojiPacksRef, giftStatsRef].forEach(r => { if (r) r.off(); });
   storeGiftsRef = storeFramesRef = storeBubblesRef = null;
   storeEmojiPacksRef = giftStatsRef = null;
+  storeListenersStarted = false; storeCatalogueLoaded = false;
+  roomCountsStarted = false;
+  if (roomSettingsRef) { roomSettingsRef.off(); roomSettingsRef = null; }
   storeGiftOverrides = {}; storeFrameOverrides = {};
   storeBubbleOverrides = {}; storeEmojiPackOverrides = {};
   storeGiftStats = {};
@@ -5653,7 +5714,8 @@ function showView(name) {
   // previous page saved, or refresh would return there (home).
   saveViewState();
   try {
-    if (name === "chatrooms") renderChatrooms();
+    if (name !== "feed") feedLastSignature = "";
+  if (name === "chatrooms") { ensureRoomCounts(); renderChatrooms(); }
     if (name === "peoples") renderPeoples();
     if (name === "feed") renderFeed();
     if (name === "friends") renderFriends();
@@ -5661,7 +5723,7 @@ function showView(name) {
     if (name === "profile") renderProfile();
     if (name === "user-profile") renderUserProfile();
     if (name === "menu") renderMenuUser();
-    if (name === "store") renderStore();
+    if (name === "store") { ensureStoreListeners(); renderStore(); }
     if (name === "vip") renderVip();
     if (name === "lucky-draw") renderLuckyDraw();
     if (name === "sellers") renderSellers();
@@ -5906,7 +5968,9 @@ function renderMe() {
   // Role/balance/frame changes reflect in an open Store at once
   // (manage section hides the moment Owner/Staff role is lost).
   if (!$("view-store").classList.contains("hidden")) renderStore();
-  renderMenuUser();
+  // v21s: profile listener fires on every coin/xp change; the menu
+  // page re-renders on open (showView), so skip it while hidden.
+  if (!$("view-menu").classList.contains("hidden")) renderMenuUser();
 }
 
 /* ---------------- Main menu page ---------------- */
@@ -6264,7 +6328,7 @@ function contestCardHTML(c) {
     ? c.countries.map(x => flagOf(x) + " " + x).join(", ")
     : "🌍 Everyone";
   return `<div class="hc-post-card contest-card${phase === "ended" || phase === "paid" ? " ended" : ""}">
-    ${banner ? `<img class="hc-contest-banner-img" src="${banner}" alt="">` : ""}
+    ${banner ? `<img class="hc-contest-banner-img" loading="lazy" decoding="async" src="${banner}" alt="">` : ""}
     <div class="hc-post-head"><b>🎉 ${esc(c.title || "Contest")}</b>
       <span class="hc-post-badge">${contestPhaseBadge(c)}</span></div>
     ${pool ? `<div class="hc-post-prize">🏆 Prize pool: 🪙 ${fmtCredits(pool)} coins</div>` : ""}
@@ -9642,6 +9706,7 @@ async function setRoomEntryText(kind) {
 
 async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
+  watchRoomCount(room.id);
   const existing = findChatTab(chatTabKeyOf("room", room.id));
   if (existing) {
     existing.room = room; // fresh name/icon/games
@@ -10382,6 +10447,7 @@ function openGiftConfirm(plan) {
   $("gift-modal").classList.remove("hidden");
 }
 async function handleGiftCommand(text, context) {
+  await ensureStoreCatalogue();
   const parsed = parseGiftCommand(text);
   if (!parsed) return false;
   if (!ensureNotBanned()) return true;
@@ -10604,6 +10670,8 @@ function bindUserRows(container) {
 }
 
 function renderPeoples() {
+  // v21s: draw instantly from the cached directory, live update follows.
+  if (Object.keys(allUsers || {}).length) drawPeoples();
   const ref = db.ref("users").limitToLast(500);
   listen(ref, "value", (snap) => {
     allUsers = snap.exists() ? snap.val() : {};
@@ -10658,7 +10726,8 @@ function drawPeoples() {
       roleRank(u.role) || (u.role === "merchant" ? 1 : 0);
     const users = everyone
       .filter(u => u.username.toLowerCase().includes(q))
-      .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) || byOnlineXP(a, b));
+      .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) || byOnlineXP(a, b))
+      .slice(0, 100);
     list.innerHTML = users.length
       ? users.map(peoplesRowHTML).join("")
       : `<p class="empty-note">No people found.</p>`;
@@ -10908,6 +10977,7 @@ async function drawFriendSearch() {
 
 /* ---------------- Friends ---------------- */
 function renderFriends() {
+  if (Object.keys(allUsers || {}).length) drawFriendSearch();
   // Requests
   listen(db.ref("friendRequests/" + myUid), "value", (snap) => {
     const reqs = snap.exists() ? snap.val() : {};
@@ -11272,13 +11342,13 @@ function sharedOriginalHTML(p) {
       </span>
     </div>
     ${o.text ? `<p class="post-text">${esc(o.text)}</p>` : ""}
-    ${validPhoto(o.photo) ? `<img class="post-photo" src="${validPhoto(o.photo)}" alt="Shared photo">` : ""}
+    ${validPhoto(o.photo) ? `<img class="post-photo" loading="lazy" decoding="async" src="${validPhoto(o.photo)}" alt="Shared photo">` : ""}
   </div>`;
 }
 const postBodyHTML = (p) =>
   `${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
    ${p.sharedFrom ? sharedOriginalHTML(p)
-     : validPhoto(p.photo) ? `<img class="post-photo" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}`;
+     : validPhoto(p.photo) ? `<img class="post-photo" loading="lazy" decoding="async" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}`;
 function bindPostActions(container, onChange) {
   if (!container) return;
   const done = () => { if (onChange) onChange(); };
@@ -11440,6 +11510,8 @@ async function sharePostToFeed(postId, caption) {
   } catch (e) { toast("Could not share. Try again."); }
 }
 let feedRenderToken = 0;
+let feedPinnedCache = { at: 0, posts: [] };
+let feedLastSignature = "";
 function renderFeed() {
   renderFeedHeader();
   const input = $("feed-input");
@@ -11457,10 +11529,16 @@ function renderFeed() {
     const byId = {};
     snap.forEach(child => { byId[child.key] = { id: child.key, ...child.val() }; });
     // A pinned post older than the window must still top the feed.
+    // v21s: cache the pinned query 60s (it ran on every feed tick).
     try {
-      const pinSnap = await db.ref("posts")
-        .orderByChild("pinned").equalTo(true).once("value");
-      pinSnap.forEach(c => { byId[c.key] = { id: c.key, ...c.val() }; });
+      if (now() - feedPinnedCache.at > 60000) {
+        const pinSnap = await db.ref("posts")
+          .orderByChild("pinned").equalTo(true).once("value");
+        const pinned = [];
+        pinSnap.forEach(c => pinned.push({ id: c.key, ...c.val() }));
+        feedPinnedCache = { at: now(), posts: pinned };
+      }
+      feedPinnedCache.posts.forEach(post => { byId[post.id] = post; });
     } catch (e) { /* pinned inside the window still show */ }
     const all = Object.values(byId);
     const authors = await fetchPostAuthors(all);
@@ -11469,6 +11547,15 @@ function renderFeed() {
     const viewer = viewerForPosts();
     const posts = sortFeedPosts(all.filter(p =>
       postVisibleTo(p, authors[p.uid], viewer, null, authors))).slice(0, 50);
+    // v21s: skip the full innerHTML rebuild when nothing visible
+    // changed (listener also fires for posts outside the slice).
+    const signature = posts.map(post => post.id + ":" +
+      Object.keys(post.reactions || post.likes || {}).length + ":" +
+      Object.keys(post.comments || {}).length + ":" +
+      (post.shareCount || 0) + ":" + (post.pinned ? 1 : 0)).join("|");
+    if (signature === feedLastSignature &&
+        $("feed-list").children.length) return;
+    feedLastSignature = signature;
     $("feed-list").innerHTML = posts.length ? posts.map(p =>
       `<article class="post-card${p.pinned ? " pinned" : ""}">
         <div class="post-head">
@@ -11602,7 +11689,7 @@ function profileHeroHTML(u, isOwn) {
   const cover = validPhoto(u.coverPhoto);
   return `<div class="profile-hero">
     <div class="profile-cover ${profileCoverClass(u.role)}">${cover
-      ? `<img class="profile-cover-photo" src="${cover}" alt="">`
+      ? `<img class="profile-cover-photo" loading="lazy" decoding="async" src="${cover}" alt="">`
       : u.role === "founder" ? `<span class="profile-cover-crown">👑</span>` : ""}
       ${isOwn ? `<button type="button" class="cover-camera" data-photo="cover" aria-label="Change cover photo">📷<span>Cover</span></button>` : ""}
     </div>
@@ -13508,6 +13595,8 @@ function selectGameTab(name) {
   gameError("");
 }
 function openGames() {
+  ensureRoomSettingsListener();
+  ensureStoreListeners();
   if (!ensureNotBanned()) return;
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
   $("games-result").textContent = "";
