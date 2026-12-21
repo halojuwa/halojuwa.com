@@ -5219,8 +5219,7 @@ function applyRoomGameFilter() {
 function rebuildRoomMessages(tab) {
   const box = $("room-messages");
   box.innerHTML =
-    '<div id="room-entry-card" class="room-entry-card"></div>' +
-    '<div class="system-msg">💬 Messages before you joined are not shown.</div>';
+    '<div id="room-entry-card" class="room-entry-card"></div>';
   renderRoomEntryCard();
   tab.items.forEach(item => {
     if (item.type === "msg") renderRoomMessage(item.m, item.key, false);
@@ -9907,18 +9906,6 @@ function renderRoomUsers() {
       <button type="button" class="mod-btn" data-room-ban="${uid}" title="Ban ${esc(u.username)} from room">⛔</button>
     </span>`;
   }).join("") || `<span class="card-sub">Nobody here yet</span>`;
-  html += `<div class="room-id-legend">
-      <span class="room-id-name id-founder" title="Owner">👑 O</span>
-      <span class="room-id-name id-admin" title="Admin">⭐ A</span>
-      <span class="room-id-name id-staff" title="Room creator / moderator">🛡️ S/MOD</span>
-      <span class="room-id-name id-head_mentor" title="Head Mentor">🎓 HMT</span>
-      <span class="room-id-name id-mentor" title="Mentor">🧭 MT</span>
-      <span class="room-id-name id-merchant" title="Merchant">🏪 M</span>
-      <span class="room-id-name id-user" title="User">U</span>
-      <span class="room-id-name id-tier-purple" title="Seller 300+ pts">🟣 300</span>
-      <span class="room-id-name id-tier-pink" title="Seller 600+ pts">🩷 600</span>
-      <span class="room-id-name id-tier-red" title="Seller 1,000+ pts">🔴 1,000</span>
-    </div>`;
   panel.innerHTML = html;
   bindUserRows(panel);
   const topicBtn = $("room-topic-btn");

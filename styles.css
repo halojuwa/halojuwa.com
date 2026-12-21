@@ -1047,12 +1047,6 @@ textarea.field { font-family: inherit; resize: none; }
 .room-id-name.id-tier-pink { color: #ec4899; }
 .room-id-name.id-tier-red { color: #ef4444;
   text-shadow: 0 0 6px rgba(239,68,68,.55); }
-.room-id-legend {
-  flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px 12px;
-  border-top: 1px solid rgba(255,255,255,.08);
-  padding-top: 9px; margin-top: 2px; font-size: 11.5px;
-}
-
 /* Notifications + merged Feed home */
 .notif-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .notif-head .page-title { margin-bottom: 16px; }
