@@ -7287,12 +7287,14 @@ async function createLuckyDraw() {
         label: "🎟️ Lucky prize reserve: " + title
       }, { noQueue: true });
     if (!reserved) {
-      await fetchHouseBank();
-      return fail("🏦 House Bank must have enough: prize 🪙 " +
-        fmtCredits(prizeCoins) + ", House Bank 🪙 " +
-        fmtCredits(houseBankBalance()) +
-        ". Owner: transfer coins to House Bank first " +
-        "(Owner Panel → Coin Business).");
+      const verified = await ensureHouseBankVerified(0);
+      return fail(verified
+        ? "🏦 House Bank must have enough: prize 🪙 " +
+          fmtCredits(prizeCoins) + ", House Bank 🪙 " +
+          fmtCredits(houseBankBalance()) +
+          ". Owner: transfer coins to House Bank first " +
+          "(Owner Panel → Coin Business)."
+        : "🏦 Could not verify House Bank balance — check connection and try again.");
     }
     reserveDone = true;
     const seed = "heychum-lucky-" + ref.key + "-" + now() + "-" +
@@ -8334,6 +8336,8 @@ async function changeCredits(delta, type, label) {
 let founderUidCache = null;
 let houseBankState = { balance: 0, totalIn: 0, totalOut: 0 };
 let houseBankKnown = false;
+let houseBankVerifiedAt = 0;
+let houseBankFetchPromise = null;
 let houseBankQueueCount = 0;
 let houseBankQueueBusy = false;
 const HOUSE_BANK_LOW = 100000; // low-balance warning level
@@ -8366,18 +8370,70 @@ async function resolveFounderUid() {
   } catch (e) { /* ignore */ }
   return null;
 }
+/* v21v: a missing/failed/partial House Bank read is UNKNOWN, never
+   zero. The stored invariant is balance = totalIn - totalOut
+   (exact in backups), so totals can self-heal a missing or wrong
+   balance child locally. Only a snapshot with valid totals (or a
+   committed transaction built from one) verifies the balance. */
+function normalizeHouseBankValue(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const totalIn = Number(v.totalIn);
+  const totalOut = Number(v.totalOut);
+  if (!Number.isFinite(totalIn) || !Number.isFinite(totalOut) ||
+      totalIn < 0 || totalOut < 0) return null;
+  const derived = Math.floor(totalIn) - Math.floor(totalOut);
+  if (derived < 0) return null;
+  const stored = Number(v.balance);
+  return { balance: derived, totalIn: Math.floor(totalIn),
+    totalOut: Math.floor(totalOut),
+    repaired: !Number.isFinite(stored) || Math.floor(stored) !== derived };
+}
+function applyHouseBankValue(v) {
+  const normalized = normalizeHouseBankValue(v);
+  if (!normalized) {
+    // Keep the last verified state for display; mark it stale so
+    // payouts/queue retries re-verify instead of trusting it.
+    houseBankKnown = false;
+    return null;
+  }
+  houseBankState = { balance: normalized.balance,
+    totalIn: normalized.totalIn, totalOut: normalized.totalOut };
+  houseBankKnown = true;
+  houseBankVerifiedAt = now();
+  return normalized;
+}
 async function fetchHouseBank() {
-  try {
-    const snap = await db.ref("houseBank").once("value");
-    const v = snap.exists() ? snap.val() : {};
-    houseBankState = { balance: Number(v.balance) || 0,
-      totalIn: Number(v.totalIn) || 0,
-      totalOut: Number(v.totalOut) || 0 };
-    houseBankKnown = true;
-  } catch (e) { /* keep last known */ }
-  return houseBankState;
+  if (houseBankFetchPromise) return houseBankFetchPromise;
+  houseBankFetchPromise = (async () => {
+    try {
+      const snap = await db.ref("houseBank").once("value");
+      if (!snap.exists()) {
+        // Missing node is not a verified zero balance. It may be a
+        // failed/partial read or a deleted node; never overwrite a
+        // previously verified 5.2B state with 0.
+        houseBankKnown = false;
+        return houseBankState;
+      }
+      applyHouseBankValue(snap.val());
+    } catch (e) {
+      houseBankKnown = false; /* keep last verified state */
+    }
+    return houseBankState;
+  })();
+  try { return await houseBankFetchPromise; }
+  finally { houseBankFetchPromise = null; }
+}
+async function ensureHouseBankVerified(maxAgeMs) {
+  const maxAge = maxAgeMs == null ? 30000 : maxAgeMs;
+  if (houseBankKnown && now() - houseBankVerifiedAt <= maxAge)
+    return true;
+  await fetchHouseBank();
+  return houseBankKnown;
 }
 function houseBankBalance() { return Number(houseBankState.balance) || 0; }
+function houseBankVerifiedBalance() {
+  return houseBankKnown ? houseBankBalance() : null;
+}
 async function recordHouseFee(key, entry) {
   // v21e: plain set(), NOT transaction(). Rules v2 made houseFees
   // founder-read-only; a non-founder transaction cannot read the
@@ -8448,7 +8504,10 @@ async function backfillMissingHouseLedger() {
   houseLedgerBackfillBusy = true;
   try {
     const snap = await db.ref("houseBank").once("value");
-    const bank = snap.exists() ? snap.val() : {};
+    if (!snap.exists() || !normalizeHouseBankValue(snap.val()))
+      return 0;
+    const bank = snap.val();
+    applyHouseBankValue(bank);
     const applied = bank.appliedKeys || {};
     const known = new Set((coinBizFees || []).map(f => f.id));
     let healed = 0;
@@ -8493,74 +8552,121 @@ async function moveHouseBank(amount, key, entry, opts) {
   amount = Math.floor(Number(amount) || 0);
   if (!amount || !key) return amount === 0;
   const options = opts || {};
-  let applied = false, insufficient = false, balanceAfter = null;
-  try {
-    const result = await db.ref("houseBank").transaction(cur => {
-      applied = false; insufficient = false;
-      const next = cur && typeof cur === "object" ? { ...cur } : {};
-      next.balance = Number(next.balance) || 0;
-      next.totalIn = Number(next.totalIn) || 0;
-      next.totalOut = Number(next.totalOut) || 0;
-      next.appliedKeys = next.appliedKeys || {};
-      if (next.appliedKeys[key]) { balanceAfter = next.balance; return next; }
-      if (amount < 0 && options.requireEnough &&
-          next.balance + amount < 0) {
-        insufficient = true; balanceAfter = next.balance;
-        return undefined;
-      }
-      next.balance += amount;
-      if (amount > 0) next.totalIn += amount;
-      else next.totalOut += -amount;
-      // v21f: keep entry metadata with the idempotency key so a
-      // missing ledger row can be rebuilt exactly (see
-      // backfillMissingHouseLedger). Old values were plain amounts.
-      next.appliedKeys[key] = { a: amount,
-        t: (entry && entry.type) || "", ts: (entry && entry.ts) || now(),
-        uid: (entry && entry.uid) || "",
-        un: (entry && entry.username) || "",
-        g: (entry && entry.gameId) || "",
-        r: (entry && entry.roomId) || "" };
-      const keys = Object.keys(next.appliedKeys);
-      if (keys.length > 500)
-        keys.slice(0, keys.length - 500)
-          .forEach(k => delete next.appliedKeys[k]);
-      next.updatedAt = now();
-      applied = true; balanceAfter = next.balance;
-      return next;
-    }, null, false);
-    if (!result.committed) {
-      if (!options.noQueue)
-        await enqueueHouseBank(amount, key, entry,
-          insufficient ? "insufficient" : "failed");
-      if (insufficient)
-        alertOwnerHouseBank("House Bank low — payout pending",
-          "Need 🪙 " + fmtCredits(-amount) + ", House Bank has 🪙 " +
-          fmtCredits(balanceAfter || 0) +
-          ". Top up House Bank in Owner Panel → Coin Business.");
-      return false;
-    }
-    const v = result.snapshot && result.snapshot.exists()
-      ? result.snapshot.val() : {};
-    houseBankState = { balance: Number(v.balance) || 0,
-      totalIn: Number(v.totalIn) || 0, totalOut: Number(v.totalOut) || 0 };
-    houseBankKnown = true;
-    const recorded = await recordHouseFee(key,
-      { ...(entry || {}), fee: amount,
-        ts: (entry && entry.ts) || now() }).catch(() => false);
-    if (!recorded)
-      // Bank moved but ledger missing: queue a retry. appliedKeys
-      // stops a second bank move; retry only writes the ledger row.
-      await enqueueHouseBank(amount, key, entry, "ledger");
-    if (applied && amount < 0 && houseBankState.balance < HOUSE_BANK_LOW)
-      alertOwnerHouseBank("House Bank low",
-        "Balance 🪙 " + fmtCredits(houseBankState.balance) +
-        ". Top up in Owner Panel → Coin Business.");
-    return true;
-  } catch (e) {
+
+  // v21v root-cause fix: Firebase may call a transaction update
+  // first with an uncached null. The old code normalized null to
+  // balance 0 and returned undefined for a payout, aborting before
+  // Firebase could retry with the real server value — hence
+  // "Need 1,040,000, House Bank has 0" while the bank held 5.2B.
+  // Verify/populate the bank first; if that fails, queue without
+  // claiming insufficient balance.
+  if (!await ensureHouseBankVerified()) {
     if (!options.noQueue)
-      await enqueueHouseBank(amount, key, entry, "failed");
+      await enqueueHouseBank(amount, key, entry, "unverified");
     return false;
   }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let applied = false, alreadyApplied = false;
+    let insufficient = false, unverified = false, balanceAfter = null;
+    try {
+      const result = await db.ref("houseBank").transaction(cur => {
+        applied = false; alreadyApplied = false;
+        insufficient = false; unverified = false;
+        const normalized = normalizeHouseBankValue(cur);
+        if (!normalized) {
+          // Null/partial first call: abort this attempt only, then
+          // refetch and retry. Never invent a zero bank here.
+          unverified = true;
+          return undefined;
+        }
+        const next = { ...cur, balance: normalized.balance,
+          totalIn: normalized.totalIn, totalOut: normalized.totalOut };
+        next.appliedKeys = next.appliedKeys &&
+          typeof next.appliedKeys === "object" ? { ...next.appliedKeys } : {};
+        if (next.appliedKeys[key]) {
+          alreadyApplied = true; balanceAfter = next.balance;
+          return next; // also self-heals balance from totals
+        }
+        if (amount < 0 && options.requireEnough &&
+            next.balance + amount < 0) {
+          insufficient = true; balanceAfter = next.balance;
+          return undefined;
+        }
+        next.balance += amount;
+        if (amount > 0) next.totalIn += amount;
+        else next.totalOut += -amount;
+        // v21f: keep entry metadata with the idempotency key so a
+        // missing ledger row can be rebuilt exactly (see
+        // backfillMissingHouseLedger). Old values were plain amounts.
+        next.appliedKeys[key] = { a: amount,
+          t: (entry && entry.type) || "", ts: (entry && entry.ts) || now(),
+          uid: (entry && entry.uid) || "",
+          un: (entry && entry.username) || "",
+          g: (entry && entry.gameId) || "",
+          r: (entry && entry.roomId) || "" };
+        const keys = Object.keys(next.appliedKeys);
+        if (keys.length > 500)
+          keys.slice(0, keys.length - 500)
+            .forEach(k => delete next.appliedKeys[k]);
+        next.updatedAt = now();
+        applied = true; balanceAfter = next.balance;
+        return next;
+      }, null, false);
+
+      if (!result.committed) {
+        if (unverified && attempt === 0) {
+          houseBankKnown = false;
+          if (await ensureHouseBankVerified(0)) continue;
+        }
+        if (!options.noQueue)
+          await enqueueHouseBank(amount, key, entry,
+            insufficient ? "insufficient" :
+            unverified ? "unverified" : "failed");
+        // Alert insufficient ONLY from a verified transaction value.
+        if (insufficient && balanceAfter != null)
+          alertOwnerHouseBank("House Bank low — payout pending",
+            "Need 🪙 " + fmtCredits(-amount) + ", House Bank has 🪙 " +
+            fmtCredits(balanceAfter) +
+            ". Top up House Bank in Owner Panel → Coin Business.");
+        return false;
+      }
+
+      const snapValue = result.snapshot && result.snapshot.exists()
+        ? result.snapshot.val() : null;
+      if (!applyHouseBankValue(snapValue)) {
+        // Committed, but snapshot was partial: keep the transaction's
+        // verified balanceAfter instead of resetting state to zero.
+        if (balanceAfter != null) {
+          houseBankState = { ...houseBankState, balance: balanceAfter };
+          houseBankKnown = true;
+          houseBankVerifiedAt = now();
+        } else houseBankKnown = false;
+      }
+      const recorded = await recordHouseFee(key,
+        { ...(entry || {}), fee: amount,
+          ts: (entry && entry.ts) || now() }).catch(() => false);
+      if (!recorded)
+        // Bank moved but ledger missing: queue a retry. appliedKeys
+        // stops a second bank move; retry only writes the ledger row.
+        await enqueueHouseBank(amount, key, entry, "ledger");
+      if (applied && amount < 0 && houseBankKnown &&
+          houseBankState.balance < HOUSE_BANK_LOW)
+        alertOwnerHouseBank("House Bank low",
+          "Balance 🪙 " + fmtCredits(houseBankState.balance) +
+          ". Top up in Owner Panel → Coin Business.");
+      return true;
+    } catch (e) {
+      // A rules denial can happen if the stored balance child was
+      // inconsistent with totals under rules v3 (its equation uses
+      // the stored balance). Queue for retry; do not claim the bank
+      // is empty. Prepared rules v4 bases the equation on totals.
+      if (!options.noQueue)
+        await enqueueHouseBank(amount, key, entry, "failed");
+      return false;
+    }
+  }
+  return false;
 }
 function debitHouseBank(amount, key, entry, opts) {
   // Payouts/reserves must be covered by House Bank balance.
@@ -8575,6 +8681,10 @@ async function processHouseBankQueue() {
   if (houseBankQueueBusy || !myUid) return;
   houseBankQueueBusy = true;
   try {
+    // Queue retries only against a verified bank snapshot. This
+    // also populates Firebase's local cache before transactions,
+    // preventing the null-first-call false-insufficient abort.
+    if (!await ensureHouseBankVerified()) return;
     const snap = await db.ref("houseBankQueue").once("value");
     if (!snap.exists()) { houseBankQueueCount = 0; return; }
     const items = [];
@@ -8621,7 +8731,8 @@ async function withdrawHouseBankToOwner(amountRaw) {
   if (!isFounder()) return toast("🚫 Owner only.");
   const amount = Math.floor(Number(amountRaw) || 0);
   if (amount < 1) return toast("Enter coins to withdraw.");
-  await fetchHouseBank();
+  if (!await ensureHouseBankVerified(0))
+    return toast("🏦 Checking House Bank balance — try again in a moment.");
   if (houseBankBalance() < amount)
     return toast("🏦 House Bank has only 🪙 " +
       fmtCredits(houseBankBalance()));
@@ -13654,7 +13765,8 @@ async function playGame(game, animate, outcomeFn) {
   }
   // House Bank must cover the max net profit, else block the
   // big bet with a clear max (Owner tops up House Bank).
-  await fetchHouseBank();
+  if (!await ensureHouseBankVerified(0))
+    return gameError("Checking House Bank balance — try again in a moment.");
   const maxBet = soloMaxBetForHouseBank(game, houseBankBalance());
   if (bet > maxBet) {
     alertOwnerHouseBank("House Bank low — solo bet blocked",
@@ -16845,7 +16957,9 @@ function coinBizFlowReport(agg, settingsRaw) {
   const houseAvailable = t.houseBankBalance || 0;
   const reserve = t.prizeReserve || 0;
   const queue = t.houseBankQueue || 0;
-  const houseStatus = queue > 0 ? "pending"
+  const houseKnown = t.houseBankKnown !== false;
+  const houseStatus = !houseKnown ? "checking"
+    : queue > 0 ? "pending"
     : houseAvailable < HOUSE_BANK_LOW ? "low" : "enough";
   const creationStatus = created <= 0 ? "none"
     : earned >= created ? "covered" : "more-created";
@@ -16893,7 +17007,7 @@ function coinBizFlowReport(agg, settingsRaw) {
       netTotalChange: day.created - day.removed
     }));
   return { created, createdParts, earned, paidWins, businessNet,
-    removed, netTotalChange, houseAvailable, reserve,
+    removed, netTotalChange, houseAvailable, houseKnown, reserve,
     houseBankTotal: houseAvailable + reserve, queue,
     houseStatus, creationStatus, health, daily,
     // Back-compat names for older detail code paths.
@@ -17436,6 +17550,7 @@ function renderCoinBusiness() {
     coinBizPeriod, now(), coinControl, coinBizLuckyDraws,
     houseBankBalance());
   agg.totals.houseBankBalance = houseBankBalance();
+  agg.totals.houseBankKnown = houseBankKnown;
   coinBizAgg = agg;
   const t = agg.totals;
   if ($("admin-stat-coins")) {
@@ -17461,7 +17576,9 @@ function renderCoinBusiness() {
   const flowHealthClass = flow.health === "warning" ? "bad"
     : flow.health === "watch" ? "watch" : "good";
   const flowHealthText =
-    (flow.houseStatus === "pending"
+    (flow.houseStatus === "checking"
+      ? "🟡 Checking House Bank balance… "
+      : flow.houseStatus === "pending"
       ? "🔴 House Bank needs top-up: " + flow.queue +
         " payout(s) waiting. "
       : flow.houseStatus === "low"
@@ -17571,7 +17688,8 @@ function renderCoinBusiness() {
     coinBizCard("👥 Other users balance", t.otherUsersBalance,
       "all accounts except Owner", "usersBalance") +
     coinBizCard("🏦 House Bank available", houseBankBalance(),
-      houseBankBalance() < HOUSE_BANK_LOW ? "⚠️ LOW — recharge" : "ready to pay wins/prizes",
+      !houseBankKnown ? "checking balance…"
+        : houseBankBalance() < HOUSE_BANK_LOW ? "⚠️ LOW — recharge" : "ready to pay wins/prizes",
       "houseBank") +
     coinBizCard("🎟️ Prize reserve held", t.prizeReserve,
       t.prizeReserveCount + " open draw(s) · counted in House Bank", "prizeReserve") +
@@ -17609,7 +17727,9 @@ function renderCoinBusiness() {
     `</div>` +
     `<div class="house-bank-box">` +
     `<h5 class="coin-biz-heading">🏦 House Bank wallet (Owner only)</h5>` +
-    (houseBankBalance() < HOUSE_BANK_LOW
+    (!houseBankKnown
+      ? `<div class="coin-biz-alert warning">🟡 Checking House Bank balance…</div>`
+      : houseBankBalance() < HOUSE_BANK_LOW
       ? `<div class="coin-biz-alert warning">⚠️ House Bank available is low: 🪙 ${fmtCredits(houseBankBalance())} — recharge House Bank so wins/prizes can pay. Prize reserve held separately: 🪙 ${fmtCredits(t.prizeReserve)}.</div>` : "") +
     (houseBankQueueCount > 0
       ? `<div class="coin-biz-alert danger">⏳ ${houseBankQueueCount} House Bank payout(s) waiting for recharge.</div>` : "") +
@@ -18195,10 +18315,8 @@ function ensureCoinBizLive() {
       renderCoinBusiness();
   });
   db.ref("houseBank").on("value", (snap) => {
-    const v = snap.exists() ? snap.val() : {};
-    houseBankState = { balance: Number(v.balance) || 0,
-      totalIn: Number(v.totalIn) || 0, totalOut: Number(v.totalOut) || 0 };
-    houseBankKnown = true;
+    if (snap.exists()) applyHouseBankValue(snap.val());
+    else houseBankKnown = false; // missing != verified zero
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
