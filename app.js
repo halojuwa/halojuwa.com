@@ -14381,7 +14381,7 @@ function advanceBotGameState(input, ts, rng) {
   }
   return null;
 }
-/* ---- Gurkha Patti (R Red/Crimson vs B Blue/Himalaya card battle) ----
+/* ---- Gurkha Patti (Red vs Blue card battle) ----
    HeyChum own Nepali design. Start opens the round first (free, no bet
    deducted); the deal is sealed at Start, before betting (only its SHA-256 fingerprint is stored
    in the shared state, the opener's device keeps the secret seed).
@@ -14397,24 +14397,26 @@ const BOT_PATTI_MIN_BET = 100;
 const BOT_PATTI_MAX_BET = 100000;
 // No per-player bet-count/total cap: unlimited bids per round,
 // each 100-100,000, limited only by balance.
+// Short forms (v21p): sides are full words only — Red / Blue.
+// Hands: Jutt=J, Color=C, Run=R, Double Run=D, Tirel=T.
+// R means Run, never Red; C means Color.
 const PATTI_OPTIONS = {
-  red:       { label: "🔴 R · Red (Crimson)", mult: 1.8 },
-  blue:      { label: "🔵 B · Blue (Himalaya)", mult: 1.8 },
-  jutt:      { label: "👥 Jutt · Pair",   mult: 2.5 },
-  color:     { label: "🎨 Color (same suit)", mult: 10 },
-  run:       { label: "📈 Run",           mult: 15 },
-  doublerun: { label: "💎 Double Run",    mult: 100 },
-  tirel:     { label: "👑 Trio · Tirel",  mult: 150 }
+  red:       { label: "🔴 Red",           mult: 1.8 },
+  blue:      { label: "🔵 Blue",          mult: 1.8 },
+  jutt:      { label: "J · Jutt",         mult: 2.5 },
+  color:     { label: "C · Color",        mult: 10 },
+  run:       { label: "R · Run",          mult: 15 },
+  doublerun: { label: "D · Double Run",   mult: 100 },
+  tirel:     { label: "T · Tirel",        mult: 150 }
 };
 const PATTI_ALIASES = {
-  red: "red", r: "red", crimson: "red",
-  blue: "blue", b: "blue", bl: "blue", himalaya: "blue",
+  red: "red",
+  blue: "blue",
   jutt: "jutt", pair: "jutt", j: "jutt",
-  color: "color", colour: "color", flush: "color",
-  run: "run", seq: "run", sequence: "run",
-  doublerun: "doublerun", "double-run": "doublerun", dr: "doublerun",
-  pure: "doublerun", pureseq: "doublerun",
-  tirel: "tirel", trail: "tirel", trio: "tirel", t: "tirel"
+  color: "color", colour: "color", c: "color",
+  run: "run", r: "run",
+  doublerun: "doublerun", "double-run": "doublerun", d: "doublerun",
+  tirel: "tirel", trio: "tirel", t: "tirel"
 };
 function pattiOptionKey(word) {
   return PATTI_ALIASES[String(word || "").toLowerCase()] || null;
@@ -14534,7 +14536,7 @@ function createPattiGameState(hostUid, hostPlayer, ts, gameId, seedHash, carry) 
   };
   addBotEvent(state,
     "🗡️ Gurkha Patti round started by " + hostPlayer.name +
-    "! 🔴 R Red vs 🔵 B Blue — betting open 60s: double-tap a tile, tap Bet, or type !bet r 500 / !bet b 500 " +
+    "! 🔴 Red vs 🔵 Blue — betting open 60s: double-tap a tile, tap Bet, or type !bet red 500 / !bet blue 500 " +
     "or tap a tile in 🎮 Games. Sealed deal 🔒 " +
     String(seedHash).slice(0, 12) + "…",
     ts, "start");
@@ -14552,7 +14554,10 @@ function placePattiBetState(input, uid, player, option, amount, ts, betId, betMa
     return { error: "Each bet must be 🪙 " + BOT_PATTI_MIN_BET +
       " – " + maxBet + "." };
   const state = botClone(input);
+  // Firebase drops empty objects: a fresh Start round reads back
+  // with players/bets missing entirely (v21o first-bet crash).
   state.bets = state.bets || {};
+  state.players = state.players || {};
   state.bets[betId] = { id: betId, uid, name: player.name, option, amount, ts };
   const existing = state.players[uid];
   state.players[uid] = {
@@ -14615,7 +14620,8 @@ function settlePattiState(input, seed, ts) {
   if (state.houseNet !== 0)
     addBotPayout(state, "", state.houseNet, 0, "housebank", ts,
       { pot: state.pot || 0, gameType: "patti" });
-  state.roadmap = [...(state.roadmap || []), {
+  state.roadmap = [...(Array.isArray(state.roadmap)
+    ? state.roadmap : Object.values(state.roadmap || {})), {
     side: result.side, hand: result.winning.key,
     handName: result.winning.name, ts
   }].slice(-20);
@@ -14624,7 +14630,8 @@ function settlePattiState(input, seed, ts) {
 function finishPattiState(state, ts) {
   recordRecentWinner(state, {
     names: (state.winners || [])
-      .map(uid => state.players[uid] && state.players[uid].name)
+      .map(uid => state.players && state.players[uid] &&
+        state.players[uid].name)
       .filter(Boolean),
     side: state.winningSide, handName: state.winningHandName,
     pot: state.pot || 0, share: state.totalPayout || 0, ts
@@ -14633,11 +14640,11 @@ function finishPattiState(state, ts) {
   state.phaseEndsAt = ts;
   state.finishedAt = ts;
   const sideLabel = state.winningSide === "red"
-    ? "🔴 R · Red (Crimson)" : "🔵 B · Blue (Himalaya)";
+    ? "🔴 Red" : "🔵 Blue";
   const cardsText = cards => cards.map(c => c.label).join(" ");
   addBotEvent(state,
-    "🗡️ Gurkha Patti result: 🔴 R " + cardsText(state.cards.red) +
-    " (" + state.redHandName + ") vs 🔵 B " + cardsText(state.cards.blue) +
+    "🗡️ Gurkha Patti result: 🔴 Red " + cardsText(state.cards.red) +
+    " (" + state.redHandName + ") vs 🔵 Blue " + cardsText(state.cards.blue) +
     " (" + state.blueHandName + ") — " + sideLabel + " wins with " +
     state.winningHandName + "! Paid out 🪙 " + state.totalPayout +
     " on 🪙 " + state.pot + " of bets. Seed revealed — verify in 🎮 Games 🔓",
@@ -14796,6 +14803,7 @@ async function startBotGame(uiType, betOverride) {
       return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current, coinControl.houseFeePercent);
     });
     committed = result.committed;
+    stage = "finishing your bet";
     if (!committed) {
       if (debited)
         await creditUserOnce(myUid, bet, 0, "refund_" + gameId,
@@ -15089,7 +15097,7 @@ async function startPattiRound() {
     const snap = await botGameRef(roomId).once("value");
     const game = snap.exists() ? snap.val() : null;
     if (game && game.type === "patti" && game.phase === "betting")
-      return toast("🗡️ Betting is already open — double-tap a tile to bid, tap Bet, or type !bet r 500 / !bet b 500");
+      return toast("🗡️ Betting is already open — double-tap a tile to bid, tap Bet, or type !bet red 500 / !bet blue 500");
     if (game && game.phase !== "finished")
       return botError("A " + botGameTitle(game.type) +
         " game is already running in this room.");
@@ -15137,12 +15145,13 @@ async function placePattiBet(option, amountOverride) {
     return botError("Not enough credits — you need 🪙 " +
       fmtCredits(amount) + " but have 🪙 " + fmtCredits(me.credits) + ".");
   if (!PATTI_OPTIONS[option])
-    return botError("Pick a bet tile first — R Red, B Blue or a hand.");
+    return botError("Pick a bet tile first — Red, Blue or a hand (J/C/R/D/T).");
   const roomId = currentRoom.id;
   botBusy = true;
   botError("");
   renderBotGames();
   let debited = false, committed = false, betId = "";
+  let stage = "checking the round";
   try {
     const snap = await botGameRef(roomId).once("value");
     const game = snap.exists() ? snap.val() : null;
@@ -15155,11 +15164,13 @@ async function placePattiBet(option, amountOverride) {
         " game is already running in this room.");
     betId = game.gameId + "_bet_" + myUid + "_" + now().toString(36) +
       "_" + Math.random().toString(36).slice(2, 7);
+    stage = "deducting your coins";
     debited = await debitCreditsOnce(amount, "debit_" + betId,
       { type: "game_bot",
         label: "🗡️ Gurkha Patti bet · " + PATTI_OPTIONS[option].label });
     if (!debited) return botError("Not enough credits for this bet.");
     let rejectReason = "";
+    stage = "saving your bet";
     const result = await botGameRef(roomId).transaction((current) => {
       if (current && current.type === "patti" &&
           current.phase === "betting") {
@@ -15198,13 +15209,32 @@ async function placePattiBet(option, amountOverride) {
       PATTI_OPTIONS[option].mult + "×)!");
     await processBotGameQueues(roomId);
   } catch (e) {
-    if (debited && !committed && betId) {
+    // Clear reason, never a bare "try again": name the stage and
+    // the real error so a denied write is visible, not guessed.
+    const why = /PERMISSION_DENIED|permission/i.test(
+        String((e && (e.code || e.message)) || ""))
+      ? "permission denied by the database"
+      : String((e && e.message) || e || "unknown error");
+    if (committed) {
+      // Bet is saved; only a side-effect failed. Do not refund
+      // or claim the bet failed.
+      toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
+        PATTI_OPTIONS[option].label + "!");
+      return;
+    }
+    let refunded = false;
+    if (debited && betId) {
       try {
-        await creditUserOnce(myUid, amount, 0, "refund_" + betId,
+        refunded = await creditUserOnce(myUid, amount, 0,
+          "refund_" + betId,
           { type: "refund", label: "↩️ Refund: Gurkha Patti bet" });
       } catch (ignored) {}
     }
-    botError("Could not place the bet. Please try again.");
+    botError("Bet not placed — failed while " + stage + ": " + why +
+      "." + (debited
+        ? refunded ? " Your coins were refunded."
+          : " Refund is pending — tell Staff."
+        : " No coins were deducted."));
   } finally {
     botBusy = false;
     renderGameSelections();
@@ -15297,7 +15327,7 @@ async function handleBotCommand(text) {
     const option = pattiOptionKey(betCmd[1]);
     const amount = Number(betCmd[2].replace(/,/g, ""));
     if (!option) {
-      toast("Bet options: r/red, b/blue, jutt, color, run, doublerun, tirel — e.g. !bet r 500");
+      toast("Bet options: red, blue, j (Jutt), c (Color), r (Run), d (Double Run), t (Tirel) — e.g. !bet red 500");
       return true;
     }
     if (!isGameEnabledInRoom(currentRoom, "patti")) {
@@ -15310,7 +15340,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!bet") || clean.startsWith("!bt")) {
-    toast("Use !bet r 500 (Red), !bet b 500 (Blue) or !bet tirel 100 (jutt, color, run, doublerun)");
+    toast("Use !bet red 500, !bet blue 500, !bet j 100, !bet c 100, !bet r 100 (Run), !bet d 100 or !bet t 100");
     return true;
   }
   const start = clean.match(/^!start (lowcard|cricket|ludo|gurkha)(?: (\d+))?$/);
@@ -15333,7 +15363,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !start then !bet r 500 / !bet b 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
+    toast("Use !start then !bet red 500 / !bet blue 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
     return true;
   }
   return false;
@@ -15709,13 +15739,15 @@ function renderPattiTiles() {
   });
   const roadmapEl = $("patti-roadmap");
   if (roadmapEl) {
-    const roadmap = game ? (game.roadmap || []) : [];
+    const roadmap = game
+      ? (Array.isArray(game.roadmap) ? game.roadmap
+        : Object.values(game.roadmap || {})) : [];
     const recent = roadmap.slice(-14);
     const redWins = roadmap.filter(r => r.side === "red").length;
     const blueWins = roadmap.filter(r => r.side === "blue").length;
     roadmapEl.innerHTML = recent.length
       ? recent.map(r =>
-          `<span class="patti-road-dot ${r.side}" title="${esc(r.handName || "")}">${r.side === "red" ? "R" : "B"}</span>`).join("") +
+          `<span class="patti-road-dot ${r.side}" title="${r.side === "red" ? "Red" : "Blue"}${r.handName ? " · " + esc(r.handName) : ""}"></span>`).join("") +
         `<span class="patti-road-count"><i class="patti-road-dot red"></i>${redWins}<i class="patti-road-dot blue"></i>${blueWins}</span>`
       : `<span class="patti-road-empty">Recent winners will show here</span>`;
   }
@@ -15956,11 +15988,11 @@ const GAME_HELP = {
   },
   patti: {
     title: "🗡️ Gurkha Patti — How to play",
-    sub: "🏔️🇳🇵 R Red (Crimson) vs B Blue (Himalaya) · three cards each",
+    sub: "🏔️🇳🇵 Red vs Blue · three cards each",
     sections: [
       ["▶️ Start first", "Tap <b>Start</b> (or type <b>!start</b>) — starting is free, nothing is deducted, and betting opens for <b>60 seconds</b>. The deal is sealed at Start: its fingerprint shows in the panel, and the secret seed is revealed after the result so anyone can tap <b>✅ Verify deal</b> and rebuild the exact cards. No bets in 60 seconds? The round cancels with no charge."],
-      ["🎯 Place your bets (60 seconds)", "<b>Double-tap any tile</b> (R, B, Jutt, Color, Run, Double Run, Trio) to bid your selected amount instantly — or single-tap a tile, pick an amount and tap <b>Bet</b>, or type <b>!bet r 500</b> / <b>!bet b 500</b> in chat (full names red/blue also work; hands: jutt, color, run, doublerun, tirel). Each bet is 🪙 <b>100–100,000</b>; bid unlimited times — limited only by your balance. You may even back both sides."],
-      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>R (Red · Crimson)</b> or <b>B (Blue · Himalaya)</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
+      ["🎯 Place your bets (60 seconds)", "<b>Double-tap any tile</b> (Red, Blue, J Jutt, C Color, R Run, D Double Run, T Tirel) to bid your selected amount instantly — or single-tap a tile, pick an amount and tap <b>Bet</b>, or type <b>!bet red 500</b> / <b>!bet blue 500</b> in chat (hands: <b>!bet j</b> Jutt, <b>!bet c</b> Color, <b>!bet r</b> Run, <b>!bet d</b> Double Run, <b>!bet t</b> Tirel — R means Run, never Red). Each bet is 🪙 <b>100–100,000</b>; bid unlimited times — limited only by your balance. You may even back both sides."],
+      ["🏆 Win & lose", "Cards flip one by one and the stronger three-card hand wins — no ties. <b>Red</b> or <b>Blue</b> pays <b>1.8× total</b> (stake included) when that side wins. Hand bets pay only when the <b>winning</b> side holds that hand: <b>Jutt/Pair 2.5× · Color (same suit) 10× · Run 15× · Double Run 100× · Trio/Tirel 150×</b>. Hand strength: Trio &gt; Double Run &gt; Run &gt; Color &gt; Pair &gt; High card."],
       ["💰 Payout & XP", "Winnings land together as one credit when the round settles. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
   },
@@ -16017,7 +16049,8 @@ function gameWinnersHTML(key) {
         !list.some(w => w.gameId === botGame.gameId)) {
       list.unshift({
         names: botGame.winners
-          .map(uid => botGame.players[uid] && botGame.players[uid].name)
+          .map(uid => botGame.players && botGame.players[uid] &&
+            botGame.players[uid].name)
           .filter(Boolean),
         side: botGame.winningSide, handName: botGame.winningHandName,
         pot: botGame.pot || 0,
@@ -16033,7 +16066,7 @@ function gameWinnersHTML(key) {
     return `<div class="game-winners-title">🏆 Recent winners</div>` +
       list.map(w => {
         const side = w.side
-          ? (w.side === "red" ? "🔴 R · Red" : "🔵 B · Blue") +
+          ? (w.side === "red" ? "🔴 Red" : "🔵 Blue") +
             (w.handName ? " · " + esc(w.handName) : "") + " — "
           : "";
         const names = (w.names || []).length
