@@ -5629,7 +5629,7 @@ function showView(name) {
 }
 
 
-/* ---------------- Swipe slide pager (v21k) ----------------
+/* ---------------- Swipe slide pager (v21l) ----------------
    Video-matched function, HeyChum design/order:
    Feed → Chatrooms → Friends in the second top bar, with open
    room/PM tabs after them. The adjacent page peeks in and both
@@ -5640,7 +5640,7 @@ function showView(name) {
    room swipe right -> Feed and swipe left -> Friends. A PM sits
    under Friends, so swipe right -> Chatrooms. Open room/PM tabs
    themselves stay open; swipe only changes the visible page. */
-/* v21k swipe navigation logic:start */
+/* v21l swipe navigation logic:start */
 const SWIPE_PAGER_VIEWS = ["feed", "chatrooms", "friends"];
 const SWIPE_VIEW_INDEX = {
   feed: 0, chatrooms: 1, room: 1, friends: 2, pm: 2
@@ -5720,7 +5720,7 @@ function swipeGestureDecision(input) {
     progress: swipePagerProgress(dx, width)
   };
 }
-/* v21k swipe navigation logic:end */
+/* v21l swipe navigation logic:end */
 
 let swipeNavState = null;
 let suppressSwipeClickUntil = 0;
@@ -5761,7 +5761,8 @@ function setTabPillGeometry(geometry, animate) {
   pill.style.width = geometry.width + "px";
   pill.style.height = geometry.height + "px";
   pill.style.transform = "translate3d(" + geometry.left + "px," +
-    geometry.top + "px,0)";
+    geometry.top + "px,0)" + (geometry.scaleX
+      ? " scaleX(" + geometry.scaleX + ")" : "");
   pill.classList.add("show");
   if (!animate) void pill.offsetWidth;
 }
@@ -5778,11 +5779,7 @@ function updateTabPill(scrollActive, animate) {
     setTabPillGeometry(null, false);
     return;
   }
-  if (swipeNavState && swipeNavState.locked) {
-    if (!swipeNavState.snapping)
-      applySwipePager(swipeNavState, swipeNavState.lastDx || 0);
-    return;
-  }
+  if (swipeNavState && swipeNavState.locked) return; // drag owns pill
   const active = activeTabElement();
   const geometry = tabGeometryInBar(active);
   setTabPillGeometry(geometry, animate !== false);
@@ -5846,23 +5843,11 @@ function renderSwipeTarget(view) {
     else if (view === "friends") renderFriends();
   } catch (e) { /* last rendered page still peeks in */ }
 }
-function clearSwipePageElement(el, hide) {
-  if (!el) return;
-  el.classList.remove("swipe-page", "swipe-page-current",
-    "swipe-page-target", "swipe-snapping");
-  el.style.left = "";
-  el.style.top = "";
-  el.style.width = "";
-  el.style.height = "";
-  el.style.transform = "";
-  if (hide) el.classList.add("hidden");
-}
-function setSwipePageBox(el, state, top, height) {
-  el.style.left = state.pageLeft + "px";
-  el.style.top = top + "px";
-  el.style.width = state.pageWidth + "px";
-  el.style.height = height + "px";
-}
+/* v21l track pager: adjacent pages are pre-rendered once at
+   lock into a horizontal track inside a fixed clip. During the
+   drag only transforms move (track, pill, header, tab bar) via
+   rAF — no left/top/width/height/scroll writes per move, which
+   was the v21l jank + blank side on the user's iPhone. */
 function prepareSwipePager(state) {
   const current = $("view-" + state.view);
   const bar = $("chat-tab-bar");
@@ -5873,15 +5858,52 @@ function prepareSwipePager(state) {
   state.pageWidth = rect.width || window.innerWidth;
   state.pageHeight = rect.height ||
     Math.max(0, window.innerHeight - rect.top);
+  state.index = swipePagerIndex(state.view);
+  state.baseX = -state.index * state.pageWidth;
   state.startBarScroll = bar.scrollLeft;
   state.currentTabGeometry = tabGeometryInBar(activeTabElement());
+  state.tabGeometries = {};
+  SWIPE_PAGER_VIEWS.forEach(v => {
+    state.tabGeometries[v] = tabGeometryInBar(mainTabElement(v));
+  });
   state.listenerStart = listeners.length;
-  state.preparedTargets = {};
-  current.classList.add("swipe-page", "swipe-page-current");
-  setSwipePageBox(current, state, state.pageTop, state.pageHeight);
+  // Pre-render both neighbours BEFORE the first drag frame so
+  // no render work happens mid-drag; the track then always has
+  // a real page on each side — never a blank gap.
+  const slotViews = SWIPE_PAGER_VIEWS.slice();
+  slotViews[state.index] = state.view;
+  slotViews.forEach(v => {
+    if (v !== state.view) renderSwipeTarget(v);
+  });
+  const clip = document.createElement("div");
+  clip.className = "swipe-clip";
+  clip.style.left = state.pageLeft + "px";
+  clip.style.top = state.pageTop + "px";
+  clip.style.width = state.pageWidth + "px";
+  clip.style.height = state.pageHeight + "px";
+  const track = document.createElement("div");
+  track.className = "swipe-track";
+  track.style.width = (state.pageWidth * slotViews.length) + "px";
+  clip.appendChild(track);
+  document.body.appendChild(clip);
+  state.clip = clip;
+  state.track = track;
+  state.slots = slotViews.map(v => {
+    const el = $("view-" + v);
+    const placeholder = document.createComment("swipe-slot-" + v);
+    el.parentNode.insertBefore(placeholder, el);
+    const scrollTop = el.scrollTop;
+    el.classList.remove("hidden");
+    el.classList.add("swipe-slot");
+    el.style.width = state.pageWidth + "px";
+    track.appendChild(el);
+    el.scrollTop = scrollTop;
+    return { view: v, el, placeholder, scrollTop };
+  });
   document.body.classList.add("swipe-nav-active");
-  // Room/PM hide the app header; Feed/Chatrooms/Friends show it.
-  // Grow it back in proportion to the drag so the snap has no jump.
+  // Room/PM hide the app header; it slides back as a fixed
+  // overlay (transform only) while the tab bar + clip shift
+  // down the same amount, so commit has no vertical jump.
   const header = $("app-header");
   state.headerWasHidden = !!(header &&
     header.classList.contains("hidden"));
@@ -5889,79 +5911,58 @@ function prepareSwipePager(state) {
   if (state.headerWasHidden && header) {
     header.classList.remove("hidden");
     header.classList.add("swipe-header-peek");
-    header.style.height = "0px";
-    header.style.opacity = "0";
-    state.headerHeight = header.scrollHeight || 73;
+    header.style.transform = "translate3d(0,-100%,0)";
+    state.headerHeight = header.offsetHeight || 73;
+    bar.classList.add("swipe-bar-shift");
   }
+  track.style.transform =
+    "translate3d(" + state.baseX + "px,0,0)";
   return true;
 }
-function prepareSwipeTarget(state, target, direction) {
-  if (state.target === target && state.direction === direction) return;
-  if (state.targetEl) clearSwipePageElement(state.targetEl, true);
-  state.target = target;
-  state.direction = direction;
-  state.targetEl = target ? $("view-" + target) : null;
-  state.targetTabGeometry = target
-    ? tabGeometryInBar(mainTabElement(target)) : null;
-  state.desiredBarScroll = state.targetTabGeometry
-    ? desiredTabBarScroll(state.targetTabGeometry)
-    : state.startBarScroll;
-  if (!state.targetEl) return;
-  const el = state.targetEl;
-  el.classList.remove("hidden");
-  el.classList.add("swipe-page", "swipe-page-target");
-  setSwipePageBox(el, state, state.pageTop, state.pageHeight);
-  el.style.transform = "translate3d(" +
-    (direction > 0 ? state.pageWidth : -state.pageWidth) + "px,0,0)";
-  if (!state.preparedTargets[target]) {
-    state.preparedTargets[target] = true;
-    renderSwipeTarget(target);
-  }
-}
 function applySwipePager(state, dx) {
-  if (!state || !state.locked) return;
+  if (!state || !state.locked || !state.track) return;
   const direction = dx < 0 ? 1 : dx > 0 ? -1 : state.direction || 0;
   const target = direction ? swipeTargetFor(state.view, direction) : null;
-  prepareSwipeTarget(state, target, direction);
+  state.target = target;
+  state.direction = direction;
   const offsets = swipePageOffsets(dx, state.pageWidth,
     direction, !!target);
   const progress = offsets.progress;
-  const headerDelta = state.headerWasHidden
-    ? state.headerHeight * progress : 0;
-  const top = state.pageTop + headerDelta;
-  const height = Math.max(0, state.pageHeight - headerDelta);
-  const current = $("view-" + state.view);
-  if (current) {
-    setSwipePageBox(current, state, top, height);
-    current.style.transform =
-      "translate3d(" + offsets.current + "px,0,0)";
-  }
-  if (state.targetEl && offsets.target != null) {
-    setSwipePageBox(state.targetEl, state, top, height);
-    state.targetEl.style.transform =
-      "translate3d(" + offsets.target + "px,0,0)";
-  }
+  state.track.style.transform = "translate3d(" +
+    (state.baseX + offsets.current) + "px,0,0)";
   if (state.headerWasHidden) {
+    const delta = state.headerHeight * progress;
+    state.clip.style.transform = "translate3d(0," + delta + "px,0)";
     const header = $("app-header");
-    if (header) {
-      header.style.height = headerDelta + "px";
-      header.style.opacity = String(progress);
-    }
-  }
-  // One pill only: it slides/stretches with the finger between
-  // the current tab (main or open chat) and the target main tab.
-  if (target && state.currentTabGeometry && state.targetTabGeometry) {
-    setTabPillGeometry(swipePillGeometry(
-      state.currentTabGeometry, state.targetTabGeometry, progress),
-      false);
+    if (header) header.style.transform =
+      "translate3d(0," + (-(1 - progress) * 100) + "%,0)";
     const bar = $("chat-tab-bar");
-    if (bar) bar.scrollLeft = state.startBarScroll +
-      (state.desiredBarScroll - state.startBarScroll) * progress;
-  } else if (state.currentTabGeometry) {
-    setTabPillGeometry(state.currentTabGeometry, false);
+    if (bar) bar.style.transform = "translate3d(0," + delta + "px,0)";
+  }
+  // Pill follows the same progress, transform-only: fixed width
+  // from the current tab, scaleX stretches to the target width.
+  const from = state.currentTabGeometry;
+  const to = target ? state.tabGeometries[target] : null;
+  if (from && to) {
+    const g = swipePillGeometry(from, to, progress);
+    setTabPillGeometry({
+      left: g.left, top: g.top, width: from.width,
+      height: g.height, scaleX: g.width / from.width
+    }, false);
+  } else if (from) {
+    setTabPillGeometry(from, false);
   }
   state.lastDx = dx;
   state.progress = progress;
+}
+function scheduleSwipeApply(state, dx) {
+  state.pendingDx = dx;
+  if (state.raf) return;
+  state.raf = requestAnimationFrame(() => {
+    state.raf = 0;
+    if (swipeNavState === state && !state.snapping)
+      applySwipePager(state, state.pendingDx);
+  });
 }
 function detachSwipePreRenderListeners(state) {
   if (!state || state.listenerStart == null) return;
@@ -5973,95 +5974,91 @@ function detachSwipePreRenderListeners(state) {
 }
 function cleanupSwipePager(state, committedTarget) {
   document.body.classList.remove("swipe-nav-active");
-  const current = $("view-" + state.view);
-  clearSwipePageElement(current, !!committedTarget);
-  if (state.targetEl)
-    clearSwipePageElement(state.targetEl,
-      state.target !== committedTarget);
+  (state.slots || []).forEach(slot => {
+    slot.placeholder.parentNode.insertBefore(slot.el, slot.placeholder);
+    slot.placeholder.remove();
+    slot.el.classList.remove("swipe-slot");
+    slot.el.style.width = "";
+    slot.el.classList.toggle("hidden",
+      slot.view !== (committedTarget || state.view));
+    slot.el.scrollTop = slot.scrollTop;
+  });
+  if (state.clip) state.clip.remove();
+  state.clip = state.track = null;
   const header = $("app-header");
   if (header) {
-    header.classList.remove("swipe-header-peek");
-    header.style.height = "";
-    header.style.opacity = "";
+    header.classList.remove("swipe-header-peek",
+      "swipe-header-snapping");
+    header.style.transform = "";
     if (!committedTarget && state.headerWasHidden)
       header.classList.add("hidden");
+  }
+  const bar = $("chat-tab-bar");
+  if (bar) {
+    bar.classList.remove("swipe-bar-shift", "swipe-bar-snapping");
+    bar.style.transform = "";
   }
   if (!committedTarget) detachSwipePreRenderListeners(state);
 }
 function settleSwipePager(state, decision) {
   const commit = !!(decision && decision.ready && decision.target);
-  const target = commit ? decision.target : state.target;
-  const direction = (decision && decision.direction) ||
-    state.direction || 1;
+  const target = commit ? decision.target : state.view;
   state.snapping = true;
-  const remaining = commit
-    ? state.pageWidth * (1 - (state.progress || 0))
-    : state.pageWidth * (state.progress || 0);
-  const duration = swipeReducedMotion() ? 0
-    : Math.max(170, Math.min(330, Math.round(remaining * 0.72)));
-  const current = $("view-" + state.view);
-  [current, state.targetEl].forEach(el => {
-    if (!el) return;
-    el.classList.add("swipe-snapping");
-    el.style.transitionDuration = duration + "ms";
-  });
-  const header = $("app-header");
-  if (header && state.headerWasHidden) {
-    header.classList.add("swipe-header-snapping");
-    header.style.transitionDuration = duration + "ms";
-    header.style.height = (commit ? state.headerHeight : 0) + "px";
-    header.style.opacity = commit ? "1" : "0";
+  if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
+  const duration = (swipeReducedMotion() || state.instantSnap)
+    ? 0 : 240;
+  const targetIndex = commit
+    ? SWIPE_PAGER_VIEWS.indexOf(target) : state.index;
+  if (state.track) {
+    if (duration) state.track.classList.add("swipe-snapping");
+    state.track.style.transform = "translate3d(" +
+      (-targetIndex * state.pageWidth) + "px,0,0)";
   }
-  const top = state.pageTop +
-    (commit && state.headerWasHidden ? state.headerHeight : 0);
-  const height = Math.max(0, state.pageHeight -
-    (commit && state.headerWasHidden ? state.headerHeight : 0));
-  if (current) {
-    setSwipePageBox(current, state, top, height);
-    current.style.transform = "translate3d(" +
-      (commit ? -direction * state.pageWidth : 0) + "px,0,0)";
+  const headerProgress = commit ? 1 : 0;
+  if (state.headerWasHidden) {
+    const delta = state.headerHeight * headerProgress;
+    const header = $("app-header");
+    const bar = $("chat-tab-bar");
+    if (duration) {
+      if (header) header.classList.add("swipe-header-snapping");
+      if (bar) bar.classList.add("swipe-bar-snapping");
+      if (state.clip) {
+        state.clip.style.transition =
+          "transform .24s cubic-bezier(.22,.8,.28,1)";
+      }
+    }
+    if (state.clip)
+      state.clip.style.transform = "translate3d(0," + delta + "px,0)";
+    if (header) header.style.transform =
+      "translate3d(0," + (-(1 - headerProgress) * 100) + "%,0)";
+    if (bar) bar.style.transform = "translate3d(0," + delta + "px,0)";
   }
-  if (state.targetEl) {
-    setSwipePageBox(state.targetEl, state, top, height);
-    state.targetEl.style.transform = "translate3d(" +
-      (commit ? 0 : direction * state.pageWidth) + "px,0,0)";
-  }
-  const pillGeometry = commit ? state.targetTabGeometry
-    : state.currentTabGeometry;
-  if (pillGeometry) {
-    const pill = $("tab-active-pill");
-    if (pill) pill.style.transitionDuration = duration + "ms";
-    setTabPillGeometry(pillGeometry, true);
+  const from = state.currentTabGeometry;
+  const to = commit ? state.tabGeometries[target] : null;
+  if (from) {
+    setTabPillGeometry(to ? {
+      left: to.left, top: to.top, width: from.width,
+      height: to.height, scaleX: to.width / from.width
+    } : from, duration > 0);
   }
   const bar = $("chat-tab-bar");
-  if (bar) {
-    const left = commit ? state.desiredBarScroll
-      : state.startBarScroll;
+  if (bar && to) {
+    const left = desiredTabBarScroll(to);
     try {
-      bar.scrollTo({ left,
-        behavior: duration ? "smooth" : "auto" });
+      bar.scrollTo({ left, behavior: duration ? "smooth" : "auto" });
     } catch (e) { bar.scrollLeft = left; }
   }
   const done = () => {
     if (swipeNavState !== state) return;
     swipeNavState = null;
-    if (header) {
-      header.classList.remove("swipe-header-snapping");
-      header.style.transitionDuration = "";
-    }
-    [current, state.targetEl].forEach(el => {
-      if (el) el.style.transitionDuration = "";
-    });
-    const pill = $("tab-active-pill");
-    if (pill) pill.style.transitionDuration = "";
     if (commit) {
       const active = document.activeElement;
       if (active && active.blur &&
           active.matches("input, textarea, select, [contenteditable]"))
         active.blur();
+      cleanupSwipePager(state, target);
       userNavSeq++;
       showView(target);
-      cleanupSwipePager(state, target);
       scheduleTabPillUpdate(true);
     } else {
       cleanupSwipePager(state, null);
@@ -6078,14 +6075,12 @@ function cancelSwipeNav(animate) {
     swipeNavState = null;
     return;
   }
+  if (animate === false) state.instantSnap = true;
   settleSwipePager(state, {
     ready: false, target: null,
     direction: state.direction, dx: state.lastDx || 0
   });
-  if (animate === false && swipeNavState === state) {
-    // Resize/orientation/visibility: finish the settle instantly.
-    state.progress = 0;
-  }
+
 }
 function finishSwipeNav(decision) {
   const state = swipeNavState;
@@ -6155,7 +6150,7 @@ function initSwipeNavigation() {
     state.velocityX = state.velocityX * 0.65 + segmentVelocity * 0.35;
     state.lastX = e.clientX;
     state.lastTime = t;
-    applySwipePager(state, dx);
+    scheduleSwipeApply(state, dx);
   }, { passive: false });
 
   const endPointer = (e, cancelled) => {
@@ -6168,6 +6163,7 @@ function initSwipeNavigation() {
     }
     const t = e.timeStamp || Date.now();
     const dx = e.clientX - state.startX;
+    if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
     applySwipePager(state, dx);
     finishSwipeNav(swipeGestureDecision({
       view: state.view, dx, dy: e.clientY - state.startY,
@@ -23441,7 +23437,7 @@ function init() {
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => showView(tab.dataset.tab)));
-  initSwipeNavigation(); // v21k pager + sliding top-tab pill
+  initSwipeNavigation(); // v21l pager + sliding top-tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
