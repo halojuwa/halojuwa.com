@@ -16,13 +16,16 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=20261221v21r">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://heychum-5cc41-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
+<link rel="dns-prefetch" href="https://heychum-5cc41.firebaseapp.com">
+<link rel="stylesheet" href="styles.css?v=20261221v21u">
 </head>
 <body>
 
 <!-- Splash until Firebase auth state resolves (no login flash on refresh) -->
 <div id="splash-screen" class="splash-screen">
-  <div class="logo-badge"><span class="logo-star">★</span> HeyChum <span class="logo-dot">●</span></div>
+  <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
   <p class="catchphrase">Chat, play and make friends</p>
   <div class="spinner splash-spinner"></div>
 </div>
@@ -30,7 +33,7 @@
 <!-- ===================== AUTH ===================== -->
 <div id="auth-screen" class="hidden">
   <header class="auth-header">
-    <div class="logo-badge"><span class="logo-star">★</span> HeyChum <span class="logo-dot">●</span></div>
+    <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
     <p class="catchphrase">Chat, play and make friends</p>
   </header>
 
@@ -134,7 +137,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><span class="logo-star">★</span> HeyChum <span class="header-version">v21r</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v21u</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -293,7 +296,7 @@
   <!-- FEED (home content merged on top) -->
   <section id="view-feed" class="view">
     <div class="home-hero">
-      <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
+      <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
       <button type="button" id="me-card" class="me-card" aria-label="Open my profile">
         <div id="me-avatar" class="avatar big">😀</div>
         <span class="me-info">
@@ -458,7 +461,7 @@
   <section id="view-menu" class="view hidden">
   <div class="menu-page-head">
     <button type="button" id="menu-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
-    <span class="menu-page-title">☰ Menu</span>
+    <span class="menu-page-title menu-brand"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span><span class="sr-only"> Menu</span></span>
     <button type="button" id="menu-close-btn" class="menu-close" aria-label="Close menu">✕</button>
   </div>
   <button id="menu-user-card" class="menu-user-card">
@@ -790,7 +793,7 @@
       <label class="field-label" for="contest-desc">Description</label>
       <textarea id="contest-desc" class="field" rows="3" maxlength="500" placeholder="Rules, how to join, anything players should know…"></textarea>
       <label class="field-label">Banner photo <span class="optional">(optional)</span></label>
-      <img id="contest-banner-preview" class="contest-banner-preview hidden" alt="Contest banner preview">
+      <img loading="lazy" decoding="async" id="contest-banner-preview" class="contest-banner-preview hidden" alt="Contest banner preview">
       <div class="contest-banner-actions">
         <button type="button" id="contest-banner-btn" class="btn-soft">📷 Add banner photo</button>
         <button type="button" id="contest-banner-remove-btn" class="btn-soft hidden">🗑️ Remove photo</button>
@@ -887,7 +890,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21r</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.21v21u</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -904,7 +907,7 @@
 <div id="install-modal" class="modal hidden">
   <div class="modal-card install-card">
     <button class="modal-close" data-close="install-modal">✕</button>
-    <img class="install-icon" src="icons/icon-192.png" alt="HeyChum app icon">
+    <img loading="lazy" decoding="async" class="install-icon" src="icons/icon-192.png" alt="HeyChum app icon">
     <h3>Install HeyChum</h3>
     <p class="auth-sub" id="install-modal-sub">Add HeyChum to your home screen. It opens full-screen like a real app — free, no app store.</p>
     <div id="install-ios-steps" class="install-steps hidden">
@@ -1965,10 +1968,10 @@
 <div id="about-modal" class="modal hidden">
   <div class="modal-card">
     <button class="modal-close" data-close="about-modal">✕</button>
-    <div class="logo-badge small"><span class="logo-star">★</span> HeyChum</div>
+    <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.21v21r</b></p>
+    <p class="about-line">Version <b>2026.12.21v21u</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2101,9 +2104,9 @@
   window.__hcMenu = { open: open, close: back, back: back, home: home };
 })();
 </script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="app.js?v=20261221v21r"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script defer src="app.js?v=20261221v21u"></script>
 </body>
 </html>
