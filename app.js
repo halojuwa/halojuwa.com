@@ -3241,36 +3241,50 @@ function planStockMerge(profile) {
     creditsAfter: (Number(p.credits) || 0) + amount };
 }
 async function mergeStockIntoCoins(uid, knownProfile) {
+  // v21g child writes: claim stockMerged flag, then idempotent
+  // credit (ledger key), then zero merchantStock. No whole-profile
+  // transaction, so rules v3 can lock protected fields.
   if (!uid || stockMergeInFlight.has(uid)) return 0;
   if (knownProfile && knownProfile.stockMerged &&
       !(Number(knownProfile.merchantStock) > 0)) return 0;
   stockMergeInFlight.add(uid);
   try {
-    await db.ref("users/" + uid).once("value").catch(() => null);
-    let mergedAmount = 0, creditsAfter = null;
-    const result = await db.ref("users/" + uid).transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      if (cur.stockMerged) { mergedAmount = 0; return cur; }
-      const plan = planStockMerge(cur);
-      mergedAmount = plan.amount;
-      creditsAfter = plan.creditsAfter;
-      return { ...cur, credits: plan.creditsAfter,
-        merchantStock: 0, stockMerged: true, stockMergedAt: now() };
-    });
-    if (!result.committed || !mergedAmount) return 0;
-    const after = creditsAfter != null ? creditsAfter
-      : Number(result.snapshot.val() &&
-          result.snapshot.val().credits) || 0;
-    recordCoinHistory(uid, mergedAmount, "stock_merge",
-      "🏪 Stock merged into coins", { balanceAfter: after });
+    const snap = await db.ref("users/" + uid).once("value")
+      .catch(() => null);
+    if (!snap || !snap.exists()) return 0;
+    const profile = snap.val() || {};
+    const amount = Math.max(0,
+      Math.floor(Number(profile.merchantStock) || 0));
+    if (!profile.stockMerged) {
+      let claimed = false;
+      const claim = await db.ref("users/" + uid + "/stockMerged")
+        .transaction(cur => {
+          if (cur) { claimed = false; return undefined; }
+          claimed = true; return true;
+        });
+      if (!claim.committed || !claimed) return 0;
+    } else if (!amount) return 0;
+    if (amount > 0) {
+      const ok = await creditUserOnce(uid, amount, 0,
+        "stock_merge_" + uid,
+        { type: "stock_merge",
+          label: "🏪 Stock merged into coins" });
+      if (!ok) return 0; // merchantStock kept; next login retries
+    }
+    await db.ref("users/" + uid).update({
+      merchantStock: 0, stockMerged: true, stockMergedAt: now() });
+    if (!amount) return 0;
+    const afterSnap = await db.ref("users/" + uid + "/credits")
+      .once("value").catch(() => null);
+    const after = afterSnap ? Number(afterSnap.val()) || 0 : 0;
     if (uid === myUid && me) {
       me.credits = after; me.merchantStock = 0; me.stockMerged = true;
       renderMe();
-      toast("🏪 Your selling stock (🪙 " + fmtCredits(mergedAmount) +
+      toast("🏪 Your selling stock (🪙 " + fmtCredits(amount) +
         ") was merged into your coins. One balance now: 🪙 " +
         fmtCredits(after), 5500);
     }
-    return mergedAmount;
+    return amount;
   } catch (e) { return 0; /* next login/panel retries */ }
   finally { stockMergeInFlight.delete(uid); }
 }
@@ -3727,70 +3741,74 @@ async function payTrailCommission(spendAmount, kindLabel) {
 // trigger re-runs see the buckets gone and pay nothing twice.
 const trailSettleInFlight = new Set();
 async function settleTrailPending(uid) {
+  // v21g child writes: each due bucket pays through the
+  // idempotent ledger credit first, then the bucket is deleted.
+  // A crash/retry re-runs the same ledger key and cannot
+  // double-pay; bucket removal is last.
   if (!uid || trailSettleInFlight.has(uid)) return 0;
   trailSettleInFlight.add(uid);
   try {
     const today = nepalDateStr(now());
-    await db.ref("users/" + uid).once("value").catch(() => null);
+    const snap = await db.ref("users/" + uid).once("value")
+      .catch(() => null);
+    if (!snap || !snap.exists()) return 0;
+    const profile = snap.val() || {};
+    if (!profile.trailPending) return 0;
+    const plan = trailPendingPlan(profile.trailPending, today);
+    if (!plan.due.length) return 0;
     let paid = 0;
-    const result = await db.ref("users/" + uid).transaction(cur => {
-      paid = 0;
-      if (!cur || typeof cur !== "object" || !cur.trailPending)
-        return cur;
-      const plan = trailPendingPlan(cur.trailPending, today);
-      if (!plan.due.length) return cur;
-      const next = { ...cur };
-      const pending = { ...cur.trailPending };
-      let balance = Number(cur.credits) || 0;
-      const history = { ...(cur.coinHistory || {}) };
-      const notifications = { ...(cur.notifications || {}) };
-      const ts = now();
-      for (const { date, amount } of plan.due) {
-        delete pending[date];
-        if (amount <= 0) continue;
-        const key = "trail_payout_" + date.replace(/-/g, "");
-        if (history[key]) continue; // already paid, just clear
-        balance += amount;
-        paid += amount;
-        history[key] = { amount, type: "trail",
+    for (const { date, amount } of plan.due) {
+      if (amount <= 0) {
+        await db.ref("users/" + uid + "/trailPending/" + date)
+          .remove().catch(() => {});
+        continue;
+      }
+      const key = "trail_payout_" + date.replace(/-/g, "");
+      const ok = await creditUserOnce(uid, amount, 0, key,
+        { type: "trail",
           label: "🏷️ Trail daily payout (5%) — " + date +
-            " Nepal",
-          balanceAfter: balance, ts };
-        notifications[key] = { icon: "🏷️",
-          title: "Trail payout received",
-          body: "You received 🪙 " + fmtCredits(amount) +
-            " trail commission (5%) for " + date +
-            ". See Merchant Panel → Tags & Trail.",
-          ts, read: false, type: "renewal",
-          fromUid: "", fromName: "HeyChum" };
+            " Nepal" });
+      if (!ok) continue; // bucket kept; retry later
+      paid += amount;
+      await db.ref("users/" + uid + "/notifications/" + key).set({
+        icon: "🏷️", title: "Trail payout received",
+        body: "You received 🪙 " + fmtCredits(amount) +
+          " trail commission (5%) for " + date +
+          ". See Merchant Panel → Tags & Trail.",
+        ts: now(), read: false, type: "renewal",
+        fromUid: "", fromName: "HeyChum" }).catch(() => {});
+      await db.ref("users/" + uid + "/trailPending/" + date)
+        .remove().catch(() => {});
+    }
+    if (paid > 0) {
+      await db.ref("users/" + uid + "/trailAllTime")
+        .transaction(cur => (Number(cur) || 0) + paid)
+        .catch(() => {});
+      // Renewal points count PAID trail only.
+      if (isSellerRole(profile.role) && profile.cycle &&
+          profile.cycle.start) {
+        await db.ref("users/" + uid + "/cycle")
+          .transaction(cur => {
+            if (!cur || typeof cur !== "object") return cur;
+            const cycle = { ...cur,
+              tasks: { ...(cur.tasks || {}) } };
+            cycle.tasks.trailCommission =
+              (Number(cycle.tasks.trailCommission) || 0) + paid;
+            cycle.trailCycle =
+              (Number(cycle.trailCycle) || 0) + paid;
+            cycle.points = renewalTaskPoints(cycle.tasks).total;
+            return cycle;
+          }).catch(() => {});
       }
-      next.trailPending = pending;
-      if (paid > 0) {
-        next.credits = balance;
-        next.coinHistory = history;
-        next.notifications = notifications;
-        next.trailAllTime =
-          (Number(cur.trailAllTime) || 0) + paid;
-        // Renewal points count PAID trail only.
-        if (isSellerRole(cur.role) && cur.cycle && cur.cycle.start) {
-          const cycle = { ...cur.cycle,
-            tasks: { ...(cur.cycle.tasks || {}) } };
-          cycle.tasks.trailCommission =
-            (Number(cycle.tasks.trailCommission) || 0) + paid;
-          cycle.trailCycle =
-            (Number(cycle.trailCycle) || 0) + paid;
-          cycle.points = renewalTaskPoints(cycle.tasks).total;
-          next.cycle = cycle;
-        }
-      }
-      return next;
-    });
-    if (result.committed && paid > 0 && uid === myUid && me) {
-      const fresh = result.snapshot.val() || {};
-      me.credits = Number(fresh.credits) || 0;
-      me.trailAllTime = Number(fresh.trailAllTime) || 0;
-      me.trailPending = fresh.trailPending || {};
-      if (fresh.cycle) me.cycle = fresh.cycle;
+    }
+    if (paid > 0 && uid === myUid && me) {
+      const fresh = await db.ref("users/" + uid).once("value")
+        .catch(() => null);
+      const v = fresh && fresh.exists() ? fresh.val() : {};
+      me.credits = Number(v.credits) || 0;
+      me.trailAllTime = Number(v.trailAllTime) || 0;
+      me.trailPending = v.trailPending || {};
+      if (v.cycle) me.cycle = v.cycle;
       renderMe();
       toast("🏷️ Trail payout received: 🪙 " + fmtCredits(paid) +
         " (5% daily, Nepal time)", 5500);
@@ -4753,8 +4771,8 @@ async function enterApp(user) {
     syncUpdates["users/" + myUid + "/pendingEmailSetAt"] = null;
     syncUpdates["users/" + myUid + "/pendingEmailSetBy"] = null;
     if (me.username)
-      syncUpdates["usernames/" + me.username] =
-        { uid: myUid, email: user.email };
+      syncUpdates["usernames/" + me.username + "/email"] =
+        user.email;
     try {
       await db.ref().update(syncUpdates);
       me.email = user.email;
@@ -6487,49 +6505,47 @@ async function buyVip(tierKey, btn) {
       " Star " + plan.label + " for 🪙 " + fmtCredits(plan.price) +
       " coins? VIP until " + fmtDate(plan.expiresAt) + ".")) return;
   vipBusy = true; renderVip();
-  let result = null;
   try {
+    // v21g child writes: fresh profile read, then ONE multi-path
+    // update (credits + vip + prefs/equipped) so rules v3 can see
+    // the payment in the same write as the VIP grant.
     const ts = now();
-    const tx = await db.ref("users/" + myUid).transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      const p = vipPurchasePlan(cur, tierKey, coinControl, ts);
-      if (!p || (Number(cur.credits) || 0) < p.price) return undefined;
-      const next = { ...cur };
-      next.credits = (Number(cur.credits) || 0) - p.price;
-      const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
-      next.vip = { tier: p.nextTier, expiresAt: p.expiresAt,
-        startedAt: oldVip.startedAt || ts, updatedAt: ts,
-        source: "coins", lastTierBought: tierKey };
-      next.vipPrefs = { rainbowName: true, grandEntrance: true,
-        quietEntry: false, ...(cur.vipPrefs || {}) };
-      // Auto-wear the exclusive set unless a bought frame/bubble
-      // is already worn (VIP items can be re-equipped in Store).
-      const frame = frameById(cur.equippedFrame);
-      if (!cur.equippedFrame || (frame && frame.vipTier))
-        next.equippedFrame = VIP_TIERS[p.nextTier].frameId;
-      const bubble = bubbleById(cur.equippedBubble);
-      if (!cur.equippedBubble || (bubble && bubble.vipTier))
-        next.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
-      result = { plan: p, after: next.credits, vip: next.vip,
-        equippedFrame: next.equippedFrame,
-        equippedBubble: next.equippedBubble, vipPrefs: next.vipPrefs };
-      return next;
-    });
-    if (!tx.committed || !result)
+    const snap = await db.ref("users/" + myUid).once("value");
+    const cur = snap.exists() ? snap.val() : null;
+    if (!cur) return toast("⭐ VIP buy failed — try again.");
+    const p = vipPurchasePlan(cur, tierKey, coinControl, ts);
+    if (!p || (Number(cur.credits) || 0) < p.price)
       return toast("⭐ VIP buy failed — check your coin balance.");
-    me.credits = result.after;
-    me.vip = result.vip;
-    me.vipPrefs = result.vipPrefs;
-    me.equippedFrame = result.equippedFrame;
-    me.equippedBubble = result.equippedBubble;
-    recordCoinHistory(myUid, -result.plan.price, "vip_buy",
-      "⭐ Star VIP: " + result.plan.label + " " + result.plan.days +
-      " days (until " + fmtDate(result.plan.expiresAt) + ")",
-      { balanceAfter: result.after });
-    await applyStoreToHouseBank(result.plan.price,
-      "Star VIP " + result.plan.label);
-    toast("⭐ Star " + VIP_TIERS[result.plan.nextTier].label +
-      " VIP active until " + fmtDate(result.plan.expiresAt) + " 🎉", 5000);
+    const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
+    const vip = { tier: p.nextTier, expiresAt: p.expiresAt,
+      startedAt: oldVip.startedAt || ts, updatedAt: ts,
+      source: "coins", lastTierBought: tierKey };
+    const vipPrefs = { rainbowName: true, grandEntrance: true,
+      quietEntry: false, ...(cur.vipPrefs || {}) };
+    const updates = {
+      credits: (Number(cur.credits) || 0) - p.price,
+      vip, vipPrefs };
+    // Auto-wear the exclusive set unless a bought frame/bubble
+    // is already worn (VIP items can be re-equipped in Store).
+    const frame = frameById(cur.equippedFrame);
+    if (!cur.equippedFrame || (frame && frame.vipTier))
+      updates.equippedFrame = VIP_TIERS[p.nextTier].frameId;
+    const bubble = bubbleById(cur.equippedBubble);
+    if (!cur.equippedBubble || (bubble && bubble.vipTier))
+      updates.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
+    await db.ref("users/" + myUid).update(updates);
+    me.credits = updates.credits;
+    me.vip = vip;
+    me.vipPrefs = vipPrefs;
+    if (updates.equippedFrame) me.equippedFrame = updates.equippedFrame;
+    if (updates.equippedBubble) me.equippedBubble = updates.equippedBubble;
+    recordCoinHistory(myUid, -p.price, "vip_buy",
+      "⭐ Star VIP: " + p.label + " " + p.days +
+      " days (until " + fmtDate(p.expiresAt) + ")",
+      { balanceAfter: updates.credits });
+    await applyStoreToHouseBank(p.price, "Star VIP " + p.label);
+    toast("⭐ Star " + VIP_TIERS[p.nextTier].label +
+      " VIP active until " + fmtDate(p.expiresAt) + " 🎉", 5000);
     renderMe(); refreshFrameViews();
   } catch (e) {
     toast("⭐ VIP buy failed. Check connection and try again.");
@@ -6547,30 +6563,24 @@ async function claimVipDaily() {
     renderVip(); return;
   }
   vipBusy = true; renderVip();
-  let claimed = null;
   try {
-    const ts = now();
-    const tx = await db.ref("users/" + myUid).transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      const p = vipDailyClaimPlan(cur, coinControl, ts);
-      if (!p.ok) return undefined;
-      const next = { ...cur };
-      next.credits = (Number(cur.credits) || 0) + p.amount;
-      next.vipDailyClaimDate = p.today;
-      next.vipDailyClaimTier = p.vip.tier;
-      claimed = { amount: p.amount, after: next.credits,
-        today: p.today, tier: p.vip.tier };
-      return next;
-    });
-    if (!tx.committed || !claimed)
-      return toast("✓ VIP daily coins already claimed today");
-    me.credits = claimed.after;
-    me.vipDailyClaimDate = claimed.today;
-    me.vipDailyClaimTier = claimed.tier;
-    recordCoinHistory(myUid, claimed.amount, "vip_daily",
-      "⭐ Star VIP daily coins (" + VIP_TIERS[claimed.tier].label + ")",
-      { balanceAfter: claimed.after });
-    toast("🪙 +" + fmtCredits(claimed.amount) + " VIP daily coins 🎉");
+    // v21g: idempotent ledger credit (one per Nepal day + tier),
+    // then claim-date child fields. Retry cannot double-pay.
+    const ok = await creditUserOnce(myUid, plan.amount, 0,
+      "vip_daily_" + plan.today + "_" + plan.vip.tier,
+      { type: "vip_daily",
+        label: "⭐ Star VIP daily coins (" +
+          VIP_TIERS[plan.vip.tier].label + ")" });
+    if (!ok) return toast("Could not claim VIP coins. Try again.");
+    await db.ref("users/" + myUid).update({
+      vipDailyClaimDate: plan.today,
+      vipDailyClaimTier: plan.vip.tier }).catch(() => {});
+    const fresh = await db.ref("users/" + myUid + "/credits")
+      .once("value").catch(() => null);
+    if (fresh) me.credits = Number(fresh.val()) || 0;
+    me.vipDailyClaimDate = plan.today;
+    me.vipDailyClaimTier = plan.vip.tier;
+    toast("🪙 +" + fmtCredits(plan.amount) + " VIP daily coins 🎉");
     renderMe();
   } catch (e) {
     toast("Could not claim VIP coins. Try again.");
@@ -7902,8 +7912,7 @@ async function completePendingEmailChange() {
     updates["users/" + myUid + "/pendingEmailSetAt"] = null;
     updates["users/" + myUid + "/pendingEmailSetBy"] = null;
     if (me.username)
-      updates["usernames/" + me.username] =
-        { uid: myUid, email: pending };
+      updates["usernames/" + me.username + "/email"] = pending;
     await db.ref().update(updates).catch(() => {});
     me.email = pending;
     me.emailVerified = false;
@@ -10032,21 +10041,25 @@ function giftReward(price, hasReceiver) {
 // coin history. Best-effort like the other gift side-effects:
 // a failure here must not undo the gift itself.
 async function creditGiftReceiver(target, gift, reward) {
+  // v21g child writes: credits tx, then xp tx + level.
   try {
-    let balanceAfter = null;
-    const result = await db.ref("users/" + target.uid)
-      .transaction(cur => {
-        if (!cur || typeof cur !== "object") return cur;
-        const xp = (Number(cur.xp) || 0) + reward.receiverXP;
-        balanceAfter = (Number(cur.credits) || 0) + reward.coins;
-        return { ...cur, credits: balanceAfter, xp,
-          level: levelFromXP(xp) };
-      });
-    if (!result.committed) return false;
+    const creditTx = await db.ref("users/" + target.uid + "/credits")
+      .transaction(cur => (Number(cur) || 0) + reward.coins,
+        null, false);
+    if (!creditTx.committed) return false;
+    const balanceAfter = Number(creditTx.snapshot.val()) || 0;
+    if (reward.receiverXP) {
+      const xpTx = await db.ref("users/" + target.uid + "/xp")
+        .transaction(cur => (Number(cur) || 0) + reward.receiverXP,
+          null, false).catch(() => null);
+      if (xpTx && xpTx.committed)
+        await db.ref("users/" + target.uid + "/level")
+          .set(levelFromXP(Number(xpTx.snapshot.val()) || 0))
+          .catch(() => {});
+    }
     recordCoinHistory(target.uid, reward.coins, "gift_received",
       "🎁 Gift reward (" + formatCoinPercent(coinControl.giftReceiverPercent) + "%): " + gift.emoji + " " + gift.name +
-      " from " + me.username,
-      balanceAfter != null ? { balanceAfter } : {});
+      " from " + me.username, { balanceAfter });
     return true;
   } catch (e) { return false; }
 }
@@ -11239,54 +11252,63 @@ async function checkDailyStreak() {
   streakCheckInFlight = true;
   const uid = myUid;
   try {
-    await db.ref("users/" + uid).once("value").catch(() => null);
+    // v21g child writes: streak-node transaction claims today
+    // (only one tab/device wins), bonus pays through the
+    // idempotent ledger credit, then bonus fields update.
+    await db.ref("users/" + uid + "/streak").once("value")
+      .catch(() => null);
+    let plan = null;
+    const result = await db.ref("users/" + uid + "/streak")
+      .transaction(cur => {
+        plan = null;
+        const prev = cur && typeof cur === "object" ? cur : {};
+        const p = planStreak(prev, today,
+          coinControl.pauseBonuses ? {} : streakBonuses());
+        if (!p.changed) return cur;
+        plan = p;
+        return { ...prev, count: p.count, lastDate: today,
+          best: Math.max(Number(prev.best) || 0, p.count),
+          updatedAt: now() };
+      });
+    if (!result.committed || uid !== myUid) return;
+    streakCheckedDate = today;
+    if (result.snapshot.exists())
+      me.streak = result.snapshot.val() || me.streak;
     let claim = null;
-    const result = await db.ref("users/" + uid).transaction(cur => {
-      claim = null;
-      if (!cur || typeof cur !== "object") return cur;
-      const plan = planStreak(cur.streak, today,
-        coinControl.pauseBonuses ? {} : streakBonuses());
-      if (!plan.changed) return cur;
-      const prevStreak = cur.streak || {};
-      const next = { ...cur, streak: { ...prevStreak,
-        count: plan.count, lastDate: today,
-        best: Math.max(Number(prevStreak.best) || 0, plan.count),
-        updatedAt: now() } };
-      if (plan.bonus && !(cur.coinHistory &&
-          cur.coinHistory[plan.claimKey])) {
-        const balanceAfter = (Number(cur.credits) || 0) + plan.bonus;
+    if (plan && plan.bonus) {
+      const ok = await creditUserOnce(uid, plan.bonus, 0,
+        plan.claimKey,
+        { type: "streak",
+          label: "🔥 " + plan.cycleDay + "-day streak bonus" });
+      if (ok) {
         const ts = now();
-        next.credits = balanceAfter;
-        next.coinHistory = { ...(cur.coinHistory || {}),
-          [plan.claimKey]: { amount: plan.bonus, type: "streak",
-            label: "🔥 " + plan.cycleDay + "-day streak bonus",
-            balanceAfter, ts } };
-        next.notifications = { ...(cur.notifications || {}),
-          [plan.claimKey]: { icon: "🔥",
-            title: plan.cycleDay + "-day streak bonus!",
-            body: "You received 🪙 " + fmtCredits(plan.bonus) +
-              " coins for logging in " + plan.count +
-              " days in a row 🔥",
-            ts, read: false, type: "streak",
-            fromUid: "", fromName: "HeyChum" } };
-        next.streak.lastBonusDate = today;
-        next.streak.lastBonusCycleDay = plan.cycleDay;
-        next.streak.totalBonusEarned =
-          (Number(prevStreak.totalBonusEarned) || 0) + plan.bonus;
+        await db.ref("users/" + uid + "/notifications/" +
+          plan.claimKey).set({
+          icon: "🔥",
+          title: plan.cycleDay + "-day streak bonus!",
+          body: "You received 🪙 " + fmtCredits(plan.bonus) +
+            " coins for logging in " + plan.count +
+            " days in a row 🔥",
+          ts, read: false, type: "streak",
+          fromUid: "", fromName: "HeyChum" }).catch(() => {});
+        await db.ref("users/" + uid + "/streak").update({
+          lastBonusDate: today,
+          lastBonusCycleDay: plan.cycleDay }).catch(() => {});
+        await db.ref("users/" + uid +
+          "/streak/totalBonusEarned")
+          .transaction(cur => (Number(cur) || 0) + plan.bonus)
+          .catch(() => {});
+        const fresh = await db.ref("users/" + uid + "/credits")
+          .once("value").catch(() => null);
+        const balanceAfter = fresh
+          ? Number(fresh.val()) || 0 : me.credits;
+        me.credits = balanceAfter;
         claim = { cycleDay: plan.cycleDay, count: plan.count,
           amount: plan.bonus, balanceAfter };
       }
-      return next;
-    });
-    if (!result.committed || uid !== myUid) return;
-    const fresh = result.snapshot.val();
-    if (fresh) {
-      me.streak = fresh.streak || me.streak;
-      if (claim) me.credits = claim.balanceAfter;
-      streakCheckedDate = today;
-      renderMe();
-      if (currentViewName === "profile") renderProfile();
     }
+    renderMe();
+    if (currentViewName === "profile") renderProfile();
     if (claim) openStreakSheet(me, true, claim);
   } catch (e) { /* next open / visibility change retries */ }
   finally { streakCheckInFlight = false; }
@@ -14252,75 +14274,105 @@ function botPlayerSnapshot() {
     role: me.role || "", level: levelFromXP(me.xp)
   };
 }
-function pruneBotLedger(ledger) {
-  const entries = Object.entries(ledger || {})
-    .sort((a, b) => ((a[1] && a[1].ts) || 0) - ((b[1] && b[1].ts) || 0));
-  entries.slice(0, Math.max(0, entries.length - 200)).forEach(([key]) => {
-    delete ledger[key];
+/* v21g ledger claim: botGameLedger/{key} transaction claims the
+   key (pending + token). Done keys never re-apply. A pending
+   key older than 60s may be taken over (crashed completer). */
+async function claimLedgerKey(uid, ledgerKey, entry) {
+  const token = Math.random().toString(36).slice(2, 10) + now();
+  const ref = db.ref("users/" + uid + "/botGameLedger/" + ledgerKey);
+  await ref.once("value").catch(() => null);
+  let state = "pending";
+  const result = await ref.transaction(cur => {
+    if (!cur || typeof cur !== "object") {
+      state = "claimed";
+      return { ...entry, pending: true, token, ts: now() };
+    }
+    if (cur.pending && now() - (Number(cur.ts) || 0) > 60000) {
+      state = "claimed";
+      return { ...cur, ...entry, pending: true, token, ts: now() };
+    }
+    state = cur.pending ? "pending" : "done";
+    return cur;
   });
-  return ledger;
+  return result.committed ? state : "pending";
 }
-function pruneCoinHistory(history) {
-  const entries = Object.entries(history || {})
-    .sort((a, b) => ((a[1] && a[1].ts) || 0) - ((b[1] && b[1].ts) || 0));
-  entries.slice(0, Math.max(0, entries.length - 200)).forEach(([key]) => {
-    delete history[key];
+async function finishLedgerKey(uid, ledgerKey) {
+  await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+    .update({ pending: null, token: null }).catch(() => {});
+  pruneChildMap(uid, "botGameLedger").catch(() => {});
+}
+async function pruneChildMap(uid, child) {
+  const snap = await db.ref("users/" + uid + "/" + child)
+    .once("value").catch(() => null);
+  if (!snap || !snap.exists()) return;
+  const entries = Object.entries(snap.val() || {})
+    .sort((a, b) => ((a[1] && a[1].ts) || 0) -
+      ((b[1] && b[1].ts) || 0));
+  const excess = entries.slice(0, Math.max(0, entries.length - 200));
+  if (!excess.length) return;
+  const updates = {};
+  excess.forEach(([key]) => {
+    updates["users/" + uid + "/" + child + "/" + key] = null;
   });
-  return history;
+  await db.ref().update(updates).catch(() => {});
 }
-function addHistoryInProfile(profile, ledgerKey, amount, history) {
+async function writeLedgerHistory(uid, ledgerKey, amount,
+    balanceAfter, history) {
   if (!history) return;
-  profile.coinHistory = profile.coinHistory || {};
-  const key = "h_" + String(ledgerKey).replace(/[^a-zA-Z0-9_-]/g, "_");
-  if (!profile.coinHistory[key]) {
-    profile.coinHistory[key] = {
-      amount, type: history.type || "other",
-      label: history.label || "Coin change",
-      balanceAfter: profile.credits || 0, ts: now()
-    };
-  }
-  pruneCoinHistory(profile.coinHistory);
+  const key = "h_" + String(ledgerKey)
+    .replace(/[^a-zA-Z0-9_-]/g, "_");
+  await db.ref("users/" + uid + "/coinHistory/" + key).set({
+    amount, type: history.type || "other",
+    label: history.label || "Coin change",
+    balanceAfter, ts: now() }).catch(() => {});
+  pruneChildMap(uid, "coinHistory").catch(() => {});
 }
 async function debitCreditsOnce(amount, ledgerKey, history) {
-  const ref = db.ref("users/" + myUid);
-  await ref.once("value"); // prime the local cache before transacting
-  const result = await ref.transaction((profile) => {
-    if (!profile) return;
-    const next = botClone(profile);
-    next.botGameLedger = next.botGameLedger || {};
-    if (next.botGameLedger[ledgerKey]) return next;
-    if ((next.credits || 0) < amount) return;
-    next.credits = (next.credits || 0) - amount;
-    next.botGameLedger[ledgerKey] = { amount: -amount, ts: now() };
-    pruneBotLedger(next.botGameLedger);
-    addHistoryInProfile(next, ledgerKey, -amount, history);
-    return next;
-  });
-  if (result.committed && result.snapshot.exists()) {
-    me.credits = result.snapshot.val().credits || 0;
-    renderMe();
+  const state = await claimLedgerKey(myUid, ledgerKey,
+    { amount: -amount, xp: 0 });
+  if (state === "done") return true;
+  if (state !== "claimed") return false;
+  const result = await db.ref("users/" + myUid + "/credits")
+    .transaction(cur => {
+      const balance = Number(cur) || 0;
+      return balance < amount ? undefined : balance - amount;
+    }, null, false).catch(() => null);
+  if (!result || !result.committed) {
+    // Insufficient / failed: release the claim so a later retry
+    // (after topping up) can debit.
+    await db.ref("users/" + myUid + "/botGameLedger/" + ledgerKey)
+      .remove().catch(() => {});
+    return false;
   }
-  return result.committed;
+  const after = Number(result.snapshot.val()) || 0;
+  await writeLedgerHistory(myUid, ledgerKey, -amount, after, history);
+  await finishLedgerKey(myUid, ledgerKey);
+  me.credits = after;
+  renderMe();
+  return true;
 }
 async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
-  const ref = db.ref("users/" + uid);
-  await ref.once("value");
-  const result = await ref.transaction((profile) => {
-    if (!profile) return;
-    const next = botClone(profile);
-    next.botGameLedger = next.botGameLedger || {};
-    if (next.botGameLedger[ledgerKey]) return next;
-    next.credits = (next.credits || 0) + amount;
-    if (xp) {
-      next.xp = (next.xp || 0) + xp;
-      next.level = levelFromXP(next.xp);
-    }
-    next.botGameLedger[ledgerKey] = { amount, xp: xp || 0, ts: now() };
-    pruneBotLedger(next.botGameLedger);
-    addHistoryInProfile(next, ledgerKey, amount, history);
-    return next;
-  });
-  return result.committed;
+  const state = await claimLedgerKey(uid, ledgerKey,
+    { amount, xp: xp || 0 });
+  if (state === "done") return true;
+  if (state !== "claimed") return false;
+  const result = await db.ref("users/" + uid + "/credits")
+    .transaction(cur => (Number(cur) || 0) + amount, null, false)
+    .catch(() => null);
+  if (!result || !result.committed) return false; // pending: retry
+  const after = Number(result.snapshot.val()) || 0;
+  if (xp) {
+    const xpTx = await db.ref("users/" + uid + "/xp")
+      .transaction(cur => (Number(cur) || 0) + xp, null, false)
+      .catch(() => null);
+    if (xpTx && xpTx.committed)
+      await db.ref("users/" + uid + "/level")
+        .set(levelFromXP(Number(xpTx.snapshot.val()) || 0))
+        .catch(() => {});
+  }
+  await writeLedgerHistory(uid, ledgerKey, amount, after, history);
+  await finishLedgerKey(uid, ledgerKey);
+  return true;
 }
 
 function botError(msg) {
@@ -18171,37 +18223,36 @@ async function adminGrantVip() {
       " days) to " + target.username + "?")) return;
   setAdminBusy(true); adminError("");
   try {
+    // v21g child writes: fresh read, then vip/prefs/equipped
+    // multi-path update (no whole-profile transaction).
     const ts = now();
-    let granted = null;
-    const tx = await db.ref("users/" + target.uid).transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      const plan = vipPurchasePlan(cur, tierKey, coinControl, ts);
-      const next = { ...cur };
-      const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
-      next.vip = { tier: plan.nextTier, expiresAt: plan.expiresAt,
-        startedAt: oldVip.startedAt || ts, updatedAt: ts,
-        source: "owner", grantedBy: myUid,
-        grantedByName: me ? me.username : "" };
-      next.vipPrefs = { rainbowName: true, grandEntrance: true,
-        quietEntry: false, ...(cur.vipPrefs || {}) };
-      const frame = frameById(cur.equippedFrame);
-      if (!cur.equippedFrame || (frame && frame.vipTier))
-        next.equippedFrame = VIP_TIERS[plan.nextTier].frameId;
-      const bubble = bubbleById(cur.equippedBubble);
-      if (!cur.equippedBubble || (bubble && bubble.vipTier))
-        next.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
-      granted = { plan, vip: next.vip };
-      return next;
-    });
-    if (!tx.committed || !granted) throw new Error("grant failed");
-    if (adminUsers[target.uid]) adminUsers[target.uid].vip = granted.vip;
-    if (target.uid === myUid && me) { me.vip = granted.vip; renderMe(); }
+    const snap = await db.ref("users/" + target.uid).once("value");
+    const cur = snap.exists() ? snap.val() : null;
+    if (!cur) throw new Error("grant failed");
+    const plan = vipPurchasePlan(cur, tierKey, coinControl, ts);
+    const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
+    const vip = { tier: plan.nextTier, expiresAt: plan.expiresAt,
+      startedAt: oldVip.startedAt || ts, updatedAt: ts,
+      source: "owner", grantedBy: myUid,
+      grantedByName: me ? me.username : "" };
+    const updates = { vip,
+      vipPrefs: { rainbowName: true, grandEntrance: true,
+        quietEntry: false, ...(cur.vipPrefs || {}) } };
+    const frame = frameById(cur.equippedFrame);
+    if (!cur.equippedFrame || (frame && frame.vipTier))
+      updates.equippedFrame = VIP_TIERS[plan.nextTier].frameId;
+    const bubble = bubbleById(cur.equippedBubble);
+    if (!cur.equippedBubble || (bubble && bubble.vipTier))
+      updates.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
+    await db.ref("users/" + target.uid).update(updates);
+    if (adminUsers[target.uid]) adminUsers[target.uid].vip = vip;
+    if (target.uid === myUid && me) { me.vip = vip; renderMe(); }
     await writeAdminLog("vip_grant", target, 0,
       "Star " + tier.label + " " + tier.days + "d until " +
-      fmtDate(granted.plan.expiresAt)).catch(() => {});
+      fmtDate(plan.expiresAt)).catch(() => {});
     notifyUser(target.uid, "⭐", "Star VIP granted!",
-      "Owner gave you Star " + VIP_TIERS[granted.plan.nextTier].label +
-      " VIP until " + fmtDate(granted.plan.expiresAt) + ".",
+      "Owner gave you Star " + VIP_TIERS[plan.nextTier].label +
+      " VIP until " + fmtDate(plan.expiresAt) + ".",
       "vip").catch(() => {});
     toast("⭐ Star VIP granted to " + target.username);
     await loadAdminDataAfterAction();
@@ -21202,38 +21253,56 @@ async function createCoinOrder() {
 /* Escrow primitives. Guard map escrowOrders/{orderId} makes
    reserve/release/refund idempotent across retries/clients. */
 async function escrowReserve(order) {
-  let balanceAfter = null;
-  const result = await db.ref("users/" + order.sellerUid)
+  // v21g child writes: claim escrow guard, debit credits,
+  // then escrowCoins. Insufficient balance releases the guard.
+  const guardRef = db.ref("users/" + order.sellerUid +
+    "/escrowOrders/" + order.id);
+  await guardRef.once("value").catch(() => null);
+  let claimed = false;
+  const claim = await guardRef.transaction(cur => {
+    if (cur) { claimed = false; return cur; }
+    claimed = true; return order.totalCoins;
+  }).catch(() => null);
+  if (!claim || !claim.committed) return { ok: false, balanceAfter: null };
+  if (!claimed) {
+    const snap = await db.ref("users/" + order.sellerUid + "/credits")
+      .once("value").catch(() => null);
+    return { ok: true,
+      balanceAfter: snap ? Number(snap.val()) || 0 : null };
+  }
+  const debit = await db.ref("users/" + order.sellerUid + "/credits")
     .transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      const guards = cur.escrowOrders || {};
-      if (guards[order.id]) {
-        balanceAfter = Number(cur.credits) || 0; return cur;
-      }
-      const credits = Number(cur.credits) || 0;
-      if (credits < order.totalCoins) return undefined;
-      balanceAfter = credits - order.totalCoins;
-      return { ...cur, credits: balanceAfter,
-        escrowCoins: (Number(cur.escrowCoins) || 0) + order.totalCoins,
-        escrowOrders: { ...guards, [order.id]: order.totalCoins } };
-    });
-  return { ok: result.committed, balanceAfter };
+      const credits = Number(cur) || 0;
+      return credits < order.totalCoins
+        ? undefined : credits - order.totalCoins;
+    }, null, false).catch(() => null);
+  if (!debit || !debit.committed) {
+    await guardRef.remove().catch(() => {});
+    return { ok: false, balanceAfter: null };
+  }
+  await db.ref("users/" + order.sellerUid + "/escrowCoins")
+    .transaction(cur => (Number(cur) || 0) + order.totalCoins,
+      null, false).catch(() => {});
+  return { ok: true,
+    balanceAfter: Number(debit.snapshot.val()) || 0 };
 }
 async function escrowTake(order) {
   // Remove escrow guard; returns true only for the client that
   // actually took it (prevents double release/refund).
   let took = false;
-  await db.ref("users/" + order.sellerUid).transaction(cur => {
-    if (!cur || typeof cur !== "object") return cur;
-    const guards = { ...(cur.escrowOrders || {}) };
-    if (!guards[order.id]) { took = false; return cur; }
-    delete guards[order.id];
-    took = true;
-    return { ...cur, escrowOrders: guards,
-      escrowCoins: Math.max(0,
-        (Number(cur.escrowCoins) || 0) - order.totalCoins) };
-  });
-  return took;
+  const guardRef = db.ref("users/" + order.sellerUid +
+    "/escrowOrders/" + order.id);
+  await guardRef.once("value").catch(() => null);
+  const result = await guardRef.transaction(cur => {
+    if (!cur) { took = false; return cur; }
+    took = true; return null;
+  }).catch(() => null);
+  if (!result || !result.committed || !took) return false;
+  await db.ref("users/" + order.sellerUid + "/escrowCoins")
+    .transaction(cur => Math.max(0,
+      (Number(cur) || 0) - order.totalCoins), null, false)
+    .catch(() => {});
+  return true;
 }
 async function escrowRefundToSeller(order) {
   const took = await escrowTake(order);
@@ -21273,14 +21342,13 @@ async function escrowReleaseToBuyer(order, resolverName) {
       .transaction(cur => (Number(cur) || 0) + order.totalCoins);
     buyerAfter = Number(credit.snapshot.val()) || 0;
   } catch (e) {
-    // Put escrow back so the order can be retried.
-    await db.ref("users/" + order.sellerUid).transaction(cur => {
-      if (!cur || typeof cur !== "object") return cur;
-      return { ...cur,
-        escrowCoins: (Number(cur.escrowCoins) || 0) + order.totalCoins,
-        escrowOrders: { ...(cur.escrowOrders || {}),
-          [order.id]: order.totalCoins } };
-    }).catch(() => {});
+    // Put escrow back so the order can be retried (child writes).
+    await db.ref("users/" + order.sellerUid +
+      "/escrowOrders/" + order.id).set(order.totalCoins)
+      .catch(() => {});
+    await db.ref("users/" + order.sellerUid + "/escrowCoins")
+      .transaction(cur => (Number(cur) || 0) + order.totalCoins,
+        null, false).catch(() => {});
     throw e;
   }
   await db.ref("sales").push({
