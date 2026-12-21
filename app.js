@@ -3226,12 +3226,17 @@ const myCreditsLabel = () => creditsLabel(me && me.credits);
 function recordCoinHistory(uid, amount, type, label, opts) {
   opts = opts || {};
   if (!uid || (!amount && !opts.allowZero)) return Promise.resolve();
-  const entry = { amount: amount || 0, type: type || "other",
-    label: label || "Coin change", ts: now() };
-  if (opts.balanceAfter != null) entry.balanceAfter = opts.balanceAfter;
+  const entry = { amount: amount || 0,
+    type: String(type || "other").slice(0, 40),
+    label: String(label || "Coin change").slice(0, 200), ts: now() };
+  if (opts.balanceAfter != null && Number(opts.balanceAfter) >= 0)
+    entry.balanceAfter = Number(opts.balanceAfter);
   if (opts.remarks) entry.remarks = String(opts.remarks).slice(0, 120);
-  return db.ref("users/" + uid + "/coinHistory").push(entry)
-    .then(() => {}).catch(() => {});
+  const ref = opts.key
+    ? db.ref("users/" + uid + "/coinHistory/" +
+        String(opts.key).replace(/[^a-zA-Z0-9_-]/g, "_"))
+    : db.ref("users/" + uid + "/coinHistory").push();
+  return ref.set(entry).then(() => true).catch(() => false);
 }
 /* ---- Coins only: one-time stock -> coins migration ----
    Stock was removed: there is ONE balance (credits) for games,
@@ -3311,14 +3316,14 @@ function notifSenderSnapshot() {
   return {
     fromUid: myUid || "",
     fromName: me ? me.username : "",
-    fromAvatar: me ? (me.avatar || "😀") : "🔔",
+    fromAvatar: String(me ? (me.avatar || "😀") : "🔔").slice(0, 16),
     fromColor: me ? (me.color || "#2a3460") : "#2a3460",
     fromRole: me ? (me.role || "") : ""
   };
 }
 function notifEntry(icon, title, body, type, extra) {
   const entry = {
-    icon: icon || "🔔", title: String(title || "Notification").slice(0, 80),
+    icon: String(icon || "🔔").slice(0, 16), title: String(title || "Notification").slice(0, 80),
     body: String(body || "").slice(0, 200), ts: now(), read: false,
     type: type || "info", ...notifSenderSnapshot()
   };
@@ -3335,12 +3340,19 @@ function notifEntry(icon, title, body, type, extra) {
   return entry;
 }
 function notifyUser(uid, icon, title, body, type, extra) {
-  if (!uid || uid === myUid) return Promise.resolve();
+  if (!uid || uid === myUid) return Promise.resolve(false);
   try {
-    return Promise.resolve(db.ref("users/" + uid + "/notifications")
-      .push(notifEntry(icon, title, body, type, extra)))
-      .then(() => {}).catch(() => {});
-  } catch (e) { return Promise.resolve(); }
+    const entry = notifEntry(icon, title, body, type, extra);
+    const ref = extra && extra.key
+      ? db.ref("users/" + uid + "/notifications/" +
+          String(extra.key).replace(/[^a-zA-Z0-9_-]/g, "_"))
+      : db.ref("users/" + uid + "/notifications").push();
+    return ref.set(entry).then(() => true).catch(async () => {
+      if (!(extra && extra.key)) return false;
+      const existing = await ref.once("value").catch(() => null);
+      return !!(existing && existing.exists());
+    });
+  } catch (e) { return Promise.resolve(false); }
 }
 /* notifyUser skips self (no point alerting yourself about your
    own gift/PM). But both-sides events — application sent,
@@ -3555,9 +3567,11 @@ function recordGameLog(entry) {
     played: entry.contestPlayed != null ? entry.contestPlayed : 1,
     won: entry.won ? 1 : 0 });
   const rec = {
-    game: entry.game || "", name: entry.name || "Game",
-    icon: entry.icon || "🎮", bet: Number(entry.bet) || 0,
-    result: entry.result || "Played", ts: now()
+    game: String(entry.game || "").slice(0, 40),
+    name: String(entry.name || "Game").slice(0, 64),
+    icon: String(entry.icon || "🎮").slice(0, 16),
+    bet: Math.max(0, Number(entry.bet) || 0),
+    result: String(entry.result || "Played").slice(0, 200), ts: now()
   };
   if (me) {
     me.gameLog = me.gameLog || {};
@@ -3569,8 +3583,11 @@ function recordGameLog(entry) {
 function recordGiftSentLog(gift, toUid, toName) {
   if (!myUid || !gift) return;
   db.ref("users/" + myUid + "/giftSentLog").push({
-    toUid: toUid || "", toName: toName || "the room",
-    emoji: gift.emoji, name: gift.name, price: gift.price,
+    toUid: toUid || "",
+    toName: String(toName || "the room").slice(0, 128),
+    emoji: String(gift.emoji || "🎁").slice(0, 16),
+    name: String(gift.name || "Gift").slice(0, 64),
+    price: gift.price,
     premium: !!gift.premium, ts: now()
   }).catch(() => {});
 }
@@ -3955,7 +3972,7 @@ async function settleTrailPending(uid) {
           " trail commission (5%) for " + date +
           ". See Merchant Panel → Tags & Trail.",
         ts: now(), read: false, type: "trail_payout", amount,
-        fromUid: "", fromName: "HeyChum",
+        fromUid: myUid, fromName: "HeyChum",
         fromAvatar: "🏷️", fromColor: "#2a3460" }).catch(() => {});
       await db.ref("users/" + uid + "/trailPending/" + date)
         .remove().catch(() => {});
@@ -5384,6 +5401,8 @@ async function enterApp(user) {
   checkDailyStreak().catch(() => {});
   fetchHouseBank().catch(() => {});
   processHouseBankQueue().catch(() => {});
+  processPendingGiftRewards().catch(() => {});
+  processPendingCoinCredits().catch(() => {});
   settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
@@ -5395,6 +5414,8 @@ async function enterApp(user) {
     checkDailyStreak().catch(() => {}); // app left open past midnight
     checkDailyNotifReminders().catch(() => {});
     processHouseBankQueue().catch(() => {});
+    processPendingGiftRewards().catch(() => {});
+    processPendingCoinCredits().catch(() => {});
     settleTrailPending(myUid).catch(() => {});
   }, 60 * 60 * 1000);
 }
@@ -8652,8 +8673,10 @@ async function completePendingEmailChange() {
 /* ---------------- XP & credits ---------------- */
 async function addXP(amount, announceRoomId) {
   if (!me || !myUid || !amount) return;
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = Math.min(500, Math.floor(Number(amount) || 0));
   if (!amt) return;
+  // Rules cap one XP write at +500; recurse for the remainder.
+  const xpRemainder = Math.floor(Number(amount) || 0) - amt;
   // Transaction on the xp child (applyLocally=false so an
   // uncached node reads the real server value, v20o lesson):
   // concurrent XP gains in other tabs/rooms can never be
@@ -8681,6 +8704,7 @@ async function addXP(amount, announceRoomId) {
       });
     }
   }
+  if (xpRemainder > 0) return addXP(xpRemainder, announceRoomId);
   return newXP;
 }
 async function changeCredits(delta, type, label) {
@@ -8941,6 +8965,23 @@ async function moveHouseBank(amount, key, entry, opts) {
   amount = Math.floor(Number(amount) || 0);
   if (!amount || !key) return amount === 0;
   const options = opts || {};
+  // Rules cap one non-founder House move at 1B total movement.
+  // Split larger moves into idempotent sub-keys (ledger rows
+  // sum to the full amount); failure queues the original key.
+  if (Math.abs(amount) > 900000000) {
+    let remaining = amount, i = 0, ok = true;
+    while (remaining !== 0) {
+      const chunk = Math.sign(remaining) *
+        Math.min(900000000, Math.abs(remaining));
+      remaining -= chunk;
+      if (!await moveHouseBank(chunk, key + "_c" + i, entry,
+          { ...options, noQueue: true })) ok = false;
+      i++;
+    }
+    if (!ok && !options.noQueue)
+      await enqueueHouseBank(amount, key, entry, "failed");
+    return ok;
+  }
 
   // v21v root-cause fix: Firebase may call a transaction update
   // first with an uncached null. The old code normalized null to
@@ -10906,7 +10947,8 @@ async function showerRecipients(room) {
     if (prof && prof.banned) continue;
     if (await theyBlockedMe(uid, prof)) continue;
     out.push({ uid, username: u.username ||
-      (prof && prof.username) || "user" });
+      (prof && prof.username) || "user",
+      level: Number(u.level) || levelFromXP(prof && prof.xp) });
   }
   return out.sort((a, b) => a.username.localeCompare(b.username));
 }
@@ -10921,16 +10963,24 @@ function giftNamesText(names) {
     return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
   return list[0] || "everyone";
 }
-function giftShowerText(senderName, senderLevel, gift, recipientNames) {
+function giftRecipientLabel(r) {
+  if (r && typeof r === "object")
+    return (r.username || r.name || "user") + " [" +
+      (Number(r.level) || levelFromXP(r.xp) || 1) + "]";
+  return String(r || "user");
+}
+function giftShowerText(senderName, senderLevel, gift, recipients) {
   return "<< ✳️ *GIFT SHOWER* " + senderName + " [" +
     (Number(senderLevel) || 1) + "] gives a " + gift.emoji + " " +
-    gift.name + " to " + giftNamesText(recipientNames) +
+    gift.name + " to " +
+    giftNamesText((recipients || []).map(giftRecipientLabel)) +
     "! Hurray! >>";
 }
-function giftPrivateText(senderName, senderLevel, gift, recipientName) {
+function giftPrivateText(senderName, senderLevel, gift, recipient) {
   return "<< ✳️ *GIFT* " + senderName + " [" +
     (Number(senderLevel) || 1) + "] gives a " + gift.emoji + " " +
-    gift.name + " to " + recipientName + "! Hurray! >>";
+    gift.name + " to " + giftRecipientLabel(recipient) +
+    "! Hurray! >>";
 }
 function giftCongratsText(usedCoins, remainingCoins) {
   return "Congratulations for sending gift! You have used " +
@@ -11025,7 +11075,8 @@ async function handleGiftCommand(text, context) {
   openGiftConfirm({ id, kind: "private", gift,
     recipients: [{ uid: target.uid, username: target.username,
       avatar: target.avatar, color: target.color,
-      role: target.role || "" }],
+      role: target.role || "",
+      level: Number(target.level) || levelFromXP(target.xp) }],
     roomId: context.kind === "room" && currentRoom
       ? currentRoom.id : "",
     roomName: context.kind === "room" && currentRoom
@@ -11033,21 +11084,99 @@ async function handleGiftCommand(text, context) {
     contextKind: context.kind });
   return true;
 }
-function notifyGiftOnce(uid, plan, reward) {
+async function notifyGiftOnce(uid, plan, reward) {
   const gift = plan.gift;
-  return db.ref("users/" + uid + "/notifications/" + plan.id).set({
+  const ref = db.ref("users/" + uid + "/notifications/" + plan.id);
+  const existing = await ref.once("value").catch(() => null);
+  if (existing && existing.exists()) return true;
+  return ref.set({
     icon: gift.premium ? "💎" : "🎁",
     title: plan.kind === "shower" ? "Gift shower received"
       : (gift.premium ? "Premium gift received" : "Gift received"),
-    body: (me.username + " sent you a " + gift.emoji + " " +
+    body: ((plan.fromName || me.username) + " sent you a " + gift.emoji + " " +
       gift.name + "! You got 🪙 " + fmtCredits(reward.coins) +
       " + " + reward.receiverXP + " XP 🎉").slice(0, 200),
     ts: now(), read: false, type: "gift",
     amount: reward.coins,
+    fromUid: plan.fromUid || myUid,
+    fromName: plan.fromName || me.username,
+    fromAvatar: plan.fromAvatar || me.avatar || "😀",
+    fromColor: plan.fromColor || me.color || "#2a3460",
+    fromRole: plan.fromRole != null ? plan.fromRole : (me.role || "")
+  }).then(() => true).catch(async () => {
+    const again = await ref.once("value").catch(() => null);
+    return !!(again && again.exists());
+  });
+}
+
+/* v21z receiver-side gift reward queue. If the sender's phone
+   cannot complete the receiver credit/history/notification
+   (rules/network), the reward is stored under the receiver and
+   their own app completes it on login/hourly. All steps use
+   the original plan id, so direct + queued completion cannot
+   double-pay, double-log, or double-notify. */
+async function queuePendingGiftReward(uid, plan, reward) {
+  const entry = {
+    id: plan.id, kind: plan.kind, gift: plan.gift,
+    coins: reward.coins, receiverXP: reward.receiverXP,
     fromUid: myUid, fromName: me.username,
     fromAvatar: me.avatar || "😀", fromColor: me.color || "#2a3460",
-    fromRole: me.role || ""
-  }).catch(() => {});
+    fromRole: me.role || "", ts: now()
+  };
+  return db.ref("users/" + uid + "/pendingGiftRewards/" + plan.id)
+    .set(entry).then(() => true).catch(() => false);
+}
+let pendingGiftRewardsInFlight = false;
+async function processPendingGiftRewards() {
+  if (!myUid || !me || pendingGiftRewardsInFlight) return 0;
+  pendingGiftRewardsInFlight = true;
+  let done = 0;
+  try {
+    const snap = await db.ref("users/" + myUid + "/pendingGiftRewards")
+      .once("value").catch(() => null);
+    const entries = snap && snap.exists() ? snap.val() || {} : {};
+    for (const entry of Object.values(entries)) {
+      if (!entry || !entry.id || !entry.gift) continue;
+      const reward = { coins: Number(entry.coins) || 0,
+        receiverXP: Number(entry.receiverXP) || 0 };
+      const credited = await creditUserOnce(myUid, reward.coins,
+        reward.receiverXP, entry.id + "_" + myUid,
+        { type: "gift_received",
+          label: "🎁 Gift reward: " + entry.gift.emoji + " " +
+            entry.gift.name + " from " + entry.fromName });
+      if (!credited) continue;
+      const fx = await claimLedgerKey(myUid, entry.id + "_fx",
+        { amount: 0, xp: 0 }).catch(() => "pending");
+      if (fx === "claimed") {
+        await db.ref("users/" + myUid + "/giftsReceived")
+          .transaction(v => (v || 0) + 1).catch(() => {});
+        await db.ref("users/" + myUid + "/giftsReceivedValue")
+          .transaction(v => (v || 0) + entry.gift.price)
+          .catch(() => {});
+        await awardCycleTask(myUid, "giftReceivedValue",
+          entry.gift.price);
+        await finishLedgerKey(myUid, entry.id + "_fx");
+      }
+      const logRef = db.ref("users/" + myUid + "/giftLog/" + entry.id);
+      const logSnap = await logRef.once("value").catch(() => null);
+      const logged = logSnap && logSnap.exists() ? true :
+        await logRef.set({
+          fromUid: entry.fromUid,
+          fromName: String(entry.fromName || "").slice(0, 32),
+          emoji: String(entry.gift.emoji || "🎁").slice(0, 16),
+          name: String(entry.gift.name || "Gift").slice(0, 64),
+          price: entry.gift.price, premium: !!entry.gift.premium,
+          shower: entry.kind === "shower", ts: entry.ts || now()
+        }).then(() => true).catch(() => false);
+      const notified = await notifyGiftOnce(myUid, entry, reward);
+      if (logged && notified) {
+        await db.ref("users/" + myUid + "/pendingGiftRewards/" +
+          entry.id).remove().catch(() => {});
+        done++;
+      }
+    }
+  } finally { pendingGiftRewardsInFlight = false; }
+  return done;
 }
 async function executeGiftCommand(plan) {
   if (!plan || giftBusy) return false;
@@ -11080,11 +11209,25 @@ async function executeGiftCommand(plan) {
         label: "🎁 Gift to House Bank: " + gift.emoji + " " +
           gift.name + (plan.kind === "shower"
             ? " shower × " + n : " to " + recipients[0].username) });
+    let pendingRewards = 0;
     for (const r of recipients) {
-      await creditUserOnce(r.uid, reward.coins, reward.receiverXP,
-        plan.id + "_" + r.uid, { type: "gift_received",
+      // Refresh level for the public gift line when the cached
+      // presence/profile snapshot did not carry it.
+      if (!Number(r.level)) {
+        const profSnap = await db.ref("users/" + r.uid + "/xp")
+          .once("value").catch(() => null);
+        r.level = levelFromXP(profSnap ? profSnap.val() : 0);
+      }
+      const credited = await creditUserOnce(r.uid, reward.coins,
+        reward.receiverXP, plan.id + "_" + r.uid,
+        { type: "gift_received",
           label: "🎁 Gift reward: " + gift.emoji + " " + gift.name +
             " from " + me.username });
+      if (!credited) {
+        if (await queuePendingGiftReward(r.uid, plan, reward))
+          pendingRewards++;
+        continue;
+      }
       const fx = await claimLedgerKey(r.uid, plan.id + "_fx",
         { amount: 0, xp: 0 }).catch(() => "pending");
       if (fx === "claimed") {
@@ -11095,23 +11238,33 @@ async function executeGiftCommand(plan) {
         await awardCycleTask(r.uid, "giftReceivedValue", gift.price);
         await finishLedgerKey(r.uid, plan.id + "_fx");
       }
-      await db.ref("users/" + r.uid + "/giftLog/" + plan.id).set({
-        fromUid: myUid, fromName: me.username, emoji: gift.emoji,
-        name: gift.name, price: gift.price,
-        premium: !!gift.premium, shower: plan.kind === "shower",
-        ts: now() }).catch(() => {});
-      await notifyGiftOnce(r.uid, plan, reward);
+      const logRef = db.ref("users/" + r.uid + "/giftLog/" + plan.id);
+      const logSnap = await logRef.once("value").catch(() => null);
+      const logged = logSnap && logSnap.exists() ? true :
+        await logRef.set({
+          fromUid: myUid, fromName: me.username, emoji: gift.emoji,
+          name: gift.name, price: gift.price,
+          premium: !!gift.premium, shower: plan.kind === "shower",
+          ts: now() }).then(() => true).catch(() => false);
+      const notified = await notifyGiftOnce(r.uid, plan, reward);
+      if (!logged || !notified) {
+        if (await queuePendingGiftReward(r.uid, plan, reward))
+          pendingRewards++;
+      }
     }
+    plan.pendingRewards = pendingRewards;
     // Sender side-effects once (stats / cycle / trail / contest).
     const sfx = await claimLedgerKey(myUid, plan.id + "_sfx",
       { amount: 0, xp: 0 }).catch(() => "pending");
     if (sfx === "claimed") {
       await db.ref("users/" + myUid + "/giftSentLog/" + plan.id).set({
         toUid: plan.kind === "private" ? recipients[0].uid : "",
-        toName: plan.kind === "shower"
+        toName: (plan.kind === "shower"
           ? "shower × " + n + " in " + plan.roomName
-          : recipients[0].username,
-        emoji: gift.emoji, name: gift.name, price: total,
+          : recipients[0].username).slice(0, 128),
+        emoji: String(gift.emoji || "🎁").slice(0, 16),
+        name: String(gift.name || "Gift").slice(0, 64),
+        price: total,
         premium: !!gift.premium, count: n, ts: now()
       }).catch(() => {});
       recordGiftSentValue(total);
@@ -11137,23 +11290,26 @@ async function executeGiftCommand(plan) {
     const senderLevel = levelFromXP(me.xp);
     if (plan.kind === "shower") {
       const recipientNames = recipients.map(r => r.username);
+      const recipientLevels = recipients.map(r =>
+        Number(r.level) || 1);
       const text = giftShowerText(me.username, senderLevel, gift,
-        recipientNames);
+        recipients);
       await db.ref("rooms/" + plan.roomId + "/messages/" + plan.id)
         .set({ system: true, gift: true, type: "giftShower",
           premiumGift: anim, fromUid: myUid, fromName: me.username,
-          senderLevel, recipientNames, recipientCount: n,
+          senderLevel, recipientNames, recipientLevels,
+          recipientCount: n,
           text, ts: now() }).catch(() => {});
     } else {
       const r = recipients[0];
-      const text = giftPrivateText(me.username, senderLevel, gift,
-        r.username);
+      const text = giftPrivateText(me.username, senderLevel, gift, r);
       const msg = { uid: myUid, username: me.username,
         avatar: me.avatar, color: me.color, role: me.role || "",
         equippedFrame: me.equippedFrame || "",
         emailVerified: !!me.emailVerified, type: "giftPrivate",
         premiumGift: anim, fromUid: myUid, fromName: me.username,
-        senderLevel, toUid: r.uid, toName: r.username, text, ts: now() };
+        senderLevel, toUid: r.uid, toName: r.username,
+        toLevel: Number(r.level) || 1, text, ts: now() };
       await db.ref("pm/" + pmKey(myUid, r.uid) + "/messages/" +
         plan.id).set(msg).catch(() => {});
       await db.ref("pmThreads/" + myUid + "/" + r.uid).set({
@@ -11170,13 +11326,17 @@ async function executeGiftCommand(plan) {
             premiumGift: anim, fromUid: myUid,
             fromName: me.username, senderLevel,
             toUid: r.uid, toName: r.username,
+            toLevel: Number(r.level) || 1,
             text, ts: now() }).catch(() => {});
       else showPremiumGift(gift, me.username, r.username);
     }
     const balanceBefore = plan.balanceBefore != null
       ? Number(plan.balanceBefore) : (Number(me.credits) || 0) + total;
     toast(giftCongratsText(total,
-      Math.max(0, balanceBefore - total)), 6000);
+      Math.max(0, balanceBefore - total)) +
+      (plan.pendingRewards
+        ? " Receiver reward is queued and will complete when they open HeyChum."
+        : ""), 6000);
     if (!$("view-store").classList.contains("hidden")) renderStore();
     return true;
   } finally { giftBusy = false; }
@@ -12337,7 +12497,7 @@ async function checkDailyStreak() {
             " coins for logging in " + plan.count +
             " days in a row 🔥",
           ts, read: false, type: "streak", amount: plan.bonus,
-          fromUid: "", fromName: "HeyChum",
+          fromUid: myUid, fromName: "HeyChum",
           fromAvatar: "🔥", fromColor: "#2a3460" }).catch(() => {});
         await db.ref("users/" + uid + "/streak").update({
           lastBonusDate: today,
@@ -15435,20 +15595,109 @@ async function pruneChildMap(uid, child) {
 }
 async function writeLedgerHistory(uid, ledgerKey, amount,
     balanceAfter, history) {
-  if (!history) return;
+  if (!history) return true;
   const key = "h_" + String(ledgerKey)
     .replace(/[^a-zA-Z0-9_-]/g, "_");
-  await db.ref("users/" + uid + "/coinHistory/" + key).set({
-    amount, type: history.type || "other",
-    label: history.label || "Coin change",
-    balanceAfter, ts: now() }).catch(() => {});
-  pruneChildMap(uid, "coinHistory").catch(() => {});
+  const ref = db.ref("users/" + uid + "/coinHistory/" + key);
+  const existing = await ref.once("value").catch(() => null);
+  if (existing && existing.exists()) return true;
+  const ok = await ref.set({
+    amount, type: String(history.type || "other").slice(0, 40),
+    label: String(history.label || "Coin change").slice(0, 200),
+    ...(Number(balanceAfter) >= 0 ? { balanceAfter } : {}),
+    ts: now() }).then(() => true).catch(async () => {
+      const again = await ref.once("value").catch(() => null);
+      return !!(again && again.exists());
+    });
+  if (ok) pruneChildMap(uid, "coinHistory").catch(() => {});
+  return ok;
+}
+async function retryLedgerHistory(uid, ledgerKey) {
+  const snap = await db.ref("users/" + uid + "/botGameLedger/" +
+    ledgerKey).once("value").catch(() => null);
+  const entry = snap && snap.exists() ? snap.val() : null;
+  if (!entry || !entry.historyPending || !entry.history) return true;
+  const ok = await writeLedgerHistory(uid, ledgerKey,
+    Number(entry.amount) || 0, entry.balanceAfter, entry.history);
+  if (ok) await db.ref("users/" + uid + "/botGameLedger/" +
+    ledgerKey).update({ historyPending: null, history: null,
+      balanceAfter: null }).catch(() => {});
+  return ok;
+}
+
+async function queuePendingCoinCredit(uid, entry) {
+  return db.ref("users/" + uid + "/pendingCoinCredits/" + entry.id)
+    .set(entry).then(() => true).catch(() => false);
+}
+let pendingCoinCreditsInFlight = false;
+async function processPendingCoinCredits() {
+  if (!myUid || !me || pendingCoinCreditsInFlight) return 0;
+  pendingCoinCreditsInFlight = true;
+  let done = 0;
+  try {
+    // Own ledger history retries (sender debit history etc.).
+    const ledgerSnap = await db.ref("users/" + myUid +
+      "/botGameLedger").once("value").catch(() => null);
+    const ledger = ledgerSnap && ledgerSnap.exists()
+      ? ledgerSnap.val() || {} : {};
+    for (const [key, entry] of Object.entries(ledger))
+      if (entry && entry.historyPending)
+        await retryLedgerHistory(myUid, key);
+    const snap = await db.ref("users/" + myUid +
+      "/pendingCoinCredits").once("value").catch(() => null);
+    const entries = snap && snap.exists() ? snap.val() || {} : {};
+    for (const entry of Object.values(entries)) {
+      if (!entry || !entry.id || !entry.ledgerKey) continue;
+      const credited = await creditUserOnce(myUid,
+        Number(entry.amount) || 0, 0, entry.ledgerKey,
+        entry.history || null);
+      if (!credited) continue;
+      let notified = true;
+      if (entry.notification) {
+        const n = entry.notification;
+        const ref = db.ref("users/" + myUid + "/notifications/" +
+          entry.id);
+        const existing = await ref.once("value").catch(() => null);
+        notified = existing && existing.exists() ? true :
+          await ref.set(n).then(() => true).catch(async () => {
+            const again = await ref.once("value").catch(() => null);
+            return !!(again && again.exists());
+          });
+      }
+      let pmOk = true;
+      if (entry.pm && entry.pm.fromUid) {
+        const ref = db.ref("pm/" + pmKey(entry.pm.fromUid, myUid) +
+          "/messages/" + entry.id);
+        const existing = await ref.once("value").catch(() => null);
+        pmOk = existing && existing.exists() ? true :
+          await ref.set(entry.pm).then(() => true).catch(() => false);
+        if (pmOk) {
+          await db.ref("pmThreads/" + myUid + "/" + entry.pm.fromUid)
+            .set({ username: entry.pm.username,
+              avatar: entry.pm.avatar || "😀",
+              color: entry.pm.color || "#2a3460",
+              role: entry.pm.role || "",
+              emailVerified: !!entry.pm.emailVerified,
+              last: entry.pm.text, ts: entry.pm.ts || now() })
+            .catch(() => {});
+        }
+      }
+      if (notified && pmOk) {
+        await db.ref("users/" + myUid + "/pendingCoinCredits/" +
+          entry.id).remove().catch(() => {});
+        done++;
+      }
+    }
+  } finally { pendingCoinCreditsInFlight = false; }
+  return done;
 }
 async function debitCreditsOnce(amount, ledgerKey, history) {
   const state = await claimLedgerKey(myUid, ledgerKey,
     { amount: -amount, xp: 0 });
-  if (state === "done") return true;
+  if (state === "done") return retryLedgerHistory(myUid, ledgerKey);
   if (state !== "claimed") return false;
+  await db.ref("users/" + myUid + "/credits").once("value")
+    .catch(() => null);
   const result = await db.ref("users/" + myUid + "/credits")
     .transaction(cur => {
       const balance = Number(cur) || 0;
@@ -15462,17 +15711,56 @@ async function debitCreditsOnce(amount, ledgerKey, history) {
     return false;
   }
   const after = Number(result.snapshot.val()) || 0;
-  await writeLedgerHistory(myUid, ledgerKey, -amount, after, history);
+  const historyOk = await writeLedgerHistory(myUid, ledgerKey,
+    -amount, after, history);
+  if (!historyOk && history)
+    await db.ref("users/" + myUid + "/botGameLedger/" + ledgerKey)
+      .update({ historyPending: true, history, balanceAfter: after })
+      .catch(() => {});
   await finishLedgerKey(myUid, ledgerKey);
   me.credits = after;
   renderMe();
   return true;
 }
 async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
+  // Rules cap one credits write at +1B and one XP write at +500
+  // (non-founder). Split larger credits/XP into idempotent
+  // sub-keys so a big transfer/win/payout is never denied whole.
+  if (amount > 900000000 || xp > 500) {
+    let remaining = amount, i = 0, ok = true;
+    while (remaining > 0) {
+      const chunk = Math.min(900000000, remaining);
+      remaining -= chunk;
+      if (!await creditUserOnce(uid, chunk, 0,
+          ledgerKey + "_c" + i, null)) ok = false;
+      i++;
+    }
+    let xpLeft = xp || 0, j = 0;
+    while (xpLeft > 0) {
+      const chunk = Math.min(500, xpLeft);
+      xpLeft -= chunk;
+      if (!await creditUserOnce(uid, 0, chunk,
+          ledgerKey + "_x" + j, null)) ok = false;
+      j++;
+    }
+    if (ok && history) {
+      const balSnap = await db.ref("users/" + uid + "/credits")
+        .once("value").catch(() => null);
+      ok = await writeLedgerHistory(uid, ledgerKey, amount,
+        balSnap ? Number(balSnap.val()) || 0 : 0, history);
+    }
+    return ok;
+  }
   const state = await claimLedgerKey(uid, ledgerKey,
     { amount, xp: xp || 0 });
-  if (state === "done") return true;
+  if (state === "done") return retryLedgerHistory(uid, ledgerKey);
   if (state !== "claimed") return false;
+  // Prime credits/XP: an uncached transaction otherwise starts
+  // from null on this phone (the House Bank false-zero class).
+  await db.ref("users/" + uid + "/credits").once("value")
+    .catch(() => null);
+  if (xp) await db.ref("users/" + uid + "/xp").once("value")
+    .catch(() => null);
   const result = await db.ref("users/" + uid + "/credits")
     .transaction(cur => (Number(cur) || 0) + amount, null, false)
     .catch(() => null);
@@ -15487,9 +15775,14 @@ async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
         .set(levelFromXP(Number(xpTx.snapshot.val()) || 0))
         .catch(() => {});
   }
-  await writeLedgerHistory(uid, ledgerKey, amount, after, history);
+  const historyOk = await writeLedgerHistory(uid, ledgerKey,
+    amount, after, history);
+  if (!historyOk && history)
+    await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+      .update({ historyPending: true, history, balanceAfter: after })
+      .catch(() => {});
   await finishLedgerKey(uid, ledgerKey);
-  return true;
+  return historyOk;
 }
 
 function botError(msg) {
@@ -16219,7 +16512,7 @@ async function processBotGameQueues(roomId) {
             "🏆 You won 🪙 " + fmtCredits(payout.amount) +
               " coins in " + botGameTitle(game.type) + ".",
             "game_win", { amount: payout.amount,
-              fromUid: "", fromName: "HeyChum",
+              fromUid: myUid, fromName: "HeyChum",
               fromAvatar: botGameIcon(game.type),
               fromColor: "#2a3460", roomId });
           db.ref("users/" + payout.uid + "/notifications/game_win_" +
@@ -23395,66 +23688,99 @@ async function submitTransferCoins() {
     if (mpinErr) { $("tc-mpin").value = ""; return tcError(mpinErr); }
     sellerReserve = await reserveSellerTransfer(amount);
     if (!sellerReserve.ok) return tcError(sellerReserve.error);
-    // Deduct first (transaction, abort if balance dropped),
-    // then credit receiver; refund me if crediting fails.
+    // v21z deterministic transfer: debit, receiver credit +
+    // history, notification and PM all share one transfer id.
+    // If the receiver side cannot complete from this phone, it
+    // is queued under the receiver and their app completes it.
     await mergeStockIntoCoins(myUid, me).catch(() => {});
-    const deducted = await adjustUserCredits(myUid, -amount, true);
-    if (!deducted.committed) {
+    const transferId = "transfer_" + myUid + "_" + now() + "_" +
+      Math.random().toString(36).slice(2, 8);
+    const remarkText = remarks ? " — \"" + remarks + "\"" : "";
+    const debited = await debitCreditsOnce(amount,
+      transferId + "_debit", { type: "transfer_out",
+        label: "💸 Transferred to " + target.username + remarkText });
+    if (!debited) {
       if (sellerReserve && sellerReserve.rollback)
         await sellerReserve.rollback();
+      const fresh = await db.ref("users/" + myUid + "/credits")
+        .once("value").catch(() => null);
       return tcError("Not enough coins — you have 🪙 " +
-        fmtCredits(deducted.after) + ".");
+        fmtCredits(fresh ? fresh.val() : me.credits) + ".");
     }
-    let receiverAfter;
-    try {
-      const credited = await adjustUserCredits(targetUid, amount, false);
-      receiverAfter = credited.after;
-    } catch (e) {
-      await adjustUserCredits(myUid, amount, false).catch(() => {});
-      throw e;
-    }
-    me.credits = deducted.after;
+    const senderSnap = await db.ref("users/" + myUid + "/credits")
+      .once("value").catch(() => null);
+    const senderAfter = senderSnap
+      ? Number(senderSnap.val()) || 0 : (Number(me.credits) || 0) - amount;
+    me.credits = senderAfter;
     renderMe();
     updateBalanceDisplays();
-    const remarkText = remarks ? " — \"" + remarks + "\"" : "";
-    recordCoinHistory(myUid, -amount, "transfer_out",
-      "💸 Transferred to " + target.username + remarkText,
-      { balanceAfter: deducted.after, remarks });
-    recordCoinHistory(targetUid, amount, "transfer_in",
-      "💸 Received from " + me.username + remarkText,
-      { balanceAfter: receiverAfter, remarks });
-    db.ref("transfers").push({
-      fromUid: myUid, toUid: targetUid,
-      fromName: me.username, toName: target.username,
-      amount, remarks, ts: now()
-    }).catch(() => {});
-    notifyUser(targetUid, "💸", "Coins received",
+    const receiverHistory = { type: "transfer_in",
+      label: "💸 Received from " + me.username + remarkText };
+    const credited = await creditUserOnce(targetUid, amount, 0,
+      transferId + "_credit", receiverHistory);
+    const notif = notifEntry("💸", "Coins received",
       me.username + " transferred " + fmtCredits(amount) +
       " coins to you." + remarkText, "credits", { amount });
-    // PM to receiver (best effort).
-    try {
-      const text = "💸 I transferred you 🪙 " + fmtCredits(amount) +
-        " coins." + (remarks ? "\n📝 Remarks: " + remarks : "");
-      await db.ref("pm/" + pmKey(myUid, targetUid) + "/messages").push({
-        uid: myUid, username: me.username, avatar: me.avatar,
-        color: me.color, role: me.role || "",
-        emailVerified: !!me.emailVerified, text, ts: now()
-      });
-      await db.ref("pmThreads/" + myUid + "/" + targetUid).set({
-        username: target.username, avatar: target.avatar || "😀",
-        color: target.color || "#2a3460", role: target.role || "",
-        last: "You: " + text, ts: now()
-      });
-      await db.ref("pmThreads/" + targetUid + "/" + myUid).set({
-        username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", emailVerified: !!me.emailVerified,
-        last: text, ts: now()
-      });
-    } catch (e) { /* transfer itself already succeeded */ }
+    const pmText = "💸 I transferred you 🪙 " + fmtCredits(amount) +
+      " coins." + (remarks ? "\n📝 Remarks: " + remarks : "");
+    const pm = { uid: myUid, username: me.username,
+      avatar: me.avatar, color: me.color, role: me.role || "",
+      emailVerified: !!me.emailVerified, text: pmText, ts: now(),
+      fromUid: myUid };
+    let notified = false, pmOk = false;
+    if (credited) {
+      notified = await notifyUser(targetUid, "💸", "Coins received",
+        me.username + " transferred " + fmtCredits(amount) +
+        " coins to you." + remarkText, "credits",
+        { amount, key: transferId });
+      const pmRef = db.ref("pm/" + pmKey(myUid, targetUid) +
+        "/messages/" + transferId);
+      const pmSnap = await pmRef.once("value").catch(() => null);
+      pmOk = pmSnap && pmSnap.exists() ? true :
+        await pmRef.set(pm).then(() => true).catch(() => false);
+      if (pmOk) {
+        await db.ref("pmThreads/" + myUid + "/" + targetUid).set({
+          username: target.username, avatar: target.avatar || "😀",
+          color: target.color || "#2a3460", role: target.role || "",
+          last: "You: " + pmText, ts: now()
+        }).catch(() => {});
+        await db.ref("pmThreads/" + targetUid + "/" + myUid).set({
+          username: me.username, avatar: me.avatar, color: me.color,
+          role: me.role || "", emailVerified: !!me.emailVerified,
+          last: pmText, ts: now()
+        }).catch(() => {});
+      }
+    }
+    let queued = false;
+    if (!credited || !notified || !pmOk) {
+      queued = await queuePendingCoinCredit(targetUid, {
+        id: transferId, ledgerKey: transferId + "_credit",
+        amount, history: receiverHistory, notification: notif,
+        pm, ts: now() });
+    }
+    await db.ref("transfers/" + transferId).set({
+      fromUid: myUid, toUid: targetUid,
+      fromName: me.username, toName: target.username,
+      amount, remarks, ts: now(),
+      receiverQueued: queued
+    }).catch(() => {});
+    if (!credited && !queued) {
+      // Receiver credit could not be completed or queued:
+      // refund the sender through the idempotent ledger.
+      await creditUserOnce(myUid, amount, 0,
+        transferId + "_refund", { type: "refund",
+          label: "↩️ Transfer refund: " + target.username });
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
+      return tcError("Transfer could not reach " + target.username +
+        ". Your coins were refunded.");
+    }
     closeTransferCoinsForce();
     toast("✅ Transferred 🪙 " + fmtCredits(amount) + " to " +
       target.username + ". Balance: 🪙 " +
-      fmtCredits(deducted.after), 5000);
+      fmtCredits(senderAfter) + (queued
+        ? " Receiver notification/history will complete when they open HeyChum."
+        : ""), 5000);
     if (currentViewName === "coin-history") openCoinHistory();
   } catch (e) {
     if (sellerReserve && sellerReserve.rollback)
