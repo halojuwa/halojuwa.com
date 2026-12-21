@@ -2687,28 +2687,33 @@ body[data-chat-bg="midnight"] #pm-messages {
 .room-cmd-row span{color:var(--muted);font-size:12.5px;line-height:1.4}
 .system-msg.gift{border:1px solid rgba(255,213,77,.45);font-weight:800}
 
-/* v21k swipe slide pager: Feed ↔ Chatrooms ↔ Friends.
-   Adjacent page peeks in and both pages follow the finger;
-   the single top-bar pill slides/stretches between tabs.
-   pan-y keeps normal vertical scrolling in the browser while
-   horizontal finger movement is delivered to the pager. */
-.tab-active-pill{position:absolute;left:0;top:0;z-index:0;width:0;height:40px;border-radius:999px;background:linear-gradient(120deg,#ff2e7e 0%,#ff7a18 100%);border:1px solid rgba(255,255,255,.4);box-shadow:0 6px 18px rgba(255,46,126,.42);pointer-events:none;opacity:0;transform:translate3d(0,0,0);transition:transform .28s cubic-bezier(.22,.8,.28,1),width .28s cubic-bezier(.22,.8,.28,1),height .28s cubic-bezier(.22,.8,.28,1),opacity .18s ease;will-change:transform,width}
+/* v21l swipe slide pager: Feed ↔ Chatrooms ↔ Friends.
+   Adjacent pages are pre-rendered into one horizontal track
+   inside a clip; only the track transform (GPU) and the pill
+   transform move during drag — no layout writes per move. */
+.tab-active-pill{position:absolute;left:0;top:0;z-index:0;width:0;height:40px;border-radius:999px;background:linear-gradient(120deg,#ff2e7e 0%,#ff7a18 100%);border:1px solid rgba(255,255,255,.4);box-shadow:0 6px 18px rgba(255,46,126,.42);pointer-events:none;opacity:0;transform:translate3d(0,0,0);transform-origin:0 50%;transition:transform .24s cubic-bezier(.22,.8,.28,1),width .24s cubic-bezier(.22,.8,.28,1),height .24s cubic-bezier(.22,.8,.28,1),opacity .18s ease;will-change:transform}
 .tab-active-pill.show{opacity:1}
 .tab-active-pill.no-transition{transition:none!important}
 #view-feed,#view-chatrooms,#view-friends,#view-room,#view-pm,#room-messages,#pm-messages{touch-action:pan-y}
 #view-feed img,#view-chatrooms img,#view-friends img,#view-room img,#view-pm img{-webkit-user-drag:none;user-drag:none}
-.view.swipe-page{position:fixed;z-index:120;flex:none;margin:0;background:var(--bg);overflow-y:auto;overscroll-behavior:contain;will-change:transform;box-shadow:0 0 34px rgba(0,0,0,.42)}
-.view.swipe-page-current{z-index:121}
-.view.swipe-page-target{z-index:120;pointer-events:none}
-.view.swipe-snapping{transition:transform .28s cubic-bezier(.22,.8,.28,1),top .28s cubic-bezier(.22,.8,.28,1),height .28s cubic-bezier(.22,.8,.28,1)}
-#app-header.swipe-header-peek{display:grid!important;overflow:hidden}
-#app-header.swipe-header-snapping{transition:height .28s cubic-bezier(.22,.8,.28,1),opacity .28s ease}
+.swipe-clip{position:fixed;z-index:120;overflow:hidden;background:var(--bg);contain:strict}
+.swipe-track{display:flex;height:100%;will-change:transform;backface-visibility:hidden}
+.swipe-track.swipe-snapping{transition:transform .24s cubic-bezier(.22,.8,.28,1)}
+.swipe-clip .view.swipe-slot{position:relative;flex:0 0 auto;margin:0;height:100%;overflow-y:auto;overscroll-behavior:contain;box-shadow:none!important}
+#app-header.swipe-header-peek{display:grid!important;position:fixed;left:0;right:0;top:0;z-index:160;will-change:transform}
+#app-header.swipe-header-snapping{transition:transform .24s cubic-bezier(.22,.8,.28,1)}
+.chat-tab-bar.swipe-bar-shift{will-change:transform}
+.chat-tab-bar.swipe-bar-snapping{transition:transform .24s cubic-bezier(.22,.8,.28,1)}
 body.swipe-nav-active{user-select:none;-webkit-user-select:none}
 body.swipe-nav-active #app-screen{overflow:hidden}
+/* Heavy paint off while dragging: shadows/blur/animations repaint
+   the whole moving page on low-end phones. */
+body.swipe-nav-active .swipe-clip *,body.swipe-nav-active .tab-active-pill{box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation-play-state:paused!important}
 @media (prefers-reduced-motion:reduce){
   .tab-active-pill{transition:none}
-  .view.swipe-snapping{transition:none}
+  .swipe-track.swipe-snapping{transition:none}
   #app-header.swipe-header-snapping{transition:none}
+  .chat-tab-bar.swipe-bar-snapping{transition:none}
 }
 
 /* v21j gift shower/private green message (HeyChum own style) */
