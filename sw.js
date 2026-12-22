@@ -1,10 +1,10 @@
-/* HeyChum service worker v22l.
+/* HeyChum service worker v22m.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const CACHE = "heychum-v22l-static";
+const CACHE = "heychum-v22m-static";
 const STATIC = [
   "offline.html",
   "manifest.webmanifest",
@@ -32,10 +32,13 @@ async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(CACHE);
   try {
     const fresh = await fetch(request);
-    if (fresh && fresh.ok) cache.put(request, fresh.clone());
+    if (fresh && fresh.ok) await cache.put(request, fresh.clone());
     return fresh;
   } catch (err) {
-    const cached = await cache.match(request, { ignoreSearch: false });
+    const cached = await cache.match(request, { ignoreSearch: false }) ||
+      await cache.match(request, { ignoreSearch: true }) ||
+      await cache.match("index.html", { ignoreSearch: true }) ||
+      await cache.match("./", { ignoreSearch: true });
     if (cached) return cached;
     if (fallbackUrl) {
       const fallback = await cache.match(fallbackUrl);
@@ -50,7 +53,7 @@ async function cacheFirst(request) {
   if (cached) return cached;
   const fresh = await fetch(request);
   if (fresh && (fresh.ok || fresh.type === "opaque"))
-    cache.put(request, fresh.clone());
+    await cache.put(request, fresh.clone());
   return fresh;
 }
 self.addEventListener("fetch", (event) => {
