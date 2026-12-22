@@ -3036,3 +3036,167 @@ body[data-chat-bg="midnight"] #pm-messages {
 
 /* v22f Patti winner profit/loss details */
 .patti-net-pos{color:#4ade80!important}.patti-net-neg{color:#fb7185!important}.game-winner-patti{align-items:flex-start}.game-winner-detail{margin-top:4px;font-size:12.5px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.game-winner-detail b{color:var(--text)}
+
+/* v22g contest detail + room Top3 + popup (HeyChum own navy/pink/gold) */
+.contest-detail{padding:0;overflow:hidden;border:1px solid rgba(250,204,21,.35)}
+.contest-hero{position:relative;min-height:150px;background:radial-gradient(circle at 20% 20%,rgba(245,158,11,.55),transparent 35%),linear-gradient(135deg,#312e81,#831843 58%,#7c2d12)}
+.contest-hero img{width:100%;height:190px;object-fit:cover;display:block}
+.contest-hero-art{height:170px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#fff;text-align:center}
+.contest-hero-art span{font-size:52px}.contest-hero-art b{font-size:30px;font-weight:1000}.contest-hero-art small{font-size:20px;font-weight:1000;color:#fde68a}
+.contest-hero-chips{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;flex-wrap:wrap}
+.contest-hero-chips span{background:rgba(2,6,23,.72);border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:6px 10px;font-weight:900;color:#fff}
+.contest-detail-body{padding:16px}.contest-detail-body h3{margin:0;font-size:24px}.contest-metric{color:var(--muted);font-weight:800;margin:6px 0 12px}
+.contest-room-chip{border:0;border-radius:999px;padding:9px 13px;background:rgba(255,46,126,.18);color:#fda4af;font-weight:1000}
+.contest-stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.contest-stat-grid div{background:rgba(255,255,255,.05);border-radius:16px;padding:13px 8px;text-align:center}.contest-stat-grid b{display:block;font-size:18px;overflow-wrap:anywhere}.contest-stat-grid small{color:var(--muted);font-weight:800}
+.contest-detail-section{margin-top:14px;background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:14px}
+.contest-detail-section h4{margin:0 0 10px;font-size:19px}
+.contest-prize-row{display:flex;align-items:center;gap:12px;padding:7px 0}.contest-prize-no,.contest-rank-no{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;background:#334155;font-weight:1000}.contest-prize-no.place-1{background:#f59e0b;color:#451a03}.contest-prize-no.place-2{background:#cbd5e1;color:#1e293b}.contest-prize-no.place-3{background:#c2410c;color:#fff}
+.contest-podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;align-items:end;gap:8px;text-align:center;padding:8px 0 2px}
+.contest-podium-place{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}.contest-podium-place b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.contest-podium-place small{color:#fde68a;font-weight:900}.contest-podium-place i{display:block;width:100%;border-radius:14px 14px 0 0;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.03));border-top:3px solid #94a3b8}
+.contest-podium-place.place-1 i{height:54px;border-color:#f59e0b}.contest-podium-place.place-2 i{height:36px}.contest-podium-place.place-3 i{height:26px;border-color:#c2410c}
+.contest-podium-crown{height:24px;font-size:22px}.contest-podium-avatar{position:relative}.contest-podium-avatar>span{position:absolute;right:-4px;bottom:-4px;width:24px;height:24px;border-radius:50%;background:#f59e0b;color:#451a03;display:grid;place-items:center;font-weight:1000;border:2px solid #111827}
+.contest-rank-list{margin-top:8px}.contest-rank-row{align-items:center}.contest-rank-main{flex:1;min-width:0;display:flex;flex-direction:column}.contest-rank-main small{color:var(--muted)}
+.contest-about p{display:flex;justify-content:space-between;gap:14px;margin:10px 0}.contest-about p span{color:var(--muted);font-weight:800}.contest-about p b{text-align:right}.contest-desc{white-space:pre-wrap;background:rgba(255,255,255,.05);border-radius:14px;padding:12px;margin-top:12px}.contest-funding-note{color:#fde68a!important;font-weight:800;line-height:1.45}
+.contest-your-rank{position:sticky;bottom:8px;display:flex;align-items:center;gap:12px;margin-top:14px;padding:12px;border-radius:18px;background:rgba(15,23,42,.94);border:1px solid rgba(250,204,21,.45);z-index:2}.contest-your-rank span{display:flex;flex-direction:column}.contest-your-rank small{color:var(--muted);font-weight:800}
+.room-contest-overlay{margin:8px 12px 0;border:1px solid rgba(250,204,21,.5);background:linear-gradient(135deg,rgba(49,46,129,.94),rgba(131,24,67,.94));border-radius:18px;padding:10px 12px;color:#fff;box-shadow:0 10px 28px rgba(0,0,0,.3)}
+.room-contest-overlay.minimized{padding:0;background:transparent;border:0;box-shadow:none}
+.room-contest-pill{border:1px solid rgba(250,204,21,.6);background:rgba(15,23,42,.92);color:#fde68a;border-radius:999px;padding:8px 12px;font-weight:1000}
+.room-contest-head{display:flex;align-items:center;gap:8px}.room-contest-head button:first-child{flex:1;min-width:0;text-align:left;background:none;border:0;color:#fff;display:flex;flex-direction:column}.room-contest-head b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.room-contest-head small{color:#fde68a;font-weight:900}.room-contest-head>button:last-child{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(0,0,0,.25);color:#fff;font-size:20px}
+.room-contest-top3{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:9px}.room-contest-top3 div{background:rgba(0,0,0,.24);border-radius:13px;padding:8px 6px;text-align:center;min-width:0}.room-contest-top3 b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.room-contest-top3 small{color:#fde68a;font-weight:900}.room-contest-top3 p{grid-column:1/-1;margin:2px;text-align:center;color:#e2e8f0;font-weight:800}
+.contest-popup-card{text-align:center;max-width:420px}.contest-popup-icon{font-size:58px}.contest-popup-card p{line-height:1.55;font-weight:800}.contest-popup-actions{display:flex;gap:10px}.contest-popup-actions button{flex:1}
+@media(max-width:420px){.contest-stat-grid b{font-size:15px}.contest-detail-body{padding:13px}.contest-about p{flex-direction:column;gap:2px}.contest-about p b{text-align:left}}
+
+/* v22g contest countdown + Nepal/local time */
+.contest-hero-countdown{background:rgba(2,6,23,.82)!important;border-color:rgba(250,204,21,.65)!important;color:#fde68a!important;font-variant-numeric:tabular-nums}
+.contest-timer-box{margin-top:14px;background:linear-gradient(135deg,rgba(49,46,129,.55),rgba(131,24,67,.55));border:1px solid rgba(250,204,21,.45);border-radius:18px;padding:13px 14px;text-align:center}
+.contest-countdown{display:block;font-size:24px;font-weight:1000;color:#fde68a;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.contest-when-lines{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:13px;font-weight:850;color:#e2e8f0}
+.contest-about .contest-when-lines{margin-top:0;text-align:right}
+.room-contest-countdown{display:block;color:#fde68a;font-weight:1000;font-variant-numeric:tabular-nums;margin-top:2px}
+.room-contest-when{display:flex;flex-direction:column;gap:1px;color:#e2e8f0;font-size:11.5px;font-weight:800;margin-top:3px}
+.room-contest-pill .room-contest-countdown{display:inline;margin:0}
+@media(max-width:420px){.contest-countdown{font-size:21px}.contest-about .contest-when-lines{text-align:left}}
+
+/* v22g contest responsive overflow guard (320-430px phones) */
+.contest-detail,.contest-detail-body,.contest-hero,.contest-timer-box,.contest-detail-section,.contest-about,.room-contest-overlay{max-width:100%;min-width:0}
+.contest-detail-body h3,.contest-metric,.contest-room-chip,.contest-when-line,.contest-about p b,.contest-desc,.contest-funding-note,.contest-prize-row b,.contest-your-rank b{overflow-wrap:anywhere}
+.contest-hero-art{box-sizing:border-box;padding:16px 12px 58px}.contest-hero-art b{max-width:100%;font-size:clamp(24px,8vw,30px);line-height:1.05;overflow-wrap:anywhere}.contest-hero-art small{max-width:100%;overflow-wrap:anywhere}
+.contest-hero-chips{align-items:flex-start}.contest-hero-chips span{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.contest-countdown,.room-contest-countdown{max-width:100%;overflow-wrap:anywhere;line-height:1.25}
+.contest-when-lines{width:100%;min-width:0}.contest-when-line{display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.contest-about p{min-width:0}.contest-about p span,.contest-about p b{min-width:0}
+.contest-stat-grid,.room-contest-top3{grid-template-columns:repeat(3,minmax(0,1fr))}.contest-podium{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr)}
+.contest-rank-row{min-width:0}.contest-rank-row>b{min-width:0;max-width:42%;text-align:right;overflow-wrap:anywhere}
+.contest-prize-row b,.contest-your-rank span{min-width:0}
+.room-contest-head>button:first-child{min-width:0}.room-contest-head b,.room-contest-head small,.room-contest-when{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.room-contest-top3 small{display:block;max-width:100%;overflow-wrap:anywhere;line-height:1.3}
+.room-contest-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35;text-align:left}
+@media(max-width:430px){.contest-detail-body{padding:12px}.contest-timer-box{padding:12px 10px}.contest-when-lines{font-size:12.5px}.contest-countdown{font-size:clamp(19px,6vw,22px)}.room-contest-overlay{margin-left:8px;margin-right:8px;padding:10px}.room-contest-top3{gap:5px}}
+@media(max-width:340px){.contest-detail-section{padding:12px}.contest-stat-grid{gap:6px}.contest-stat-grid div{padding:11px 4px}.contest-hero-chips{left:8px;right:8px;bottom:8px;gap:6px}.contest-hero-chips span{padding:5px 8px;font-size:13px}.room-contest-when{font-size:11px}}
+
+/* v22g all-screen phone fit audit (320-430px): content wraps or
+   shrinks inside its card; intentional tab bars remain scrollable. */
+html,body{width:100%;max-width:100%}
+body{overflow-x:hidden}
+img,video,canvas,svg{max-width:100%}
+input,select,textarea,button{max-width:100%;min-width:0}
+.field,.composer input,.fb-composer-input{min-width:0}
+.view,.modal-card,.admin-card,.share-sheet,.chat-more-sheet{min-width:0}
+.view p,.view li,.view label,.modal-card p,.modal-card li,.modal-card label{overflow-wrap:anywhere}
+.btn-primary,.btn-soft,.btn-danger,.btn-admin,.btn-staff,.btn-merchant,.menu-item,.history-chip,.game-tab,.merchant-tab,.profile-tab,.fb-filter-chip,.fb-action-btn,.fb-post-btn{overflow-wrap:anywhere;line-height:1.3}
+.emoji-bar,.cr-emoji-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
+.gift-grid,.store-card-grid,.stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.admin-stats,.admin-actions,.room-games-grid,.renewal-grid,.trail-stats-grid,.trail-spend-grid,.store-frame-grid,.patti-tiles,.coin-biz-grid,.coin-biz-detail-summary,.menu-card-grid,.notif-cats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.admin-actions{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
+.coins-spending,.trail-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.dob-row{grid-template-columns:minmax(0,1.1fr) minmax(0,1.4fr) minmax(0,1fr)}
+.profile-stats-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+.streak-calendar{grid-template-columns:repeat(6,minmax(0,1fr))}
+.store-gift-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.lucky-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.coin-flow-formula{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.patti-side-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.patti-hand-tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
+#view-store .store-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.msg{min-width:0}.msg-body{min-width:0;max-width:100%;overflow-wrap:anywhere}.msg-name,.msg-text{overflow-wrap:anywhere}
+.system-msg{max-width:94%;overflow-wrap:anywhere}
+.post-actions{flex-wrap:wrap;gap:8px}.post-actions>button{flex:1 1 0;min-width:0;padding-left:4px;padding-right:4px}
+.comment-body{min-width:0;overflow-wrap:anywhere}
+.profile-name,.profile-meta,.profile-bio,.menu-username,.menu-user-meta,.me-name,.me-meta{overflow-wrap:anywhere}
+.profile-stats{flex-wrap:wrap;gap:14px 22px}
+.history-amount,.gift-log-price,.task-pts,.xp-source-row b,.stat-recent-coins,.coin-biz-amt,.coin-biz-detail-amt,.game-winner-amt,.store-gift-price,.store-card-price{flex:0 1 auto;max-width:42%;white-space:normal;overflow-wrap:anywhere;text-align:right;line-height:1.3}
+.trail-amount{flex:0 1 auto!important;max-width:96px!important;white-space:normal!important;overflow-wrap:anywhere}
+.trail-dates,.trail-amount-stack{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+.menu-coin-balance,.coins-balance,.renewal-points,.spin-counter{overflow-wrap:anywhere}
+.coins-history-head{flex-wrap:wrap}.coins-category-wrap{flex:1 1 170px;min-width:0}.coins-category{flex:1;min-width:0;max-width:100%}
+.store-balance-right{min-width:0}.store-balance-card b{min-width:0}
+.notif-row{flex-wrap:wrap}.notif-main{min-width:0}.notif-coin-pill,.notif-follow-btn,.notif-action-btn{flex:0 1 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.notif-hero-text h2,.notif-hero-text p,.notif-cat-label,.notif-cat small{overflow-wrap:anywhere}
+.lb-title{white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.lb-my-rank{min-width:0}.lb-my-rank span{min-width:0;overflow-wrap:anywhere}
+.social-list-row{flex-wrap:wrap}.social-list-row .card-actions{flex:1 1 100%;justify-content:flex-end;flex-wrap:wrap}
+.upline-apply-btn{min-width:0;flex:0 1 auto;overflow-wrap:anywhere}
+.referral-code-box{gap:10px}.referral-code{min-width:0;overflow-wrap:anywhere;text-align:right}
+.referral-stat{min-width:0}.referral-stat span,.referral-stat small{overflow-wrap:anywhere}
+.task-top,.xp-source-row,.level-row,.stat-recent-row,.profile-about-card .about-row,.locked-account-row,.coin-biz-role-row,.owner-revenue-row,.gift-confirm-rows>div{min-width:0}
+.task-label,.xp-source-row span,.level-row span,.stat-recent-info,.profile-about-card .about-k,.profile-about-card .about-v{overflow-wrap:anywhere}
+.merchant-tab,.profile-tab,.fb-filter-chip{min-width:0;overflow-wrap:anywhere}
+.store-tab{min-width:0;overflow-wrap:anywhere}
+.store-card,.store-gift-card,.menu-card,.admin-stat,.coins-spend-cell,.lucky-stats span{min-width:0}
+.store-card-name,.menu-card b,.menu-card small{max-width:100%;overflow-wrap:anywhere}
+.vip-tier-head>span:nth-child(2),.vip-benefit span:last-child,.lucky-card-head>span:nth-child(2),.seller-card-head .card-info,.red-active-info{min-width:0;overflow-wrap:anywhere}
+.lucky-buy-row,.lucky-limit-row{flex-wrap:wrap}.lucky-buy-row>* ,.lucky-limit-row>*{min-width:0}
+.seller-repeat-card,.coin-order-head{flex-wrap:wrap}.seller-repeat-card>* ,.coin-order-head>*{min-width:0;overflow-wrap:anywhere}
+.room-pill{min-width:0}.room-pill-title{min-width:0}
+.room-online-bar{min-width:0}.room-online-btn{min-width:0}.room-online-actions{min-width:0}
+.red-pin-btn{max-width:46%;overflow-wrap:anywhere}
+.more-detail{padding-left:16px}.more-participant span{min-width:0;overflow-wrap:anywhere}
+.share-row,.gift-confirm-actions,.contest-banner-actions,.photo-edit-row,.fb-composer-actions{flex-wrap:wrap}
+.share-row>*,.gift-confirm-actions>*,.contest-banner-actions>*,.photo-edit-row>*,.fb-composer-actions>*{min-width:0}
+.room-cmd-row code{overflow-wrap:anywhere;white-space:normal}
+.broadcast-banner-text,.pwa-update-banner{min-width:0;overflow-wrap:anywhere}
+.patti-pool,.patti-pool-split{white-space:normal;overflow-wrap:anywhere;text-align:center}
+.patti-hand-tile,.patti-side-tile{min-width:0}.patti-tile-name{max-width:100%;overflow-wrap:anywhere;text-align:center}
+.patti-bet-btn{min-width:0;overflow-wrap:anywhere}
+.spin-stage{width:min(272px,calc(100vw - 64px));height:auto;aspect-ratio:1}
+.toast{max-width:calc(100vw - 24px);overflow-wrap:anywhere}
+@media(max-width:430px){
+  .view{padding-left:12px;padding-right:12px}#view-room,#view-pm{padding-left:0;padding-right:0}
+  #app-header{grid-template-columns:52px minmax(0,1fr) 44px;gap:4px;padding:8px}
+  .menu-btn{width:48px;height:48px;min-width:48px;min-height:48px}
+  .app-header-title{font-size:20px}.app-header-title .brand-logo{width:32px;height:32px;vertical-align:-10px}
+  .auth-wrap{padding-left:12px;padding-right:12px}.auth-card{padding:22px 16px}.logo-badge{font-size:29px;padding:8px 20px}
+  .login-options{flex-wrap:wrap}.forgot-link{white-space:normal}
+  .modal-card{padding-left:16px;padding-right:16px}
+  .chat-header{padding-left:8px;padding-right:8px}.messages{padding-left:10px;padding-right:10px}
+  .composer{padding-left:8px;padding-right:8px;gap:4px}
+  .home-hero,.post-card,.composer-card{padding:14px}
+  .menu-coin-balance{font-size:24px}.coins-balance{font-size:32px}
+  .notif-hero{gap:10px;padding:14px}.notif-mark-all{padding:8px 10px}
+  .notif-cat{padding:12px}
+  .store-gift-grid{gap:7px}.store-card-grid{gap:8px}
+  .profile-stats-row{gap:6px}.profile-stat{padding-left:2px;padding-right:2px}
+  .lb-podium{gap:6px;padding-left:6px;padding-right:6px}
+}
+@media(max-width:340px){
+  .view{padding-left:10px;padding-right:10px}#view-room,#view-pm{padding-left:0;padding-right:0}
+  #app-header{grid-template-columns:48px minmax(0,1fr) 40px;padding:7px 6px}
+  .menu-btn{width:44px;height:44px;min-width:44px;min-height:44px}
+  .app-header-title{font-size:18px}.app-header-title .brand-logo{width:28px;height:28px;vertical-align:-8px}.header-version{font-size:9px}
+  .auth-header{padding-left:12px;padding-right:12px}.logo-badge{font-size:25px;padding:7px 15px}.catchphrase{font-size:16px}
+  .modal-card{padding-left:13px;padding-right:13px}
+  .room-card,.card-row{padding:12px;gap:10px}.room-icon{width:46px;height:46px;font-size:24px}
+  .coins-spending .coins-spend-cell{padding:12px 7px}.coins-spend-cell b{font-size:15px}
+  .history-row{gap:8px;padding:10px}.history-icon{width:28px}
+  .store-tab{font-size:11px!important;padding-left:2px!important;padding-right:2px!important}
+  .menu-status-pill{font-size:12px}
+  .notif-avatar{width:42px;height:42px;font-size:21px}.notif-main{gap:9px}
+  .patti-compact-head{gap:5px;padding-right:36px}.patti-timer{width:34px;height:34px}
+  .chat-action{font-size:10.5px}.chat-action span{font-size:19px}
+}
+.settings-row>*{min-width:0;overflow-wrap:anywhere}
+.lucky-buy-row label{flex:1 1 104px;min-width:0}.lucky-buy-btn{flex:1 1 130px;min-width:0}
+.lucky-limit-row label{min-width:0}.lucky-limit-row button{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+@media(max-width:430px){.avatar.has-frame .frame-deco{transform:scale(.86);transform-origin:center}}
+@media(max-width:340px){.avatar.has-frame .frame-deco{transform:scale(.76)}}

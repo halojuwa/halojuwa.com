@@ -1492,6 +1492,69 @@ function contestCreateCheck(input, balance, atTs) {
     countries: (Array.isArray(inp.countries) ? inp.countries : [])
       .map(c => String(c || "").trim()).filter(Boolean).slice(0, 30) };
 }
+function contestWinners(c) {
+  const raw = c && c.winners;
+  const list = Array.isArray(raw) ? raw
+    : raw && typeof raw === "object" ? Object.values(raw) : [];
+  return list.filter(w => w && w.uid).map((w,i)=>({ ...w,
+    place: Math.max(1, Math.floor(Number(w.place)||i+1)),
+    prize: Math.max(0, Math.floor(Number(w.prize)||0)),
+    score: Number(w.score)||0 })).sort((a,b)=>a.place-b.place);
+}
+function contestScoreLabel(c, score) {
+  const n = Number(score)||0;
+  return c && c.metric === "gifts" ? n.toLocaleString()+" sent"
+    : c && c.metric === "played" ? n.toLocaleString()+" played"
+    : c && c.metric === "won" ? n.toLocaleString()+" won"
+    : n.toLocaleString()+" spent";
+}
+
+function contestCountdown(c, atTs) {
+  const at = Number(atTs) || Date.now();
+  const startsAt = Number(c && c.startsAt) || 0;
+  const endsAt = Number(c && c.endsAt) || 0;
+  let label = "Ended", target = 0;
+  if (startsAt && startsAt > at) { label = "Starts in"; target = startsAt; }
+  else if (endsAt && endsAt > at) { label = "Ends in"; target = endsAt; }
+  const total = target ? Math.max(0, Math.ceil((target - at) / 1000)) : 0;
+  const days = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const pad = n => String(n).padStart(2, "0");
+  const clock = (days ? days + "d " : "") + pad(h) + ":" + pad(m) + ":" + pad(sec);
+  return { label, target, total, text: target ? label + " " + clock : "🏁 Ended" };
+}
+function contestTzLabel(tz) {
+  const map = { "Asia/Kathmandu": "🇳🇵 Nepal", "Asia/Tokyo": "🇯🇵 Japan",
+    "Asia/Kolkata": "🇮🇳 India", "Asia/Seoul": "🇰🇷 Korea",
+    "Asia/Kuala_Lumpur": "🇲🇾 Malaysia", "Asia/Qatar": "🇶🇦 Qatar",
+    "Asia/Dubai": "🇦🇪 UAE", "Australia/Sydney": "🇦🇺 Australia",
+    "Europe/London": "🇬🇧 UK", "America/New_York": "🇺🇸 USA",
+    "America/Chicago": "🇺🇸 USA", "America/Denver": "🇺🇸 USA",
+    "America/Los_Angeles": "🇺🇸 USA" };
+  if (map[tz]) return map[tz];
+  const city = String(tz || "Local").split("/").pop().replace(/_/g, " ");
+  return "🕐 " + city;
+}
+function contestTimeInZone(ts, tz) {
+  const n = Number(ts) || 0;
+  if (!n) return "";
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: tz,
+      day: "2-digit", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: true }).format(new Date(n));
+  } catch (e) { return new Date(n).toLocaleString(); }
+}
+function contestWhenLines(c, localTz) {
+  const local = localTz || "Asia/Kathmandu";
+  const line = tz => contestTzLabel(tz) + ": " +
+    contestTimeInZone(c && c.startsAt, tz) + " → " +
+    contestTimeInZone(c && c.endsAt, tz);
+  const lines = [line("Asia/Kathmandu")];
+  if (local !== "Asia/Kathmandu") lines.push(line(local));
+  return lines;
+}
 // CONTEST_PURE_END
 
 /* Merchant Network + Coin Sale pure logic (v20j). Orders at
@@ -3462,8 +3525,10 @@ function notifySelf(icon, title, body, type, fromUid, fromName, extra) {
     entry.fromAvatar = "🔔"; entry.fromColor = "#2a3460";
     entry.fromRole = "";
   }
-  const key = "notifself_" + myUid + "_" + now() + "_" +
-    Math.random().toString(36).slice(2, 8);
+  const key = String((extra && extra.key) ||
+    ("notifself_" + myUid + "_" + now() + "_" +
+    Math.random().toString(36).slice(2, 8)))
+    .replace(/[^a-zA-Z0-9_-]/g, "_");
   return db.ref("users/" + myUid + "/notifications/" + key).set(entry)
     .then(() => true).catch(async (err) => {
       hcLogWriteFailure("notification-self",
@@ -4329,7 +4394,7 @@ function notifCategory(n) {
        "pm", "room_invite", "friend_online"].includes(type))
     return "people";
   if (["gift", "credits", "merchant_buy", "coin_order", "referral",
-       "streak", "contest_prize", "lucky_win", "lucky_cancel",
+       "streak", "contest_prize", "contest_live", "contest_refund", "lucky_win", "lucky_cancel",
        "red_envelope", "red_envelope_grab", "red_envelope_refund",
        "trail", "trail_payout", "game_win", "admin_add",
        "admin_remove", "vip_daily", "spin", "spin_ready",
@@ -4379,6 +4444,7 @@ function notifHeadline(n) {
     case "spin_ready": return "Your Daily Spin is ready";
     case "vip_expiry": return n.title || "Star VIP reminder";
     case "contest_ending": return n.title || "Contest ending soon";
+    case "contest_live": return n.title || "New contest live!";
     case "security": return n.title || "Account security";
     default: return n.title || "Notification";
   }
@@ -4538,7 +4604,7 @@ async function openNotification(id) {
               "admin_add", "admin_remove", "trail",
               "trail_payout", "game_win"].includes(type)) {
     openCoinHistory();
-  } else if (type === "contest_prize" || type === "contest") {
+  } else if (["contest_prize","contest","contest_live","contest_refund"].includes(type)) {
     showView("contests");
   } else if (type === "lucky_win" || type === "lucky_cancel") {
     openLuckyDraw("notifications");
@@ -5558,6 +5624,7 @@ async function enterApp(user) {
   processHouseBankQueue().catch(() => {});
   processPendingGiftRewards().catch(() => {});
   processPendingCoinCredits().catch(() => {});
+  sweepEndedContests().catch(() => {});
   settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
   // 24h expiry sweep for role applications + coin requests
   // (fire-and-forget; UI also hides expired pendings immediately).
@@ -5571,6 +5638,8 @@ async function enterApp(user) {
     processHouseBankQueue().catch(() => {});
     processPendingGiftRewards().catch(() => {});
     processPendingCoinCredits().catch(() => {});
+    sweepEndedContests().catch(() => {});
+    refreshRoomContestOverlay().catch(() => {});
     settleTrailPending(myUid).catch(() => {});
   }, 60 * 60 * 1000);
 }
@@ -5714,6 +5783,7 @@ function startChatBotTimer() {
 }
 function syncActiveRoomGlobals(tab) {
   currentRoom = tab.room;
+  refreshRoomContestOverlay().catch(() => {});
   currentPM = null;
   roomEnteredAt = tab.enteredAt;
   currentRoomTopic = tab.topic || "";
@@ -6854,6 +6924,22 @@ function setupContestForm() {
   if (note && contestApprover())
     note.textContent = "👑 Team contest: approved at once. Prize pool is deducted & reserved from your balance when you submit; unawarded places refund at the end.";
 }
+
+function contestLocalTz(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Kathmandu";}catch(e){return "Asia/Kathmandu";}}
+function contestCountdownHTML(c,cls){const cd=contestCountdown(c,now());return `<span class="${cls||"contest-countdown"}" data-contest-countdown data-starts-at="${Number(c.startsAt)||0}" data-ends-at="${Number(c.endsAt)||0}">⏳ ${esc(cd.text)}</span>`;}
+function contestWhenHTML(c){return contestWhenLines(c,contestLocalTz()).map(x=>`<span class="contest-when-line">${esc(x)}</span>`).join("");}
+let contestCountdownTimer=null;
+function tickContestCountdowns(){
+  document.querySelectorAll("[data-contest-countdown]").forEach(el=>{
+    const cd=contestCountdown({startsAt:Number(el.dataset.startsAt)||0,endsAt:Number(el.dataset.endsAt)||0},now());
+    const text="⏳ "+cd.text;
+    if(el.textContent!==text)el.textContent=text;
+    if(!cd.target&&el.dataset.done!=="1"){el.dataset.done="1";
+      if(currentViewName==="contests")renderContests();
+      if(currentRoom)refreshRoomContestOverlay(true);}
+  });
+}
+function startContestCountdownTicker(){if(contestCountdownTimer)return;contestCountdownTimer=setInterval(tickContestCountdowns,1000);}
 function contestPhaseBadge(c) {
   const phase = contestPhase(c, now());
   return { pending: "⏳ Pending approval", approved: "✅ Approved",
@@ -6861,67 +6947,58 @@ function contestPhaseBadge(c) {
     rejected: "❌ Rejected", paid: "🏆 Paid",
     cancelled: "↩️ Cancelled" }[phase] || phase;
 }
-function contestRankingHTML(c) {
-  const rows = contestRankings[c.id] || [];
-  if (contestStatus(c) === "paid" && Array.isArray(c.winners) &&
-      c.winners.length)
-    return `<div class="contest-ranking"><h4>🏆 Winners</h4>` +
-      c.winners.map(w => `<div class="contest-rank-row">
-        <span>${["🥇","🥈","🥉"][w.place - 1] || "🏅"} <b>${esc(w.username)}</b>
-        ${w.country ? flagOf(w.country) : ""} · score ${fmtCredits(w.score)}</span>
-        <b>🪙 ${fmtCredits(w.prize)}</b></div>`).join("") + `</div>`;
-  if (!c.roomId || contestStatus(c) !== "approved") return "";
-  if (!rows.length)
-    return `<div class="contest-ranking"><h4>📊 Live ranking</h4>
-      <p class="empty-note">No ranking activity yet in this room.</p></div>`;
-  return `<div class="contest-ranking"><h4>📊 Live ranking · ${esc(contestMetricLabel(c))}</h4>` +
-    rows.slice(0, 10).map((r, i) => `<div class="contest-rank-row">
-      <span>${["🥇","🥈","🥉"][i] || "#" + (i + 1)} <b>${esc(r.username)}</b>
-      ${r.country ? flagOf(r.country) : ""}</span>
-      <b>${fmtCredits(r.score)}</b></div>`).join("") + `</div>`;
+function contestRows(c) {
+  const paid = contestWinners(c);
+  if (contestStatus(c) === "paid" && paid.length) return paid;
+  return contestRankings[c.id] || [];
 }
+function contestPodiumHTML(c, rows) {
+  if (!rows.length) return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><p class="empty-note">No ranking activity yet in this room.</p></div>`;
+  const order=[rows[1],rows[0],rows[2]].filter(Boolean);
+  const podium=order.map(r=>{const place=r.place||rows.indexOf(r)+1;return `<div class="contest-podium-place place-${place}">
+    <div class="contest-podium-crown">${place===1?"👑":""}</div>
+    <div class="contest-podium-avatar">${avatarHTML({uid:r.uid,username:r.username,avatar:r.avatar||"🏔️",avatarPhoto:r.avatarPhoto||"",role:r.role||"",online:undefined},place===1?"big":"")}<span>${place}</span></div>
+    <b>${esc(r.username||"user")}</b><small>${esc(contestScoreLabel(c,r.score))}</small><i></i></div>`}).join("");
+  const rest=rows.slice(3,20).map((r,i)=>`<div class="contest-rank-row"><span class="contest-rank-no">${r.place||i+4}</span>${avatarHTML({uid:r.uid,username:r.username,avatar:r.avatar||"🏔️",avatarPhoto:r.avatarPhoto||"",role:r.role||"",online:undefined})}<span class="contest-rank-main"><b>${esc(r.username||"user")}</b><small>${r.level?"Level "+esc(r.level):esc(c.roomName||"HeyChum contest")}</small></span><b>${esc(contestScoreLabel(c,r.score))}</b></div>`).join("");
+  return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><div class="contest-podium">${podium}</div>${rest?`<div class="contest-rank-list">${rest}</div>`:""}</div>`;
+}
+function contestRankingHTML(c) { return contestPodiumHTML(c, contestRows(c)); }
 function contestCardHTML(c) {
-  const phase = contestPhase(c, now());
-  const banner = validPhoto(c.bannerPhoto);
-  const prizes = contestPrizes(c);
-  const pool = contestPrizePool(c);
-  const mine = c.createdBy === myUid;
-  const countries = Array.isArray(c.countries) && c.countries.length
-    ? c.countries.map(x => flagOf(x) + " " + x).join(", ")
-    : "🌍 Everyone";
-  return `<div class="hc-post-card contest-card${phase === "ended" || phase === "paid" ? " ended" : ""}">
-    ${banner ? `<img class="hc-contest-banner-img" loading="lazy" decoding="async" src="${banner}" alt="">` : ""}
-    <div class="hc-post-head"><b>🎉 ${esc(c.title || "Contest")}</b>
-      <span class="hc-post-badge">${contestPhaseBadge(c)}</span></div>
-    ${pool ? `<div class="hc-post-prize">🏆 Prize pool: 🪙 ${fmtCredits(pool)} coins</div>` : ""}
-    ${c.desc ? `<p class="hc-post-body">${esc(c.desc)}</p>` : ""}
-    ${c.roomId ? `<div class="contest-meta">
-      <span>💬 ${esc(c.roomName || c.roomId)}</span>
-      <span>${c.type === "game" ? "🎮 Game" : "🎁 Gift"} · ${esc(contestMetricLabel(c))}</span>
-      ${c.type === "gift" ? `<span>🎁 ${c.giftFilter && c.giftFilter !== "all"
-        ? esc(c.giftName || c.giftFilter) : "All gifts"}</span>` : ""}
-      <span>${esc(countries)}</span>
-      <span>🗓️ ${c.startsAt ? fmtDate(c.startsAt) + " " + fmtTime(c.startsAt) : "Now"}
-        → ${c.endsAt ? fmtDate(c.endsAt) + " " + fmtTime(c.endsAt) : ""}</span>
-      <span>🏅 ${prizes.map((v, i) => "#" + (i + 1) + " 🪙 " + fmtCredits(v)).join(" · ")}</span>
-    </div>` : ""}
-    <div class="hc-post-meta">by ${esc(c.createdByName || "HeyChum")}${mine ? " (you)" : ""}
-      ${c.status === "pending" ? " · waiting for Admin/Staff/Owner approval" : ""}
-      ${c.status === "rejected" && c.rejectReason
-        ? " · " + esc(c.rejectReason) : ""}</div>
-    ${contestRankingHTML(c)}
-    <div class="contest-actions">
-      ${c.roomId && contestStatus(c) === "approved"
-        ? `<button type="button" class="btn-soft" data-contest-room="${esc(c.roomId)}">💬 Open room</button>` : ""}
-      ${contestApprover() && c.status === "pending" ? `
-        <button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button>
-        <button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>` : ""}
-      ${mine && c.status === "pending"
-        ? `<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>` : ""}
-      ${contestApprover() && contestStatus(c) !== "paid"
-        ? `<button type="button" class="btn-soft danger-soft" data-delete-contest="${esc(c.id)}">🗑️ Delete${pool && c.escrowCoins ? " + refund" : ""}</button>` : ""}
-    </div>
-  </div>`;
+  const phase=contestPhase(c,now()), banner=validPhoto(c.bannerPhoto);
+  const prizes=contestPrizes(c), pool=contestPrizePool(c), mine=c.createdBy===myUid;
+  const rows=contestRows(c), players=rows.length;
+  const countries=Array.isArray(c.countries)&&c.countries.length?c.countries.map(x=>flagOf(x)+" "+x).join(", "):"🌍 Everyone";
+  const myIndex=rows.findIndex(r=>r.uid===myUid);
+  const when=(c.startsAt?fmtDate(c.startsAt)+" "+fmtTime(c.startsAt):"Now")+" → "+(c.endsAt?fmtDate(c.endsAt)+" "+fmtTime(c.endsAt):"");
+  return `<article class="hc-post-card contest-card contest-detail${phase==="ended"||phase==="paid"?" ended":""}" id="contest-${esc(c.id)}">
+    <div class="contest-hero${banner?" has-photo":""}">${banner?`<img loading="lazy" decoding="async" src="${banner}" alt="">`:`<div class="contest-hero-art"><span>🏔️</span><b>HeyChum Contest</b><small>🏆 ${fmtCredits(pool)} coins</small></div>`}
+      <div class="contest-hero-chips"><span>${contestPhaseBadge(c)}</span><span>${phase==="paid"?"🏁 Final results":phase==="live"?"🔴 Live now":phase==="upcoming"?"🗓️ Upcoming":"🏁 Ended"}</span>${contestCountdownHTML(c,"contest-hero-countdown")}</div></div>
+    <div class="contest-detail-body">
+      <h3>🎉 ${esc(c.title||"Contest")}</h3><p class="contest-metric">${esc(contestMetricLabel(c))}</p>
+      ${c.roomId?`<button type="button" class="contest-room-chip" data-contest-room="${esc(c.roomId)}">💬 ${esc(c.roomName||c.roomId)} ›</button>`:""}
+      <div class="contest-timer-box">${contestCountdownHTML(c)}<div class="contest-when-lines">${contestWhenHTML(c)}</div></div>
+      <div class="contest-stat-grid"><div><b>🪙 ${fmtCredits(pool)}</b><small>Prize pool</small></div><div><b>${prizes.length}</b><small>Winners</small></div><div><b>${players}</b><small>Players</small></div></div>
+      <div class="contest-detail-section"><h4>🏆 Prizes</h4>${prizes.map((v,i)=>`<div class="contest-prize-row"><span class="contest-prize-no place-${i+1}">${i+1}</span><b>🪙 ${fmtCredits(v)} coins</b></div>`).join("")}</div>
+      ${contestPodiumHTML(c,rows)}
+      <div class="contest-detail-section contest-about"><h4>📜 About & rules</h4>
+        <p><span>📊 Ranked by</span><b>${esc(contestMetricLabel(c))}</b></p>
+        <p><span>🗓️ When</span><b class="contest-when-lines">${contestWhenHTML(c)}</b></p>
+        <p><span>🌍 Who can take part</span><b>${esc(countries)}</b></p>
+        <p><span>🏅 Winners</span><b>Top ${prizes.length} get prizes + notification when contest ends.</b></p>
+        ${c.type==="gift"?`<p><span>🎁 Gift</span><b>${c.giftFilter&&c.giftFilter!=="all"?esc(c.giftName||c.giftFilter):"All gifts"}</b></p>`:""}
+        ${c.desc?`<div class="contest-desc">${esc(c.desc)}</div>`:""}
+        <p class="contest-funding-note">🪙 Prize pool deducted from organizer ${esc(c.createdByName||"HeyChum")}${mine?" (you)":""} personal account and reserved. Unawarded prize refunds to organizer.</p>
+      </div>
+      <div class="contest-your-rank">${avatarHTML(me?{...me,uid:myUid,online:undefined}:{username:"you"})}<span><small>Your rank</small><b>${myIndex>=0?"#"+(rows[myIndex].place||myIndex+1)+" · "+esc(contestScoreLabel(c,rows[myIndex].score)):"You did not place yet"}</b></span></div>
+      ${c.status==="pending"?`<p class="contest-state-note">⏳ Waiting for Admin/Staff/Owner approval.</p>`:""}
+      ${c.status==="rejected"&&c.rejectReason?`<p class="contest-state-note">❌ ${esc(c.rejectReason)}</p>`:""}
+      <div class="contest-actions">
+        ${c.roomId&&contestStatus(c)==="approved"?`<button type="button" class="btn-soft" data-contest-room="${esc(c.roomId)}">💬 Open room</button>`:""}
+        ${contestApprover()&&c.status==="pending"?`<button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button><button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>`:""}
+        ${mine&&c.status==="pending"?`<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>`:""}
+        ${contestApprover()&&contestStatus(c)!=="paid"?`<button type="button" class="btn-soft danger-soft" data-delete-contest="${esc(c.id)}">🗑️ Delete${pool&&c.escrowCoins?" + refund":""}</button>`:""}
+      </div>
+    </div></article>`;
 }
 async function fetchContestRankings(items) {
   contestRankings = {};
@@ -6944,8 +7021,13 @@ async function fetchContestRankings(items) {
       contestRankings[c.id] =
         contestRanking(c, activityByRoom[c.roomId] || []);
   });
+  const uids=[...new Set(Object.values(contestRankings).flat().slice(0,100).map(r=>r.uid))];
+  const profiles={};
+  await Promise.all(uids.map(async uid=>{try{const snap=await db.ref("users/"+uid).once("value");if(snap.exists())profiles[uid]=snap.val()||{};}catch(e){}}));
+  Object.values(contestRankings).forEach(rows=>rows.forEach(r=>{const u=profiles[r.uid]||{};r.avatar=u.avatar||r.avatar;r.avatarPhoto=u.avatarPhoto||"";r.role=u.role||"";r.level=u.level||0;if(u.username)r.username=u.username;}));
 }
 async function renderContests() {
+  startContestCountdownTicker();
   const box = $("contest-create-box"), list = $("contests-list");
   if (!list || !me) return;
   if (box) box.classList.remove("hidden"); // any user can create
@@ -6955,12 +7037,7 @@ async function renderContests() {
     let items = await fetchContests();
     // Pay out ended approved contests (any client; claim is
     // transactional and payouts are ledger-idempotent).
-    for (const c of items) {
-      if (contestPhase(c, now()) === "ended" && c.roomId)
-        await settleContest(c.id).catch(() => {});
-      else if (c.status === "paid" && !c.payoutDone)
-        await settleContest(c.id).catch(() => {});
-    }
+    await sweepEndedContests(items, true);
     items = await fetchContests();
     await fetchContestRankings(items);
     const visible = items.filter(c =>
@@ -7083,10 +7160,14 @@ async function createContest() {
     });
     recordCoinHistory(myUid, -check.pool, "contest_funding",
       "🎉 Contest prize pool reserved: " + check.title,
-      { balanceAfter: deducted.after });
+      { balanceAfter: deducted.after, key: "contest_funding_"+contestId });
     $("contest-title").value = ""; $("contest-desc").value = "";
     setContestBannerPhoto(""); $("contest-banner-input").value = "";
     contestBannerAt = 0;
+    if (auto) announceContestLive({ id: contestId, title: check.title,
+      roomId: check.roomId, roomName: room ? room.name : check.roomId,
+      prizePool: check.pool, prizes: check.prizes, createdBy: myUid,
+      createdByName: me.username, endsAt: check.endsAt }).catch(()=>{});
     if (!auto) notifyOwner("🎉", "Contest pending approval",
       me.username + " created “" + check.title + "” (🪙 " +
       fmtCredits(check.pool) + ") — verify in Contests.",
@@ -7139,6 +7220,7 @@ async function decideContest(id, approve, btn) {
       return toast("🎉 Contest already decided or removed.");
     const c = { id, ...tx.snapshot.val() };
     if (!approve) await refundContestPool(c, "rejected");
+    if (approve) announceContestLive(c).catch(()=>{});
     notifyEither(c.createdBy, approve ? "✅" : "❌",
       approve ? "Contest approved!" : "Contest rejected",
       "🎉 “" + c.title + "” " + (approve
@@ -7210,11 +7292,12 @@ async function settleContestInner(id) {
   if (c.status !== "paid" && c.endsAt && c.endsAt > now())
     return false;
   let plan;
-  if (c.status === "paid" && Array.isArray(c.winners)) {
-    plan = { winners: c.winners,
-      paid: c.winners.reduce((s, w) => s + (Number(w.prize) || 0), 0),
+  if (c.status === "paid" && contestWinners(c).length) {
+    const winners = contestWinners(c);
+    plan = { winners,
+      paid: winners.reduce((s, w) => s + w.prize, 0),
       refund: Math.max(0, contestPrizePool(c) -
-        c.winners.reduce((s, w) => s + (Number(w.prize) || 0), 0)) };
+        winners.reduce((s, w) => s + w.prize, 0)) };
   } else {
     const actSnap = await db.ref("contestActivity/" + c.roomId)
       .limitToLast(2000).once("value").catch(() => null);
@@ -7231,20 +7314,26 @@ async function settleContestInner(id) {
     });
     if (!tx.committed || !tx.snapshot.exists()) return false;
     c = { id, ...tx.snapshot.val() };
-    plan = { winners: c.winners || [],
+    plan = { winners: contestWinners(c),
       paid: Number(c.paidCoins) || 0,
       refund: Number(c.refundCoins) || 0 };
   }
   // Ledger-idempotent payouts + unawarded refund; safe to retry.
+  // v22g: never mark payoutDone unless every credit succeeds.
+  let allPaid = true;
   for (const w of plan.winners) {
-    await creditUserOnce(w.uid, w.prize, 0,
+    const ok = await creditUserOnce(w.uid, w.prize, 0,
       "contest_prize_" + id + "_" + w.uid,
       { type: "contest_prize",
         label: "🏆 Contest prize #" + w.place + ": " + c.title });
-    notifyEither(w.uid, "🏆", "You won a contest!",
+    if (!ok) { allPaid = false; continue; }
+    await notifyEither(w.uid, "🏆", "You won a contest!",
       "🎉 “" + c.title + "” place #" + w.place + " — 🪙 " +
-      fmtCredits(w.prize) + " coins!", "contest_prize",
-      { amount: w.prize, fromName: "HeyChum" }).catch(() => {});
+      fmtCredits(w.prize) + " coins added to your balance.",
+      "contest_prize",
+      { amount: w.prize, fromName: "HeyChum", contestId: id,
+        action: "contests", key: "contest_prize_" + id + "_" + w.uid })
+      .catch(() => {});
     if (w.uid === myUid && me) {
       const fresh = await db.ref("users/" + myUid + "/credits")
         .once("value").catch(() => null);
@@ -7252,15 +7341,102 @@ async function settleContestInner(id) {
       renderMe();
     }
   }
-  if (plan.refund > 0 && c.createdBy)
-    await creditUserOnce(c.createdBy, plan.refund, 0,
+  if (plan.refund > 0 && c.createdBy) {
+    const refundOk = await creditUserOnce(c.createdBy, plan.refund, 0,
       "contest_refund_" + id + "_unawarded",
       { type: "contest_refund",
         label: "↩️ Contest unawarded prize refund: " + c.title });
-  await db.ref("contests/" + id).update({ payoutDone: true })
-    .catch(() => {});
+    if (!refundOk) allPaid = false;
+    else await notifyEither(c.createdBy, "↩️", "Contest refund",
+      "Unawarded prize 🪙 " + fmtCredits(plan.refund) +
+      " refunded from “" + c.title + "”.", "contest_refund",
+      { amount: plan.refund, contestId: id, action: "contests",
+        key: "contest_refund_" + id + "_unawarded" }).catch(()=>{});
+  }
+  await db.ref("contests/" + id).update(allPaid
+    ? { payoutDone: true, escrowCoins: 0, payoutError: null,
+        payoutLastAttemptAt: now() }
+    : { payoutDone: false, payoutError: "credit_pending",
+        payoutLastAttemptAt: now() }).catch(() => {});
   contestBannerAt = 0;
+  return allPaid;
+}
+let contestSweepAt=0, contestSweepInFlight=false;
+async function sweepEndedContests(items, force) {
+  if (!me || contestSweepInFlight) return false;
+  if (!force && now()-contestSweepAt<60000) return false;
+  contestSweepInFlight=true; contestSweepAt=now();
+  try {
+    const list=Array.isArray(items)?items:await fetchContests();
+    for (const c of list) {
+      if ((contestPhase(c,now())==="ended"&&c.roomId) ||
+          (c.status==="paid"&&!c.payoutDone))
+        await settleContest(c.id).catch(()=>false);
+    }
+    return true;
+  } catch(e) { return false; }
+  finally { contestSweepInFlight=false; }
+}
+async function announceContestLive(c) {
+  if (!c || !c.id) return false;
+  const ts=now(), pool=contestPrizePool(c);
+  const body="🎉 “"+(c.title||"Contest")+"” is live in "+
+    (c.roomName||c.roomId||"HeyChum")+" — prize pool 🪙 "+
+    fmtCredits(pool)+" coins. Join now!";
+  // Popup for users online now (announcement listener), plus
+  // deterministic notification for every user incl. offline.
+  await db.ref("announcements/contest_"+c.id).set({
+    title:"🎉 New HeyChum contest", body, contestPopup:true,
+    contestId:c.id, roomId:c.roomId||"", roomName:c.roomName||"",
+    prizePool:pool, createdAt:ts, expiresAt:c.endsAt||ts+86400000,
+    createdBy:c.createdBy||myUid,
+    createdByName:c.createdByName||(me&&me.username)||"HeyChum"
+  }).catch(()=>{});
+  try {
+    const snap=await db.ref("users").limitToLast(500).once("value");
+    const targets=[]; snap.forEach(ch=>targets.push(ch.key));
+    await Promise.all(targets.map(uid=>notifyEither(uid,"🎉",
+      "New contest live!",body,"contest_live",
+      {contestId:c.id,roomId:c.roomId||"",roomName:c.roomName||"",
+       amount:pool,action:"contests",key:"contest_live_"+c.id})));
+  } catch(e) {}
   return true;
+}
+let roomContestCache={roomId:"",at:0,contest:null,rows:[]};
+async function refreshRoomContestOverlay(force) {
+  const box=$("room-contest-overlay"); if(!box) return;
+  if(!currentRoom||!me){box.classList.add("hidden");return;}
+  const roomId=currentRoom.id;
+  if(!force&&roomContestCache.roomId===roomId&&now()-roomContestCache.at<30000){
+    drawRoomContestOverlay();return;}
+  try{
+    const items=await fetchContests();
+    sweepEndedContests(items).catch(()=>{});
+    const c=items.filter(x=>x.roomId===roomId&&contestStatus(x)==="approved"&&contestPhase(x,now())!=="ended")
+      .sort((a,b)=>(a.endsAt||Infinity)-(b.endsAt||Infinity))[0]||null;
+    let rows=[];
+    if(c){await fetchContestRankings([c]);rows=contestRankings[c.id]||[];}
+    roomContestCache={roomId,at:now(),contest:c,rows};
+  }catch(e){roomContestCache={roomId,at:now(),contest:null,rows:[]};}
+  drawRoomContestOverlay();
+}
+function drawRoomContestOverlay(){
+  startContestCountdownTicker();
+  const box=$("room-contest-overlay");if(!box)return;
+  const c=roomContestCache.contest;
+  if(!c||!currentRoom||roomContestCache.roomId!==currentRoom.id){box.classList.add("hidden");box.innerHTML="";return;}
+  let minimized=false;try{minimized=localStorage.getItem("heychum_contest_min_"+c.id)==="1";}catch(e){}
+  box.classList.remove("hidden");box.classList.toggle("minimized",minimized);
+  if(minimized){box.innerHTML=`<button type="button" class="room-contest-pill" data-contest-expand>🏆 Contest Top 3 · ${contestCountdownHTML(c,"room-contest-countdown")} <span>›</span></button>`;}
+  else{
+    const rows=roomContestCache.rows.slice(0,3);
+    box.innerHTML=`<div class="room-contest-head"><button type="button" data-contest-open><b>🏆 ${esc(c.title||"Contest")}</b><small>🪙 ${fmtCredits(contestPrizePool(c))} · ${contestPhaseBadge(c)}</small>${contestCountdownHTML(c,"room-contest-countdown")}<span class="room-contest-when">${contestWhenHTML(c)}</span></button><button type="button" data-contest-minimize aria-label="Minimize contest leaderboard">−</button></div>
+    <div class="room-contest-top3">${rows.length?rows.map((r,i)=>`<div><span>${["🥇","🥈","🥉"][i]}</span><b>${esc(r.username)}</b><small>${esc(contestScoreLabel(c,r.score))}</small></div>`).join(""):`<p>No players yet — be first!</p>`}</div>`;
+  }
+  const min=box.querySelector("[data-contest-minimize]"),exp=box.querySelector("[data-contest-expand]"),open=box.querySelector("[data-contest-open]");
+  if(min)min.onclick=()=>{try{localStorage.setItem("heychum_contest_min_"+c.id,"1");}catch(e){}drawRoomContestOverlay();};
+  if(exp)exp.onclick=()=>{try{localStorage.setItem("heychum_contest_min_"+c.id,"0");}catch(e){}drawRoomContestOverlay();};
+  if(open)open.onclick=()=>showView("contests");
 }
 
 function announcementCardHTML(n) {
@@ -20473,6 +20649,24 @@ function renderBroadcastBanner() {
     if (wait > 0) broadcastTimer = setTimeout(renderBroadcastBanner, wait + 50);
   }
 }
+let contestPopupSessionAt=Date.now();
+function maybeShowContestPopup(){
+  if(!me||!myUid)return;
+  let seen=[];try{seen=JSON.parse(localStorage.getItem("heychum_contest_popup_seen")||"[]");}catch(e){}
+  const item=broadcastItems.filter(n=>n.contestPopup&&n.createdAt>=contestPopupSessionAt-5000&&!seen.includes(n.id)&&n.createdBy!==myUid)
+    .sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
+  if(!item||$("contest-popup")&&!$("contest-popup").classList.contains("hidden"))return;
+  const box=$("contest-popup");if(!box)return;
+  $("contest-popup-body").textContent=item.body||"New contest live!";
+  box.dataset.contestId=item.contestId||"";box.dataset.announcementId=item.id||"";
+  box.classList.remove("hidden");
+}
+function closeContestPopup(open){
+  const box=$("contest-popup");if(!box)return;
+  const id=box.dataset.announcementId||"";
+  try{let seen=JSON.parse(localStorage.getItem("heychum_contest_popup_seen")||"[]");if(id&&!seen.includes(id))seen.push(id);localStorage.setItem("heychum_contest_popup_seen",JSON.stringify(seen.slice(-50)));}catch(e){}
+  box.classList.add("hidden");if(open)showView("contests");
+}
 function setupBroadcastBanner() {
   if (broadcastRef) broadcastRef.off();
   broadcastRef = db.ref("announcements").limitToLast(20);
@@ -20481,6 +20675,7 @@ function setupBroadcastBanner() {
     if (snap.exists()) snap.forEach(c =>
       broadcastItems.push({ id: c.key, ...(c.val() || {}) }));
     renderBroadcastBanner();
+    maybeShowContestPopup();
   }, () => {});
   const btn = $("broadcast-banner-dismiss");
   if (btn && !btn.dataset.bound) {
@@ -20499,6 +20694,10 @@ function setupBroadcastBanner() {
     });
   }
 }
+document.addEventListener("click",e=>{
+  if(e.target.closest&&e.target.closest("#contest-popup-open"))closeContestPopup(true);
+  else if(e.target.closest&&e.target.closest("#contest-popup-close"))closeContestPopup(false);
+});
 async function sendBroadcastAnnouncement(text) {
   const clean = String(text || "").trim().slice(0, 500);
   if (!clean) return false;
@@ -24800,6 +24999,8 @@ function init() {
     else if (me && myUid && !loggingOut) {
       checkDailyStreak().catch(() => {}); // reopened on a new day
       processHouseBankQueue().catch(() => {});
+      sweepEndedContests().catch(() => {});
+      refreshRoomContestOverlay(true).catch(() => {});
       settleTrailPending(myUid).catch(() => {});
     }
   });
