@@ -1374,8 +1374,20 @@ const CONTEST_METRICS = {
   game: ["coins", "played", "won"]
 };
 function contestStatus(c) {
-  const st = c && c.status;
-  if (st === "active" || !st) return "approved"; // legacy v19x
+  const st = String((c && c.status) || "").trim().toLowerCase();
+  if (!st || ["active","live","running","open","published",
+      "approved","approve"].includes(st)) return "approved";
+  if (["pending","awaiting","waiting","submitted"].includes(st)) {
+    // v22l: team contests are auto-approved at create; a team
+    // record still saying pending (older build / role read race)
+    // must not hide a running contest from normal users.
+    return contestCanApproveRole(c && c.createdByRole)
+      ? "approved" : "pending";
+  }
+  if (["paid","completed","complete","settled","finished"]
+      .includes(st)) return "paid";
+  if (["rejected","reject","declined"].includes(st)) return "rejected";
+  if (["cancelled","canceled","cancel"].includes(st)) return "cancelled";
   return st;
 }
 function contestCanApproveRole(role) {
@@ -1410,7 +1422,7 @@ function contestVisibleTo(c, uid, role) {
   return !!(uid && c && c.createdBy === uid) ||
     contestCanApproveRole(role);
 }
-/* v22k: an APPROVED live/upcoming contest is visible to EVERY
+/* v22l: an APPROVED live/upcoming contest is visible to EVERY
    signed-in user — country list, room, friendship and creator
    never hide it. Countries only decide whose activity counts
    in contestRanking (eligibility), not who can see it. */
@@ -5570,7 +5582,8 @@ async function enterApp(user) {
   setupFriendOnlineWatcher();
   checkDailyNotifReminders().catch(() => {});
   setupBroadcastBanner();
-  ensureContestListener(); // v22k live contest banner/badge/list
+  ensureContestListener(); // v22l contest badge/list
+  ensureAdBannerListener(); // v22l advertisement banner
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
@@ -5694,7 +5707,8 @@ function leaveApp() {
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
   stopFriendOnlineWatcher();
   if (broadcastRef) { broadcastRef.off(); broadcastRef = null; }
-  stopContestListener(); // v22k
+  stopContestListener(); // v22l
+  stopAdBannerListener();
   contestListCache = { at: 0, items: null };
   contestAutoShowId = ""; contestScope = "all"; contestFilter = "all";
   paintContestMenu([]);
@@ -6377,7 +6391,7 @@ function showView(name) {
     if (name === "sellers") renderSellers();
     if (name === "leaderboard") renderLeaderboard();
     if (name === "contests") {
-      // v22k: entering Contests always starts All rooms / All, so
+      // v22l: entering Contests always starts All rooms / All, so
       // a scope/filter left over from last time can never hide a
       // live contest from this user. Notification/create targets
       // (contestAutoShowId) keep their exact bucket instead.
@@ -6674,6 +6688,7 @@ function renderMenuUser() {
   }
   renderStatusPills();
   loadContestBanner();
+  ensureAdBannerListener(); paintAdBanner();
   filterMenuSearch();
 }
 /* The menu is a full page view (view-menu), opened by the header
@@ -6826,13 +6841,13 @@ async function handleContestBannerPhoto(file) {
   }
   toast("Adding banner photo… 📷");
   try {
-    setContestBannerPhoto(await compressProfilePhoto(file, "cover"));
+    setContestBannerPhoto(await compressProfilePhoto(file, "contest"));
     toast("Banner photo added ✓");
   } catch (e) {
     toast("Could not add photo. Try another image.");
   }
 }
-/* v22k: ONE realtime contests listener for the whole signed-in
+/* v22l: ONE realtime contests listener for the whole signed-in
    session. Before, the menu banner fetched once per 60s and the
    contest list only fetched on open/refresh, so a contest created
    while a friend was already in the app (or in the menu) never
@@ -6852,19 +6867,21 @@ function mergeContestSnapshot(items) {
   // ago on this phone (v22j).
   const have = new Set(items.map(c => c.id));
   (contestListCache.items || []).forEach(c => {
-    if (c && c.id && !have.has(c.id) &&
-        now() - (Number(c.createdAt) || 0) < 600000 &&
-        (c.createdBy === myUid || c.id === contestAutoShowId))
-      items.push(c);
+    if (!c || !c.id || have.has(c.id)) return;
+    const recentMine = now() - (Number(c.createdAt) || 0) < 600000 &&
+      (c.createdBy === myUid || c.id === contestAutoShowId);
+    // v22l live-query snapshot has no ended contests; keep the
+    // cached ended/paid rows so All/Ended counts stay correct.
+    const cachedEnded = contestBucket(c) === "ended";
+    if (recentMine || cachedEnded) items.push(c);
   });
   return items;
 }
 function paintContestMenu(items) {
-  const title = $("menu-contest-title"), sub = $("menu-contest-sub");
-  const banner = $("menu-contest-banner");
+  // v22l: menu banner is now the advertisement slot; contests keep
+  // only the Explore card live badge + subtext (no duplicate).
   const badge = $("menu-contest-live-badge");
   const cardSub = $("menu-contests-sub");
-  if (!title || !sub) return;
   const st = contestMenuState(items || [], now());
   const pick = st.pick;
   const sig = st.liveCount + "|" + st.upcomingCount + "|" +
@@ -6879,29 +6896,6 @@ function paintContestMenu(items) {
   }
   if (cardSub) cardSub.textContent = st.liveCount
     ? st.liveCount + " live now · Win coins" : "Win coins";
-  const photo = pick ? validPhoto(pick.bannerPhoto) : "";
-  if (banner) {
-    banner.classList.toggle("has-photo", !!photo);
-    banner.style.backgroundImage = photo
-      ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
-        'url("' + photo + '")'
-      : "";
-  }
-  if (pick) {
-    const live = st.pickPhase === "live";
-    title.textContent = (live ? "🔴 LIVE · " : "🗓️ Upcoming · ") +
-      pick.title;
-    const pool = contestPrizePool(pick);
-    sub.innerHTML = esc((pool
-        ? "🪙 " + fmtCredits(pool) + " prize pool" : "Prize pool") +
-        (pick.roomName ? " · " + pick.roomName : "") + " · ") +
-      contestCountdownHTML(pick, "menu-contest-countdown");
-    startContestCountdownTicker();
-  } else {
-    // "Coming soon" ONLY when no approved live/upcoming contest.
-    title.textContent = "Contests coming soon";
-    sub.textContent = "Tap to see HeyChum contests";
-  }
 }
 function ensureContestListener() {
   if (!me || !myUid) return;
@@ -6912,7 +6906,7 @@ function ensureContestListener() {
   stopContestListener();
   contestsListenerUid = myUid;
   const uid = myUid;
-  contestsRef = db.ref("contests").limitToLast(50);
+  contestsRef = contestLiveQuery();
   contestsRef.on("value", snap => {
     if (uid !== myUid) return; // stale account listener
     const items = contestSnapshotItems(snap);
@@ -6929,6 +6923,221 @@ function stopContestListener() {
   if (contestsRef) { try { contestsRef.off(); } catch (e) {} }
   contestsRef = null; contestsListenerUid = "";
   contestMenuSig = "";
+}
+
+/* ===== v22l advertisement banner =====
+   Replaces the duplicate menu contest banner. Owner/Staff create,
+   edit and delete banners in adBanners/; every signed-in user sees
+   the newest active one in realtime. No banner -> placeholder
+   "Advertise here, contact Admin or Staff". Tap: link if set, else
+   PM the contact username, else team contact list. */
+let adBannersRef = null, adBannersUid = "", adBannerItems = [];
+let adEditingId = "", adPhotoData = "";
+const canManageAds = () => isFounder() || isStaffRole();
+const AD_MAX_ROTATE = 5, AD_ROTATE_MS = 6000;
+let adRotateTimer = null;
+function adBannerList(items, t) {
+  // Approved, active, in-date banners only; newest first, max 5 rotate.
+  const list = (items || []).filter(b => b && b.active !== false &&
+    b.approved !== false &&
+    (!b.startsAt || b.startsAt <= t) && (!b.endsAt || b.endsAt > t));
+  list.sort((x, y) => (y.updatedAt || y.createdAt || 0) -
+    (x.updatedAt || x.createdAt || 0));
+  return list.slice(0, AD_MAX_ROTATE);
+}
+function adBannerPick(items, t) {
+  const list = adBannerList(items, t);
+  if (!list.length) return null;
+  // Rotate every 6s; same slot for everyone at the same time.
+  return list[Math.floor(t / AD_ROTATE_MS) % list.length];
+}
+function adDaysLeft(b, t) {
+  return b && b.endsAt ? Math.max(0, Math.ceil((b.endsAt - t) / 86400000)) : null;
+}
+function paintAdBanner() {
+  const banner = $("menu-ad-banner"); if (!banner) return;
+  const ad = adBannerPick(adBannerItems, now());
+  const photo = ad ? validPhoto(ad.image) : "";
+  banner.classList.toggle("has-photo", !!photo);
+  banner.style.backgroundImage = photo
+    ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
+      'url("' + photo + '")' : "";
+  $("menu-ad-title").textContent = ad && ad.title
+    ? ad.title : "📣 Advertise here";
+  $("menu-ad-sub").textContent = ad
+    ? [ad.subtitle, ad.advertiser ? "by " + ad.advertiser : ""]
+        .filter(Boolean).join(" · ") || "Sponsored"
+    : "1 / 7 / 30 day packages · contact Admin or Staff";
+  // keep rotating while more than one banner is live
+  const rotating = adBannerList(adBannerItems, now()).length > 1;
+  if (rotating && !adRotateTimer)
+    adRotateTimer = setInterval(paintAdBanner, AD_ROTATE_MS);
+  if (!rotating && adRotateTimer) {
+    clearInterval(adRotateTimer); adRotateTimer = null;
+  }
+  const edit = $("menu-ad-edit-btn");
+  if (edit) edit.classList.toggle("hidden", !canManageAds());
+}
+function ensureAdBannerListener() {
+  if (!me || !myUid) return;
+  if (adBannersRef && adBannersUid === myUid) { paintAdBanner(); return; }
+  stopAdBannerListener();
+  adBannersUid = myUid; const uid = myUid;
+  adBannersRef = db.ref("adBanners").limitToLast(20);
+  adBannersRef.on("value", snap => {
+    if (uid !== myUid) return;
+    adBannerItems = [];
+    if (snap.exists()) snap.forEach(c =>
+      adBannerItems.push({ id: c.key, ...(c.val() || {}) }));
+    paintAdBanner();
+    if (!$("ad-banner-modal").classList.contains("hidden"))
+      renderAdManagerList();
+  }, () => { /* keep placeholder/last paint */ });
+}
+function stopAdBannerListener() {
+  if (adBannersRef) { try { adBannersRef.off(); } catch (e) {} }
+  adBannersRef = null; adBannersUid = ""; adBannerItems = [];
+  if (adRotateTimer) { clearInterval(adRotateTimer); adRotateTimer = null; }
+}
+async function adBannerTap() {
+  const ad = adBannerPick(adBannerItems, now());
+  if (ad && ad.link && /^https:\/\//i.test(ad.link)) {
+    window.open(ad.link, "_blank", "noopener"); return;
+  }
+  if (ad && ad.contactUid && ad.contactUid !== myUid) {
+    openPM(ad.contactUid); return;
+  }
+  openAdBannerModal(false);
+}
+function openAdBannerModal(manage) {
+  const modal = $("ad-banner-modal");
+  const canManage = canManageAds();
+  $("ad-banner-manage").classList.toggle("hidden", !(manage && canManage));
+  $("ad-banner-contact").classList.toggle("hidden", !!(manage && canManage));
+  if (manage && canManage) { fillAdForm(adBannerPick(adBannerItems, now())); renderAdManagerList(); }
+  else renderAdTeamList();
+  modal.classList.remove("hidden");
+}
+function fillAdForm(ad) {
+  adEditingId = ad ? ad.id : "";
+  adPhotoData = ad ? (validPhoto(ad.image) || "") : "";
+  $("ad-title").value = ad ? (ad.title || "") : "";
+  $("ad-subtitle").value = ad ? (ad.subtitle || "") : "";
+  $("ad-link").value = ad ? (ad.link || "") : "";
+  $("ad-contact").value = ad ? (ad.contactUsername || "") : "";
+  $("ad-advertiser").value = ad ? (ad.advertiser || "") : "";
+  $("ad-package").value = String([1,7,30].includes(Number(ad && ad.packageDays))
+    ? Number(ad.packageDays) : 7);
+  $("ad-approved").checked = !ad || ad.approved !== false;
+  $("ad-active").checked = !ad || ad.active !== false;
+  $("ad-delete-btn").classList.toggle("hidden", !ad);
+  paintAdPhotoPreview();
+}
+function paintAdPhotoPreview() {
+  const img = $("ad-banner-preview");
+  img.src = adPhotoData || "";
+  img.classList.toggle("hidden", !adPhotoData);
+  $("ad-banner-photo-remove").classList.toggle("hidden", !adPhotoData);
+  $("ad-banner-photo-btn").textContent = adPhotoData
+    ? "🖼️ Change banner image" : "🖼️ Add banner image";
+}
+function renderAdManagerList() {
+  const box = $("ad-banner-list"); if (!box) return;
+  box.innerHTML = adBannerItems.length
+    ? "<h3>All banners</h3>" + adBannerItems.map(b =>
+      `<button type="button" class="menu-item" data-ad-edit="${esc(b.id)}">` +
+      `<span class="menu-icon">${b.active === false ? "🚫" : "📣"}</span>` +
+      `${esc(b.title || "Untitled banner")}` +
+      `<small> ${esc(b.advertiser || "")}${adDaysLeft(b, now()) != null
+        ? " · " + adDaysLeft(b, now()) + "d left" : ""}` +
+      `${b.approved === false ? " · ⏳ not approved" : ""}</small>` +
+      `<span class="menu-chevron menu-item-chev">›</span></button>`).join("")
+    : "";
+  box.querySelectorAll("[data-ad-edit]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      fillAdForm(adBannerItems.find(b => b.id === btn.dataset.adEdit))));
+}
+async function renderAdTeamList() {
+  const box = $("ad-team-list"); if (!box) return;
+  box.innerHTML = '<p class="empty-note">Loading team…</p>';
+  let users = allUsers || {};
+  if (!Object.keys(users).length) {
+    try {
+      const s = await db.ref("users").limitToFirst(500).once("value");
+      users = s.exists() ? s.val() : {};
+    } catch (e) { users = {}; }
+  }
+  const team = Object.keys(users).map(uid => ({ uid, ...users[uid] }))
+    .filter(u => ["founder", "staff", "admin"].includes(u.role) &&
+      u.uid !== myUid && !u.banned)
+    .sort((x, y) => ({ founder: 0, staff: 1, admin: 2 }[x.role] -
+      { founder: 0, staff: 1, admin: 2 }[y.role]));
+  box.innerHTML = team.length ? team.map(u =>
+    `<button type="button" class="menu-item" data-ad-pm="${esc(u.uid)}">` +
+    `<span class="menu-icon">${u.role === "founder" ? "👑" :
+      u.role === "staff" ? "🛡️" : "⭐"}</span>` +
+    `${esc(u.username || "team")} <small>${esc(u.role)}</small>` +
+    `<span class="menu-chevron menu-item-chev">›</span></button>`).join("")
+    : '<p class="empty-note">Message Admin or Staff in a chatroom.</p>';
+  box.querySelectorAll("[data-ad-pm]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      $("ad-banner-modal").classList.add("hidden");
+      openPM(btn.dataset.adPm);
+    }));
+}
+async function saveAdBanner() {
+  if (!canManageAds()) { toast("Owner & Staff only 📣"); return; }
+  const title = $("ad-title").value.trim().slice(0, 80);
+  const link = $("ad-link").value.trim().slice(0, 300);
+  if (!title && !adPhotoData) { toast("Add a title or image 📣"); return; }
+  if (link && !/^https:\/\//i.test(link)) {
+    toast("Link must start with https://"); return;
+  }
+  let contactUid = "", contactUsername =
+    $("ad-contact").value.trim().replace(/^@/, "").slice(0, 30);
+  if (contactUsername) {
+    try {
+      const s = await db.ref("usernames/" +
+        contactUsername.toLowerCase()).once("value");
+      if (s.exists()) contactUid = (s.val() || {}).uid || "";
+    } catch (e) {}
+    if (!contactUid) { toast("Contact username not found"); return; }
+  }
+  const packageDays = [1, 7, 30].includes(Number($("ad-package").value))
+    ? Number($("ad-package").value) : 7;
+  const existing = adBannerItems.find(b => b.id === adEditingId);
+  const startsAt = existing && existing.startsAt &&
+    existing.startsAt <= now() && existing.endsAt > now()
+    ? existing.startsAt : now();
+  const data = {
+    title, subtitle: $("ad-subtitle").value.trim().slice(0, 140),
+    advertiser: $("ad-advertiser").value.trim().slice(0, 60),
+    packageDays, startsAt, endsAt: startsAt + packageDays * 86400000,
+    approved: $("ad-approved").checked,
+    image: adPhotoData || null, link: link || null,
+    contactUid: contactUid || null,
+    contactUsername: contactUsername || null,
+    active: $("ad-active").checked,
+    updatedAt: now(), updatedBy: myUid
+  };
+  try {
+    if (adEditingId) await db.ref("adBanners/" + adEditingId).update(data);
+    else {
+      data.createdAt = now(); data.createdBy = myUid;
+      const ref = await db.ref("adBanners").push(data);
+      adEditingId = ref.key;
+    }
+    toast("Advertisement banner saved ✓");
+    $("ad-banner-modal").classList.add("hidden");
+  } catch (e) { toast("Could not save banner. Try again."); }
+}
+async function deleteAdBanner() {
+  if (!canManageAds() || !adEditingId) return;
+  try {
+    await db.ref("adBanners/" + adEditingId).remove();
+    toast("Advertisement banner deleted ✓");
+    fillAdForm(null);
+  } catch (e) { toast("Could not delete banner."); }
 }
 function loadContestBanner() {
   // Menu open: paint instantly from the realtime cache and make
@@ -7063,7 +7272,7 @@ function handleContestPhaseFlip(){
     // user is not in the create form (signature guard in
     // paintContests skips the repaint if nothing changed).
     const items=contestListCache.items||[];
-    paintContestMenu(items); // v22k banner/badge follow phase flip
+    paintContestMenu(items); // v22l banner/badge follow phase flip
     if(currentViewName==="contests"&&!contestFormBusy()){
       const list=$("contests-list");
       if(list)paintContests(list,items,"");
@@ -7085,7 +7294,7 @@ function tickContestCountdowns(){
     // was painted with a live target (dataset.armed), once per
     // contest+boundary even across repaints.
     if(cd.target){
-      // v22k: Starts-in -> Ends-in is also a phase flip
+      // v22l: Starts-in -> Ends-in is also a phase flip
       // (upcoming becomes live) even though a target remains.
       if(el.dataset.armedLabel&&el.dataset.armedLabel!==cd.label){
         const key=(el.dataset.contestId||"")+"|start|"+startsAt;
@@ -7159,12 +7368,12 @@ function contestCardHTML(c) {
         <p class="contest-funding-note">🪙 Prize pool deducted from organizer ${esc(c.createdByName||"HeyChum")}${mine?" (you)":""} personal account and reserved. Unawarded prize refunds to organizer.</p>
       </div>
       <div class="contest-your-rank">${avatarHTML(me?{...me,uid:myUid,online:undefined}:{username:"you"})}<span><small>Your rank</small><b>${myIndex>=0?"#"+(rows[myIndex].place||myIndex+1)+" · "+esc(contestScoreLabel(c,rows[myIndex].score)):"You did not place yet"}</b></span></div>
-      ${c.status==="pending"?`<p class="contest-state-note">⏳ Waiting for Admin/Staff/Owner approval.</p>`:""}
+      ${contestStatus(c)==="pending"?`<p class="contest-state-note">⏳ Waiting for Admin/Staff/Owner approval.</p>`:""}
       ${c.status==="rejected"&&c.rejectReason?`<p class="contest-state-note">❌ ${esc(c.rejectReason)}</p>`:""}
       <div class="contest-actions">
         ${c.roomId&&contestStatus(c)==="approved"?`<button type="button" class="btn-soft" data-contest-room="${esc(c.roomId)}">💬 Open room</button>`:""}
-        ${contestApprover()&&c.status==="pending"?`<button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button><button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>`:""}
-        ${mine&&c.status==="pending"?`<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>`:""}
+        ${contestApprover()&&contestStatus(c)==="pending"?`<button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button><button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>`:""}
+        ${mine&&contestStatus(c)==="pending"?`<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>`:""}
         ${contestApprover()&&contestStatus(c)!=="paid"?`<button type="button" class="btn-soft danger-soft" data-delete-contest="${esc(c.id)}">🗑️ Delete${pool&&c.escrowCoins?" + refund":""}</button>`:""}
       </div>
     </div></article>`;
@@ -7437,10 +7646,31 @@ function renderContests(force) {
   contestListInFlight = promise;
   return promise;
 }
+/* v22l: query by endsAt, live/upcoming first. The old
+   limitToLast(50) by key dragged every recent contest WITH its
+   full banner photo (up to ~245k chars each) onto a friend's
+   phone; a slow snapshot left them on a stale list with only
+   an old ended contest while the owner (optimistic cache) saw
+   the live one. Live query excludes ended banners entirely. */
+function contestLiveQuery() {
+  return db.ref("contests").orderByChild("endsAt")
+    .startAt(now() - 3600000).limitToFirst(50);
+}
+function contestEndedQuery() {
+  return db.ref("contests").orderByChild("endsAt")
+    .endAt(now()).limitToLast(10);
+}
 async function fetchContests() {
-  const snap = await contestOnce(
-    db.ref("contests").limitToLast(50), 8000, "Contests timed out");
-  const items = contestSnapshotItems(snap);
+  const [liveSnap, endedSnap] = await Promise.all([
+    contestOnce(contestLiveQuery(), 8000, "Contests timed out"),
+    contestOnce(contestEndedQuery(), 8000, "Contests timed out")
+      .catch(() => null)
+  ]);
+  const byId = new Map();
+  const add = snap => { if (snap && snap.exists()) snap.forEach(c =>
+    byId.set(c.key, { id: c.key, ...(c.val() || {}) })); };
+  add(endedSnap); add(liveSnap); // live wins on overlap
+  const items = mergeContestSnapshot([...byId.values()]);
   contestListCache = { at: now(), items };
   paintContestMenu(items);
   return items;
@@ -7562,7 +7792,7 @@ async function createContest() {
       prizes: check.prizes, prizePool: check.pool,
       prize: check.pool, escrowCoins: check.pool,
       status: auto ? "approved" : "pending",
-      createdAt: now(), createdBy: myUid,
+      createdAt: now(), ts: now(), createdBy: myUid,
       createdByName: me.username, createdByRole: me.role || "",
       approvedBy: auto ? myUid : "", approvedAt: auto ? now() : 0
     };
@@ -7626,7 +7856,7 @@ async function decideContest(id, approve, btn) {
   contestBusy = true;
   try {
     const tx = await luckyTransaction(db.ref("contests/" + id), cur => {
-      if (!cur || cur.status !== "pending") return undefined;
+      if (!cur || contestStatus(cur) !== "pending") return undefined;
       const next = { ...cur,
         status: approve ? "approved" : "rejected",
         approvedBy: approve ? myUid : (cur.approvedBy || ""),
@@ -7667,7 +7897,7 @@ async function cancelContest(id, btn) {
   contestBusy = true;
   try {
     const tx = await luckyTransaction(db.ref("contests/" + id), cur => {
-      if (!cur || cur.status !== "pending" ||
+      if (!cur || contestStatus(cur) !== "pending" ||
           cur.createdBy !== myUid) return undefined;
       return { ...cur, status: "cancelled", cancelledAt: now() };
     });
@@ -7709,13 +7939,13 @@ async function settleContestInner(id) {
   const snap = await db.ref("contests/" + id).once("value");
   if (!snap.exists()) return false;
   let c = { id, ...snap.val() };
-  if (c.status === "paid" && c.payoutDone) return true;
-  if (contestStatus(c) !== "approved" && c.status !== "paid")
+  if (contestStatus(c) === "paid" && c.payoutDone) return true;
+  if (contestStatus(c) !== "approved" && contestStatus(c) !== "paid")
     return false;
-  if (c.status !== "paid" && c.endsAt && c.endsAt > now())
+  if (contestStatus(c) !== "paid" && c.endsAt && c.endsAt > now())
     return false;
   let plan;
-  if (c.status === "paid" && contestWinners(c).length) {
+  if (contestStatus(c) === "paid" && contestWinners(c).length) {
     const winners = contestWinners(c);
     plan = { winners,
       paid: winners.reduce((s, w) => s + w.prize, 0),
@@ -14263,14 +14493,14 @@ async function compressProfilePhoto(file, kind) {
       i.onerror = reject;
       i.src = url;
     });
-    const ratio = kind === "cover" ? 16 / 9 : kind === "post" ? 4 / 3 : 1;
+    const ratio = kind === "cover" || kind === "contest" ? 16 / 9 : kind === "post" ? 4 / 3 : 1;
     let cropW = img.naturalWidth, cropH = img.naturalWidth / ratio;
     if (cropH > img.naturalHeight) {
       cropH = img.naturalHeight; cropW = img.naturalHeight * ratio;
     }
     const sx = (img.naturalWidth - cropW) / 2;
     const sy = (img.naturalHeight - cropH) / 2;
-    let outW = Math.min(kind === "avatar" ? 400 : 1000, Math.round(cropW));
+    let outW = Math.min(kind === "avatar" ? 400 : kind === "contest" ? 800 : 1000, Math.round(cropW));
     for (let attempt = 0; attempt < 8; attempt++) {
       const outH = Math.round(outW / ratio);
       const canvas = document.createElement("canvas");
@@ -14278,7 +14508,7 @@ async function compressProfilePhoto(file, kind) {
       canvas.getContext("2d").drawImage(img, sx, sy, cropW, cropH, 0, 0, outW, outH);
       for (const q of [0.72, 0.6, 0.5, 0.4]) {
         const data = canvas.toDataURL("image/jpeg", q);
-        if (data.length < 245000) return data; // ~180KB binary
+        if (data.length < (kind === "contest" ? 90000 : 245000)) return data;
       }
       outW = Math.round(outW * 0.8);
     }
@@ -25340,6 +25570,23 @@ function init() {
   $("contest-refresh-btn").addEventListener("click", () =>
     renderContests(true));
   $("contest-create-btn").addEventListener("click", createContest);
+  $("menu-ad-banner").addEventListener("click", adBannerTap);
+  $("menu-ad-edit-btn").addEventListener("click", () =>
+    openAdBannerModal(true));
+  $("ad-banner-photo-btn").addEventListener("click", () =>
+    $("ad-banner-input").click());
+  $("ad-banner-input").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try { adPhotoData = await compressProfilePhoto(f, "contest");
+      paintAdPhotoPreview(); }
+    catch (err) { toast("Could not add image. Try another."); }
+  });
+  $("ad-banner-photo-remove").addEventListener("click", () => {
+    adPhotoData = ""; paintAdPhotoPreview();
+  });
+  $("ad-save-btn").addEventListener("click", saveAdBanner);
+  $("ad-delete-btn").addEventListener("click", deleteAdBanner);
   $("contest-banner-btn").addEventListener("click", () =>
     $("contest-banner-input").click());
   $("contest-banner-input").addEventListener("change", (e) => {
