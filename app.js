@@ -3385,13 +3385,41 @@ function notifEntry(icon, title, body, type, extra) {
   }
   return entry;
 }
+/* v22c: normalize any notification row (queued/legacy/direct)
+   to the exact rules-v6/v7 field set before writing, so a
+   queued row can never be denied for a long/typed field. */
+function normalizeNotifEntry(raw) {
+  const n = raw && typeof raw === "object" ? raw : {};
+  const entry = {
+    icon: String(n.icon || "🔔").slice(0, 16),
+    title: String(n.title || "Notification").slice(0, 80),
+    body: String(n.body || "").slice(0, 200),
+    ts: Number(n.ts) > 0 ? Math.floor(Number(n.ts)) : now(),
+    read: false,
+    type: String(n.type || "info").slice(0, 40),
+    fromUid: String(n.fromUid || "").slice(0, 128),
+    fromName: String(n.fromName || "").slice(0, 128),
+    fromAvatar: String(n.fromAvatar || "🔔").slice(0, 16),
+    fromColor: String(n.fromColor || "#2a3460").slice(0, 128),
+    fromRole: String(n.fromRole || "").slice(0, 128)
+  };
+  if (Number.isFinite(Number(n.amount)) && Number(n.amount) !== 0)
+    entry.amount = Math.max(-1000000000000,
+      Math.min(1000000000000, Math.floor(Number(n.amount))));
+  ["roomId", "roomName", "orderId", "postId", "contestId",
+   "level", "action"].forEach(k => {
+    if (n[k] != null && n[k] !== "")
+      entry[k] = String(n[k]).slice(0, 80);
+  });
+  return entry;
+}
 async function queuePendingNotification(uid, key, entry) {
   // Receiver-side retry: amount 0 + notif-only ledger key, so
   // processPendingCoinCredits creates the notification exactly
   // once and never moves coins for it.
   return db.ref("users/" + uid + "/pendingCoinCredits/" + key)
     .set({ id: key, ledgerKey: key + "_notifonly", amount: 0,
-      notification: entry, ts: now() })
+      notification: normalizeNotifEntry(entry), ts: now() })
     .then(() => true).catch((e) => {
       hcLogWriteFailure("pending-notification-queue",
         "users/" + uid + "/pendingCoinCredits/" + key, e);
@@ -4237,7 +4265,8 @@ async function checkSellerRenewal(uid, knownProfile) {
 const checkMyRenewal = () =>
   (me && isSeller()) ? checkSellerRenewal(myUid, me) : Promise.resolve();
 function updateNotificationBadges() {
-  const unread = myNotifications.filter(n => !n.read).length;
+  const unread = myNotifications.filter(n => !n.read &&
+    !blockedByMe(n.fromUid)).length;
   [["notifications-badge"]].forEach(([id]) => {
     const badge = $(id);
     if (!badge) return;
@@ -4245,18 +4274,46 @@ function updateNotificationBadges() {
     badge.classList.toggle("hidden", unread === 0 || !hcPrefs.notifications);
   });
 }
+function applyNotificationSnap(uid, snap) {
+  if (uid !== myUid) return; // stale listener after account switch
+  const list = [];
+  snap.forEach(child => {
+    const v = child.val();
+    if (v && typeof v === "object")
+      list.push({ id: child.key, ...v,
+        ts: Number(v.ts) || 0, read: !!v.read });
+  });
+  myNotifications = list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  updateNotificationBadges();
+  if (!$("view-notifications").classList.contains("hidden"))
+    renderNotifications();
+}
+async function refreshNotificationsOnce() {
+  if (!myUid) return false;
+  const uid = myUid;
+  try {
+    const snap = await db.ref("users/" + uid + "/notifications")
+      .orderByChild("ts").limitToLast(100).once("value");
+    applyNotificationSnap(uid, snap);
+    return true;
+  } catch (e) {
+    hcLogWriteFailure("notification-refresh",
+      "users/" + uid + "/notifications", e);
+    return false;
+  }
+}
 function setupNotifications() {
   if (notificationsRef) notificationsRef.off();
-  notificationsRef = db.ref("users/" + myUid + "/notifications")
-    .orderByChild("ts").limitToLast(50);
-  notificationsRef.on("value", (snap) => {
-    const list = [];
-    snap.forEach(child => list.push({ id: child.key, ...child.val() }));
-    myNotifications = list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    updateNotificationBadges();
-    if (!$("view-notifications").classList.contains("hidden"))
-      renderNotifications();
-  });
+  const uid = myUid;
+  notificationsRef = db.ref("users/" + uid + "/notifications")
+    .orderByChild("ts").limitToLast(100);
+  notificationsRef.on("value",
+    (snap) => applyNotificationSnap(uid, snap),
+    (err) => {
+      hcLogWriteFailure("notification-listener",
+        "users/" + uid + "/notifications", err);
+      refreshNotificationsOnce();
+    });
 }
 /* HeyChum own categories (v21y): Everything / People / Coins /
    Alerts as 2x2 icon cards — no full-width tab bar. Mentions
@@ -6546,8 +6603,21 @@ function openOwnProfile() {
 }
 function openNotifications() {
   userNavSeq++;
+  // v22c: always land on Everything so a new Coins/People row
+  // is never hidden by the category left selected last time,
+  // complete any queued receiver rows now (not only on
+  // login/hourly), then force-refresh from the database in
+  // case the live listener missed/errored.
+  notifTab = "everything";
   showView("notifications");
   window.scrollTo(0, 0);
+  (async () => {
+    await processPendingGiftRewards().catch(() => {});
+    await processPendingCoinCredits().catch(() => {});
+    await refreshNotificationsOnce();
+    if (!$("view-notifications").classList.contains("hidden"))
+      renderNotifications();
+  })();
 }
 function menuAction(action) {
   closeMenu();
@@ -11207,7 +11277,7 @@ async function notifyGiftOnce(uid, plan, reward) {
   const ref = db.ref("users/" + uid + "/notifications/" + plan.id);
   const existing = await ref.once("value").catch(() => null);
   if (existing && existing.exists()) return true;
-  return ref.set({
+  return ref.set(normalizeNotifEntry({
     icon: gift.premium ? "💎" : "🎁",
     title: plan.kind === "shower" ? "Gift shower received"
       : (gift.premium ? "Premium gift received" : "Gift received"),
@@ -11222,7 +11292,7 @@ async function notifyGiftOnce(uid, plan, reward) {
     fromColor: String(plan.fromColor || me.color || "#2a3460").slice(0, 128),
     fromRole: String(plan.fromRole != null ? plan.fromRole
       : (me.role || "")).slice(0, 128)
-  }).then(() => true).catch(async (err) => {
+  })).then(() => true).catch(async (err) => {
     const again = await ref.once("value").catch(() => null);
     if (again && again.exists()) return true;
     hcLogWriteFailure("gift-notification",
@@ -15526,7 +15596,19 @@ function pattiBetEntries(state) {
     .sort((a, b) => ((a.ts || 0) - (b.ts || 0)) ||
       String(a.id).localeCompare(String(b.id)));
 }
-// Pool / bettors / paid winners for the result card + bot text.
+// v22d roadmap mark: High card = plain winning-side dot; other
+// winning hands show J/C/R/D/T inside the side-colour circle.
+function pattiRoadmapLetter(entry) {
+  const hand = String((entry && entry.hand) || "").toLowerCase();
+  const name = String((entry && entry.handName) || "").toLowerCase();
+  if (hand === "jutt" || name.includes("jutt") || name.includes("pair")) return "J";
+  if (hand === "doublerun" || name.includes("double run")) return "D";
+  if (hand === "tirel" || name.includes("tirel") || name.includes("trio")) return "T";
+  if (hand === "color" || name === "color" || name.includes("colour")) return "C";
+  if (hand === "run" || name === "run") return "R";
+  return "";
+}
+// Pool / bettors summary retained for internal settlement checks.
 // Payout recomputed from the bets exactly as settlePattiState
 // pays it (floor per bet), so old finished rounds render too.
 function pattiResultSummary(state) {
@@ -15679,18 +15761,11 @@ function finishPattiState(state, ts) {
   const sideLabel = state.winningSide === "red"
     ? "🔴 Red" : "🔵 Blue";
   const cardsText = cards => cards.map(c => c.label).join(" ");
-  const summary = pattiResultSummary(state);
   addBotEvent(state,
     "🗡️ Gurkha Patti Bot: 🔴 Red " + cardsText(state.cards.red) +
     " (" + state.redHandName + ") vs 🔵 Blue " + cardsText(state.cards.blue) +
     " (" + state.blueHandName + ") — " + sideLabel + " wins with " +
-    state.winningHandName + "! " +
-    (summary.winners.length
-      ? "Winners: " + summary.winners
-          .map(w => w.name + " 🪙 " + w.payout).join(", ") + ". "
-      : "No winning bets this round. ") +
-    "Pool 🪙 " + summary.pool + " from " + summary.bettors +
-    " bettor(s). Verify the deal in 🎮 Games 🔓",
+    state.winningHandName + "! Verify the deal in 🎮 Games 🔓",
     ts, "finish");
   return state;
 }
@@ -15846,7 +15921,7 @@ async function processPendingCoinCredits() {
           entry.id);
         const existing = await ref.once("value").catch(() => null);
         notified = existing && existing.exists() ? true :
-          await ref.set(n).then(() => true).catch(async (err) => {
+          await ref.set(normalizeNotifEntry(n)).then(() => true).catch(async (err) => {
             const again = await ref.once("value").catch(() => null);
             if (again && again.exists()) return true;
             hcLogWriteFailure("notification-pending",
@@ -16915,20 +16990,6 @@ function pattiShownCount(game) {
       Math.floor((now() - (game.revealAt || now())) / 900) + 1);
   return 0;
 }
-function pattiResultCardHTML(active) {
-  const summary = pattiResultSummary(active);
-  const poolLine = `<div class="patti-result-pool">Pool 🪙 ${fmtCredits(summary.pool)} from ${summary.bettors} bettor${summary.bettors === 1 ? "" : "s"}${active.cancelled ? " · refunded" : ""}</div>`;
-  if (active.cancelled)
-    return `<div class="patti-result-card"><div class="patti-result-title">↩️ Round cancelled — every bet refunded</div>${poolLine}</div>`;
-  const side = active.winningSide === "red" ? "🔴 Red" : "🔵 Blue";
-  const body = summary.winners.length
-    ? summary.winners.map(w =>
-        `<div class="patti-result-row"><span>🏆 ${esc(w.name)}</span><b>🪙 ${fmtCredits(w.payout)}</b><small>bet 🪙 ${fmtCredits(w.stake)}</small></div>`).join("")
-    : `<div class="patti-result-none">No winning bets this round</div>`;
-  return `<div class="patti-result-card">
-    <div class="patti-result-title">👑 ${side} wins with ${esc(active.winningHandName)}</div>
-    ${body}${poolLine}</div>`;
-}
 function pattiStatusHTML(game) {
   const active = game && game.type === "patti" ? game : null;
   const seconds = !active || active.phase === "finished" ? 0
@@ -16960,8 +17021,6 @@ function pattiStatusHTML(game) {
         ? `Side 🪙 ${fmtCredits(sidePool)} · Hand 🪙 ${fmtCredits(handPool)}`
         : "No bets yet"}</span>
     </div>
-    ${active && active.phase === "finished"
-      ? pattiResultCardHTML(active) : ""}
     ${active && active.phase === "finished" && !active.cancelled && active.seed
       ? `<div class="patti-seal"><button type="button" class="btn-soft patti-verify-btn" data-patti-verify="1">✅ Verify deal</button></div>` : ""}`;
 }
@@ -17046,8 +17105,12 @@ function renderPattiTiles() {
     const redWins = roadmap.filter(r => r.side === "red").length;
     const blueWins = roadmap.filter(r => r.side === "blue").length;
     roadmapEl.innerHTML = recent.length
-      ? recent.map(r =>
-          `<span class="patti-road-dot ${r.side}" title="${r.side === "red" ? "Red" : "Blue"}${r.handName ? " · " + esc(r.handName) : ""}"></span>`).join("") +
+      ? recent.map(r => {
+          const letter = pattiRoadmapLetter(r);
+          const label = (r.side === "red" ? "Red" : "Blue") +
+            (r.handName ? " · " + r.handName : "");
+          return `<span class="patti-road-dot ${r.side}" title="${esc(label)}" aria-label="${esc(label)}">${letter}</span>`;
+        }).join("") +
         `<span class="patti-road-count"><i class="patti-road-dot red"></i>${redWins}<i class="patti-road-dot blue"></i>${blueWins}</span>`
       : `<span class="patti-road-empty">Recent winners will show here</span>`;
   }
@@ -17369,9 +17432,11 @@ function gameWinnersHTML(key) {
           ? (w.side === "red" ? "🔴 Red" : "🔵 Blue") +
             (w.handName ? " · " + esc(w.handName) : "") + " — "
           : "";
+        const when = w.ts ? " · " + fmtTime(w.ts) : "";
+        if (botType === "patti")
+          return `<div class="game-winner-row"><span>🏆 ${side.replace(/ — $/, "")}${when}</span></div>`;
         const names = (w.names || []).length
           ? esc(w.names.join(", ")) : "No paid winner";
-        const when = w.ts ? " · " + fmtTime(w.ts) : "";
         return `<div class="game-winner-row"><span>🏆 ${side}<b>${names}</b>${when}</span>` +
           `<b class="game-winner-amt">🪙 ${fmtCredits(w.share || 0)}</b></div>`;
       }).join("");
