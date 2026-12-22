@@ -6884,9 +6884,13 @@ function setupContestForm() {
   const roomSel = $("contest-room");
   if (!roomSel) return;
   const roomVal = roomSel.value;
-  roomSel.innerHTML = contestRoomsForSelect().map(r =>
+  const roomOpts = contestRoomsForSelect().map(r =>
     `<option value="${esc(r.id)}">${esc(r.icon || "💬")} ${esc(r.name)}</option>`).join("");
-  if (roomVal) roomSel.value = roomVal;
+  if (roomSel.dataset.optsSig !== roomOpts) {
+    roomSel.dataset.optsSig = roomOpts;
+    roomSel.innerHTML = roomOpts;
+    if (roomVal) roomSel.value = roomVal;
+  }
   if (contestFormReady) return;
   contestFormReady = true;
   const typeSel = $("contest-type"), metricSel = $("contest-metric");
@@ -6926,17 +6930,59 @@ function setupContestForm() {
 }
 
 function contestLocalTz(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Kathmandu";}catch(e){return "Asia/Kathmandu";}}
-function contestCountdownHTML(c,cls){const cd=contestCountdown(c,now());return `<span class="${cls||"contest-countdown"}" data-contest-countdown data-starts-at="${Number(c.startsAt)||0}" data-ends-at="${Number(c.endsAt)||0}">⏳ ${esc(cd.text)}</span>`;}
+function contestCountdownHTML(c,cls){const cd=contestCountdown(c,now());return `<span class="${cls||"contest-countdown"}" data-contest-countdown data-contest-id="${esc(c.id||"")}" data-starts-at="${Number(c.startsAt)||0}" data-ends-at="${Number(c.endsAt)||0}">⏳ ${esc(cd.text)}</span>`;}
 function contestWhenHTML(c){return contestWhenLines(c,contestLocalTz()).map(x=>`<span class="contest-when-line">${esc(x)}</span>`).join("");}
 let contestCountdownTimer=null;
+/* v22i: countdown tick updates timer TEXT only. It must never
+   repaint the contest page: an already-ended contest has no
+   target, so the old tick called renderContests() every second
+   and each repaint recreated the countdown element (done flag
+   lost) -> endless flashing + banner reload + scroll jumps.
+   A real phase flip (live->ended / upcoming->live) is handled
+   once per contest+boundary in the background, no list repaint
+   while the create form is open or being typed in. */
+const contestFlipHandled=new Set();
+let contestFlipTimer=null;
+function contestFormBusy(){
+  const box=$("contest-create-box");
+  if(box&&!box.classList.contains("hidden"))return true;
+  const a=document.activeElement;
+  return !!(a&&box&&box.contains(a));
+}
+function handleContestPhaseFlip(){
+  if(contestFlipTimer)return;
+  contestFlipTimer=setTimeout(()=>{
+    contestFlipTimer=null;
+    if(currentRoom)refreshRoomContestOverlay(true).catch(()=>{});
+    // Settle ended contests in background; repaint list only if
+    // user is not in the create form (signature guard in
+    // paintContests skips the repaint if nothing changed).
+    const items=contestListCache.items||[];
+    sweepEndedContests(items,true).then(done=>{
+      if(done&&currentViewName==="contests"&&!contestFormBusy())
+        renderContests(true);
+    }).catch(()=>{});
+  },800);
+}
 function tickContestCountdowns(){
   document.querySelectorAll("[data-contest-countdown]").forEach(el=>{
-    const cd=contestCountdown({startsAt:Number(el.dataset.startsAt)||0,endsAt:Number(el.dataset.endsAt)||0},now());
+    const startsAt=Number(el.dataset.startsAt)||0;
+    const endsAt=Number(el.dataset.endsAt)||0;
+    const cd=contestCountdown({startsAt,endsAt},now());
     const text="⏳ "+cd.text;
     if(el.textContent!==text)el.textContent=text;
-    if(!cd.target&&el.dataset.done!=="1"){el.dataset.done="1";
-      if(currentViewName==="contests")renderContests();
-      if(currentRoom)refreshRoomContestOverlay(true);}
+    // Flip only when a boundary was crossed since this element
+    // was painted with a live target (dataset.armed), once per
+    // contest+boundary even across repaints.
+    if(cd.target){el.dataset.armed=String(cd.target);return;}
+    if(el.dataset.armed){
+      const key=(el.dataset.contestId||"")+"|"+el.dataset.armed;
+      delete el.dataset.armed;
+      if(!contestFlipHandled.has(key)){
+        contestFlipHandled.add(key);
+        handleContestPhaseFlip();
+      }
+    }
   });
 }
 function startContestCountdownTicker(){if(contestCountdownTimer)return;contestCountdownTimer=setInterval(tickContestCountdowns,1000);}
@@ -7000,7 +7046,7 @@ function contestCardHTML(c) {
       </div>
     </div></article>`;
 }
-/* v22h contest list fast-load: paint the list as soon as the
+/* v22i contest list fast-load: paint the list as soon as the
    contests node arrives; rankings + ended-contest settlement run
    in the background and repaint when ready. Every read has a
    timeout so a stalled connection can never leave "Loading
@@ -7057,6 +7103,10 @@ function paintContestControls(scoped) {
   scoped.forEach(c => counts[contestBucket(c)]++);
   const chip = (key, label) =>
     `<button type="button" class="contest-filter-chip${contestFilter === key ? " active" : ""}" data-contest-filter="${key}">${label} <b>${counts[key]}</b></button>`;
+  const sig = contestScope + "|" + contestFilter + "|" +
+    counts.all + "," + counts.live + "," + counts.upcoming + "," + counts.ended;
+  if (box.dataset.sig === sig && box.children.length) return;
+  box.dataset.sig = sig;
   box.innerHTML = `<div class="contest-scope-toggle" role="tablist">
       <button type="button" class="${contestScope === "all" ? "active" : ""}" data-contest-scope="all">All rooms</button>
       <button type="button" class="${contestScope === "my" ? "active" : ""}" data-contest-scope="my">My rooms</button>
@@ -7148,11 +7198,22 @@ function paintContests(list, items, note) {
     ? `<p class="empty-note">${contestScope === "my"
         ? "No contests in your rooms yet. Tap ＋ above to create one 🎉"
         : "No contests here yet. Tap ＋ above to create one 🎉"}</p>` : "";
-  list.innerHTML = banner +
+  const html = banner +
     section("🔴 Live now", byBucket("live")) +
     section("🗓️ Upcoming", byBucket("upcoming")) +
     section("🏁 Ended", byBucket("ended")) + empty;
+  // v22i anti-flash: skip repaint when nothing but countdown
+  // text changed (ticker updates that in place), and keep the
+  // page scroll exactly where the user left it on real changes.
+  const sig = html.replace(/⏳ [^<]*/g, "⏳");
+  if (list.dataset.paintSig === sig && list.children.length) return;
+  list.dataset.paintSig = sig;
+  const scrollY = window.scrollY;
+  const keepScroll = currentViewName === "contests" && scrollY > 0;
+  list.innerHTML = html;
   bindContestActions(list);
+  if (keepScroll && Math.abs(window.scrollY - scrollY) > 2)
+    window.scrollTo(0, scrollY);
 }
 function renderContests(force) {
   startContestCountdownTicker();
@@ -7165,13 +7226,19 @@ function renderContests(force) {
   const current = () => gen === contestListGen &&
     currentViewName === "contests";
   if (contestListCache.items) {
-    // Instant paint from cache; fresh data replaces it below.
-    paintContests(list, contestListCache.items, "Updating contests…");
+    // Instant paint from cache, silently (v22i: no "Updating…"
+    // banner pushing the form/list around); fresh data below
+    // only repaints if something actually changed.
+    paintContests(list, contestListCache.items, "");
+    if (!force && now() - contestListCache.at < 30000)
+      return Promise.resolve();
   } else {
+    list.dataset.paintSig = "";
     list.innerHTML = `<p class="empty-note">Loading contests… 🎉</p>`;
   }
   const slowTimer = setTimeout(() => {
     if (gen !== contestListGen || contestListCache.items) return;
+    list.dataset.paintSig = "";
     list.innerHTML = `<div class="contest-load-note"><span>🐢 Slow connection — still loading contests…</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>`;
     bindContestActions(list);
   }, 4000);
@@ -7211,6 +7278,7 @@ function renderContests(force) {
         paintContests(list, contestListCache.items,
           "⚠️ Could not refresh contests. Showing last loaded list.");
       } else {
+        list.dataset.paintSig = "";
         list.innerHTML = `<div class="contest-load-note"><span>⚠️ Could not load contests. Check connection and try again.</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>`;
         bindContestActions(list);
       }
@@ -17039,7 +17107,7 @@ async function maybeRevealPatti(roomId, gameOverride) {
 }
 // Firebase round-trips arrays as objects ({0:..,1:..}) and may
 // reorder object keys, so compare normalized value+suit lists —
-// never raw JSON.stringify (that failed valid rounds, v22h).
+// never raw JSON.stringify (that failed valid rounds, v22i).
 function pattiCardsKey(cards) {
   const side = raw => {
     const list = Array.isArray(raw) ? raw
