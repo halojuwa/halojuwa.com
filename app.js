@@ -15696,7 +15696,7 @@ function pattiRoadmapLetter(entry) {
   if (hand === "run" || name === "run") return "R";
   return "";
 }
-// Pool / bettors summary retained for internal settlement checks.
+// Pool / bettors / winner summary shown to all users (v22f).
 // Payout recomputed from the bets exactly as settlePattiState
 // pays it (floor per bet), so old finished rounds render too.
 function pattiResultSummary(state) {
@@ -15715,13 +15715,15 @@ function pattiResultSummary(state) {
       entry.payout +=
         Math.floor(bet.amount * PATTI_OPTIONS[bet.option].mult);
   });
-  const winners = Object.values(byUser)
-    .filter(e => e.payout > 0)
+  const bettorRows = Object.values(byUser)
+    .map(e => ({ ...e, net: e.payout - e.stake }))
     .sort((a, b) => (b.payout - a.payout) ||
       a.name.localeCompare(b.name));
+  const winners = bettorRows.filter(e => e.payout > 0);
   return {
     pool: (state && state.pot) || bets.reduce((s, b) => s + b.amount, 0),
-    bettors: Object.keys(byUser).length,
+    bettors: bettorRows.length,
+    bettorRows,
     winners
   };
 }
@@ -15835,11 +15837,13 @@ function settlePattiState(input, seed, ts) {
   return state;
 }
 function finishPattiState(state, ts) {
+  const summary = pattiResultSummary(state);
   recordRecentWinner(state, {
-    names: (state.winners || [])
-      .map(uid => state.players && state.players[uid] &&
-        state.players[uid].name)
-      .filter(Boolean),
+    names: summary.winners.map(w => w.name),
+    details: summary.winners.map(w => ({
+      uid: w.uid, name: w.name, stake: w.stake,
+      payout: w.payout, net: w.net
+    })),
     side: state.winningSide, handName: state.winningHandName,
     pot: state.pot || 0, share: state.totalPayout || 0, ts
   });
@@ -15849,11 +15853,23 @@ function finishPattiState(state, ts) {
   const sideLabel = state.winningSide === "red"
     ? "🔴 Red" : "🔵 Blue";
   const cardsText = cards => cards.map(c => c.label).join(" ");
+  const num = n => String(Math.abs(Math.round(Number(n) || 0)))
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const signed = n => (n >= 0 ? "+" : "-") + num(n);
+  const winnerText = summary.winners.length
+    ? " Winners: " + summary.winners.map(w =>
+        w.name + " bet 🪙 " + num(w.stake) + ", payout 🪙 " +
+        num(w.payout) + " (" + (w.net >= 0 ? "profit " : "loss ") +
+        signed(w.net) + ")").join("; ") + "."
+    : " No winning bets this round.";
   addBotEvent(state,
     "🗡️ Gurkha Patti Bot: 🔴 Red " + cardsText(state.cards.red) +
     " (" + state.redHandName + ") vs 🔵 Blue " + cardsText(state.cards.blue) +
     " (" + state.blueHandName + ") — " + sideLabel + " wins with " +
-    state.winningHandName + "! Verify the deal in 🎮 Games 🔓",
+    state.winningHandName + "!" + winnerText +
+    " Pool 🪙 " + num(summary.pool) + " · " + summary.bettors +
+    " bettor" + (summary.bettors === 1 ? "" : "s") +
+    ". Verify the deal in 🎮 Games 🔓",
     ts, "finish");
   return state;
 }
@@ -17078,6 +17094,26 @@ function pattiShownCount(game) {
       Math.floor((now() - (game.revealAt || now())) / 900) + 1);
   return 0;
 }
+function pattiResultCardHTML(game) {
+  if (!game || game.phase !== "finished" || game.cancelled) return "";
+  const summary = pattiResultSummary(game);
+  const sideLabel = game.winningSide === "red" ? "🔴 Red" : "🔵 Blue";
+  const signed = n => (n >= 0 ? "+" : "-") +
+    fmtCredits(Math.abs(n));
+  const rows = summary.winners.length
+    ? summary.winners.map(w =>
+        `<div class="patti-result-row"><span>🏆 <b>${esc(w.name)}</b></span>` +
+        `<small>Bet 🪙 ${fmtCredits(w.stake)}</small>` +
+        `<small>Payout 🪙 ${fmtCredits(w.payout)}</small>` +
+        `<b class="${w.net >= 0 ? "patti-net-pos" : "patti-net-neg"}">` +
+        `${w.net >= 0 ? "Profit" : "Loss"} ${signed(w.net)}</b></div>`).join("")
+    : `<div class="patti-result-none">No winning bets this round</div>`;
+  return `<div class="patti-result-card">
+    <div class="patti-result-title">${sideLabel} wins · ${esc(game.winningHandName || "")}</div>
+    ${rows}
+    <div class="patti-result-pool">Pool 🪙 ${fmtCredits(summary.pool)} · ${summary.bettors} bettor${summary.bettors === 1 ? "" : "s"}</div>
+  </div>`;
+}
 function pattiStatusHTML(game) {
   const active = game && game.type === "patti" ? game : null;
   const seconds = !active || active.phase === "finished" ? 0
@@ -17109,6 +17145,7 @@ function pattiStatusHTML(game) {
         ? `Side 🪙 ${fmtCredits(sidePool)} · Hand 🪙 ${fmtCredits(handPool)}`
         : "No bets yet"}</span>
     </div>
+    ${pattiResultCardHTML(active)}
     ${active && active.phase === "finished" && !active.cancelled && active.seed
       ? `<div class="patti-seal"><button type="button" class="btn-soft patti-verify-btn" data-patti-verify="1">✅ Verify deal</button></div>` : ""}`;
 }
@@ -17503,6 +17540,10 @@ function gameWinnersHTML(key) {
           .map(uid => botGame.players && botGame.players[uid] &&
             botGame.players[uid].name)
           .filter(Boolean),
+        details: pattiResultSummary(botGame).winners.map(w => ({
+          uid: w.uid, name: w.name, stake: w.stake,
+          payout: w.payout, net: w.net
+        })),
         side: botGame.winningSide, handName: botGame.winningHandName,
         pot: botGame.pot || 0,
         share: botType === "patti" ? (botGame.totalPayout || 0)
@@ -17521,8 +17562,27 @@ function gameWinnersHTML(key) {
             (w.handName ? " · " + esc(w.handName) : "") + " — "
           : "";
         const when = w.ts ? " · " + fmtTime(w.ts) : "";
-        if (botType === "patti")
-          return `<div class="game-winner-row"><span>🏆 ${side.replace(/ — $/, "")}${when}</span></div>`;
+        if (botType === "patti") {
+          const details = Array.isArray(w.details) ? w.details : [];
+          const signed = n => (n >= 0 ? "+" : "-") +
+            fmtCredits(Math.abs(n));
+          const rows = details.length
+            ? details.map(d => {
+                const net = Number(d.net != null ? d.net
+                  : (Number(d.payout) || 0) - (Number(d.stake) || 0));
+                return `<div class="game-winner-detail">🏆 <b>${esc(d.name || "user")}</b>` +
+                  ` · Bet 🪙 ${fmtCredits(d.stake || 0)}` +
+                  ` · Payout 🪙 ${fmtCredits(d.payout || 0)}` +
+                  ` · <b class="${net >= 0 ? "patti-net-pos" : "patti-net-neg"}">` +
+                  `${net >= 0 ? "Profit" : "Loss"} ${signed(net)}</b></div>`;
+              }).join("")
+            : (w.names || []).length
+              ? `<div class="game-winner-detail">🏆 <b>${esc(w.names.join(", "))}</b>` +
+                ` · Payout 🪙 ${fmtCredits(w.share || 0)}</div>`
+              : `<div class="game-winner-detail">No winning bets</div>`;
+          return `<div class="game-winner-row game-winner-patti"><span>🏆 ${side.replace(/ — $/, "")}${when}` +
+            ` · Pool 🪙 ${fmtCredits(w.pot || 0)}${rows}</span></div>`;
+        }
         const names = (w.names || []).length
           ? esc(w.names.join(", ")) : "No paid winner";
         return `<div class="game-winner-row"><span>🏆 ${side}<b>${names}</b>${when}</span>` +

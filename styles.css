@@ -3033,3 +3033,6 @@ body[data-chat-bg="midnight"] #pm-messages {
 .trail-amount{flex:0 1 auto;white-space:normal;max-width:96px}
 .gift-confirm-actions .btn-primary,.house-bank-actions .btn-primary,.seller-repeat-card .btn-primary{margin-top:0;width:auto}
 .emoji-bar{max-height:32dvh;overflow-y:auto}
+
+/* v22f Patti winner profit/loss details */
+.patti-net-pos{color:#4ade80!important}.patti-net-neg{color:#fb7185!important}.game-winner-patti{align-items:flex-start}.game-winner-detail{margin-top:4px;font-size:12.5px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.game-winner-detail b{color:var(--text)}
