@@ -8940,6 +8940,24 @@ let houseBankVerifiedAt = 0;
 let houseBankFetchPromise = null;
 let houseBankQueueCount = 0;
 let houseBankQueueBusy = false;
+let houseBankSnapshot = null;
+let houseBankQueueSummary = { count: 0, inTotal: 0, outTotal: 0,
+  net: 0, invalid: 0 };
+function summarizeHouseBankQueue(queue) {
+  const summary = { count: 0, inTotal: 0, outTotal: 0, net: 0,
+    invalid: 0 };
+  Object.values(queue || {}).forEach(item => {
+    const amount = Math.floor(Number(item && item.amount) || 0);
+    summary.count += 1;
+    if (!amount) { summary.invalid += 1; return; }
+    if (amount > 0) summary.inTotal += amount;
+    else summary.outTotal += -amount;
+    summary.net += amount;
+  });
+  houseBankQueueSummary = summary;
+  houseBankQueueCount = summary.count;
+  return summary;
+}
 const HOUSE_BANK_LOW = 100000; // low-balance warning level
 async function resolveFounderUid() {
   if (founderUidCache) return founderUidCache;
@@ -8998,6 +9016,7 @@ function applyHouseBankValue(v) {
   }
   houseBankState = { balance: normalized.balance,
     totalIn: normalized.totalIn, totalOut: normalized.totalOut };
+  houseBankSnapshot = JSON.parse(JSON.stringify(v));
   houseBankKnown = true;
   houseBankVerifiedAt = now();
   return normalized;
@@ -9050,7 +9069,18 @@ async function recordHouseFee(key, entry) {
     // Permission denied on an existing key = already recorded.
     // Other failures return false so caller queues a ledger retry.
     const msg = String((e && (e.code || e.message)) || "");
-    return /permission|PERMISSION_DENIED/i.test(msg);
+    if (!/permission|PERMISSION_DENIED/i.test(msg)) return false;
+    // Founder can read the ledger: permission denied is only
+    // "already recorded" if the row really exists. Treating
+    // every denial as recorded silently lost ledger rows and
+    // made Earned stay near 0 while the bank moved.
+    if (isFounder()) {
+      try {
+        const snap = await db.ref("houseFees/" + key).once("value");
+        return snap.exists();
+      } catch (e2) { return false; }
+    }
+    return true; // non-founder create-only denial = row exists
   }
 }
 /* v21f self-heal: before v21e, a non-founder ledger write could
@@ -9140,8 +9170,14 @@ async function enqueueHouseBank(amount, key, entry, reason) {
     const clean = JSON.parse(JSON.stringify(
       { amount, entry: entry || {}, reason: reason || "failed",
         ts: now(), attempts: 0 }));
-    await db.ref("houseBankQueue/" + key).transaction(cur => cur || clean);
-    houseBankQueueCount += 1;
+    await db.ref("houseBankQueue/" + key).transaction(cur => {
+      if (!cur || typeof cur !== "object") return clean;
+      // Preserve the original amount/entry/ts (the money record);
+      // refresh only retry metadata so a stale "unverified"
+      // reason cannot hide the current failure forever.
+      return { ...cur, reason: clean.reason,
+        lastAttemptAt: clean.ts };
+    });
     return true;
   } catch (e) { return false; }
 }
@@ -9177,11 +9213,14 @@ async function moveHouseBank(amount, key, entry, opts) {
   // "Need 1,040,000, House Bank has 0" while the bank held 5.2B.
   // Verify/populate the bank first; if that fails, queue without
   // claiming insufficient balance.
-  if (!await ensureHouseBankVerified()) {
-    if (!options.noQueue)
-      await enqueueHouseBank(amount, key, entry, "unverified");
-    return false;
-  }
+  // Prime the cache, but do not block on it: a failed/partial
+  // pre-read used to queue every move as "unverified" even with
+  // 5.18B in the bank (the 14 stuck Dec 21 moves). The
+  // transaction itself is authoritative; it falls back to the
+  // last verified snapshot only for Firebase's speculative
+  // null/partial first call, and Firebase re-runs the update
+  // with the real server value if that snapshot is stale.
+  await ensureHouseBankVerified().catch(() => false);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     let applied = false, alreadyApplied = false;
@@ -9190,14 +9229,18 @@ async function moveHouseBank(amount, key, entry, opts) {
       const result = await db.ref("houseBank").transaction(cur => {
         applied = false; alreadyApplied = false;
         insufficient = false; unverified = false;
-        const normalized = normalizeHouseBankValue(cur);
+        let source = cur;
+        let normalized = normalizeHouseBankValue(source);
+        if (!normalized && houseBankSnapshot &&
+            now() - houseBankVerifiedAt <= 120000) {
+          source = houseBankSnapshot;
+          normalized = normalizeHouseBankValue(source);
+        }
         if (!normalized) {
-          // Null/partial first call: abort this attempt only, then
-          // refetch and retry. Never invent a zero bank here.
           unverified = true;
           return undefined;
         }
-        const next = { ...cur, balance: normalized.balance,
+        const next = { ...source, balance: normalized.balance,
           totalIn: normalized.totalIn, totalOut: normalized.totalOut };
         next.appliedKeys = next.appliedKeys &&
           typeof next.appliedKeys === "object" ? { ...next.appliedKeys } : {};
@@ -9222,10 +9265,17 @@ async function moveHouseBank(amount, key, entry, opts) {
           un: (entry && entry.username) || "",
           g: (entry && entry.gameId) || "",
           r: (entry && entry.roomId) || "" };
-        const keys = Object.keys(next.appliedKeys);
-        if (keys.length > 500)
-          keys.slice(0, keys.length - 500)
-            .forEach(k => delete next.appliedKeys[k]);
+        // Prune only old keys: deleting a recent appliedKey
+        // would let a queued retry move the same money twice.
+        const appliedEntries = Object.entries(next.appliedKeys)
+          .sort((a, b) => ((a[1] && a[1].ts) || 0) -
+            ((b[1] && b[1].ts) || 0));
+        if (appliedEntries.length > 1000)
+          appliedEntries.slice(0, appliedEntries.length - 1000)
+            .forEach(([k, v]) => {
+              if (!v || !v.ts || now() - v.ts > 90 * 86400000)
+                delete next.appliedKeys[k];
+            });
         next.updatedAt = now();
         applied = true; balanceAfter = next.balance;
         return next;
@@ -9263,10 +9313,14 @@ async function moveHouseBank(amount, key, entry, opts) {
       const recorded = await recordHouseFee(key,
         { ...(entry || {}), fee: amount,
           ts: (entry && entry.ts) || now() }).catch(() => false);
-      if (!recorded)
-        // Bank moved but ledger missing: queue a retry. appliedKeys
-        // stops a second bank move; retry only writes the ledger row.
+      if (!recorded) {
+        // Bank moved but ledger missing: appliedKeys stops a
+        // second bank move; retry only writes the ledger row.
+        // From the queue, return false so the entry stays for
+        // that retry instead of being removed as "done".
+        if (options.noQueue) return false;
         await enqueueHouseBank(amount, key, entry, "ledger");
+      }
       if (applied && amount < 0 && houseBankKnown &&
           houseBankState.balance < HOUSE_BANK_LOW)
         alertOwnerHouseBank("House Bank low",
@@ -9274,6 +9328,8 @@ async function moveHouseBank(amount, key, entry, opts) {
           ". Top up in Owner Panel → Coin Business.");
       return true;
     } catch (e) {
+      if (typeof hcLogWriteFailure === "function")
+        hcLogWriteFailure("house-bank-move", "houseBank/" + key, e);
       // A rules denial can happen if the stored balance child was
       // inconsistent with totals under rules v3 (its equation uses
       // the stored balance). Queue for retry; do not claim the bank
@@ -9298,25 +9354,57 @@ async function processHouseBankQueue() {
   if (houseBankQueueBusy || !myUid) return;
   houseBankQueueBusy = true;
   try {
-    // Queue retries only against a verified bank snapshot. This
-    // also populates Firebase's local cache before transactions,
-    // preventing the null-first-call false-insufficient abort.
-    if (!await ensureHouseBankVerified()) return;
+    await ensureHouseBankVerified().catch(() => false);
     const snap = await db.ref("houseBankQueue").once("value");
-    if (!snap.exists()) { houseBankQueueCount = 0; return; }
-    const items = [];
-    snap.forEach(child => items.push({ key: child.key, ...child.val() }));
-    houseBankQueueCount = items.length;
-    for (const item of items.slice(0, 50)) {
-      const ok = await moveHouseBank(item.amount, item.key,
-        item.entry || {}, { requireEnough: item.amount < 0,
-          noQueue: true });
-      if (ok) {
-        await db.ref("houseBankQueue/" + item.key).remove()
-          .catch(() => {});
-        houseBankQueueCount = Math.max(0, houseBankQueueCount - 1);
+    if (!snap.exists()) { summarizeHouseBankQueue({}); return; }
+    const queue = snap.val() || {};
+    summarizeHouseBankQueue(queue);
+    let items = Object.entries(queue)
+      .map(([key, item]) => ({ key, ...(item || {}) }))
+      .filter(item => item.key && Math.floor(Number(item.amount) || 0))
+      // Income first, then oldest payouts: queued profit can
+      // fund queued winnings in the same pass. Every move is
+      // appliedKeys-idempotent, so order never double-pays.
+      .sort((a, b) => ((b.amount > 0) - (a.amount > 0)) ||
+        ((a.ts || 0) - (b.ts || 0)));
+    for (let pass = 0; pass < 2 && items.length; pass++) {
+      const remaining = [];
+      let progress = false;
+      for (const item of items.slice(0, 100)) {
+        let ok = false;
+        try {
+          ok = await Promise.race([
+            moveHouseBank(item.amount, item.key, item.entry || {},
+              { requireEnough: item.amount < 0, noQueue: true }),
+            new Promise(resolve => setTimeout(() => resolve(false),
+              25000))
+          ]);
+        } catch (e) { ok = false; }
+        if (ok) {
+          progress = true;
+          await db.ref("houseBankQueue/" + item.key).remove()
+            .catch(() => {});
+        } else {
+          remaining.push(item);
+          await db.ref("houseBankQueue/" + item.key).update({
+            attempts: (Number(item.attempts) || 0) + 1,
+            lastAttemptAt: now(),
+            reason: item.amount < 0 && houseBankKnown &&
+              houseBankBalance() + item.amount < 0
+              ? "insufficient" : "retry"
+          }).catch(() => {});
+        }
       }
+      items = remaining;
+      if (!progress) break;
     }
+    const after = await db.ref("houseBankQueue").once("value")
+      .catch(() => null);
+    summarizeHouseBankQueue(after && after.exists()
+      ? after.val() : {});
+    if (isFounder() && typeof renderCoinBusiness === "function" &&
+        !$("admin-modal").classList.contains("hidden"))
+      renderCoinBusiness();
   } catch (e) { /* retry next tick/login */ }
   finally { houseBankQueueBusy = false; }
 }
@@ -17980,14 +18068,23 @@ function coinBizFlowReport(agg, settingsRaw) {
   const houseAvailable = t.houseBankBalance || 0;
   const reserve = t.prizeReserve || 0;
   const queue = t.houseBankQueue || 0;
+  const queueSummary = t.houseBankQueueSummary ||
+    { count: queue, inTotal: 0, outTotal: 0, net: 0 };
+  const queueOut = queueSummary.outTotal || 0;
+  const queueIn = queueSummary.inTotal || 0;
   const houseKnown = t.houseBankKnown !== false;
+  // A queue is NOT automatically a top-up problem: most stuck
+  // entries were income moves waiting to enter the bank.
   const houseStatus = !houseKnown ? "checking"
-    : queue > 0 ? "pending"
+    : queue > 0 && houseAvailable + queueIn < queueOut
+      ? "pending-topup"
+    : queue > 0 ? "pending-retry"
     : houseAvailable < HOUSE_BANK_LOW ? "low" : "enough";
   const creationStatus = created <= 0 ? "none"
     : earned >= created ? "covered" : "more-created";
-  const health = houseStatus === "pending" ? "warning"
-    : houseStatus === "low" || creationStatus === "more-created"
+  const health = houseStatus === "pending-topup" ? "warning"
+    : houseStatus === "pending-retry" || houseStatus === "low" ||
+      creationStatus === "more-created"
       ? "watch" : "healthy";
   const byDate = {};
   const dayFor = (date) => byDate[date] = byDate[date] ||
@@ -18031,7 +18128,8 @@ function coinBizFlowReport(agg, settingsRaw) {
     }));
   return { created, createdParts, earned, paidWins, businessNet,
     removed, netTotalChange, houseAvailable, houseKnown, reserve,
-    houseBankTotal: houseAvailable + reserve, queue,
+    houseBankTotal: houseAvailable + reserve, queue, queueIn,
+    queueOut, queueNet: queueSummary.net || 0,
     houseStatus, creationStatus, health, daily,
     // Back-compat names for older detail code paths.
     burned: earned, net: businessNet, storeToHouse: t.storeSpent || 0 };
@@ -18078,11 +18176,21 @@ function coinBizAlerts(agg, settingsRaw) {
     detail: "Balance " + hb + " coins · prize reserve held " +
       (agg.totals.prizeReserve || 0),
     amount: hb });
-  if (agg.totals.houseBankQueue > 0) alerts.push({
-    type: "houseBankQueue", severity: "danger",
-    title: "⏳ House Bank payouts pending top-up",
-    detail: agg.totals.houseBankQueue + " queued payout(s)",
-    amount: agg.totals.houseBankQueue });
+  if (agg.totals.houseBankQueue > 0) {
+    const qs = agg.totals.houseBankQueueSummary || {};
+    const needsTopUp = (hb || 0) + (qs.inTotal || 0) <
+      (qs.outTotal || 0);
+    alerts.push({
+      type: "houseBankQueue",
+      severity: needsTopUp ? "danger" : "warning",
+      title: needsTopUp
+        ? "⏳ House Bank payouts pending top-up"
+        : "⏳ House Bank moves waiting to retry",
+      detail: agg.totals.houseBankQueue + " queued move(s) · in " +
+        (qs.inTotal || 0) + " · out " + (qs.outTotal || 0) +
+        (needsTopUp ? "" : " · balance is enough"),
+      amount: agg.totals.houseBankQueue });
+  }
   if (circulation.level === "exceeded") alerts.push({
     type: "circulation", severity: "danger",
     title: "🌍 Total coins above warning level",
@@ -18593,6 +18701,7 @@ function renderCoinBusiness() {
   const bonusSub = Object.entries(t.bonusBreakdown)
     .map(([k, v]) => k + " " + fmtShortCoins(v)).join(" · ");
   agg.totals.houseBankQueue = houseBankQueueCount;
+  agg.totals.houseBankQueueSummary = houseBankQueueSummary;
   const flow = coinBizFlowReport(agg, coinControl);
   const giftHousePct = formatCoinPercent(giftHouseBankPercent(coinControl));
   const giftReceiverPct = formatCoinPercent(coinControl.giftReceiverPercent);
@@ -18601,9 +18710,15 @@ function renderCoinBusiness() {
   const flowHealthText =
     (flow.houseStatus === "checking"
       ? "🟡 Checking House Bank balance… "
-      : flow.houseStatus === "pending"
+      : flow.houseStatus === "pending-topup"
       ? "🔴 House Bank needs top-up: " + flow.queue +
-        " payout(s) waiting. "
+        " move(s) waiting, payouts 🪙 " + fmtCredits(flow.queueOut) +
+        " are more than available + waiting income. "
+      : flow.houseStatus === "pending-retry"
+      ? "🟡 " + flow.queue + " House Bank move(s) waiting to retry " +
+        "(in 🪙 " + fmtCredits(flow.queueIn) + " · out 🪙 " +
+        fmtCredits(flow.queueOut) + "). Balance is enough — " +
+        "no top-up needed. "
       : flow.houseStatus === "low"
       ? "🟡 House Bank is low: available 🪙 " +
         fmtCredits(flow.houseAvailable) + ". Recharge House Bank. "
@@ -18755,7 +18870,7 @@ function renderCoinBusiness() {
       : houseBankBalance() < HOUSE_BANK_LOW
       ? `<div class="coin-biz-alert warning">⚠️ House Bank available is low: 🪙 ${fmtCredits(houseBankBalance())} — recharge House Bank so wins/prizes can pay. Prize reserve held separately: 🪙 ${fmtCredits(t.prizeReserve)}.</div>` : "") +
     (houseBankQueueCount > 0
-      ? `<div class="coin-biz-alert danger">⏳ ${houseBankQueueCount} House Bank payout(s) waiting for recharge.</div>` : "") +
+      ? `<div class="coin-biz-alert ${flow.houseStatus === "pending-topup" ? "danger" : "warning"}">⏳ ${houseBankQueueCount} House Bank move(s) waiting to retry · in 🪙 ${fmtCredits(flow.queueIn)} · out 🪙 ${fmtCredits(flow.queueOut)}${flow.houseStatus === "pending-topup" ? " · top-up needed" : " · balance is enough, no top-up needed"}.</div>` : "") +
     `<p class="auth-sub">👑 Owner account 🪙 ${fmtCredits(t.ownerBalance)} · 🏦 House Bank available 🪙 ${fmtCredits(houseBankBalance())} · 🎟️ reserve held 🪙 ${fmtCredits(t.prizeReserve)} · business net ${flow.businessNet >= 0 ? "+" : "−"}🪙 ${fmtCredits(Math.abs(flow.businessNet))} (${periodLabel})</p>` +
     `<p class="auth-sub">Users spend/lose → House Bank earns: gift ${giftHousePct}% (receiver ${giftReceiverPct}%), store/VIP/frames/bubbles/emoji 100%, game fees/losses, Lucky tickets, Red Envelope fee.</p>` +
     `<div class="house-bank-row"><input id="house-bank-amount" class="field" type="number" min="1" step="1" inputmode="numeric" placeholder="Coins e.g. 1000000" aria-label="House Bank transfer amount">` +
@@ -19344,8 +19459,7 @@ function ensureCoinBizLive() {
       renderCoinBusiness();
   });
   db.ref("houseBankQueue").on("value", (snap) => {
-    houseBankQueueCount = snap.exists()
-      ? Object.keys(snap.val() || {}).length : 0;
+    summarizeHouseBankQueue(snap.exists() ? snap.val() : {});
     if (houseBankQueueCount > 0) processHouseBankQueue().catch(() => {});
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
