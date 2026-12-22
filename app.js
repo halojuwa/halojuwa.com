@@ -3649,12 +3649,14 @@ async function checkContestEndingNotifications(items) {
     const left = (Number(c.endsAt) || 0) - now();
     if (left <= 0 || left > 86400000) continue;
     if (contestPhase(c, now()) !== "live") continue;
-    const hours = Math.max(1, Math.ceil(left / 3600000));
+    const mins = Math.max(1, Math.ceil(left / 60000));
+    const when = mins < 60 ? mins + " minute(s)"
+      : Math.ceil(mins / 60) + " hour(s)";
     if (await notifySelfOnce(
         "contest_ending_" + c.id + "_" + c.endsAt, "🎉",
         "Contest ending soon",
         "\u201c" + (c.title || "Contest") + "\u201d ends in about " +
-        hours + " hour(s). Tap to see the ranking.",
+        when + ". Tap to see the ranking.",
         "contest_ending", { contestId: c.id, action: "contests" }))
       sent++;
   }
@@ -4540,9 +4542,10 @@ function renderNotifications() {
           <span class="notif-type-badge notif-badge-${notifCategory(n)}">${esc(n.icon || "🔔")}</span>
         </span>
         <span class="notif-text">
-          <span class="notif-title"><b>${esc(n.fromName || "")}</b>${esc(
-            n.fromName && headline.startsWith(n.fromName)
-              ? headline.slice(n.fromName.length) : headline)}</span>
+          <span class="notif-title">${n.fromName &&
+            headline.startsWith(n.fromName)
+            ? `<b>${esc(n.fromName)}</b>${esc(headline.slice(n.fromName.length))}`
+            : `<b>${esc(headline)}</b>`}</span>
           ${detail ? `<span class="notif-body">${esc(detail)}</span>` : ""}
           <span class="notif-time">${n.ts ? notifRelativeTime(n.ts) : ""}</span>
         </span>
@@ -4605,7 +4608,7 @@ async function openNotification(id) {
               "trail_payout", "game_win"].includes(type)) {
     openCoinHistory();
   } else if (["contest_prize","contest","contest_live","contest_refund"].includes(type)) {
-    showView("contests");
+    openContestById(n.contestId || "");
   } else if (type === "lucky_win" || type === "lucky_cancel") {
     openLuckyDraw("notifications");
   } else if (type === "role_application") {
@@ -4645,7 +4648,7 @@ async function openNotification(id) {
   } else if (type === "vip_expiry") {
     openVip("notifications");
   } else if (type === "contest_ending") {
-    showView("contests");
+    openContestById(n.contestId || "");
   } else if (type === "security") {
     showView("settings"); renderSettings();
   } else if (type === "broadcast" || type === "bump") {
@@ -6933,7 +6936,7 @@ function contestLocalTz(){try{return Intl.DateTimeFormat().resolvedOptions().tim
 function contestCountdownHTML(c,cls){const cd=contestCountdown(c,now());return `<span class="${cls||"contest-countdown"}" data-contest-countdown data-contest-id="${esc(c.id||"")}" data-starts-at="${Number(c.startsAt)||0}" data-ends-at="${Number(c.endsAt)||0}">⏳ ${esc(cd.text)}</span>`;}
 function contestWhenHTML(c){return contestWhenLines(c,contestLocalTz()).map(x=>`<span class="contest-when-line">${esc(x)}</span>`).join("");}
 let contestCountdownTimer=null;
-/* v22i: countdown tick updates timer TEXT only. It must never
+/* v22j: countdown tick updates timer TEXT only. It must never
    repaint the contest page: an already-ended contest has no
    target, so the old tick called renderContests() every second
    and each repaint recreated the countdown element (done flag
@@ -7046,7 +7049,7 @@ function contestCardHTML(c) {
       </div>
     </div></article>`;
 }
-/* v22i contest list fast-load: paint the list as soon as the
+/* v22j contest list fast-load: paint the list as soon as the
    contests node arrives; rankings + ended-contest settlement run
    in the background and repaint when ready. Every read has a
    timeout so a stalled connection can never leave "Loading
@@ -7057,7 +7060,15 @@ let contestListInFlight = null, contestListGen = 0;
 let contestRankingsState = "idle"; // loading | ready | error
 let contestScope = "all"; // all | my
 let contestFilter = "all"; // all | live | upcoming | ended
+let contestAutoShowId = ""; // v22j: created/notified contest must show
 const contestExpanded = new Set();
+function contestEnsureVisible(c) {
+  if (!c) return;
+  contestScope = "all";
+  contestFilter = contestBucket(c);
+  contestExpanded.add(c.id);
+  contestAutoShowId = c.id;
+}
 function contestIsMyRoom(c) {
   if (!c) return false;
   if (c.createdBy === myUid) return true;
@@ -7178,6 +7189,14 @@ async function fetchContestRankings(items) {
   return contestRankingsState;
 }
 function paintContests(list, items, note) {
+  // v22j: a just-created / notification-tapped contest must never
+  // hide behind a stale scope/filter selection.
+  if (contestAutoShowId) {
+    const target = items.find(c => c.id === contestAutoShowId);
+    if (target) { contestScope = "all";
+      contestFilter = contestBucket(target);
+      contestExpanded.add(target.id); }
+  }
   const visible = items.filter(c =>
     contestVisibleTo(c, myUid, me.role));
   checkContestEndingNotifications(visible).catch(() => {});
@@ -7190,9 +7209,17 @@ function paintContests(list, items, note) {
     .sort((x, y) => key === "ended"
       ? (y.settledAt || y.endsAt || 0) - (x.settledAt || x.endsAt || 0)
       : (x.endsAt || Infinity) - (y.endsAt || Infinity));
+  const safeCard = c => { try { return contestSummaryCardHTML(c); }
+    catch (e) { // one bad card must never blank the whole list
+      return `<article class="contest-list-card"><div class="contest-list-body">` +
+        `<span class="contest-list-title"><b>🎉 ${esc(c.title || "Contest")}</b>` +
+        `<strong>🪙 ${fmtCredits(contestPrizePool(c))}</strong></span>` +
+        `<span class="contest-list-metric">${esc(contestMetricLabel(c))}</span>` +
+        `<span class="contest-list-room">💬 ${esc(c.roomName || c.roomId || "HeyChum room")}</span>` +
+        `</div></article>`; } };
   const section = (title, rows) => rows.length
     ? `<div class="contest-section-head"><h3>${title}</h3><span>${rows.length}</span></div>` +
-      rows.map(contestSummaryCardHTML).join("") : "";
+      rows.map(safeCard).join("") : "";
   const banner = note ? `<div class="contest-load-note"><span>${esc(note)}</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>` : "";
   const empty = !filtered.length
     ? `<p class="empty-note">${contestScope === "my"
@@ -7202,7 +7229,7 @@ function paintContests(list, items, note) {
     section("🔴 Live now", byBucket("live")) +
     section("🗓️ Upcoming", byBucket("upcoming")) +
     section("🏁 Ended", byBucket("ended")) + empty;
-  // v22i anti-flash: skip repaint when nothing but countdown
+  // v22j anti-flash: skip repaint when nothing but countdown
   // text changed (ticker updates that in place), and keep the
   // page scroll exactly where the user left it on real changes.
   const sig = html.replace(/⏳ [^<]*/g, "⏳");
@@ -7226,11 +7253,11 @@ function renderContests(force) {
   const current = () => gen === contestListGen &&
     currentViewName === "contests";
   if (contestListCache.items) {
-    // Instant paint from cache, silently (v22i: no "Updating…"
+    // Instant paint from cache, silently (v22j: no "Updating…"
     // banner pushing the form/list around); fresh data below
     // only repaints if something actually changed.
     paintContests(list, contestListCache.items, "");
-    if (!force && now() - contestListCache.at < 30000)
+    if (!force && now() - contestListCache.at < 3000)
       return Promise.resolve();
   } else {
     list.dataset.paintSig = "";
@@ -7296,8 +7323,44 @@ async function fetchContests() {
   const items = [];
   if (snap.exists()) snap.forEach(c =>
     items.push({ id: c.key, ...(c.val() || {}) }));
+  // v22j: a lagging snapshot must not drop a contest created
+  // seconds ago on this phone (notification arrived, list empty).
+  const have = new Set(items.map(c => c.id));
+  (contestListCache.items || []).forEach(c => {
+    if (c && c.id && !have.has(c.id) &&
+        now() - (Number(c.createdAt) || 0) < 600000 &&
+        (c.createdBy === myUid || c.id === contestAutoShowId))
+      items.push(c);
+  });
   contestListCache = { at: now(), items };
   return items;
+}
+async function openContestById(id) {
+  contestScope = "all"; contestFilter = "all";
+  if (id) { contestAutoShowId = id; contestExpanded.add(id); }
+  showView("contests");
+  await renderContests(true).catch(() => {});
+  if (id) {
+    let target = (contestListCache.items || []).find(c => c.id === id);
+    if (!target) { // not in last-50 snapshot: fetch it directly
+      try {
+        const snap = await contestOnce(db.ref("contests/" + id), 6000,
+          "Contest timed out");
+        if (snap.exists()) {
+          target = { id, ...(snap.val() || {}) };
+          contestListCache = { at: now(), items: [target,
+            ...(contestListCache.items || []).filter(c => c.id !== id)] };
+        }
+      } catch (e) {}
+    }
+    if (target) {
+      contestEnsureVisible(target);
+      paintContests($("contests-list"), contestListCache.items, "");
+      const el = document.getElementById("contest-" + id);
+      if (el && el.scrollIntoView)
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 }
 function bindContestActions(list) {
   list.querySelectorAll("[data-contest-expand]").forEach(btn =>
@@ -7422,7 +7485,9 @@ async function createContest() {
     const createBox = $("contest-create-box");
     if (createBox) { createBox.classList.add("hidden");
       delete createBox.dataset.opened; }
-    contestExpanded.add(contestId);
+    contestEnsureVisible({ id: contestId, ...contestRecord });
+    roomContestCache = { roomId: "", at: 0, contest: null, rows: [] };
+    paintContests($("contests-list"), contestListCache.items, "");
     renderContests(true);
   } catch (e) {
     if (deducted && deducted.committed && !contestId) {
@@ -7477,6 +7542,8 @@ async function decideContest(id, approve, btn) {
       { uid: c.createdBy, username: c.createdByName || "" },
       contestPrizePool(c), c.title || "").catch(() => {});
     contestBannerAt = 0;
+    if (approve) contestEnsureVisible(c);
+    roomContestCache = { roomId: "", at: 0, contest: null, rows: [] };
     toast(approve ? "✅ Contest approved and live!"
       : "❌ Contest rejected — pool refunded to creator.");
     renderContests(true);
@@ -7682,7 +7749,7 @@ function drawRoomContestOverlay(){
   const min=box.querySelector("[data-contest-minimize]"),exp=box.querySelector("[data-contest-expand]"),open=box.querySelector("[data-contest-open]");
   if(min)min.onclick=()=>{try{localStorage.setItem("heychum_contest_min_"+c.id,"1");}catch(e){}drawRoomContestOverlay();};
   if(exp)exp.onclick=()=>{try{localStorage.setItem("heychum_contest_min_"+c.id,"0");}catch(e){}drawRoomContestOverlay();};
-  if(open)open.onclick=()=>showView("contests");
+  if(open)open.onclick=()=>openContestById(c.id);
 }
 
 function announcementCardHTML(n) {
@@ -17107,7 +17174,7 @@ async function maybeRevealPatti(roomId, gameOverride) {
 }
 // Firebase round-trips arrays as objects ({0:..,1:..}) and may
 // reorder object keys, so compare normalized value+suit lists —
-// never raw JSON.stringify (that failed valid rounds, v22i).
+// never raw JSON.stringify (that failed valid rounds, v22j).
 function pattiCardsKey(cards) {
   const side = raw => {
     const list = Array.isArray(raw) ? raw
