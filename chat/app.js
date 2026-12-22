@@ -6953,7 +6953,7 @@ function contestRows(c) {
   return contestRankings[c.id] || [];
 }
 function contestPodiumHTML(c, rows) {
-  if (!rows.length) return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><p class="empty-note">No ranking activity yet in this room.</p></div>`;
+  if (!rows.length) return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><p class="empty-note">${contestStatus(c)!=="paid"&&contestRankingsState==="loading"?"Loading leaderboard…":contestStatus(c)!=="paid"&&contestRankingsState==="error"?"Leaderboard could not load — tap Retry above.":"No ranking activity yet in this room."}</p></div>`;
   const order=[rows[1],rows[0],rows[2]].filter(Boolean);
   const podium=order.map(r=>{const place=r.place||rows.indexOf(r)+1;return `<div class="contest-podium-place place-${place}">
     <div class="contest-podium-crown">${place===1?"👑":""}</div>
@@ -7000,81 +7000,248 @@ function contestCardHTML(c) {
       </div>
     </div></article>`;
 }
+/* v22h contest list fast-load: paint the list as soon as the
+   contests node arrives; rankings + ended-contest settlement run
+   in the background and repaint when ready. Every read has a
+   timeout so a stalled connection can never leave "Loading
+   contests…" forever, and the last good list is cached for an
+   instant paint on re-open. */
+let contestListCache = { at: 0, items: null };
+let contestListInFlight = null, contestListGen = 0;
+let contestRankingsState = "idle"; // loading | ready | error
+let contestScope = "all"; // all | my
+let contestFilter = "all"; // all | live | upcoming | ended
+const contestExpanded = new Set();
+function contestIsMyRoom(c) {
+  if (!c) return false;
+  if (c.createdBy === myUid) return true;
+  const room = allRooms().find(r => r.id === c.roomId);
+  return !!(room && (room.ownerUid === myUid ||
+    (me && me.favRooms && me.favRooms[room.id])));
+}
+function contestBucket(c) {
+  const phase = contestPhase(c, now());
+  if (phase === "live") return "live";
+  if (phase === "upcoming" || phase === "pending") return "upcoming";
+  return "ended"; // ended/paid/rejected/cancelled
+}
+function contestSummaryCardHTML(c) {
+  const phase = contestPhase(c, now()), banner = validPhoto(c.bannerPhoto);
+  const prizes = contestPrizes(c), pool = contestPrizePool(c);
+  const expanded = contestExpanded.has(c.id);
+  const placeChips = prizes.slice(0, 3).map((v, i) =>
+    `<span class="contest-place-chip"><i class="place-${i + 1}">${i + 1}</i>🪙 ${fmtCredits(v)}</span>`).join("") +
+    (prizes.length > 3 ? `<span class="contest-place-chip">+${prizes.length - 3}</span>` : "");
+  return `<article class="contest-list-card" id="contest-${esc(c.id)}">
+    <button type="button" class="contest-list-main" data-contest-expand="${esc(c.id)}" aria-expanded="${expanded}">
+      <span class="contest-list-banner${banner ? " has-photo" : ""}">${banner
+        ? `<img loading="lazy" decoding="async" src="${banner}" alt="">`
+        : `<span class="contest-list-art">🏆</span>`}
+        <span class="contest-list-chips"><span>${phase === "live" ? "🟢 Live" : contestPhaseBadge(c)}</span>${contestCountdownHTML(c, "contest-list-countdown")}</span>
+      </span>
+      <span class="contest-list-body">
+        <span class="contest-list-title"><b>${esc(c.title || "Contest")}</b><strong>🪙 ${fmtCredits(pool)}</strong></span>
+        <span class="contest-list-metric">${esc(contestMetricLabel(c))}</span>
+        <span class="contest-list-room">💬 ${esc(c.roomName || c.roomId || "HeyChum room")} ›</span>
+        <span class="contest-place-chips">${placeChips}</span>
+        <span class="contest-list-more">${expanded ? "Hide details ▲" : "View details ▼"}</span>
+      </span>
+    </button>
+    ${expanded ? contestCardHTML(c) : ""}
+  </article>`;
+}
+function paintContestControls(scoped) {
+  const box = $("contest-list-controls");
+  if (!box) return;
+  const counts = { all: scoped.length, live: 0, upcoming: 0, ended: 0 };
+  scoped.forEach(c => counts[contestBucket(c)]++);
+  const chip = (key, label) =>
+    `<button type="button" class="contest-filter-chip${contestFilter === key ? " active" : ""}" data-contest-filter="${key}">${label} <b>${counts[key]}</b></button>`;
+  box.innerHTML = `<div class="contest-scope-toggle" role="tablist">
+      <button type="button" class="${contestScope === "all" ? "active" : ""}" data-contest-scope="all">All rooms</button>
+      <button type="button" class="${contestScope === "my" ? "active" : ""}" data-contest-scope="my">My rooms</button>
+    </div>
+    <div class="contest-filter-row">${chip("all", "🏆 All")}${chip("live", "⚡ Live")}${chip("upcoming", "🕐 Upcoming")}${chip("ended", "🏁 Ended")}</div>`;
+  box.querySelectorAll("[data-contest-scope]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      contestScope = btn.dataset.contestScope;
+      if (contestListCache.items)
+        paintContests($("contests-list"), contestListCache.items, "");
+    }));
+  box.querySelectorAll("[data-contest-filter]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      contestFilter = btn.dataset.contestFilter;
+      if (contestListCache.items)
+        paintContests($("contests-list"), contestListCache.items, "");
+    }));
+}
+function contestOnce(ref, ms, label) {
+  return Promise.race([ref.once("value"),
+    new Promise((_, reject) => setTimeout(() => {
+      const e = new Error(label || "Contest load timed out");
+      e.code = "contest_timeout"; reject(e);
+    }, ms))]);
+}
 async function fetchContestRankings(items) {
-  contestRankings = {};
-  const rooms = [...new Set(items
-    .filter(c => c.roomId && contestStatus(c) === "approved")
-    .map(c => c.roomId))];
+  const approved = items.filter(c => c.roomId &&
+    contestStatus(c) === "approved");
+  if (!approved.length) { contestRankingsState = "ready"; return "ready"; }
+  contestRankingsState = "loading";
+  const rooms = [...new Set(approved.map(c => c.roomId))];
   const activityByRoom = {};
-  for (const roomId of rooms) {
+  let partial = false;
+  await Promise.all(rooms.map(async roomId => {
     try {
-      const snap = await db.ref("contestActivity/" + roomId)
-        .limitToLast(2000).once("value");
+      const snap = await contestOnce(db.ref("contestActivity/" + roomId)
+        .limitToLast(2000), 6000, "Leaderboard timed out");
       const rows = [];
       if (snap.exists()) snap.forEach(ch =>
         rows.push({ id: ch.key, ...(ch.val() || {}) }));
       activityByRoom[roomId] = rows;
-    } catch (e) { activityByRoom[roomId] = []; }
-  }
-  items.forEach(c => {
-    if (c.roomId && contestStatus(c) === "approved")
-      contestRankings[c.id] =
-        contestRanking(c, activityByRoom[c.roomId] || []);
+    } catch (e) { partial = true; activityByRoom[roomId] = []; }
+  }));
+  const next = { ...contestRankings };
+  approved.forEach(c => {
+    next[c.id] = contestRanking(c, activityByRoom[c.roomId] || []);
   });
-  const uids=[...new Set(Object.values(contestRankings).flat().slice(0,100).map(r=>r.uid))];
-  const profiles={};
-  await Promise.all(uids.map(async uid=>{try{const snap=await db.ref("users/"+uid).once("value");if(snap.exists())profiles[uid]=snap.val()||{};}catch(e){}}));
-  Object.values(contestRankings).forEach(rows=>rows.forEach(r=>{const u=profiles[r.uid]||{};r.avatar=u.avatar||r.avatar;r.avatarPhoto=u.avatarPhoto||"";r.role=u.role||"";r.level=u.level||0;if(u.username)r.username=u.username;}));
+  contestRankings = next;
+  // Profiles only for rows actually shown (podium + 20), from the
+  // cached directory first; missing ones fetched with a timeout.
+  const uids = [...new Set(approved.flatMap(c =>
+    (contestRankings[c.id] || []).slice(0, 23).map(r => r.uid)))];
+  const profiles = {};
+  await Promise.all(uids.map(async uid => {
+    if (allUsers[uid]) { profiles[uid] = allUsers[uid]; return; }
+    try {
+      const snap = await contestOnce(db.ref("users/" + uid), 4000,
+        "Profile timed out");
+      if (snap.exists()) profiles[uid] = snap.val() || {};
+    } catch (e) { /* username from activity row still shows */ }
+  }));
+  approved.forEach(c => (contestRankings[c.id] || []).forEach(r => {
+    const u = profiles[r.uid] || {};
+    r.avatar = u.avatar || r.avatar; r.avatarPhoto = u.avatarPhoto || "";
+    r.role = u.role || ""; r.level = u.level || 0;
+    if (u.username) r.username = u.username;
+  }));
+  contestRankingsState = partial ? "error" : "ready";
+  return contestRankingsState;
 }
-async function renderContests() {
+function paintContests(list, items, note) {
+  const visible = items.filter(c =>
+    contestVisibleTo(c, myUid, me.role));
+  checkContestEndingNotifications(visible).catch(() => {});
+  const scoped = contestScope === "my"
+    ? visible.filter(contestIsMyRoom) : visible;
+  paintContestControls(scoped);
+  const filtered = contestFilter === "all" ? scoped
+    : scoped.filter(c => contestBucket(c) === contestFilter);
+  const byBucket = key => filtered.filter(c => contestBucket(c) === key)
+    .sort((x, y) => key === "ended"
+      ? (y.settledAt || y.endsAt || 0) - (x.settledAt || x.endsAt || 0)
+      : (x.endsAt || Infinity) - (y.endsAt || Infinity));
+  const section = (title, rows) => rows.length
+    ? `<div class="contest-section-head"><h3>${title}</h3><span>${rows.length}</span></div>` +
+      rows.map(contestSummaryCardHTML).join("") : "";
+  const banner = note ? `<div class="contest-load-note"><span>${esc(note)}</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>` : "";
+  const empty = !filtered.length
+    ? `<p class="empty-note">${contestScope === "my"
+        ? "No contests in your rooms yet. Tap ＋ above to create one 🎉"
+        : "No contests here yet. Tap ＋ above to create one 🎉"}</p>` : "";
+  list.innerHTML = banner +
+    section("🔴 Live now", byBucket("live")) +
+    section("🗓️ Upcoming", byBucket("upcoming")) +
+    section("🏁 Ended", byBucket("ended")) + empty;
+  bindContestActions(list);
+}
+function renderContests(force) {
   startContestCountdownTicker();
   const box = $("contest-create-box"), list = $("contests-list");
-  if (!list || !me) return;
-  if (box) box.classList.remove("hidden"); // any user can create
+  if (!list || !me) return Promise.resolve();
+  if (box && !box.dataset.opened) box.classList.add("hidden");
   setupContestForm();
-  list.innerHTML = `<p class="empty-note">Loading contests… 🎉</p>`;
-  try {
-    let items = await fetchContests();
-    // Pay out ended approved contests (any client; claim is
-    // transactional and payouts are ledger-idempotent).
-    await sweepEndedContests(items, true);
-    items = await fetchContests();
-    await fetchContestRankings(items);
-    const visible = items.filter(c =>
-      contestVisibleTo(c, myUid, me.role));
-    checkContestEndingNotifications(visible).catch(() => {});
-    const pending = visible.filter(c => c.status === "pending")
-      .sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
-    const approved = visible.filter(c =>
-      contestStatus(c) === "approved")
-      .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity));
-    const winners = visible.filter(c => c.status === "paid")
-      .sort((x, y) => (y.settledAt || 0) - (x.settledAt || 0)).slice(0, 10);
-    const mineOther = visible.filter(c =>
-      ["rejected", "cancelled"].includes(c.status))
-      .sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 5);
-    const section = (title, rows, empty) => rows.length
-      ? `<h3 class="section-title">${title}</h3>` + rows.map(contestCardHTML).join("")
-      : empty ? `<h3 class="section-title">${title}</h3><p class="empty-note">${empty}</p>` : "";
-    list.innerHTML =
-      section("⏳ Pending approval", pending, "") +
-      section("🎉 Live & upcoming contests", approved,
-        "No approved contests yet 🎉 Create one above!") +
-      section("🏆 Recent winners", winners, "") +
-      section("↩️ Rejected / cancelled", mineOther, "");
-    bindContestActions(list);
-  } catch (e) {
-    list.innerHTML = `<p class="empty-note">Could not load contests. Try again.</p>`;
+  if (contestListInFlight && !force) return contestListInFlight;
+  const gen = ++contestListGen;
+  const current = () => gen === contestListGen &&
+    currentViewName === "contests";
+  if (contestListCache.items) {
+    // Instant paint from cache; fresh data replaces it below.
+    paintContests(list, contestListCache.items, "Updating contests…");
+  } else {
+    list.innerHTML = `<p class="empty-note">Loading contests… 🎉</p>`;
   }
+  const slowTimer = setTimeout(() => {
+    if (gen !== contestListGen || contestListCache.items) return;
+    list.innerHTML = `<div class="contest-load-note"><span>🐢 Slow connection — still loading contests…</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>`;
+    bindContestActions(list);
+  }, 4000);
+  const promise = (async () => {
+    try {
+      const items = await fetchContests();
+      if (gen !== contestListGen) return;
+      contestRankingsState = items.some(c => c.roomId &&
+        contestStatus(c) === "approved") ? "loading" : "ready";
+      paintContests(list, items, "");
+      // Background: leaderboard, then repaint with rankings.
+      fetchContestRankings(items).then(state => {
+        if (!current()) return;
+        paintContests(list, contestListCache.items || items,
+          state === "error"
+            ? "⚠️ Leaderboard could not load. Contest list is up to date."
+            : "");
+      }).catch(() => {});
+      // Background: settle ended contests; refresh once if any
+      // needed paying so winners/results appear without blocking.
+      const needsSweep = items.some(c =>
+        (contestPhase(c, now()) === "ended" && c.roomId &&
+          contestStatus(c) === "approved") ||
+        (c.status === "paid" && !c.payoutDone));
+      if (needsSweep) sweepEndedContests(items, true).then(async done => {
+        if (!done || gen !== contestListGen) return;
+        const fresh = await fetchContests().catch(() => null);
+        if (!fresh || !current()) return;
+        paintContests(list, fresh, "");
+        fetchContestRankings(fresh).then(() => {
+          if (current()) paintContests(list, fresh, "");
+        }).catch(() => {});
+      }).catch(() => {});
+    } catch (e) {
+      if (gen !== contestListGen) return;
+      if (contestListCache.items) {
+        paintContests(list, contestListCache.items,
+          "⚠️ Could not refresh contests. Showing last loaded list.");
+      } else {
+        list.innerHTML = `<div class="contest-load-note"><span>⚠️ Could not load contests. Check connection and try again.</span><button type="button" class="btn-soft" data-contest-retry>↻ Retry</button></div>`;
+        bindContestActions(list);
+      }
+    } finally {
+      clearTimeout(slowTimer);
+      if (contestListInFlight === promise) contestListInFlight = null;
+    }
+  })();
+  contestListInFlight = promise;
+  return promise;
 }
 async function fetchContests() {
-  const snap = await db.ref("contests").limitToLast(100).once("value");
+  const snap = await contestOnce(
+    db.ref("contests").limitToLast(50), 8000, "Contests timed out");
   const items = [];
   if (snap.exists()) snap.forEach(c =>
     items.push({ id: c.key, ...(c.val() || {}) }));
+  contestListCache = { at: now(), items };
   return items;
 }
 function bindContestActions(list) {
+  list.querySelectorAll("[data-contest-expand]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.contestExpand;
+      if (contestExpanded.has(id)) contestExpanded.delete(id);
+      else contestExpanded.add(id);
+      if (contestListCache.items)
+        paintContests(list, contestListCache.items, "");
+    }));
+  list.querySelectorAll("[data-contest-retry]").forEach(btn =>
+    btn.addEventListener("click", () => renderContests(true)));
   list.querySelectorAll("[data-approve-contest]").forEach(btn =>
     btn.addEventListener("click", () =>
       decideContest(btn.dataset.approveContest, true, btn)));
@@ -7142,7 +7309,7 @@ async function createContest() {
     const auto = contestApprover();
     const ref = db.ref("contests").push();
     contestId = ref.key;
-    await ref.set({
+    const contestRecord = {
       title: check.title, desc: check.desc,
       bannerPhoto: contestBannerPhoto || null,
       roomId: check.roomId, roomName: room ? room.name : check.roomId,
@@ -7157,7 +7324,14 @@ async function createContest() {
       createdAt: now(), createdBy: myUid,
       createdByName: me.username, createdByRole: me.role || "",
       approvedBy: auto ? myUid : "", approvedAt: auto ? now() : 0
-    });
+    };
+    await ref.set(contestRecord);
+    // Show the new contest instantly from cache while the fresh
+    // list loads (create form already proved the write landed).
+    contestListCache = { at: now(), items: [
+      { id: contestId, ...contestRecord },
+      ...(contestListCache.items || []).filter(c => c.id !== contestId)
+    ] };
     recordCoinHistory(myUid, -check.pool, "contest_funding",
       "🎉 Contest prize pool reserved: " + check.title,
       { balanceAfter: deducted.after, key: "contest_funding_"+contestId });
@@ -7177,7 +7351,11 @@ async function createContest() {
         "Prize pool 🪙 " + fmtCredits(check.pool) + " reserved.",
       5000);
     renderMe();
-    renderContests();
+    const createBox = $("contest-create-box");
+    if (createBox) { createBox.classList.add("hidden");
+      delete createBox.dataset.opened; }
+    contestExpanded.add(contestId);
+    renderContests(true);
   } catch (e) {
     if (deducted && deducted.committed && !contestId) {
       const back = await adjustUserCredits(myUid, check.pool, false)
@@ -7233,7 +7411,7 @@ async function decideContest(id, approve, btn) {
     contestBannerAt = 0;
     toast(approve ? "✅ Contest approved and live!"
       : "❌ Contest rejected — pool refunded to creator.");
-    renderContests();
+    renderContests(true);
   } catch (e) {
     toast("Could not decide contest. Try again.");
   } finally { contestBusy = false; }
@@ -7252,7 +7430,7 @@ async function cancelContest(id, btn) {
       return toast("🎉 Contest already decided — cannot cancel now.");
     await refundContestPool({ id, ...tx.snapshot.val() }, "cancelled");
     toast("↩️ Contest cancelled — prize pool refunded.");
-    renderContests();
+    renderContests(true);
   } catch (e) {
     toast("Could not cancel contest. Try again.");
   } finally { contestBusy = false; }
@@ -7263,7 +7441,7 @@ async function deleteContest(id, btn) {
   contestBusy = true;
   try {
     const snap = await db.ref("contests/" + id).once("value");
-    if (!snap.exists()) { renderContests(); return; }
+    if (!snap.exists()) { renderContests(true); return; }
     const c = { id, ...snap.val() };
     // Unpaid reserved pool goes back to the creator first.
     if (contestStatus(c) !== "paid" && c.escrowCoins)
@@ -7271,7 +7449,7 @@ async function deleteContest(id, btn) {
     await db.ref("contests/" + id).remove();
     contestBannerAt = 0;
     toast("🗑️ Contest deleted.");
-    renderContests();
+    renderContests(true);
   } catch (e) {
     toast("Could not delete contest. Try again.");
   } finally { contestBusy = false; }
@@ -11434,7 +11612,10 @@ function giftPrivateText(senderName, senderLevel, gift, recipient) {
     gift.name + " to " + giftRecipientLabel(recipient) +
     "! Hurray! >>";
 }
-function giftCongratsText(usedCoins, remainingCoins) {
+function giftCongratsText(usedCoins, remainingCoins, kind) {
+  if (kind === "private")
+    return "Congratulations for sending gift! You have used " +
+      fmtCredits(usedCoins) + " coins.";
   return "Congratulations for sending gift! You have used " +
     fmtCredits(usedCoins) + " coins and your estimated remaining " +
     "balance after gifting will be " + fmtCredits(remainingCoins) +
@@ -11785,7 +11966,7 @@ async function executeGiftCommand(plan) {
     const balanceBefore = plan.balanceBefore != null
       ? Number(plan.balanceBefore) : (Number(me.credits) || 0) + total;
     toast(giftCongratsText(total,
-      Math.max(0, balanceBefore - total)) +
+      Math.max(0, balanceBefore - total), plan.kind) +
       (plan.pendingRewards
         ? " Receiver reward is queued and will complete when they open HeyChum."
         : ""), 6000);
@@ -16856,17 +17037,42 @@ async function maybeRevealPatti(roomId, gameOverride) {
   } catch (e) { /* next tick retries */ }
   finally { pattiRevealBusy = false; }
 }
+// Firebase round-trips arrays as objects ({0:..,1:..}) and may
+// reorder object keys, so compare normalized value+suit lists —
+// never raw JSON.stringify (that failed valid rounds, v22h).
+function pattiCardsKey(cards) {
+  const side = raw => {
+    const list = Array.isArray(raw) ? raw
+      : raw && typeof raw === "object"
+        ? Object.keys(raw).sort((x, y) => Number(x) - Number(y))
+            .map(k => raw[k]) : [];
+    return list.map(c => c ? Number(c.value) + String(c.suit || "") : "?")
+      .join(",");
+  };
+  if (!cards || typeof cards !== "object") return "";
+  return side(cards.red) + "|" + side(cards.blue);
+}
+function pattiVerifyCheck(game, hash) {
+  if (!game || !game.seed) return { ok: false, reason: "no-seed" };
+  if (!game.seedHash) return { ok: false, reason: "legacy" };
+  if (hash !== game.seedHash) return { ok: false, reason: "hash" };
+  const deal = pattiDealFromSeed(game.seed);
+  if (!game.cards || pattiCardsKey(deal) !== pattiCardsKey(game.cards))
+    return { ok: false, reason: "cards" };
+  return { ok: true, reason: "" };
+}
 async function verifyPattiDeal() {
   const game = botGame;
   if (!game || game.type !== "patti" || !game.seed)
     return toast("Seed is revealed after the result 🔒");
   try {
     const hash = await sha256Hex(game.seed);
-    const deal = pattiDealFromSeed(game.seed);
-    const same = JSON.stringify(deal) === JSON.stringify(game.cards);
-    toast(hash === game.seedHash && same
+    const check = pattiVerifyCheck(game, hash);
+    toast(check.ok
       ? "✅ Verified! Seed matches the sealed fingerprint and rebuilds the exact cards."
-      : "⚠️ Verification failed — please report this round to Staff.");
+      : check.reason === "legacy"
+        ? "ℹ️ This old round has no sealed fingerprint, so it cannot be verified. New rounds verify with ✅."
+        : "⚠️ Verification failed — please report this round to Staff.");
   } catch (e) {
     toast("Could not verify on this device.");
   }
@@ -24876,8 +25082,18 @@ function init() {
   const backToMenu = () => { showView("menu"); window.scrollTo(0, 0); };
   ["contests", "announcements", "settings"].forEach(name => {
     $(name + "-back-btn").addEventListener("click", backToMenu);
-    $(name + "-close-btn").addEventListener("click", backToMenu);
+    const closeBtn = $(name + "-close-btn");
+    if (closeBtn) closeBtn.addEventListener("click", backToMenu);
   });
+  $("contest-create-toggle").addEventListener("click", () => {
+    const box = $("contest-create-box");
+    const open = box.classList.toggle("hidden") === false;
+    if (open) { box.dataset.opened = "1"; setupContestForm();
+      box.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    else delete box.dataset.opened;
+  });
+  $("contest-refresh-btn").addEventListener("click", () =>
+    renderContests(true));
   $("contest-create-btn").addEventListener("click", createContest);
   $("contest-banner-btn").addEventListener("click", () =>
     $("contest-banner-input").click());
