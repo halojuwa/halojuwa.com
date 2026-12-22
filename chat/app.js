@@ -1410,6 +1410,27 @@ function contestVisibleTo(c, uid, role) {
   return !!(uid && c && c.createdBy === uid) ||
     contestCanApproveRole(role);
 }
+/* v22k: an APPROVED live/upcoming contest is visible to EVERY
+   signed-in user — country list, room, friendship and creator
+   never hide it. Countries only decide whose activity counts
+   in contestRanking (eligibility), not who can see it. */
+function contestPublicPhase(c, atTs) {
+  if (!c || contestStatus(c) !== "approved") return "";
+  const phase = contestPhase(c, atTs);
+  return phase === "live" || phase === "upcoming" ? phase : "";
+}
+function contestMenuState(items, atTs) {
+  const at = Number(atTs) || Date.now();
+  const pub = (Array.isArray(items) ? items : [])
+    .filter(c => c && c.title && contestPublicPhase(c, at));
+  const live = pub.filter(c => contestPhase(c, at) === "live")
+    .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity));
+  const upcoming = pub.filter(c => contestPhase(c, at) === "upcoming")
+    .sort((x, y) => (x.startsAt || Infinity) - (y.startsAt || Infinity));
+  const pick = live[0] || upcoming[0] || null;
+  return { liveCount: live.length, upcomingCount: upcoming.length,
+    pick, pickPhase: pick ? contestPhase(pick, at) : "" };
+}
 function contestMetricLabel(c) {
   return { coins: c && c.type === "game"
       ? "🪙 Coins spent on games" : "🪙 Coins spent on gifts",
@@ -5549,6 +5570,7 @@ async function enterApp(user) {
   setupFriendOnlineWatcher();
   checkDailyNotifReminders().catch(() => {});
   setupBroadcastBanner();
+  ensureContestListener(); // v22k live contest banner/badge/list
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
@@ -5672,6 +5694,10 @@ function leaveApp() {
   if (notificationsRef) { notificationsRef.off(); notificationsRef = null; }
   stopFriendOnlineWatcher();
   if (broadcastRef) { broadcastRef.off(); broadcastRef = null; }
+  stopContestListener(); // v22k
+  contestListCache = { at: 0, items: null };
+  contestAutoShowId = ""; contestScope = "all"; contestFilter = "all";
+  paintContestMenu([]);
   broadcastItems = [];
   if (broadcastTimer) { clearTimeout(broadcastTimer); broadcastTimer = null; }
   if ($("broadcast-banner")) $("broadcast-banner").classList.add("hidden");
@@ -6350,7 +6376,16 @@ function showView(name) {
     if (name === "lucky-draw") renderLuckyDraw();
     if (name === "sellers") renderSellers();
     if (name === "leaderboard") renderLeaderboard();
-    if (name === "contests") renderContests();
+    if (name === "contests") {
+      // v22k: entering Contests always starts All rooms / All, so
+      // a scope/filter left over from last time can never hide a
+      // live contest from this user. Notification/create targets
+      // (contestAutoShowId) keep their exact bucket instead.
+      if (!contestAutoShowId && typeof contestScope !== "undefined") {
+        contestScope = "all"; contestFilter = "all";
+      }
+      renderContests();
+    }
     if (name === "announcements") renderAnnouncements();
     if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
@@ -6797,42 +6832,109 @@ async function handleContestBannerPhoto(file) {
     toast("Could not add photo. Try another image.");
   }
 }
-async function loadContestBanner() {
+/* v22k: ONE realtime contests listener for the whole signed-in
+   session. Before, the menu banner fetched once per 60s and the
+   contest list only fetched on open/refresh, so a contest created
+   while a friend was already in the app (or in the menu) never
+   appeared for them until a manual refresh — owner saw it, friend
+   did not. Now every snapshot repaints banner + live badge + an
+   open contest list/room overlay with no refresh. */
+let contestsRef = null, contestsListenerUid = "";
+let contestMenuSig = "";
+function contestSnapshotItems(snap) {
+  const items = [];
+  if (snap && snap.exists()) snap.forEach(c =>
+    items.push({ id: c.key, ...(c.val() || {}) }));
+  return mergeContestSnapshot(items);
+}
+function mergeContestSnapshot(items) {
+  // A lagging snapshot must not drop a contest created seconds
+  // ago on this phone (v22j).
+  const have = new Set(items.map(c => c.id));
+  (contestListCache.items || []).forEach(c => {
+    if (c && c.id && !have.has(c.id) &&
+        now() - (Number(c.createdAt) || 0) < 600000 &&
+        (c.createdBy === myUid || c.id === contestAutoShowId))
+      items.push(c);
+  });
+  return items;
+}
+function paintContestMenu(items) {
   const title = $("menu-contest-title"), sub = $("menu-contest-sub");
-  if (!title || !sub || now() - contestBannerAt < 60000) return;
-  contestBannerAt = now();
-  try {
-    const snap = await db.ref("contests").limitToLast(50).once("value");
-    const list = [];
-    if (snap.exists()) snap.forEach(c =>
-      list.push({ id: c.key, ...(c.val() || {}) }));
-    // Only APPROVED contests appear in the menu banner.
-    const active = list
-      .filter(c => c.title && contestStatus(c) === "approved" &&
-        (!c.endsAt || c.endsAt > now()))
-      .sort((x, y) => (x.endsAt || Infinity) - (y.endsAt || Infinity))[0];
-    const banner = $("menu-contest-banner");
-    const photo = active ? validPhoto(active.bannerPhoto) : "";
-    if (banner) {
-      banner.classList.toggle("has-photo", !!photo);
-      banner.style.backgroundImage = photo
-        ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
-          'url("' + photo + '")'
-        : "";
+  const banner = $("menu-contest-banner");
+  const badge = $("menu-contest-live-badge");
+  const cardSub = $("menu-contests-sub");
+  if (!title || !sub) return;
+  const st = contestMenuState(items || [], now());
+  const pick = st.pick;
+  const sig = st.liveCount + "|" + st.upcomingCount + "|" +
+    (pick ? pick.id + "|" + st.pickPhase + "|" + pick.title + "|" +
+      contestPrizePool(pick) + "|" + (pick.endsAt || 0) + "|" +
+      (pick.startsAt || 0) + "|" + (pick.bannerPhoto ? 1 : 0) : "none");
+  if (sig === contestMenuSig) return;
+  contestMenuSig = sig;
+  if (badge) {
+    badge.textContent = "● " + st.liveCount + " live";
+    badge.classList.toggle("hidden", st.liveCount === 0);
+  }
+  if (cardSub) cardSub.textContent = st.liveCount
+    ? st.liveCount + " live now · Win coins" : "Win coins";
+  const photo = pick ? validPhoto(pick.bannerPhoto) : "";
+  if (banner) {
+    banner.classList.toggle("has-photo", !!photo);
+    banner.style.backgroundImage = photo
+      ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
+        'url("' + photo + '")'
+      : "";
+  }
+  if (pick) {
+    const live = st.pickPhase === "live";
+    title.textContent = (live ? "🔴 LIVE · " : "🗓️ Upcoming · ") +
+      pick.title;
+    const pool = contestPrizePool(pick);
+    sub.innerHTML = esc((pool
+        ? "🪙 " + fmtCredits(pool) + " prize pool" : "Prize pool") +
+        (pick.roomName ? " · " + pick.roomName : "") + " · ") +
+      contestCountdownHTML(pick, "menu-contest-countdown");
+    startContestCountdownTicker();
+  } else {
+    // "Coming soon" ONLY when no approved live/upcoming contest.
+    title.textContent = "Contests coming soon";
+    sub.textContent = "Tap to see HeyChum contests";
+  }
+}
+function ensureContestListener() {
+  if (!me || !myUid) return;
+  if (contestsRef && contestsListenerUid === myUid) {
+    if (contestListCache.items) paintContestMenu(contestListCache.items);
+    return;
+  }
+  stopContestListener();
+  contestsListenerUid = myUid;
+  const uid = myUid;
+  contestsRef = db.ref("contests").limitToLast(50);
+  contestsRef.on("value", snap => {
+    if (uid !== myUid) return; // stale account listener
+    const items = contestSnapshotItems(snap);
+    contestListCache = { at: now(), items };
+    paintContestMenu(items);
+    if (currentViewName === "contests" && !contestFormBusy()) {
+      const list = $("contests-list");
+      if (list) paintContests(list, items, "");
     }
-    if (active) {
-      title.textContent = "🎉 " + active.title;
-      const pool = contestPrizePool(active);
-      sub.textContent = (pool
-        ? "Prize pool 🪙 " + fmtCredits(pool) + " · " : "") +
-        (active.roomName ? active.roomName + " · " : "") + "Tap to join";
-    } else {
-      if (banner) { banner.classList.remove("has-photo");
-        banner.style.backgroundImage = ""; }
-      title.textContent = "Contests coming soon";
-      sub.textContent = "Tap to see HeyChum contests";
-    }
-  } catch (e) { contestBannerAt = 0; /* banner keeps default text */ }
+    if (currentRoom) refreshRoomContestOverlay(true).catch(() => {});
+  }, () => { /* keep last paint; list fetch still retries */ });
+}
+function stopContestListener() {
+  if (contestsRef) { try { contestsRef.off(); } catch (e) {} }
+  contestsRef = null; contestsListenerUid = "";
+  contestMenuSig = "";
+}
+function loadContestBanner() {
+  // Menu open: paint instantly from the realtime cache and make
+  // sure the listener is attached (no 60s throttle any more).
+  ensureContestListener();
+  if (contestListCache.items) paintContestMenu(contestListCache.items);
 }
 
 /* Room contests (v20p): any user creates; pool reserved at
@@ -6961,6 +7063,11 @@ function handleContestPhaseFlip(){
     // user is not in the create form (signature guard in
     // paintContests skips the repaint if nothing changed).
     const items=contestListCache.items||[];
+    paintContestMenu(items); // v22k banner/badge follow phase flip
+    if(currentViewName==="contests"&&!contestFormBusy()){
+      const list=$("contests-list");
+      if(list)paintContests(list,items,"");
+    }
     sweepEndedContests(items,true).then(done=>{
       if(done&&currentViewName==="contests"&&!contestFormBusy())
         renderContests(true);
@@ -6977,7 +7084,20 @@ function tickContestCountdowns(){
     // Flip only when a boundary was crossed since this element
     // was painted with a live target (dataset.armed), once per
     // contest+boundary even across repaints.
-    if(cd.target){el.dataset.armed=String(cd.target);return;}
+    if(cd.target){
+      // v22k: Starts-in -> Ends-in is also a phase flip
+      // (upcoming becomes live) even though a target remains.
+      if(el.dataset.armedLabel&&el.dataset.armedLabel!==cd.label){
+        const key=(el.dataset.contestId||"")+"|start|"+startsAt;
+        if(!contestFlipHandled.has(key)){
+          contestFlipHandled.add(key);
+          handleContestPhaseFlip();
+        }
+      }
+      el.dataset.armed=String(cd.target);
+      el.dataset.armedLabel=cd.label;
+      return;
+    }
     if(el.dataset.armed){
       const key=(el.dataset.contestId||"")+"|"+el.dataset.armed;
       delete el.dataset.armed;
@@ -7032,7 +7152,7 @@ function contestCardHTML(c) {
       <div class="contest-detail-section contest-about"><h4>📜 About & rules</h4>
         <p><span>📊 Ranked by</span><b>${esc(contestMetricLabel(c))}</b></p>
         <p><span>🗓️ When</span><b class="contest-when-lines">${contestWhenHTML(c)}</b></p>
-        <p><span>🌍 Who can take part</span><b>${esc(countries)}</b></p>
+        <p><span>🌍 Ranking counts</span><b>${esc(countries)} — contest is visible to everyone</b></p>
         <p><span>🏅 Winners</span><b>Top ${prizes.length} get prizes + notification when contest ends.</b></p>
         ${c.type==="gift"?`<p><span>🎁 Gift</span><b>${c.giftFilter&&c.giftFilter!=="all"?esc(c.giftName||c.giftFilter):"All gifts"}</b></p>`:""}
         ${c.desc?`<div class="contest-desc">${esc(c.desc)}</div>`:""}
@@ -7320,19 +7440,9 @@ function renderContests(force) {
 async function fetchContests() {
   const snap = await contestOnce(
     db.ref("contests").limitToLast(50), 8000, "Contests timed out");
-  const items = [];
-  if (snap.exists()) snap.forEach(c =>
-    items.push({ id: c.key, ...(c.val() || {}) }));
-  // v22j: a lagging snapshot must not drop a contest created
-  // seconds ago on this phone (notification arrived, list empty).
-  const have = new Set(items.map(c => c.id));
-  (contestListCache.items || []).forEach(c => {
-    if (c && c.id && !have.has(c.id) &&
-        now() - (Number(c.createdAt) || 0) < 600000 &&
-        (c.createdBy === myUid || c.id === contestAutoShowId))
-      items.push(c);
-  });
+  const items = contestSnapshotItems(snap);
   contestListCache = { at: now(), items };
+  paintContestMenu(items);
   return items;
 }
 async function openContestById(id) {
