@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://heychum-5cc41-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
 <link rel="dns-prefetch" href="https://heychum-5cc41.firebaseapp.com">
-<link rel="stylesheet" href="styles.css?v=20261222v22k">
+<link rel="stylesheet" href="styles.css?v=20261222v22l">
 </head>
 <body>
 
@@ -137,7 +137,7 @@
   <!-- App header with main menu -->
   <header id="app-header">
     <button type="button" id="menu-btn" class="menu-btn" aria-label="Open menu">☰</button>
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v22k</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v22l</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -513,11 +513,16 @@
       <button id="menu-admin-panel-item" class="menu-item admin-panel hidden" data-menu="admin-panel" data-search="admin panel rooms manage announcements"><span class="menu-icon">⭐</span>Admin Panel<span class="menu-chevron menu-item-chev">›</span></button>
     </nav>
   </div>
-  <button type="button" id="menu-contest-banner" class="menu-contest-banner" data-menu="contests">
-    <span class="menu-contest-icon">🎉</span>
-    <span class="menu-contest-info"><b id="menu-contest-title">Contests coming soon</b><small id="menu-contest-sub">Tap to see HeyChum contests</small></span>
-    <span class="menu-chevron">›</span>
-  </button>
+  <!-- v22l: advertisement banner (replaces duplicate contest banner;
+       Explore Contests card keeps the live badge) -->
+  <div class="menu-ad-wrap">
+    <button type="button" id="menu-ad-banner" class="menu-contest-banner menu-ad-banner" data-search="advertise advertisement banner sponsor">
+      <span class="menu-contest-icon" id="menu-ad-icon">📣</span>
+      <span class="menu-contest-info"><b id="menu-ad-title">📣 Advertise here</b><small id="menu-ad-sub">To advertise, contact Admin or Staff</small></span>
+      <span class="menu-chevron">›</span>
+    </button>
+    <button type="button" id="menu-ad-edit-btn" class="menu-ad-edit hidden" aria-label="Manage advertisement banner">✏️ Ad</button>
+  </div>
   <input id="menu-search" class="field menu-search" type="text" placeholder="🔍 Search menu…" aria-label="Search menu">
   <p id="menu-search-empty" class="empty-note hidden">No menu item matches 🔍</p>
   <div class="menu-section" data-menu-section>
@@ -906,7 +911,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.22v22k</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.22v22l</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -920,6 +925,39 @@
 </div>
 
 <!-- Install app modal (v21b PWA) -->
+
+<div id="ad-banner-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ad-banner-title">
+  <div class="modal-card">
+    <button type="button" class="modal-close" data-close="ad-banner-modal" aria-label="Close">✕</button>
+    <h2 id="ad-banner-title">📣 Advertisement banner</h2>
+    <div id="ad-banner-manage" class="hidden">
+      <p class="empty-note">Owner &amp; Staff only. Everyone sees approved banners in the menu, live. Up to 5 banners rotate. Payment is coins or cash <b>outside the app</b> to Owner/Staff — HeyChum never takes ad payment inside the app. Only approve real ads: no scam, fake prize or misleading ads.</p>
+      <img id="ad-banner-preview" class="contest-banner-preview hidden" alt="">
+      <div class="contest-banner-actions">
+        <button type="button" id="ad-banner-photo-btn" class="btn ghost">🖼️ Add banner image</button>
+        <button type="button" id="ad-banner-photo-remove" class="btn ghost hidden">Remove image</button>
+      </div>
+      <input id="ad-banner-input" type="file" accept="image/*" class="hidden">
+      <label class="field-label">Title<input id="ad-title" class="field" maxlength="80" placeholder="e.g. Merry Christmas Gift Contest"></label>
+      <label class="field-label">Subtitle<input id="ad-subtitle" class="field" maxlength="140" placeholder="e.g. Win 50,000,000 coins"></label>
+      <label class="field-label">Link (optional, https://…)<input id="ad-link" class="field" maxlength="300" placeholder="https://…"></label>
+      <label class="field-label">Contact username (optional)<input id="ad-contact" class="field" maxlength="30" placeholder="username to PM on tap"></label>
+      <label class="field-label">Advertiser name<input id="ad-advertiser" class="field" maxlength="60" placeholder="Who is advertising?"></label>
+      <label class="field-label">Package<select id="ad-package" class="field"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
+      <label class="check-row"><input id="ad-approved" type="checkbox" checked> ✅ Approved ad (checked — no scam / fake prize)</label>
+      <label class="check-row"><input id="ad-active" type="checkbox" checked> Show this banner</label>
+      <div class="contest-banner-actions">
+        <button type="button" id="ad-save-btn" class="btn primary">Save banner</button>
+        <button type="button" id="ad-delete-btn" class="btn ghost hidden">🗑️ Delete</button>
+      </div>
+      <div id="ad-banner-list"></div>
+    </div>
+    <div id="ad-banner-contact">
+      <p class="empty-note">Want your banner here? Packages: <b>1 day · 7 days · 30 days</b>. Payment is coins or cash <b>outside the app</b> to Owner/Staff. Every ad is checked and approved first — no scam or fake-prize ads. Contact Admin or Staff:</p>
+      <div id="ad-team-list"></div>
+    </div>
+  </div>
+</div>
 <div id="install-modal" class="modal hidden">
   <div class="modal-card install-card">
     <button class="modal-close" data-close="install-modal">✕</button>
@@ -1987,7 +2025,7 @@
     <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.22v22k</b></p>
+    <p class="about-line">Version <b>2026.12.22v22l</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2123,7 +2161,7 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script defer src="app.js?v=20261222v22k"></script>
+<script defer src="app.js?v=20261222v22l"></script>
 <div id="contest-popup" class="modal hidden" role="dialog" aria-label="New contest">
   <div class="modal-card contest-popup-card"><div class="contest-popup-icon">🏆</div><h3>🎉 New HeyChum contest!</h3><p id="contest-popup-body"></p><div class="contest-popup-actions"><button type="button" id="contest-popup-open" class="btn-primary">View contest</button><button type="button" id="contest-popup-close" class="btn-soft">Later</button></div></div>
 </div>
