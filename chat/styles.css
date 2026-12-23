@@ -3664,3 +3664,28 @@ body:not(.app-open) .toast{left:50%;max-width:calc(100vw - 24px)}
 .room-card .room-online{font-size:12px;white-space:nowrap}
 .room-card .room-fav-btn{padding:8px 0 8px 2px}
 @media(max-width:360px){.room-card{gap:8px;padding-left:10px;padding-right:10px}.room-card .room-icon{width:40px;height:40px;font-size:21px}.room-card .room-name{font-size:15px}.room-card .room-desc{font-size:12px}}
+
+/* v23e audit fit: rail sticky spacing, chat close, emoji/profile 320 */
+.rail-nav .main-tab{min-height:62px}
+.rail-nav .main-tab:nth-child(2){top:14px}
+.rail-nav .main-tab:nth-child(3){top:80px}
+.rail-nav .main-tab:nth-child(4){top:146px}
+.rail-nav .main-tab:nth-child(5){top:212px}
+.rail-nav .main-tab:nth-child(6){top:278px}
+.rail-nav .chat-tab-close{width:30px;height:30px;min-width:30px;min-height:30px;top:0;right:0}
+@media(max-width:430px){
+  .emoji-bar,.cr-emoji-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .emoji-bar button{font-size:22px;padding:4px 0}
+}
+@media(max-width:360px){
+  .profile-stats-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rail-nav .main-tab{min-height:58px}
+  .rail-nav .main-tab:nth-child(3){top:76px}
+  .rail-nav .main-tab:nth-child(4){top:138px}
+  .rail-nav .main-tab:nth-child(5){top:200px}
+  .rail-nav .main-tab:nth-child(6){top:262px}
+}
+
+/* v23e double-check fit: room red pin + light contrast */
+@media (max-width:430px){#room-red-pin-coins{display:none}}
+html[data-theme="light"] .room-section-title,html[data-theme="light"] .menu-section-title{color:#8a5a00}

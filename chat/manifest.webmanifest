@@ -1,14 +1,14 @@
 {
   "name": "HeyChum \u2014 Chat, play and make friends",
   "short_name": "HeyChum",
-  "description": "HeyChum chatrooms, peoples, feed, gifts, games and new friends. 18+ only.",
+  "description": "HeyChum chatrooms, people, feed, gifts, games and new friends. 18+ only.",
   "id": ".",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b1026",
-  "theme_color": "#0b1026",
+  "background_color": "#06231d",
+  "theme_color": "#06231d",
   "lang": "en",
   "dir": "ltr",
   "categories": [

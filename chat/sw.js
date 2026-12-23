@@ -1,11 +1,18 @@
-/* HeyChum service worker v23c.
+/* HeyChum service worker v23f.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const CACHE = "heychum-v23c-static";
+const CACHE = "heychum-v23f-" +
+  (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
+  "./",
+  "index.html",
+  "app.js?v=20261223v23f",
+  "styles.css?v=20261223v23f",
+  "terms.html",
+  "privacy.html",
   "offline.html",
   "manifest.webmanifest",
   "icons/icon-192.png",
@@ -13,15 +20,28 @@ const STATIC = [
   "icons/icon-maskable-512.png",
   "icons/apple-touch-icon.png",
   "icons/favicon-32.png",
-  "icons/logo-mark.png"
+  "icons/logo-mark.png",
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"
 ];
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(STATIC)));
+  const CORE = STATIC.filter((u) =>
+    u === "./" || u === "index.html" || u.startsWith("app.js") ||
+    u.startsWith("styles.css") || u.includes("firebasejs"));
+  const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
+  event.waitUntil(caches.open(CACHE).then(async (cache) => {
+    await Promise.all(CORE.map((u) => cache.add(u)));
+    await Promise.allSettled(OPTIONAL.map((u) => cache.add(u)));
+  }));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k.startsWith("heychum-") && k !== CACHE).map((k) => caches.delete(k)));
+    const otherCache = "heychum-v23f-" +
+      (self.location.pathname.includes("/chat/") ? "root" : "chat") + "-static";
+    await Promise.all(keys.filter((k) => k.startsWith("heychum-") &&
+      k !== CACHE && k !== otherCache).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -32,13 +52,18 @@ async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(CACHE);
   try {
     const fresh = await fetch(request);
-    if (fresh && fresh.ok) await cache.put(request, fresh.clone());
+    if (fresh && fresh.ok) {
+      cache.put(request, fresh.clone()).catch(() => {});
+      return fresh;
+    }
+    if (fresh && fresh.status >= 500) throw new Error("server");
     return fresh;
   } catch (err) {
+    const isAppPath = /\/(chat\/?|index\.html)?$/.test(new URL(request.url).pathname);
     const cached = await cache.match(request, { ignoreSearch: false }) ||
       await cache.match(request, { ignoreSearch: true }) ||
-      await cache.match("index.html", { ignoreSearch: true }) ||
-      await cache.match("./", { ignoreSearch: true });
+      (isAppPath ? await cache.match("index.html", { ignoreSearch: true }) ||
+        await cache.match("./", { ignoreSearch: true }) : null);
     if (cached) return cached;
     if (fallbackUrl) {
       const fallback = await cache.match(fallbackUrl);
@@ -52,8 +77,8 @@ async function cacheFirst(request) {
   const cached = await cache.match(request);
   if (cached) return cached;
   const fresh = await fetch(request);
-  if (fresh && (fresh.ok || fresh.type === "opaque"))
-    await cache.put(request, fresh.clone());
+  if (fresh && fresh.ok)
+    cache.put(request, fresh.clone()).catch(() => {});
   return fresh;
 }
 self.addEventListener("fetch", (event) => {
