@@ -64,8 +64,10 @@ const GAME_ROOMS = [
   { id: "game-patti",          name: "Official Gurkha Patti",   icon: "🗡️", color: "#1e3a8a", kind: "game", game: "patti",      official: true, desc: "👑 Official · 🏔️🇳🇵 Gurkha Patti only" },
   { id: "game-dice",           name: "Official Dice",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "👑 Official · Dice only" },
   { id: "game-single-cricket", name: "Official Single Cricket", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "👑 Official · Cricket Solo only" },
-  { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" }
+  { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" },
+  { id: "game-lucky",          name: "Official Lucky Number",   icon: "🍀", color: "#14532d", kind: "game", game: "lucky",      official: true, desc: "👑 Official · Lucky Number only" }
 ];
+const SOLO_GAME_KEYS = ["dice", "cricket", "lucky", "slot"];
 const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
 // Owner/Staff/Admin game switches for country rooms, live from
 // roomSettings/{roomId}/games (no entry = games off).
@@ -2353,7 +2355,7 @@ let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
 let loggingOut = false;       // true from logout tap: never re-save view state
 let userNavSeq = 0;
-let railPlayLane = false; // v23b Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
+let railPlayLane = false; // v23c Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
 let verifyResendTimer = null; // resend cooldown interval
@@ -6403,8 +6405,8 @@ function scrollViewTop(name) {
   if (el) el.scrollTop = 0;
   window.scrollTo(0, 0);
 }
-/* v23b rail: exactly one gold item. Play replaces Rooms;
-   menu children light Me; open chat lights only its tab. */
+/* v23c rail: exactly one gold item. Play replaces Rooms;
+   menu children light Menu; open chat lights only its tab. */
 function syncRailActive(name) {
   const meViews = ["menu","profile","user-profile","peoples",
     "notifications","coin-history","buy-coins","store","vip",
@@ -6429,14 +6431,7 @@ function openPlayLane() {
   if (search) search.value = "";
   railPlayLane = true;
   showView("chatrooms");
-  requestAnimationFrame(() => {
-    if (roomSectionCollapsed.game) {
-      roomSectionCollapsed.game = false; // expand, don't persist
-      renderRoomList();
-    }
-    const target = document.querySelector('[data-room-section="game"]');
-    if (target) target.scrollIntoView({ block: "start" });
-  });
+  scrollViewTop("chatrooms");
 }
 function showView(name) {
   closeAllModals();
@@ -10901,7 +10896,14 @@ function renderRoomList() {
   const list = $("room-list");
   if (!list) return;
   const searchEl = $("room-search");
-  const q = searchEl ? searchEl.value.trim().toLowerCase() : "";
+  const q = (!railPlayLane && searchEl) ? searchEl.value.trim().toLowerCase() : "";
+  const titleEl = $("rooms-page-title"), subEl = $("rooms-page-sub");
+  if (titleEl) titleEl.textContent = railPlayLane ? "🎮 Play" : "💬 Rooms";
+  if (subEl) subEl.textContent = railPlayLane
+    ? "Official game rooms and solo games" : "Country and personal rooms";
+  const createBtn = $("create-room-btn");
+  if (createBtn) createBtn.classList.toggle("hidden", railPlayLane);
+  if (searchEl) searchEl.classList.toggle("hidden", railPlayLane);
   const customs = Object.keys(customRooms || {})
     .map(id => normalizeCustomRoom(id, customRooms[id]));
   const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
@@ -10936,7 +10938,7 @@ function renderRoomList() {
     // Search finds ANY room by ROOM NAME only (v19z owner
     // correction — not owner name, not description), incl.
     // other users' personal rooms, to enter or favorite.
-    const shown = rooms.filter(room =>
+    const shown = rooms.filter(room => room.kind !== "game" &&
       (room.name || "").toLowerCase().includes(q));
     list.innerHTML = shown.length
       ? sectionHTML("🔍 Search results (" + shown.length + ")", shown, "", true)
@@ -10945,10 +10947,15 @@ function renderRoomList() {
     // Personal rooms are private in the listing: "My Personal
     // Rooms" shows only rooms I own. Other users' personal
     // rooms appear only via search (or my favorites).
-    const sections = [
-      ["favorites", "⭐ My Favorites", rooms.filter(r => isFavRoom(r.id)),
+    const sections = railPlayLane ? [
+      ["game", "🎮 Official Game Rooms",
+        GAME_ROOMS.filter(r => !SOLO_GAME_KEYS.includes(r.game)), "", false],
+      ["solo", "🎲 Solo Games",
+        GAME_ROOMS.filter(r => SOLO_GAME_KEYS.includes(r.game)), "", false]
+    ] : [
+      ["favorites", "⭐ My Favorites",
+        rooms.filter(r => r.kind !== "game" && isFavRoom(r.id)),
         "No favorites yet — tap ☆ on any room to add it here for quick entry ⭐", true],
-      ["game", "🎮 Official Game Rooms", GAME_ROOMS, "", false],
       ["country", "🌍 Country Rooms", COUNTRY_ROOMS, "", false],
       ["official", "👑 Official Rooms",
         customs.filter(r => r.official).sort(byNewest), "", false],
