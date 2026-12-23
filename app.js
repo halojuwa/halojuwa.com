@@ -17,9 +17,21 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24g";
+const HC_VERSION = "v24j";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
+let hcOffsetWatchStarted = false;
+function watchServerOffsetEarly() {
+  if (hcOffsetWatchStarted) return;
+  hcOffsetWatchStarted = true;
+  try {
+    db.ref(".info/serverTimeOffset").on("value", s => {
+      hcServerOffset = Number(s.val()) || 0;
+      hcServerOffsetReady = true;
+    });
+  } catch (e) {}
+}
+watchServerOffsetEarly();
 /* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
@@ -1463,7 +1475,7 @@ function contestStatus(c) {
     // approval evidence was approved even if an old/failed
     // transaction left status="pending". Either signal makes it
     // public; a normal user's unapproved contest stays pending.
-    return contestCanApproveRole(c && c.createdByRole) ||
+    return (!c._roleFromCurrent && contestCanApproveRole(c && c.createdByRole)) ||
       !!(c && (c.approvedBy || Number(c.approvedAt) > 0))
       ? "approved" : "pending";
   }
@@ -1744,11 +1756,11 @@ function coinOrderTransition(order, action, actorUid, actorRole, atTs) {
           ["accepted", "paid"].includes(order.status)
         ? done("disputed") : { ok: false, reason: "not_allowed" };
     case "resolve_release":
-      return isResolver && order.status === "disputed"
+      return isResolver && order.status === "disputed" && actorUid !== order.buyerUid && actorUid !== order.sellerUid
         ? done("resolved_release", { escrow: "release" })
         : { ok: false, reason: "not_allowed" };
     case "resolve_refund":
-      return isResolver && order.status === "disputed"
+      return isResolver && order.status === "disputed" && actorUid !== order.buyerUid && actorUid !== order.sellerUid
         ? done("resolved_refund", { escrow: "refund" })
         : { ok: false, reason: "not_allowed" };
     case "expire":
@@ -2430,7 +2442,7 @@ let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
 let loggingOut = false;       // true from logout tap: never re-save view state
 let userNavSeq = 0;
-let railPlayLane = false; // v23c Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
+let railPlayLane = false; let lastRoomsLanePlay = false; // v23c Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
 let verifyResendTimer = null; // resend cooldown interval
@@ -2443,7 +2455,7 @@ let expirySweepRunning = false;
 
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
-const now = () => Date.now();
+const now = () => serverNow(); // v24j: server-synced clock for deadlines + strict timestamps
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2458,12 +2470,46 @@ const fmtDate = (ts) => new Date(ts).toLocaleDateString([], { year: "numeric", m
 const pmKey = (a, b) => [a, b].sort().join("__");
 
 let toastTimer = null;
-function toast(msg, ms) {
+let toastUntil = 0;
+function toast(msg, ms, kind) {
   const t = $("toast");
+  if (!t) return;
   t.textContent = msg;
+  t.dataset.kind = kind || "";
   t.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), ms || 2600);
+  toastUntil = Date.now() + (ms || 2600);
+  toastTimer = setTimeout(() => {
+    t.classList.add("hidden");
+    t.dataset.kind = "";
+    toastUntil = 0;
+  }, ms || 2600);
+}
+/* v24j: a theme toast is only for the manual Settings pick that
+   just happened. It must never linger into a new browser/chat
+   tab, navigation, login, or app resume (phone timers pause in
+   the background, so a leftover toast can otherwise reappear). */
+function hideThemeToast() {
+  const t = $("toast");
+  if (!t || t.dataset.kind !== "theme") return;
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  toastUntil = 0;
+  t.classList.add("hidden");
+  t.textContent = "";
+  t.dataset.kind = "";
+}
+function hideExpiredToast() {
+  const t = $("toast");
+  if (!t || t.classList.contains("hidden")) return;
+  if (toastUntil && Date.now() >= toastUntil) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    toastUntil = 0;
+    t.classList.add("hidden");
+    t.textContent = "";
+    t.dataset.kind = "";
+  }
 }
 const loading = (on) => $("loading").classList.toggle("hidden", !on);
 /* v19x preferences (this device) + presence status.
@@ -2541,6 +2587,10 @@ function saveThemeForUser(uid, choice) {
   } catch (e) { /* private mode */ }
 }
 function applyTheme() {
+  // Auto/seasonal/login/resume application is silent: applying a
+  // theme never shows a toast, and clears any stale theme toast.
+  // setThemeChoice re-shows one only after a manual Settings pick.
+  hideThemeToast();
   hcPrefs.theme = normalizeThemeChoice(hcPrefs.theme);
   const resolved = resolveTheme(hcPrefs.theme);
   document.documentElement.dataset.theme = resolved;
@@ -2553,7 +2603,7 @@ function applyTheme() {
   renderThemePicker();
   return resolved;
 }
-function setThemeChoice(choice) {
+function setThemeChoice(choice, opts) {
   hcPrefs.theme = normalizeThemeChoice(choice);
   savePrefs();
   if (myUid) {
@@ -2566,9 +2616,20 @@ function setThemeChoice(choice) {
     } catch (e) { /* offline: device + per-user local save kept */ }
   }
   const resolved = applyTheme();
-  toast(hcPrefs.theme === "auto"
-    ? "🗓️ Auto seasonal: " + themeName(resolved)
-    : themeName(resolved) + " theme");
+  // Toast ONLY for a real manual pick in Settings: trusted user
+  // event from the picker while Settings is the visible view.
+  // Tab opening, navigation, login, auto-seasonal, resume, and
+  // any programmatic/synthetic call stay silent.
+  const settingsView = document.getElementById("view-settings");
+  const manualSettingsPick = !!(opts && opts.manual &&
+    opts.event && opts.event.isTrusted &&
+    currentViewName === "settings" &&
+    settingsView && !settingsView.classList.contains("hidden"));
+  if (manualSettingsPick) {
+    toast(hcPrefs.theme === "auto"
+      ? "🗓️ Auto seasonal: " + themeName(resolved)
+      : themeName(resolved) + " theme", 2600, "theme");
+  }
 }
 /* On login: profile appTheme wins (follows user), else this
    device's saved choice for that user, else device pref. */
@@ -4864,6 +4925,10 @@ async function openNotification(id) {
               "daily_poll"].includes(type) ||
              type.startsWith("red_envelope")) {
     openCoinHistory();
+  } else if (type === "ad_booking") {
+    showView("menu");
+    if (canManageAds()) openAdBannerModal(true, "bookings");
+    else openAdBannerModal(false);
   } else if (["contest_prize","contest","contest_live","contest_refund"].includes(type)) {
     openContestById(n.contestId || "");
   } else if (type === "lucky_win" || type === "lucky_cancel") {
@@ -5131,7 +5196,9 @@ function needsEmailVerification(user, profile) {
   // Grandfathered pre-deploy accounts only; profile flag alone
   // is not proof (v24f rules make it staff/founder writable).
   if (profile && (profile.createdAt || 0) > 0 &&
-      (profile.createdAt || 0) < EMAIL_VERIFICATION_SINCE) return false;
+      (profile.createdAt || 0) < EMAIL_VERIFICATION_SINCE &&
+      !((profile.emailChangedAt || 0) >= EMAIL_VERIFICATION_SINCE))
+    return false;
   return true;
 }
 function showVerifyScreen(user, email) {
@@ -5377,11 +5444,15 @@ async function doSignupInner() {
       giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: false,
       streak: { count: 0, lastDate: "" },
-      createdAt: now(), lastSeen: now(), online: true,
-      lastSpin: ""
+      createdAt: firebase.database.ServerValue.TIMESTAMP,
+      lastSeen: now(), online: true, lastSpin: ""
     };
-    await db.ref("users/" + uid).set(profile);
-    await db.ref("usernames/" + username).set({ uid, email });
+    // v24j: one multi-path write so profile + username mapping
+    // land together (no profile-without-login-name window).
+    const signupUpdates = {};
+    signupUpdates["users/" + uid] = profile;
+    signupUpdates["usernames/" + username] = { uid, email };
+    await db.ref().update(signupUpdates);
     multiAccountCreated = true;
     recordCoinHistory(uid, WELCOME_CREDITS, "signup", "🎁 Welcome bonus",
       { balanceAfter: WELCOME_CREDITS });
@@ -5754,6 +5825,7 @@ function deferNoncriticalListeners() {
 
 let enterAppGen = 0;
 async function enterApp(user) {
+  hideThemeToast(); // login/auto theme is silent, never a toast
   const gen = ++enterAppGen;
   const enterUid = user.uid;
   const staleEnter = () => gen !== enterAppGen || myUid !== enterUid;
@@ -5771,20 +5843,26 @@ async function enterApp(user) {
     if (baseSnap && baseSnap.exists() &&
         (baseSnap.val() || {}).uid !== myUid)
       base = (base.slice(0, 14) + "_" + myUid.slice(0, 5).toLowerCase()).slice(0, 20);
+    // v24j: interrupted signup must finish 18+ DOB + agreement
+    // before welcome coins. Profile is created locked-down with
+    // 0 credits and needsProfileCompletion; Settings prompt and
+    // transfer/gift guards check the flag.
     me = {
       username: base, email: user.email || "", gender: "Other", country: "Nepal", dob: "",
       referral: "", avatar: "😀", color: COLORS[0], bio: "", xp: 0, level: 1,
-      credits: WELCOME_CREDITS,
+      credits: 0, needsProfileCompletion: true,
       giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: !!user.emailVerified,
       streak: { count: 0, lastDate: "" },
-      createdAt: now(), lastSeen: now(), online: true,
+      createdAt: serverNow(), lastSeen: now(), online: true,
       lastSpin: ""
     };
-    await db.ref("users/" + myUid).set(me);
-    await db.ref("usernames/" + base).set({ uid: myUid, email: user.email || "" });
-    recordCoinHistory(myUid, WELCOME_CREDITS, "signup", "🎁 Welcome bonus",
-      { balanceAfter: WELCOME_CREDITS });
+    const recUpdates = {};
+    recUpdates["users/" + myUid] = { ...me,
+      createdAt: firebase.database.ServerValue.TIMESTAMP };
+    recUpdates["usernames/" + base] = { uid: myUid, email: user.email || "" };
+    await db.ref().update(recUpdates);
+    setTimeout(() => toast("Finish signup: add date of birth (18+) in Settings ⚙️"), 800);
   } else {
     me = snap.val();
     if (me.username) {
@@ -5886,6 +5964,7 @@ async function enterApp(user) {
   setupBroadcastBanner();
   ensureContestListener(); // v22m contest badge/list
   watchServerOffset();
+  if (typeof armBackGuard === "function") armBackGuard();
   ensureDailyPollListener(); // v24b daily poll
   ensureAdBannerListener(); // v22m advertisement banner
   // Friend request badge
@@ -5994,6 +6073,7 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  hideThemeToast();
   // v24g: cross-account residue reset
   if (typeof resetCoinControlLoad === "function") resetCoinControlLoad();
   pendingCoinCreditsInFlight = false;
@@ -6016,7 +6096,7 @@ function leaveApp() {
     try { multiIpAccountsRef.off(); } catch(e){} multiIpAccountsRef = null;
   }
   if (typeof clearMpinSession === "function") clearMpinSession();
-  ["login-password","su-password","su-email","forgot-identifier"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-pin","mpin-confirm","mpin-answer","pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
   document.body.classList.remove("app-open");
   railPlayLane = false;
@@ -6250,6 +6330,7 @@ function rebuildPMMessages(tab) {
   scrollBottom(box);
 }
 function activateChatTab(key, opts) {
+  hideThemeToast(); // opening/switching a chat tab: no theme toast
   const tab = findChatTab(key);
   if (!tab || !me) return false;
   closeAllModals();
@@ -6708,7 +6789,7 @@ async function restoreViewState() {
 /* ---------------- v24b Batch 1: Busy Now, Events, Error Log ---- */
 function busyNowItems(rooms, counts, contests, atTs) {
   const at = atTs || now();
-  const roomItems = (rooms || []).map(r => ({ kind: "room", id: r.id,
+  const roomItems = (rooms || []).filter(r => r.kind !== "game").map(r => ({ kind: "room", id: r.id,
     icon: r.icon || "💬", title: r.name || r.id,
     count: Number((counts || {})[r.id]) || 0 }))
     .filter(x => x.count > 0)
@@ -6921,15 +7002,7 @@ function pollVoteCounts(votes, optionCount) {
 }
 let dailyPollRef = null, dailyPollUid = "", dailyPollDate = "";
 let hcServerOffsetWatching = false;
-function watchServerOffset() {
-  if (hcServerOffsetWatching) return;
-  hcServerOffsetWatching = true;
-  try { db.ref(".info/serverTimeOffset").on("value", snap => {
-    hcServerOffset = Number(snap.val()) || 0;
-    hcServerOffsetReady = true;
-    if (myUid) ensureDailyPollListener();
-  }); } catch (e) {}
-}
+function watchServerOffset() { watchServerOffsetEarly(); }
 let dailyPollVotes = {}, dailyPollBusy = false, dailyPollClaimed = false;
 let dailyPollClaimRetryAt = 0, dailyPollClaimInFlight = false;
 function pollPickOf(v) {
@@ -7028,6 +7101,10 @@ async function claimDailyPollReward(date, uid) {
 }
 async function voteDailyPoll(pick) {
   if (!myUid || dailyPollBusy) return;
+  if (!hcServerOffsetReady) {
+    toast("🗳️ Syncing time — try again in a second");
+    watchServerOffsetEarly(); return;
+  }
   const uid = myUid;
   const date = nepalDateStr(serverNow());
   const poll = dailyPollForDate(date);
@@ -7495,8 +7572,16 @@ document.addEventListener("keydown", (e) => {
   const open = [...document.querySelectorAll(
     ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
     ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
-    ".share-sheet-backdrop")];
-  if (!open.length) return;
+    ".share-sheet-backdrop:not(.hidden), .premium-gift-overlay:not(.hidden), .red-envelope-overlay:not(.hidden)")];
+  if (!open.length) {
+    const tag = e.target && e.target.tagName;
+    if (["INPUT","TEXTAREA","SELECT"].includes(tag)) return;
+    const back = document.querySelector(
+      "#view-" + currentViewName + " .menu-back");
+    if (back && !["feed","room","pm"].includes(currentViewName))
+      back.click();
+    return;
+  }
   const top = open.slice().sort((a, b) =>
     (parseInt(getComputedStyle(a).zIndex) || 0) -
     (parseInt(getComputedStyle(b).zIndex) || 0)).pop();
@@ -7505,8 +7590,41 @@ document.addEventListener("keydown", (e) => {
   else if (top.id === "contest-popup" &&
       typeof closeContestPopup === "function") closeContestPopup(false);
   else if (top.classList.contains("share-sheet-backdrop")) top.remove();
+  else if (top.classList.contains("premium-gift-overlay") ||
+      top.classList.contains("red-envelope-overlay")) top.remove();
   else top.classList.add("hidden");
   saveViewState();
+});
+/* v24j Android/browser Back: one guard history entry; Back
+   closes top layer, else page Back, else exits at Home. */
+let hcBackGuardArmed = false;
+function armBackGuard() {
+  try {
+    if (!hcBackGuardArmed) {
+      history.pushState({ hcGuard: 1 }, "", location.href);
+      hcBackGuardArmed = true;
+    }
+  } catch (e) {}
+}
+window.addEventListener("popstate", () => {
+  hcBackGuardArmed = false;
+  const open = [...document.querySelectorAll(
+    ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
+    ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
+    ".share-sheet-backdrop:not(.hidden)")];
+  if (open.length) {
+    document.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "Escape" }));
+    armBackGuard(); return;
+  }
+  if (currentViewName && currentViewName !== "feed") {
+    const back = document.querySelector(
+      "#view-" + currentViewName + " .menu-back");
+    if (back) back.click();
+    else showView("feed");
+    armBackGuard(); return;
+  }
+  // At Home with nothing open: let Back exit normally.
 });
 function closeAllModals() {
   // Record contest popup seen even when rail navigation closes it.
@@ -7553,11 +7671,16 @@ function openPlayLane() {
   userNavSeq++;
   const search = $("room-search");
   if (search) search.value = "";
-  railPlayLane = true;
+  railPlayLane = true; lastRoomsLanePlay = true;
   showView("chatrooms");
   scrollViewTop("chatrooms");
 }
 function showView(name) {
+  hideThemeToast(); // navigation never shows/carries a theme toast
+  if (name !== "settings" && document.activeElement &&
+      document.activeElement.closest &&
+      document.activeElement.closest("#settings-theme-picker"))
+    document.activeElement.blur();
   // v24f: Back returns where user came from, not always Menu.
   if (currentViewName && currentViewName !== name &&
       !["room","pm"].includes(currentViewName)) {
@@ -7569,7 +7692,11 @@ function showView(name) {
   closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
-  if (name !== "chatrooms") railPlayLane = false;
+  if (name === "chatrooms" && !railPlayLane && lastRoomsLanePlay &&
+      ["menu","notifications","profile","user-profile"].includes(
+        showView._from || "")) railPlayLane = true;
+  if (name !== "chatrooms") { if (railPlayLane) lastRoomsLanePlay = true; railPlayLane = false; }
+  showView._from = name;
   syncRailActive(name);
   closeChatPanels();
   $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
@@ -7641,6 +7768,13 @@ function swipeViewIndex(view) {
     ? SWIPE_VIEW_INDEX[view] : -1;
 }
 function swipeTargetFor(view, direction) {
+  // v24j: Play sits between Rooms and People in rail order.
+  if (view === "chatrooms" && typeof railPlayLane !== "undefined") {
+    if (!railPlayLane && direction > 0) return "play";
+    if (railPlayLane && direction < 0) return "chatrooms-rooms";
+    if (railPlayLane && direction > 0) return "friends";
+  }
+  if (view === "friends" && direction < 0) return "play";
   const index = swipeViewIndex(view);
   if (index < 0 || !direction) return null;
   const targetIndex = index + (direction > 0 ? 1 : -1);
@@ -7813,8 +7947,14 @@ function initSwipeNavigation() {
         active.matches("input, textarea, select, [contenteditable]"))
       active.blur();
     userNavSeq++;
-    showView(decision.target);
-    animateSwipeIn(decision.target, decision.direction);
+    if (decision.target === "play") openPlayLane();
+    else if (decision.target === "chatrooms-rooms") {
+      railPlayLane = false; lastRoomsLanePlay = false;
+      showView("chatrooms");
+    } else showView(decision.target);
+    animateSwipeIn(decision.target === "play" ||
+      decision.target === "chatrooms-rooms" ? "chatrooms"
+      : decision.target, decision.direction);
     scheduleTabPillUpdate(true);
   }, { passive: true });
 
@@ -7860,9 +8000,23 @@ function renderMe() {
     const adManage = $("ad-banner-manage");
     if (adManage) adManage.classList.add("hidden");
     const adContact = $("ad-banner-contact");
-    if (adContact && !$("ad-banner-modal").classList.contains("hidden"))
+    if (adContact && !$("ad-banner-modal").classList.contains("hidden")) {
       adContact.classList.remove("hidden");
-  } else if (typeof paintAdBanner === "function") paintAdBanner();
+      if (typeof renderAdContactAccess === "function")
+        renderAdContactAccess();
+    }
+    if (typeof ensureAdBookingsListener === "function")
+      ensureAdBookingsListener();
+  } else {
+    if (typeof ensureAdBookingsListener === "function")
+      ensureAdBookingsListener();
+    if (typeof paintAdBanner === "function") paintAdBanner();
+    const adModal = $("ad-banner-modal");
+    if (adModal && !adModal.classList.contains("hidden") &&
+        typeof renderAdContactAccess === "function") {
+      renderAdContactAccess(); renderAdBookingQueue(); renderAdReport();
+    }
+  }
   // Role/balance/frame changes reflect in an open Store at once
   // (manage section hides the moment Owner/Staff role is lost).
   if (!$("view-store").classList.contains("hidden")) renderStore();
@@ -8064,8 +8218,13 @@ function filterMenuSearch() {
   const adWrap = document.querySelector(".menu-ad-wrap");
   const adBtn = $("menu-ad-banner");
   if (adWrap && adBtn) {
+    const bookBtn = $("menu-ad-book-btn");
     const hay = ((adBtn.dataset.search || "") + " " +
-      adBtn.textContent).toLowerCase();
+      adBtn.textContent + " " + (bookBtn &&
+      typeof canSubmitAdBooking === "function" &&
+      canSubmitAdBooking()
+        ? (bookBtn.dataset.search || "") + " " + bookBtn.textContent
+        : "")).toLowerCase();
     const show = !q || q.split(/\s+/).every(w => hay.includes(w));
     adWrap.classList.toggle("hidden", !show);
     if (show && q) anyVisible = true;
@@ -8328,7 +8487,7 @@ function stopContestListener() {
    the newest active one in realtime. No banner -> placeholder
    "Advertise here, contact Owner or Staff". Tap: link if set, else
    PM the contact username, else team contact list. */
-let adBannersRef = null, adBannersUid = "", adBannerItems = [];
+let adBannersRef = null, adBannerRefs = [], adBannersUid = "", adBannerItems = [];
 let adEditingId = "", adPhotoData = "";
 const canManageAds = () => isFounder() || isStaffRole();
 const AD_MAX_ROTATE = 5, AD_ROTATE_MS = 6000;
@@ -8336,8 +8495,9 @@ let adRotateTimer = null, adDisplayedId = "";
 function adBannerList(items, t) {
   // Approved, active, in-date banners only; newest first, max 5 rotate.
   const list = (items || []).filter(b => b && b.active !== false &&
-    b.approved !== false &&
-    (!b.startsAt || b.startsAt <= t) && (!b.endsAt || b.endsAt > t));
+    b.approved !== false && (b.title || b.image) &&
+    Number(b.endsAt) > t &&
+    (!b.startsAt || b.startsAt <= t));
   list.sort((x, y) => (y.updatedAt || y.createdAt || 0) -
     (x.updatedAt || x.createdAt || 0));
   return list.slice(0, AD_MAX_ROTATE);
@@ -8355,7 +8515,7 @@ function paintAdBanner() {
   const banner = $("menu-ad-banner"); if (!banner) return;
   const ad = adBannerPick(adBannerItems, now());
   adDisplayedId = ad ? ad.id : "";
-  const photo = ad ? validPhoto(ad.image) : "";
+  const photo = ad ? validPhoto(ad.image, 600000) : "";
   banner.classList.toggle("has-photo", !!photo);
   banner.style.backgroundImage = photo
     ? "linear-gradient(180deg, rgba(13,19,48,.05), rgba(13,19,48,.82)), " +
@@ -8381,26 +8541,50 @@ function paintAdBanner() {
     edit.dataset.roleHidden = canManageAds() ? "" : "1";
     edit.disabled = !canManageAds();
   }
+  const bookBtn = $("menu-ad-book-btn");
+  if (bookBtn) {
+    const showBook = typeof canSubmitAdBooking === "function" &&
+      canSubmitAdBooking();
+    bookBtn.classList.toggle("hidden", !showBook);
+    bookBtn.dataset.roleHidden = showBook ? "" : "1";
+  }
+  if (typeof renderAdBookingBadge === "function") renderAdBookingBadge();
+  if (ad && typeof countAdStat === "function") countAdStat(ad, "views");
 }
 function ensureAdBannerListener() {
   if (!me || !myUid) return;
-  if (adBannersRef && adBannersUid === myUid) { paintAdBanner(); return; }
+  if (adBannerRefs.length && adBannersUid === myUid) {
+    paintAdBanner(); ensureAdBookingsListener(); return;
+  }
   stopAdBannerListener();
   adBannersUid = myUid; const uid = myUid;
-  adBannersRef = db.ref("adBanners").orderByChild("updatedAt").limitToLast(100);
-  adBannersRef.on("value", snap => {
-    if (uid !== myUid) return;
-    adBannerItems = [];
-    if (snap.exists()) snap.forEach(c =>
-      adBannerItems.push({ id: c.key, ...(c.val() || {}) }));
+  const parts = [{}, {}];
+  const queries = [
+    db.ref("adBanners").orderByChild("updatedAt").limitToLast(100),
+    db.ref("adBanners").orderByChild("endsAt")
+      .startAt(serverNow()).limitToFirst(100)
+  ];
+  adBannerRefs = queries;
+  queries.forEach((q, i) => q.on("value", snap => {
+    if (uid !== myUid || adBannersUid !== uid) return;
+    parts[i] = {};
+    if (snap.exists()) snap.forEach(c => { parts[i][c.key] = c.val() || {}; });
+    const merged = { ...parts[0], ...parts[1] };
+    adBannerItems = Object.keys(merged).map(id => ({ id, ...merged[id] }));
     paintAdBanner();
-    if (!$("ad-banner-modal").classList.contains("hidden"))
-      renderAdManagerList();
-  }, () => { /* keep placeholder/last paint */ });
+    const modal = $("ad-banner-modal");
+    if (modal && !modal.classList.contains("hidden")) {
+      renderAdManagerList(); renderAdReport(); renderMyAdBookings();
+    }
+  }, () => { /* keep placeholder/last paint */ }));
+  ensureAdBookingsListener();
 }
 function stopAdBannerListener() {
-  if (adBannersRef) { try { adBannersRef.off(); } catch (e) {} }
-  adBannersRef = null; adBannersUid = ""; adBannerItems = [];
+  if (typeof stopAdBookingsListener === "function")
+    stopAdBookingsListener();
+  adBannerRefs.forEach(r => { try { r.off(); } catch (e) {} });
+  adBannerRefs = []; adBannersRef = null;
+  adBannersUid = ""; adBannerItems = [];
   if (adRotateTimer) { clearInterval(adRotateTimer); adRotateTimer = null; }
 }
 async function adBannerTap() {
@@ -8410,23 +8594,38 @@ async function adBannerTap() {
   const ad = (shown && adBannerList([shown], now()).length)
     ? shown : adBannerPick(adBannerItems, now());
   if (ad && ad.link && /^https:\/\//i.test(ad.link)) {
+    countAdStat(ad, "taps");
     window.open(ad.link, "_blank", "noopener"); return;
   }
+  if (canManageAds()) {
+    const pending = adBookingItems.filter(b =>
+      b.status === "pending").length;
+    openAdBannerModal(true, pending ? "bookings" : "manage"); return;
+  }
+  if (isAdmin()) { openAdBannerModal(false); return; }
+  if (ad) countAdStat(ad, "taps");
   const contactRole = ad && ad.contactUid && allUsers[ad.contactUid]
     ? allUsers[ad.contactUid].role : "";
-  if (ad && ad.contactUid && ad.contactUid !== myUid &&
+  if (ad && canSubmitAdBooking() && ad.contactUid &&
+      ad.contactUid !== myUid &&
       ["founder", "staff"].includes(contactRole)) {
     openPM(ad.contactUid); return;
   }
   openAdBannerModal(false);
 }
-function openAdBannerModal(manage) {
-  const modal = $("ad-banner-modal");
+function openAdBannerModal(manage, tab) {
+  const modal = $("ad-banner-modal"); if (!modal) return;
   const canManage = canManageAds();
+  ensureAdBannerListener(); ensureAdBookingsListener();
   $("ad-banner-manage").classList.toggle("hidden", !(manage && canManage));
   $("ad-banner-contact").classList.toggle("hidden", !!(manage && canManage));
-  if (manage && canManage) { fillAdForm(null); renderAdManagerList(); }
-  else renderAdTeamList();
+  if (manage && canManage) {
+    fillAdForm(null); renderAdManagerList();
+    showAdManagerTab(tab || "manage");
+  } else {
+    renderAdContactAccess();
+    if (canSubmitAdBooking()) renderAdTeamList();
+  }
   modal.classList.remove("hidden");
 }
 function fillAdForm(ad) {
@@ -8470,7 +8669,8 @@ function renderAdManagerList() {
       `${esc(b.title || "Untitled banner")}` +
       `<small> ${esc(b.advertiser || "")}${adDaysLeft(b, now()) != null
         ? " · " + adDaysLeft(b, now()) + "d left" : ""}` +
-      `${b.approved === false ? " · ⏳ not approved" : ""}</small>` +
+      `${b.approved === false ? " · ⏳ not approved" : ""}` +
+      ` · 👁️ ${adStatsOf(b).views} · 👆 ${adStatsOf(b).taps}</small>` +
       `<span class="menu-chevron menu-item-chev">›</span></button>`).join("")
     : "";
   box.querySelectorAll("[data-ad-edit]").forEach(btn =>
@@ -8479,6 +8679,7 @@ function renderAdManagerList() {
 }
 async function renderAdTeamList() {
   const box = $("ad-team-list"); if (!box) return;
+  if (!canSubmitAdBooking()) { box.innerHTML = ""; return; }
   box.innerHTML = '<p class="empty-note">Loading team…</p>';
   let users = allUsers || {};
   if (!Object.keys(users).length) {
@@ -8574,16 +8775,22 @@ async function saveAdBannerInner() {
         const tx = await db.ref("adBanners/" + adEditingId)
         .transaction(cur => {
           adGone = !cur;
-          return cur ? { ...cur, ...data,
+          if (!cur) return undefined;
+          const next = { ...data,
             createdBy: String(cur.createdBy || myUid).slice(0, 80),
             createdAt: Number(cur.createdAt) > 0
-              ? Number(cur.createdAt) : now() } : undefined;
+              ? Number(cur.createdAt) : now() };
+          if (cur.stats) next.stats = cur.stats;
+          if (cur.bookingId) next.bookingId = cur.bookingId;
+          if (cur.advertiserUid) next.advertiserUid = cur.advertiserUid;
+          return next;
         }, null, false);
       if (!tx.committed || adGone)
         return toast("📣 This banner was already deleted — not saved.");
     }
     else {
       data.createdAt = now(); data.createdBy = myUid;
+      data.stats = { views: 0, taps: 0 };
       const ref = await db.ref("adBanners").push(data);
       adEditingId = ref.key;
     }
@@ -8599,6 +8806,513 @@ async function deleteAdBanner() {
     toast("Advertisement banner deleted ✓");
     fillAdForm(null);
   } catch (e) { toast("Could not delete banner."); }
+}
+/* ===== v24i Batch 3: Ad Booking + Ad Report =====
+   Advertiser (normal/seller) fills booking form -> pending queue.
+   ONLY Owner/Staff see queue/report/manage and approve/reject.
+   Admin: no booking, no queue, no report, no manage, no contact
+   listing. Approve creates the live banner (deterministic id =
+   booking id, so retry cannot duplicate). Payment stays outside
+   the app. Report: views = 1 per user/banner/Nepal day in Menu,
+   taps = banner taps; advertiser sees own booking + its stats. */
+let adBookingsRef = null, adBookingRefs = [], adBookingsSig = "", adBookingItems = [];
+let adBookingPhotoData = "", adBookingBusy = false;
+let adManagerTab = "manage";
+const adTapLastAt = {};
+const canSubmitAdBooking = () => !!(me && myUid && !me.banned &&
+  !canManageAds() && !isAdmin());
+function adStatsOf(b) {
+  const st = (b && b.stats) || {};
+  const views = Math.max(0, Math.floor(Number(st.views) || 0));
+  const taps = Math.max(0, Math.floor(Number(st.taps) || 0));
+  return { views, taps,
+    ctr: views ? Math.round(taps * 1000 / views) / 10 : 0 };
+}
+function adReportRows(items) {
+  return (items || []).map(b => ({ ...b, ...adStatsOf(b) }))
+    .sort((x, y) => y.views - x.views || y.taps - x.taps ||
+      (y.updatedAt || 0) - (x.updatedAt || 0));
+}
+function adReportText(items, at) {
+  const rows = adReportRows(items);
+  const tv = rows.reduce((n, r) => n + r.views, 0);
+  const tt = rows.reduce((n, r) => n + r.taps, 0);
+  const lines = ["📣 HeyChum Ad Report — " +
+    nepalDateStr(at || serverNow()) + " Nepal",
+    "Total: 👁️ " + tv.toLocaleString() + " views · 👆 " +
+    tt.toLocaleString() + " taps" +
+    (tv ? " · CTR " + (Math.round(tt * 1000 / tv) / 10) + "%" : "")];
+  rows.forEach(r => lines.push("• " + (r.title || "Untitled banner") +
+    (r.advertiser ? " by " + r.advertiser : "") + ": 👁️ " +
+    r.views.toLocaleString() + " views · 👆 " +
+    r.taps.toLocaleString() + " taps · CTR " + r.ctr + "%" +
+    (adDaysLeft(r, at || serverNow()) != null
+      ? " · " + adDaysLeft(r, at || serverNow()) + "d left" : "")));
+  return lines.join("\n");
+}
+function countAdStat(ad, kind) {
+  // Best-effort counter; never blocks link/PM/menu paint.
+  if (ad && ad.id && !ad.title && !ad.image)
+    ad = adBannerItems.find(b => b.id === ad.id) || ad;
+  if (!ad || !ad.id || !myUid || !me ||
+      !adBannerList([ad], serverNow()).length)
+    return Promise.resolve(false);
+  if (kind === "views") {
+    if (currentViewName !== "menu" || document.hidden ||
+        document.querySelector(".modal:not(.hidden)"))
+      return Promise.resolve(false);
+    const key = "hc_ad_view_" + myUid + "_" + ad.id + "_" +
+      nepalDateStr(serverNow());
+    try {
+      if (localStorage.getItem(key)) return Promise.resolve(false);
+      localStorage.setItem(key, "1");
+    } catch (e) { /* private mode: still count this paint once */ }
+    return db.ref("adBanners/" + ad.id + "/stats/views")
+      .transaction(cur => (Math.max(0, Math.floor(Number(cur) || 0)) + 1),
+        null, false)
+      .then(() => true)
+      .catch(() => {
+        try { localStorage.removeItem(key); } catch (e) {}
+        return false;
+      });
+  }
+  const t = Date.now();
+  if (t - (adTapLastAt[ad.id] || 0) < 1500)
+    return Promise.resolve(false);
+  adTapLastAt[ad.id] = t;
+  return db.ref("adBanners/" + ad.id + "/stats/taps")
+    .transaction(cur => (Math.max(0, Math.floor(Number(cur) || 0)) + 1),
+      null, false)
+    .then(() => true).catch(() => false);
+}
+function adBookingStatusLabel(b, banner) {
+  if (b && b.status === "approved") {
+    if (!b.bannerCreated) return "✅ Approved — banner starting…";
+    if (!banner) return "✅ Approved — banner finished";
+    if (Number(banner.endsAt) <= serverNow())
+      return "✅ Approved — banner expired";
+    if (banner.active === false || banner.approved === false)
+      return "✅ Approved — banner hidden";
+    return "✅ Approved — banner live";
+  }
+  return false ? ""
+    : b && b.status === "rejected" ? "🚫 Rejected"
+    : "⏳ Waiting Owner/Staff check";
+}
+function stopAdBookingsListener() {
+  adBookingRefs.forEach(r => { try { r.off(); } catch (e) {} });
+  adBookingRefs = []; adBookingsRef = null;
+  adBookingsSig = ""; adBookingItems = [];
+}
+function ensureAdBookingsListener() {
+  if (!me || !myUid) { stopAdBookingsListener(); return; }
+  const sig = myUid + "|" + (canManageAds() ? "manage"
+    : canSubmitAdBooking() ? "own" : "none");
+  if (adBookingRefs.length && adBookingsSig === sig) return;
+  stopAdBookingsListener();
+  if (sig.endsWith("|none")) {
+    adBookingsSig = sig; renderAdBookingBadge(); paintAdBanner(); return;
+  }
+  adBookingsSig = sig;
+  const uid = myUid;
+  const queries = canManageAds() ? [
+    db.ref("adBookings").orderByChild("createdAt").limitToLast(100),
+    db.ref("adBookings").orderByChild("status")
+      .equalTo("pending").limitToFirst(100)
+  ] : [db.ref("adBookings").orderByChild("uid").equalTo(myUid)];
+  const parts = queries.map(() => ({}));
+  adBookingRefs = queries;
+  queries.forEach((q, i) => q.on("value", snap => {
+    if (uid !== myUid || adBookingsSig !== sig) return;
+    parts[i] = {};
+    if (snap.exists()) snap.forEach(c => { parts[i][c.key] = c.val() || {}; });
+    const merged = Object.assign({}, ...parts);
+    adBookingItems = Object.keys(merged)
+      .map(id => ({ id, ...merged[id] }))
+      .sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+    renderAdBookingBadge(); renderAdBookingQueue();
+    renderMyAdBookings(); paintAdBanner();
+  }, () => { /* rules not live yet: keep empty, no crash */ }));
+}
+function renderAdBookingBadge() {
+  const pending = canManageAds()
+    ? adBookingItems.filter(b => b.status === "pending").length : 0;
+  const badge = $("ad-booking-badge");
+  if (badge) {
+    badge.textContent = String(pending);
+    badge.classList.toggle("hidden", !pending);
+  }
+  const edit = $("menu-ad-edit-btn");
+  if (edit && canManageAds())
+    edit.textContent = pending ? "✏️ Ad • " + pending : "✏️ Ad";
+}
+function showAdManagerTab(tab) {
+  if (!canManageAds()) return;
+  adManagerTab = ["manage", "bookings", "report"].includes(tab)
+    ? tab : "manage";
+  document.querySelectorAll("[data-ad-tab]").forEach(btn => {
+    const on = btn.dataset.adTab === adManagerTab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  ["manage", "bookings", "report"].forEach(name => {
+    const pane = $("ad-manager-pane-" + name);
+    if (pane) pane.classList.toggle("hidden", name !== adManagerTab);
+  });
+  if (adManagerTab === "bookings") renderAdBookingQueue();
+  if (adManagerTab === "report") renderAdReport();
+}
+function adBookingCardHTML(b, manage) {
+  const banner = b.status === "approved" && b.approvedBannerId
+    ? adBannerItems.find(x => x.id === b.approvedBannerId &&
+        x.advertiserUid === b.uid) : null;
+  const st = banner ? adStatsOf(banner) : null;
+  return `<div class="ad-booking-card">` +
+    (validPhoto(b.image, 600000)
+      ? `<img class="ad-booking-img" src="${esc(validPhoto(b.image, 600000))}" alt="">`
+      : "") +
+    `<b>${esc(b.title || "Untitled banner")}</b>` +
+    `<small>${esc(b.advertiser || "")} · ${esc(b.username || "")} · ` +
+    `${Number(b.packageDays) || 7} day package · ` +
+    `${esc(nepalDateStr(b.createdAt || serverNow()))} Nepal</small>` +
+    (b.subtitle ? `<small>${esc(b.subtitle)}</small>` : "") +
+    (b.link ? `<small>${esc(b.link)}</small>` : "") +
+    (manage && b.note ? `<small>📝 ${esc(b.note)}</small>` : "") +
+    `<span class="ad-booking-status">${adBookingStatusLabel(b, banner)}</span>` +
+    (st ? `<span class="ad-stat-chips"><span>👁️ ${st.views.toLocaleString()} views</span>` +
+      `<span>👆 ${st.taps.toLocaleString()} taps</span>` +
+      `<span>CTR ${st.ctr}%</span></span>` : "") +
+    (manage && b.status === "approved" && !b.bannerCreated
+      ? `<span class="ad-booking-actions">` +
+        `<button type="button" class="btn primary" data-ad-booking-approve="${esc(b.id)}">🔁 Retry create banner</button></span>`
+      : "") +
+    (manage && b.status === "pending"
+      ? `<span class="ad-booking-actions">` +
+        `<button type="button" class="btn primary" data-ad-booking-approve="${esc(b.id)}">✅ Approve + live</button>` +
+        `<button type="button" class="btn ghost" data-ad-booking-reject="${esc(b.id)}">🚫 Reject</button></span>`
+      : "") +
+    (!manage && b.status === "pending"
+      ? `<span class="ad-booking-actions">` +
+        `<button type="button" class="btn ghost" data-ad-booking-cancel="${esc(b.id)}">Cancel booking</button></span>`
+      : "") +
+    `</div>`;
+}
+function renderAdBookingQueue() {
+  const box = $("ad-booking-queue"); if (!box) return;
+  if (!canManageAds()) { box.innerHTML = ""; return; }
+  const rows = [...adBookingItems].sort((x, y) =>
+    (x.status === "pending" ? 0 : 1) - (y.status === "pending" ? 0 : 1) ||
+    (y.createdAt || 0) - (x.createdAt || 0));
+  box.innerHTML = rows.length
+    ? '<p class="empty-note">Pending first · decided below</p>' +
+      rows.map(b => adBookingCardHTML(b, true)).join("")
+    : '<p class="empty-note">No bookings yet 📥</p>';
+  box.querySelectorAll("[data-ad-booking-approve]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      approveAdBooking(btn.dataset.adBookingApprove)));
+  box.querySelectorAll("[data-ad-booking-reject]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      rejectAdBooking(btn.dataset.adBookingReject)));
+}
+function renderMyAdBookings() {
+  const box = $("ad-my-bookings"); if (!box) return;
+  if (!canSubmitAdBooking()) { box.innerHTML = ""; return; }
+  box.innerHTML = adBookingItems.length
+    ? "<h3>My bookings</h3>" +
+      adBookingItems.map(b => adBookingCardHTML(b, false)).join("")
+    : "";
+  box.querySelectorAll("[data-ad-booking-cancel]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      cancelAdBooking(btn.dataset.adBookingCancel)));
+}
+function renderAdReport() {
+  const sum = $("ad-report-summary"), box = $("ad-report-list");
+  if (!sum || !box) return;
+  if (!canManageAds()) { sum.innerHTML = ""; box.innerHTML = ""; return; }
+  const rows = adReportRows(adBannerItems);
+  const tv = rows.reduce((n, r) => n + r.views, 0);
+  const tt = rows.reduce((n, r) => n + r.taps, 0);
+  sum.innerHTML = `<div class="ad-report-total"><b>👁️ ${tv.toLocaleString()}</b><small>views</small>` +
+    `<b>👆 ${tt.toLocaleString()}</b><small>taps</small>` +
+    `<b>${tv ? Math.round(tt * 1000 / tv) / 10 : 0}%</b><small>CTR</small></div>`;
+  box.innerHTML = rows.length ? rows.map(r =>
+    `<div class="ad-booking-card"><b>${esc(r.title || "Untitled banner")}</b>` +
+    `<small>${esc(r.advertiser || "")}${Number(r.endsAt) > 0 &&
+        Number(r.endsAt) <= serverNow() ? " · ⏰ expired"
+      : adDaysLeft(r, serverNow()) != null
+      ? " · " + adDaysLeft(r, serverNow()) + "d left" : ""}` +
+    `${r.active === false ? " · 🚫 hidden" : ""}` +
+    `${r.approved === false ? " · ⏳ not approved" : ""}</small>` +
+    `<span class="ad-stat-chips"><span>👁️ ${r.views.toLocaleString()} views</span>` +
+    `<span>👆 ${r.taps.toLocaleString()} taps</span>` +
+    `<span>CTR ${r.ctr}%</span></span></div>`).join("")
+    : '<p class="empty-note">No banners yet 📊</p>';
+}
+function paintAdBookingPhoto() {
+  const img = $("ad-booking-preview"); if (!img) return;
+  img.src = adBookingPhotoData || "";
+  img.classList.toggle("hidden", !adBookingPhotoData);
+  const rm = $("ad-booking-photo-remove");
+  if (rm) rm.classList.toggle("hidden", !adBookingPhotoData);
+  const pb = $("ad-booking-photo-btn"); if (!pb) return;
+  pb.textContent = adBookingPhotoData
+    ? "🖼️ Change banner image" : "🖼️ Add banner image";
+}
+function renderAdContactAccess() {
+  const wrap = $("ad-booking-form-wrap");
+  const adminNote = $("ad-admin-no-access");
+  if (wrap) wrap.classList.toggle("hidden", !canSubmitAdBooking());
+  if (adminNote) adminNote.classList.toggle("hidden", !isAdmin());
+  const teamWrap = $("ad-team-wrap");
+  if (teamWrap) teamWrap.classList.toggle("hidden",
+    !canSubmitAdBooking());
+  const bookBtn = $("menu-ad-book-btn");
+  if (bookBtn) bookBtn.classList.toggle("hidden",
+    !canSubmitAdBooking());
+  renderMyAdBookings();
+}
+async function notifyAdTeam(bookingId, data) {
+  try {
+    let users = allUsers || {};
+    if (!Object.keys(users).length) {
+      const s = await db.ref("users").limitToFirst(500).once("value");
+      users = s.exists() ? s.val() : {};
+    }
+    const team = Object.keys(users).filter(uid =>
+      ["founder", "staff"].includes(users[uid] && users[uid].role) &&
+      !(users[uid] && users[uid].banned));
+    await Promise.all(team.map(uid => notifyUser(uid, "📣",
+      "New ad booking 📥",
+      (data.advertiser || data.username || "Advertiser") + ": " +
+        data.title + " · " + data.packageDays + " days",
+      "ad_booking", { key: "ad_booking_" + bookingId + "_" + uid,
+        action: "ad_bookings" })));
+  } catch (e) { /* booking saved; queue still shows it */ }
+}
+async function submitAdBooking() {
+  if (adBookingBusy) return;
+  if (!canSubmitAdBooking()) {
+    toast(isAdmin() ? "⭐ Admin has no advertisement access"
+      : "Owner & Staff manage ads in ✏️ Ad 📣");
+    return;
+  }
+  const advertiser = $("ad-booking-advertiser").value.trim().slice(0, 60);
+  const title = $("ad-booking-title").value.trim().slice(0, 80);
+  const subtitle = $("ad-booking-subtitle").value.trim().slice(0, 140);
+  const link = $("ad-booking-link").value.trim().slice(0, 300);
+  const note = $("ad-booking-note").value.trim().slice(0, 300);
+  const packageDays = [1, 7, 30].includes(
+    Number($("ad-booking-package").value))
+    ? Number($("ad-booking-package").value) : 7;
+  if (!advertiser) { toast("Add business / advertiser name 📣"); return; }
+  if (!title && !adBookingPhotoData) {
+    toast("Add a banner title or image 📣"); return;
+  }
+  if (link && !/^https:\/\//i.test(link)) {
+    toast("Link must start with https://"); return;
+  }
+  if (adBookingItems.filter(b => b.status === "pending").length >= 3) {
+    toast("You already have 3 bookings waiting ⏳"); return;
+  }
+  const data = {
+    uid: myUid, username: String(me.username || "").slice(0, 30),
+    advertiser, title, subtitle, link: link || null,
+    packageDays, note: note || null,
+    image: adBookingPhotoData || null, status: "pending",
+    createdAt: serverNow(), updatedAt: serverNow()
+  };
+  adBookingBusy = true;
+  const btn = $("ad-booking-submit-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const ref = await db.ref("adBookings").push(data);
+    toast("📨 Booking sent — Owner/Staff will check");
+    ["ad-booking-advertiser", "ad-booking-title",
+     "ad-booking-subtitle", "ad-booking-link", "ad-booking-note"]
+      .forEach(id => { $(id).value = ""; });
+    adBookingPhotoData = ""; paintAdBookingPhoto();
+    setTimeout(() => { const mine = $("ad-my-bookings");
+      if (mine) mine.scrollIntoView({ behavior: "smooth",
+        block: "start" }); }, 350);
+    notifyAdTeam(ref.key, data);
+  } catch (e) {
+    toast("Could not send booking. Try again.");
+  } finally {
+    adBookingBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+async function adBookingTransaction(id, eligible, mutate) {
+  const ref = db.ref("adBookings/" + id);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const snap = await ref.once("value").catch(() => null);
+    const primed = snap && snap.exists()
+      ? { id, ...(snap.val() || {}) } : null;
+    if (!primed || !eligible(primed))
+      return { committed: false, current: primed };
+    let nullCalls = 0;
+    const tx = await ref.transaction(cur => {
+      if (!cur && ++nullCalls > 1) return undefined;
+      const source = cur ? { id, ...cur } : primed;
+      if (!eligible(source)) return undefined;
+      const next = mutate({ ...source });
+      if (!next) return undefined;
+      delete next.id;
+      return next;
+    }, null, false).catch(() => null);
+    if (tx && tx.committed) return { committed: true,
+      current: tx.snapshot && tx.snapshot.exists()
+        ? { id, ...(tx.snapshot.val() || {}) } : null };
+  }
+  const snap = await ref.once("value").catch(() => null);
+  return { committed: false,
+    current: snap && snap.exists() ? { id, ...snap.val() } : null };
+}
+function cleanAdBookingRecord(x) {
+  const keep = ["uid","username","advertiser","title","subtitle","image",
+    "link","packageDays","note","status","createdAt","updatedAt",
+    "approvedBannerId","bannerCreated","reviewedBy","reviewedAt"];
+  const out = {};
+  keep.forEach(k => { if (x && x[k] !== undefined) out[k] = x[k]; });
+  if (out.image && !validPhoto(out.image, 600000)) out.image = null;
+  return out;
+}
+async function approveAdBooking(id) {
+  if (!canManageAds() || adBookingBusy || !id) return;
+  const known = adBookingItems.find(b => b.id === id);
+  if (known && known.uid === myUid)
+    return toast("Another Owner/Staff must approve your booking 📣");
+  if (!confirm("Approve + live this banner? Payment checked " +
+      "outside the app?")) return;
+  adBookingBusy = true;
+  try {
+    const snap = await db.ref("adBookings/" + id).once("value")
+      .catch(() => null);
+    if (!snap || !snap.exists()) return toast("Booking not found 📥");
+    let b = { id, ...snap.val() };
+    if (b.uid === myUid)
+      return toast("Another Owner/Staff must approve your booking 📣");
+    if (b.status === "rejected")
+      return toast("This booking was rejected 🚫");
+    const packageDays = [1, 7, 30].includes(Number(b.packageDays))
+      ? Number(b.packageDays) : 7;
+    // Claim FIRST: approve-vs-reject/cancel race winner is the
+    // transaction, so a rejected/cancelled booking can never
+    // leave a free live banner behind.
+    if (b.status === "pending") {
+      const claim = await adBookingTransaction(id,
+        x => x.status === "pending" && x.uid !== myUid,
+        x => ({ ...cleanAdBookingRecord(x), status: "approved", approvedBannerId: id,
+          bannerCreated: false, reviewedBy: myUid,
+          reviewedAt: serverNow(), updatedAt: serverNow() }));
+      if (!claim.committed) {
+        if (claim.current && claim.current.status === "approved")
+          b = claim.current;
+        else return toast("Booking already decided 📥");
+      } else b = claim.current || { ...b, status: "approved",
+        approvedBannerId: id, bannerCreated: false };
+    }
+    const existingSnap = await db.ref("adBanners/" + id)
+      .once("value").catch(() => null);
+    const existing = existingSnap && existingSnap.exists()
+      ? existingSnap.val() : null;
+    if (existing) {
+      const valid = existing.bookingId === id &&
+        existing.advertiserUid === b.uid &&
+        Number(existing.packageDays) === packageDays &&
+        existing.active !== false && existing.approved !== false &&
+        Number(existing.endsAt) > serverNow();
+      if (!valid)
+        return toast("Banner exists but is expired/hidden — " +
+          "create a new booking 📣");
+    } else {
+      if (b.bannerCreated)
+        return toast("Banner was deleted — create a new booking 📣");
+      const startsAt = serverNow();
+      const banner = {
+        title: String(b.title || "").slice(0, 80),
+        subtitle: String(b.subtitle || "").slice(0, 140),
+        advertiser: String(b.advertiser || "").slice(0, 60),
+        packageDays, startsAt,
+        endsAt: startsAt + packageDays * 86400000,
+        approved: true, active: true,
+        image: validPhoto(b.image, 600000) || null,
+        link: b.link && /^https:\/\//i.test(b.link) ? b.link : null,
+        contactUid: myUid,
+        contactUsername: String(me.username || "").slice(0, 30),
+        bookingId: id,
+        advertiserUid: String(b.uid || "").slice(0, 80),
+        stats: { views: 0, taps: 0 },
+        createdAt: startsAt, createdBy: myUid,
+        updatedAt: startsAt, updatedBy: myUid
+      };
+      const tx = await db.ref("adBanners/" + id)
+        .transaction(cur => cur ? undefined : banner, null, false)
+        .catch(() => null);
+      if (!tx || !tx.committed) {
+        const again = await db.ref("adBanners/" + id)
+          .once("value").catch(() => null);
+        const av = again && again.exists() ? again.val() : null;
+        if (!av || av.bookingId !== id ||
+            av.advertiserUid !== b.uid ||
+            Number(av.endsAt) <= serverNow())
+          return toast("Approved — banner create retry needed 📣");
+      }
+      await adBookingTransaction(id,
+        x => x.status === "approved",
+        x => ({ ...cleanAdBookingRecord(x), bannerCreated: true,
+          updatedAt: serverNow() }));
+    }
+    toast("✅ Booking approved — banner live");
+    if (b.uid) notifyUser(b.uid, "📣", "Ad booking approved ✅",
+      "Your banner is live for " + packageDays + " days.",
+      "ad_booking", { key: "ad_booking_approved_" + id,
+        action: "ad_bookings" });
+    renderAdBookingQueue(); renderAdReport();
+  } finally { adBookingBusy = false; }
+}
+async function rejectAdBooking(id) {
+  if (!canManageAds() || adBookingBusy || !id) return;
+  if (!confirm("Reject this ad booking? No banner will be created."))
+    return;
+  adBookingBusy = true;
+  try {
+    const done = await adBookingTransaction(id,
+      x => x.status === "pending",
+      x => ({ ...x, status: "rejected", reviewedBy: myUid,
+        reviewedAt: serverNow(), updatedAt: serverNow() }));
+    if (!done.committed) return toast("Booking already decided 📥");
+    toast("Booking rejected 🚫");
+    const b = done.current;
+    if (b && b.uid) notifyUser(b.uid, "📣", "Ad booking rejected",
+      "Owner/Staff could not approve this banner. Contact them for help.",
+      "ad_booking", { key: "ad_booking_rejected_" + id,
+        action: "ad_bookings" });
+    renderAdBookingQueue();
+  } finally { adBookingBusy = false; }
+}
+async function cancelAdBooking(id) {
+  if (!canSubmitAdBooking() || adBookingBusy || !id) return;
+  if (!confirm("Cancel this waiting ad booking?")) return;
+  adBookingBusy = true;
+  try {
+    const ref = db.ref("adBookings/" + id);
+    const snap = await ref.once("value").catch(() => null);
+    const primed = snap && snap.exists() ? snap.val() : null;
+    if (!primed || primed.uid !== myUid ||
+        primed.status !== "pending")
+      return toast("Booking already decided 📥");
+    let nullCalls = 0;
+    const tx = await ref.transaction(cur => {
+      if (!cur && ++nullCalls > 1) return undefined;
+      const src = cur || primed;
+      return src.uid === myUid && src.status === "pending"
+        ? null : undefined;
+    }, null, false).catch(() => null);
+    if (!tx || !tx.committed)
+      return toast("Booking already decided 📥");
+    toast("Booking cancelled ✓");
+  } finally { adBookingBusy = false; }
 }
 function loadContestBanner() {
   // Menu open: paint instantly from the realtime cache and make
@@ -9275,7 +9989,7 @@ async function createContest() {
       prize: check.pool, escrowCoins: check.pool,
       status: auto ? "approved" : "pending",
       createdAt: now(), ts: now(), createdBy: myUid,
-      createdByName: me.username, createdByRole: me.role || "",
+      createdByName: me.username, createdByRole: me.role || "user",
       approvedBy: auto ? myUid : "", approvedAt: auto ? now() : 0
     };
     await ref.set(contestRecord);
@@ -10327,6 +11041,16 @@ async function createLuckyDraw() {
     const saved = tx.committed && tx.snapshot && tx.snapshot.exists()
       ? tx.snapshot.val() : null;
     if (!saved || !saved[ref.key]) {
+      // v24j: unknown outcome may still have committed — only
+      // refund when the draw is definitively absent.
+      const chk = await db.ref("luckyDraws/" + ref.key)
+        .once("value").catch(() => null);
+      if (chk && chk.exists()) {
+        luckyDrawsCache = [...luckyDrawsCache.filter(d => d.id !== ref.key),
+          { id: ref.key, ...chk.val() }];
+        toast("🎟️ Lucky Draw created: " + title);
+        return;
+      }
       // Create failed after reserving: refund the reserve to Owner.
       await moveHouseBank(prizeCoins,
         "lucky_reserve_refund_" + ref.key, {
@@ -10352,6 +11076,13 @@ async function createLuckyDraw() {
       { uid: myUid, username: title }, prizeCoins,
       "Ticket " + ticketPrice + " · max " + maxTicketsPerUser).catch(() => {});
   } catch (e) {
+    let drawExists = false;
+    if (reserveDone && reserveRefKey) {
+      const chk2 = await db.ref("luckyDraws/" + reserveRefKey)
+        .once("value").catch(() => null);
+      drawExists = !!(chk2 && chk2.exists());
+    }
+    if (drawExists) { toast("🎟️ Lucky Draw created: " + title); return; }
     if (reserveDone && reserveRefKey)
       await moveHouseBank(prizeCoins,
         "lucky_reserve_refund_" + reserveRefKey, {
@@ -10562,14 +11293,15 @@ async function settleLuckyDraw(drawId, auto) {
         { type: "lucky_win",
           label: "🏆 Lucky Draw prize: " + before.title });
     if (!winnerPaid) return false;
+    if (Number(before.houseFee) > 0 &&
+        !(await creditHouseFee(Number(before.houseFee),
+          "lucky_fee_" + drawId, { gameId: drawId,
+            type: "lucky-draw", pot: before.pot || 0, ts: now(),
+            uid: before.winnerUid || "",
+            username: before.winnerName || "" }).catch(() => false)))
+      return false;
     await db.ref("luckyDraws/" + drawId)
       .update({ payoutDone: true }).catch(() => {});
-    if (Number(before.houseFee) > 0)
-      await creditHouseFee(Number(before.houseFee),
-        "lucky_fee_" + drawId, { gameId: drawId,
-          type: "lucky-draw", pot: before.pot || 0, ts: now(),
-          uid: before.winnerUid || "",
-          username: before.winnerName || "" }).catch(() => {});
     return true;
   }
   if (before.status === "cancelled") {
@@ -10670,6 +11402,7 @@ async function settleLuckyDraw(drawId, auto) {
       return false;
     }
   }
+  let winnerPaidOk = true;
   if (winnerCoins > 0) {
     const winnerPaid = await creditUserOnce(winnerUid, winnerCoins, 0,
       "lucky_win_" + drawId,
@@ -10679,8 +11412,6 @@ async function settleLuckyDraw(drawId, auto) {
       toast("🏆 Winner prize pending — will retry.");
       return false;
     }
-    await db.ref("luckyDraws/" + drawId)
-      .update({ payoutDone: true }).catch(() => {});
     if (winnerUid === myUid && me) {
       const fresh = await db.ref("users/" + myUid + "/credits")
         .once("value").catch(() => null);
@@ -10688,12 +11419,18 @@ async function settleLuckyDraw(drawId, auto) {
       renderMe();
     }
   }
-  if (finalDraw.houseFee > 0) {
-    await creditHouseFee(finalDraw.houseFee, "lucky_fee_" + drawId, {
-      gameId: drawId, type: "lucky-draw", pot: finalDraw.pot || pay.pot,
-      ts, uid: winnerUid, username: finalDraw.winnerName || ""
-    }).catch(() => {});
+  if (finalDraw.houseFee > 0 &&
+      !(await creditHouseFee(finalDraw.houseFee,
+        "lucky_fee_" + drawId, {
+          gameId: drawId, type: "lucky-draw",
+          pot: finalDraw.pot || pay.pot, ts, uid: winnerUid,
+          username: finalDraw.winnerName || ""
+        }).catch(() => false))) {
+    toast("🏆 Winner paid — House fee retry pending.");
+    return false;
   }
+  if (winnerPaidOk) await db.ref("luckyDraws/" + drawId)
+    .update({ payoutDone: true }).catch(() => {});
   notifyUser(winnerUid, "🏆", "You won Lucky Draw!",
     "🎟️ " + before.title + " — you won 🪙 " +
     fmtCredits(winnerCoins) + " coins!", "lucky_win",
@@ -10742,8 +11479,9 @@ async function cancelLuckyDraw(btn, drawId) {
     }
     // Prize reserve goes back to Owner on cancel. v24g: failure
     // keeps refundDone false so retry/delete-block still work.
-    if (!(await refundLuckyPrizeReserve(draw, drawId)
-        .catch(() => false))) allRefunded = false;
+    if (luckyPrizeReserved(draw) > 0 &&
+        !(await refundLuckyPrizeReserve(draw, drawId)
+          .catch(() => false))) allRefunded = false;
     // House-income draws already paid ticket coins to the
     // Owner on each buy; refunding buyers must claw that income
     // back (negative house-bank entry, idempotent) so a cancel
@@ -11135,10 +11873,35 @@ async function grabRedEnvelope(envId) {
     const snap = await db.ref("redEnvelopes/" + envId).once("value");
     if (!snap.exists()) return toast("🧧 Envelope not found.");
     const before = snap.val();
+    // v24j: PM envelope only for its receiver; room envelope
+    // only while in that room (open tab counts).
+    const ctx = before.context || {};
+    if (ctx.kind === "pm" && ctx.uid && ctx.uid !== myUid &&
+        before.senderUid !== myUid)
+      return toast("🧧 This envelope is for someone else.");
+    if (ctx.kind === "room" && ctx.roomId &&
+        !(currentRoom && currentRoom.id === ctx.roomId) &&
+        !chatTabs.some(t => t && t.kind === "room" &&
+          t.room && t.room.id === ctx.roomId))
+      return toast("🧧 Join that room to grab this envelope.");
     const check = redEnvelopeGrabCheck(before, myUid, now());
     if (!check.ok) {
       if (check.reason === "expired")
         await settleExpiredRedEnvelope(envId).catch(() => {});
+      if (check.reason === "grabbed") {
+        const amt = Number(check.amount) || 0;
+        if (amt > 0 && !(await creditUserOnce(myUid, amt, 0,
+            "red_grab_" + envId + "_" + myUid,
+            { type: "red_envelope_grab",
+              label: "🧧 Red Envelope grabbed from " +
+                (before.senderName || "friend") })))
+          await queuePendingCoinCredit(myUid, {
+            id: "red_grab_" + envId + "_" + myUid,
+            ledgerKey: "red_grab_" + envId + "_" + myUid,
+            amount: amt,
+            history: { type: "red_envelope_grab",
+              label: "🧧 Red Envelope grabbed" }, ts: now() });
+      }
       toast(check.reason === "grabbed"
         ? "✓ You already grabbed 🪙 " + fmtCredits(check.amount)
         : check.reason === "sender" ? "🧧 Your own envelope — others grab it!"
@@ -11403,6 +12166,7 @@ async function completePendingEmailChange() {
     // to the pending email meanwhile — no lockout).
     const updates = {};
     updates["users/" + myUid + "/email"] = pending;
+    updates["users/" + myUid + "/emailChangedAt"] = serverNow();
     updates["users/" + myUid + "/pendingEmail"] = null;
     updates["users/" + myUid + "/pendingEmailSetAt"] = null;
     updates["users/" + myUid + "/pendingEmailSetBy"] = null;
@@ -11870,7 +12634,7 @@ async function moveHouseBank(amount, key, entry, opts) {
         if (appliedEntries.length > 1000)
           appliedEntries.slice(0, appliedEntries.length - 1000)
             .forEach(([k, v]) => {
-              if (!v || !v.ts || now() - v.ts > 90 * 86400000)
+              if (v && v.ts && now() - v.ts > 90 * 86400000)
                 delete next.appliedKeys[k];
             });
         next.updatedAt = now();
@@ -12150,7 +12914,7 @@ async function maybeClaimReferralReward(user) {
   // No retroactive rewards: only accounts created with this system.
   if ((me.createdAt || 0) < REFERRAL_SINCE) return;
   // New user must have verified their email first.
-  if (!(user && user.emailVerified) && me.emailVerified !== true) return;
+  if (!(user && user.emailVerified)) return; // Auth proof only
   const code = normalizeReferralCode(me.referral);
   if (!code) return;
   // Resolve referrer (signup record first, else usernames lookup).
@@ -26256,15 +27020,19 @@ async function escrowReserve(order) {
   const guardRef = db.ref("users/" + order.sellerUid +
     "/escrowOrders/" + order.id);
   await guardRef.once("value").catch(() => null);
-  let claimed = false, existingState = "";
+  let claimed = false, existingState = "", existingCycle = 0;
+  const cycle = (Number(order.escrowCycle) || 0) + 1;
   const claim = await guardRef.transaction(cur => {
     if (cur) {
       claimed = false;
       existingState = typeof cur === "object" ? (cur.state || "") : "debited";
+      existingCycle = typeof cur === "object"
+        ? Number(cur.cycle) || 0 : 0;
       return cur;
     }
     claimed = true;
-    return { amount: order.totalCoins, state: "claimed", ts: now() };
+    return { amount: order.totalCoins, state: "claimed",
+      cycle, ts: now() };
   }).catch(() => null);
   if (!claim || !claim.committed) return { ok: false, balanceAfter: null };
   if (!claimed) {
@@ -26274,7 +27042,7 @@ async function escrowReserve(order) {
       return { ok: false, balanceAfter: null, unfunded: true };
     const snap = await db.ref("users/" + order.sellerUid + "/credits")
       .once("value").catch(() => null);
-    return { ok: true,
+    return { ok: true, cycle: existingCycle || cycle,
       balanceAfter: snap ? Number(snap.val()) || 0 : null };
   }
   const debit = await db.ref("users/" + order.sellerUid + "/credits")
@@ -26293,7 +27061,7 @@ async function escrowReserve(order) {
   await db.ref("users/" + order.sellerUid + "/escrowCoins")
     .transaction(cur => (Number(cur) || 0) + order.totalCoins,
       null, false).catch(() => {});
-  return { ok: true,
+  return { ok: true, cycle,
     balanceAfter: Number(debit.snapshot.val()) || 0 };
 }
 async function escrowTake(order) {
@@ -26318,8 +27086,10 @@ async function escrowTake(order) {
   return true;
 }
 async function escrowRefundToSeller(order) {
+  const cyc = Number(order.escrowCycle) || 0;
   const credited = await creditUserOnce(order.sellerUid,
-    order.totalCoins, 0, "escrow_refund_" + order.id,
+    order.totalCoins, 0,
+    "escrow_refund_" + order.id + (cyc ? "_" + cyc : ""),
     { type: "refund",
       label: "↩️ Escrow refunded (coin order with " +
         order.buyerName + ")" });
@@ -26332,8 +27102,10 @@ async function rollbackOrderSellerLimits(order) {
   if (!order.limitDate) return;
   // Idempotent: one rollback per order, retries cannot eat
   // later legitimate seller usage.
+  const cyc = Number(order.escrowCycle) || 0;
   const claim = await claimLedgerKey(order.sellerUid,
-    "order_limit_rollback_" + order.id, { amount: 0, xp: 0 })
+    "order_limit_rollback_" + order.id + (cyc ? "_" + cyc : ""),
+    { amount: 0, xp: 0 })
     .catch(() => "pending");
   if (claim !== "claimed") return;
   const ref = db.ref("users/" + order.sellerUid + "/sellerTransferUsage");
@@ -26349,7 +27121,8 @@ async function rollbackOrderSellerLimits(order) {
     return next;
   }).catch(() => {});
   await finishLedgerKey(order.sellerUid,
-    "order_limit_rollback_" + order.id).catch(() => {});
+    "order_limit_rollback_" + order.id + (cyc ? "_" + cyc : ""))
+    .catch(() => {});
 }
 async function escrowReleaseToBuyer(order, resolverName) {
   const credited = await creditUserOnce(order.buyerUid,
@@ -26504,7 +27277,8 @@ async function transitionCoinOrder(orderId, action, btn, note) {
         const today = nepalDateStr(now());
         const patch = { status: "accepted", acceptedAt: now(),
           expiresAt: now() + COIN_ORDER_TIMEOUT_MS,
-          escrowReserved: true, limitDate: today,
+          escrowReserved: true, escrowCycle: escrow.cycle || 0,
+          limitDate: today,
           limitMonth: today.slice(0, 7), settleFrom: null,
           settleAction: null, settlingAt: null };
         await db.ref("coinOrders/" + orderId).update(patch);
@@ -26516,6 +27290,7 @@ async function transitionCoinOrder(orderId, action, btn, note) {
         if (escrowReserved) {
           const today0 = nepalDateStr(now());
           await escrowRefundToSeller({ ...order,
+            escrowCycle: (Number(order.escrowCycle) || 0) + 1,
             limitDate: today0, limitMonth: today0.slice(0, 7) })
             .catch(() => false);
         }
@@ -26797,13 +27572,24 @@ async function buildMpinRecord(pin, question, answer) {
 }
 function normalizeMpinRecord(rec) {
   if (!rec || typeof rec !== "object") return rec;
-  return { ...rec, hash: rec.hash || rec.pinHash || "",
-    salt: rec.salt || rec.pinSalt || "" };
+  const out = { hash: rec.hash || rec.pinHash || "",
+    salt: rec.salt || rec.pinSalt || "",
+    question: rec.question || "",
+    answerHash: rec.answerHash || "",
+    answerSalt: rec.answerSalt || "" };
+  if (Number(rec.createdAt) > 0) out.createdAt = Number(rec.createdAt);
+  return out;
 }
 function validMpinRecord(rec) {
   const r = normalizeMpinRecord(rec);
-  return !!(r && typeof r === "object" && r.hash && r.salt &&
-    r.question && r.answerHash && r.answerSalt);
+  // v24j: mirror rules v16 lengths; short fallback hashes are
+  // malformed and must be reset, never migrated/readable forever.
+  return !!(r && typeof r === "object" &&
+    String(r.hash).length >= 32 && String(r.hash).length <= 200 &&
+    String(r.salt).length >= 8 && r.question &&
+    String(r.answerHash).length >= 32 &&
+    String(r.answerHash).length <= 200 &&
+    String(r.answerSalt).length >= 8);
 }
 async function loadMpinRecord() {
   try {
@@ -26825,7 +27611,12 @@ async function loadMpinRecord() {
         ? normalizeMpinRecord(legacy.val()) : null;
       if (validMpinRecord(legacyRec)) {
         await db.ref("mpinPrivate/" + uid).set(legacyRec).catch(() => {});
-        await db.ref("users/" + uid + "/mpin").remove().catch(() => {});
+        const check = await db.ref("mpinPrivate/" + uid)
+          .once("value").catch(() => null);
+        if (check && check.exists() &&
+            validMpinRecord(check.val()))
+          await db.ref("users/" + uid + "/mpin").remove()
+            .catch(() => {});
         return legacyRec;
       }
       return { __malformed: true };
@@ -26841,7 +27632,7 @@ async function loadMpinRecord() {
       .once("value").catch(() => null);
     const finalRec = normalizeMpinRecord(finalSnap && finalSnap.exists()
       ? finalSnap.val() : (tx && tx.committed ? rec : null));
-    if (finalRec)
+    if (validMpinRecord(finalRec))
       await db.ref("users/" + uid + "/mpin").remove().catch(() => {});
     return validMpinRecord(finalRec) ? finalRec : { __error: true };
   } catch (e) { return { __error: true }; }
@@ -27113,11 +27904,11 @@ async function refreshTcMpinState() {
   const rec = await loadMpinRecord();
   if (uid !== myUid) return; // account switched mid-load
   tcMpinRecord = rec;
-  if (tcMpinRecord && tcMpinRecord.__error) {
+  if (tcMpinRecord && (tcMpinRecord.__error || tcMpinRecord.__malformed)) {
     $("tc-mpin").disabled = true;
     $("tc-mpin-create-btn").classList.add("hidden");
     const n = $("tc-mpin-note");
-    n.textContent = "🔐 Could not check MPIN — check connection, close and reopen.";
+    n.textContent = tcMpinRecord.__malformed ? "🔐 MPIN record needs reset — Settings → MPIN." : "🔐 Could not check MPIN — check connection, close and reopen.";
     n.classList.remove("hidden");
     return;
   }
@@ -27939,27 +28730,52 @@ function init() {
   $("contest-refresh-btn").addEventListener("click", () =>
     renderContests(true));
   $("contest-create-btn").addEventListener("click", createContest);
-  $("menu-ad-banner").addEventListener("click", adBannerTap);
-  $("menu-ad-edit-btn").addEventListener("click", () =>
-    openAdBannerModal(true));
-  $("ad-banner-photo-btn").addEventListener("click", () =>
-    $("ad-banner-input").click());
-  $("ad-banner-input").addEventListener("change", async (e) => {
+  const onAd = (id, ev, fn) => { const el = $(id);
+    if (el) el.addEventListener(ev, fn); };
+  onAd("menu-ad-banner", "click", adBannerTap);
+  onAd("menu-ad-book-btn", "click", () => openAdBannerModal(false));
+  onAd("menu-ad-edit-btn", "click", () => openAdBannerModal(true));
+  onAd("ad-banner-photo-btn", "click", () => {
+    const inp = $("ad-banner-input"); if (inp) inp.click(); });
+  onAd("ad-banner-input", "change", async (e) => {
     const f = e.target.files && e.target.files[0]; e.target.value = "";
     if (!f) return;
     try { adPhotoData = await compressProfilePhoto(f, "contest");
       paintAdPhotoPreview(); }
     catch (err) { toast("Could not add image. Try another."); }
   });
-  $("ad-banner-photo-remove").addEventListener("click", () => {
+  onAd("ad-banner-photo-remove", "click", () => {
     adPhotoData = ""; paintAdPhotoPreview();
   });
-  $("ad-save-btn").addEventListener("click", saveAdBanner);
+  onAd("ad-save-btn", "click", saveAdBanner);
   const adNewBtn = $("ad-new-btn");
   if (adNewBtn) adNewBtn.addEventListener("click", () => {
     if (canManageAds()) fillAdForm(null);
   });
-  $("ad-delete-btn").addEventListener("click", deleteAdBanner);
+  onAd("ad-delete-btn", "click", deleteAdBanner);
+  document.querySelectorAll("[data-ad-tab]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      showAdManagerTab(btn.dataset.adTab)));
+  onAd("ad-booking-photo-btn", "click", () => {
+    const inp = $("ad-booking-input"); if (inp) inp.click(); });
+  onAd("ad-booking-input", "change", async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try { adBookingPhotoData = await compressProfilePhoto(f, "contest");
+      paintAdBookingPhoto(); }
+    catch (err) { toast("Could not add image. Try another."); }
+  });
+  onAd("ad-booking-photo-remove", "click", () => {
+    adBookingPhotoData = ""; paintAdBookingPhoto();
+  });
+  onAd("ad-booking-submit-btn", "click", submitAdBooking);
+  onAd("ad-report-copy-btn", "click", async () => {
+    if (!canManageAds()) return;
+    try {
+      await navigator.clipboard.writeText(adReportText(adBannerItems));
+      toast("📋 Ad report copied");
+    } catch (e) { toast("Could not copy report."); }
+  });
   $("contest-banner-btn").addEventListener("click", () =>
     $("contest-banner-input").click());
   $("contest-banner-input").addEventListener("change", (e) => {
@@ -27994,9 +28810,16 @@ function init() {
     setupFriendOnlineWatcher();
     toast(on ? "🟢 Friend online alerts on" : "⚪ Friend online alerts off");
   });
-  document.querySelectorAll("[data-theme-choice]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      setThemeChoice(btn.dataset.themeChoice)));
+  // Manual theme picks only, scoped to the Settings picker.
+  // Blur after picking so a focused card cannot be re-activated
+  // later by Enter/Space while opening tabs or navigating.
+  document.querySelectorAll(
+    "#settings-theme-picker [data-theme-choice]").forEach(btn =>
+    btn.addEventListener("click", (e) => {
+      setThemeChoice(btn.dataset.themeChoice,
+        { manual: true, event: e });
+      btn.blur();
+    }));
   prefToggle("settings-footprints", (on) => {
     hcPrefs.footprints = on;
     toast(on ? "👣 Footprints on" : "👣 Footprints off");
@@ -28083,8 +28906,12 @@ function init() {
   }
   // Last-chance save when tab is hidden/closed (refresh included).
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") saveViewState();
-    else if (me && myUid && !loggingOut) {
+    if (document.visibilityState === "hidden") {
+      hideThemeToast(); // never resurrect on return/new tab
+      saveViewState();
+    } else if (me && myUid && !loggingOut) {
+      hideExpiredToast();
+      hideThemeToast();
       checkDailyStreak().catch(() => {}); // reopened on a new day
       processHouseBankQueue().catch(() => {});
       sweepEndedContests().catch(() => {});
