@@ -1,17 +1,17 @@
-/* HeyChum service worker v24j.
+/* HeyChum service worker v24k.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v24j";
-const CACHE = "heychum-v24j-" +
+const HC_SW_VERSION = "v24k";
+const CACHE = "heychum-v24k-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261223v24j",
-  "styles.css?v=20261223v24j",
+  "app.js?v=20261223v24k",
+  "styles.css?v=20261223v24k",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -40,6 +40,13 @@ async function hcVerifiedAdd(cache, u) {
     if (!t.includes("HeyChum styles " + HC_SW_VERSION))
       throw new Error("stale styles.css during deploy");
   }
+  if (u === "./" || String(u).includes("index.html")) {
+    // v24k: never precache a stale shell as the new version —
+    // install fails instead and the old worker keeps serving.
+    const t = await res.clone().text();
+    if (!t.includes(HC_SW_VERSION))
+      throw new Error("stale index.html during deploy");
+  }
   await cache.put(u, res);
 }
 self.addEventListener("install", (event) => {
@@ -67,6 +74,12 @@ self.addEventListener("activate", (event) => {
 });
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  // v24k: page asks the WAITING worker its version so the
+  // update-dismiss key is per worker version, not per page.
+  if (event.data && event.data.type === "HC_VERSION_QUERY" &&
+      event.ports && event.ports[0])
+    event.ports[0].postMessage(
+      { type: "HC_VERSION", version: HC_SW_VERSION });
 });
 async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(CACHE);
@@ -101,8 +114,25 @@ async function cacheFirst(request) {
   const cached = await cache.match(request);
   if (cached) return cached;
   const fresh = await fetch(request);
-  if (fresh && fresh.ok)
-    cache.put(request, fresh.clone()).catch(() => {});
+  if (fresh && fresh.ok) {
+    // v24k: verify version markers before caching app assets.
+    // During deploy propagation a ?v=<new> URL can still return
+    // the old file; caching it would poison this version's
+    // cache until the next deploy. Serve it, but do not store.
+    let cacheable = true;
+    try {
+      const path = new URL(request.url).pathname;
+      if (/\/app\.js$/.test(path)) {
+        const t = await fresh.clone().text();
+        cacheable = t.includes('HC_VERSION = "' + HC_SW_VERSION + '"');
+      } else if (/\/styles\.css$/.test(path)) {
+        const t = await fresh.clone().text();
+        cacheable = t.includes("HeyChum styles " + HC_SW_VERSION);
+      }
+    } catch (e) { cacheable = false; }
+    if (cacheable)
+      cache.put(request, fresh.clone()).catch(() => {});
+  }
   return fresh;
 }
 self.addEventListener("fetch", (event) => {
