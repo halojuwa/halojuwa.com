@@ -3913,3 +3913,21 @@ html[data-theme="light-cream"] .practice-my-bets{background:rgba(255,255,255,.75
 html[data-theme="light-cream"] .practice-in{color:#9a6200}
 @media(max-width:430px){.practice-picks{grid-template-columns:repeat(3,minmax(0,1fr))}.practice-wallet{grid-template-columns:1fr 1fr 1fr;gap:5px}.practice-wallet span{padding:7px 5px;font-size:12px}.practice-wallet b{font-size:13px}}
 @media(max-width:360px){.practice-picks{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-betbar{grid-template-columns:1fr}.practice-bet-row{flex-direction:column;gap:2px}.practice-bet-row b{text-align:left}}
+
+/* v24e small-error audit */
+.busy-chip{max-width:calc(100vw - 54px - 40px)}
+.practice-my-bets{max-height:220px;overflow-y:auto}
+html[data-theme="light-cream"] .brand-hey{color:#5b3a08}
+html[data-theme="light-cream"] .rail-item.active,
+html[data-theme="light-cream"] .rail-item.active .rail-label{color:#5b3a08}
+html[data-theme="light-cream"] .notif-hero p{color:#6b4a12}
+
+/* v24g final-check fixes */
+html[data-theme="light-cream"] .me-name{color:#4a2c05}
+html[data-theme="light-cream"] .home-actions .btn-soft{color:#4a2c05;background:rgba(91,58,8,.14)}
+html[data-theme="light-cream"] .rail-nav .main-tab.active,
+html[data-theme="light-cream"] .rail-nav .chat-tab.active{color:#5b3a08}
+@media (max-width:430px){.theme-picker{grid-template-columns:repeat(2,1fr)}}
+.theme-card b{overflow-wrap:normal;word-break:normal}
+.winner-prize{white-space:normal}
+#menu-play-hint{width:100%;text-align:left;margin:8px 0}

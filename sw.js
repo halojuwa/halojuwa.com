@@ -1,16 +1,16 @@
-/* HeyChum service worker v24d.
+/* HeyChum service worker v24g.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const CACHE = "heychum-v24d-" +
+const CACHE = "heychum-v24g-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261223v24d",
-  "styles.css?v=20261223v24d",
+  "app.js?v=20261223v24g",
+  "styles.css?v=20261223v24g",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -28,7 +28,7 @@ const STATIC = [
 self.addEventListener("install", (event) => {
   const CORE = STATIC.filter((u) =>
     u === "./" || u === "index.html" || u.startsWith("app.js") ||
-    u.startsWith("styles.css") || u.includes("firebasejs"));
+    u.startsWith("styles.css"));
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await Promise.all(CORE.map((u) => cache.add(u)));
@@ -54,7 +54,9 @@ self.addEventListener("message", (event) => {
 async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(CACHE);
   try {
-    const fresh = await fetch(request);
+    const fresh = await Promise.race([fetch(request),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("timeout")), 8000))]);
     if (fresh && fresh.ok) {
       // Canonical shell key: ?ref=/?post= must not grow cache.
       const key = request.mode === "navigate" ? "index.html" : request;
