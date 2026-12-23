@@ -1,16 +1,16 @@
-/* HeyChum service worker v24c.
+/* HeyChum service worker v24d.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const CACHE = "heychum-v24c-" +
+const CACHE = "heychum-v24d-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261223v24c",
-  "styles.css?v=20261223v24c",
+  "app.js?v=20261223v24d",
+  "styles.css?v=20261223v24d",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -38,10 +38,13 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    const otherCache = "heychum-v24c-" +
-      (self.location.pathname.includes("/chat/") ? "root" : "chat") + "-static";
+    // Only delete THIS scope's old caches: root activating must
+    // never delete /chat/ cache under its live worker (or reverse).
+    const scopeSuffix = self.location.pathname.includes("/chat/")
+      ? "-chat-static" : "-root-static";
     await Promise.all(keys.filter((k) => k.startsWith("heychum-") &&
-      k !== CACHE && k !== otherCache).map((k) => caches.delete(k)));
+      k.endsWith(scopeSuffix) && k !== CACHE)
+      .map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -53,7 +56,9 @@ async function networkFirst(request, fallbackUrl) {
   try {
     const fresh = await fetch(request);
     if (fresh && fresh.ok) {
-      cache.put(request, fresh.clone()).catch(() => {});
+      // Canonical shell key: ?ref=/?post= must not grow cache.
+      const key = request.mode === "navigate" ? "index.html" : request;
+      cache.put(key, fresh.clone()).catch(() => {});
       return fresh;
     }
     if (fresh && fresh.status >= 500) throw new Error("server");
