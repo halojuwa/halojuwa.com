@@ -17,6 +17,49 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
+const HC_VERSION = "v24a";
+/* v24a Owner Error Log: capture errors early, keep a local ring,
+   and (signed-in) push a small safe record for the Owner.
+   Never saves passwords, MPINs or message text. */
+const HC_ERROR_KEY = "heychum-error-log-v1";
+let hcErrorLastAt = 0, hcErrorCount = 0;
+function hcSafeErrText(v, max) {
+  return String(v == null ? "" : v)
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    .replace(/\b\d{4,6}\b(?=.*(?:mpin|pin|password|code))/gi, "[hidden]")
+    .slice(0, max || 300);
+}
+function hcLogError(kind, message, source) {
+  try {
+    const at = Date.now();
+    if (at - hcErrorLastAt < 1000 && ++hcErrorCount > 5) return;
+    if (at - hcErrorLastAt >= 1000) hcErrorCount = 0;
+    hcErrorLastAt = at;
+    const rec = { at, kind: hcSafeErrText(kind, 40),
+      message: hcSafeErrText(message, 300),
+      source: hcSafeErrText(source, 160),
+      view: (typeof currentViewName !== "undefined" ? currentViewName : ""),
+      version: HC_VERSION,
+      ua: hcSafeErrText(navigator.userAgent, 120) };
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(HC_ERROR_KEY) || "[]"); } catch (e) {}
+    list.unshift(rec);
+    localStorage.setItem(HC_ERROR_KEY, JSON.stringify(list.slice(0, 50)));
+    if (typeof myUid !== "undefined" && myUid && typeof me !== "undefined" && me) {
+      rec.uid = myUid; rec.username = hcSafeErrText(me.username, 40);
+      db.ref("ownerOnly/errorLogs").push(rec).catch(() => {});
+    }
+  } catch (e) { /* error log must never break the app */ }
+}
+window.addEventListener("error", (e) => {
+  if (e && e.target && e.target !== window && e.target.tagName)
+    return hcLogError("resource", e.target.tagName + " failed to load",
+      e.target.src || e.target.href || "");
+  hcLogError("error", (e && e.message) || "Unknown error",
+    ((e && e.filename) || "") + ":" + ((e && e.lineno) || ""));
+});
+window.addEventListener("unhandledrejection", (e) =>
+  hcLogError("promise", (e && e.reason && e.reason.message) || e.reason, ""));
 
 /* ---------------- Static data ---------------- */
 /* Room structure (owner direction 2026-12-18): country rooms +
@@ -2396,7 +2439,7 @@ const loading = (on) => $("loading").classList.toggle("hidden", !on);
    (offline = appear offline; real presence still tracked). */
 const PREFS_KEY = "heychum_prefs_v1";
 function loadPrefs() {
-  const d = { notifications: true, sound: true, theme: "dark",
+  const d = { notifications: true, sound: true, theme: "auto",
     footprints: true, friendOnline: false, chatStyle: "comfortable", chatFont: "medium",
     chatBg: "navy", gameDisplay: "full" };
   try {
@@ -2409,9 +2452,119 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(hcPrefs)); }
   catch (e) { /* private mode: pref lasts this session only */ }
 }
+/* v24a theme picker: Auto seasonal by month + manual override.
+   Auto: Dec-Feb Winter Lantern, Mar-May Spring Bazaar,
+   Jun-Aug Monsoon Lane, Sep-Nov Night Bazaar (Dashain/Tihar).
+   Manual choice always wins until user picks Auto again.
+   Saved per device (prefs) + per user (local map + profile
+   appTheme, best-effort) so it follows the account. */
+const HC_THEMES = [
+  { id: "auto", name: "Auto seasonal", icon: "🗓️",
+    sub: "Changes by month" },
+  { id: "night-bazaar", name: "Night Bazaar", icon: "🪔",
+    sub: "Deep green + marigold" },
+  { id: "winter-lantern", name: "Winter Lantern", icon: "❄️",
+    sub: "Navy night + warm lantern" },
+  { id: "spring-bazaar", name: "Spring Bazaar", icon: "🌸",
+    sub: "Fresh green + blossom" },
+  { id: "monsoon-lane", name: "Monsoon Lane", icon: "🌧️",
+    sub: "Rain teal + silver" },
+  { id: "light-cream", name: "Light Cream", icon: "☀️",
+    sub: "Bright cream, easy day" }
+];
+const HC_THEME_IDS = HC_THEMES.map(t => t.id);
+function normalizeThemeChoice(v) {
+  if (v === "dark") return "night-bazaar";   // legacy toggle
+  if (v === "light") return "light-cream";   // legacy toggle
+  return HC_THEME_IDS.includes(v) ? v : "auto";
+}
+function seasonalThemeForMonth(month) { // month 0-11
+  if (month === 11 || month <= 1) return "winter-lantern";
+  if (month >= 2 && month <= 4) return "spring-bazaar";
+  if (month >= 5 && month <= 7) return "monsoon-lane";
+  return "night-bazaar";
+}
+function resolveTheme(choice, date) {
+  const c = normalizeThemeChoice(choice);
+  return c === "auto"
+    ? seasonalThemeForMonth((date || new Date()).getMonth()) : c;
+}
+function themeName(id) {
+  const t = HC_THEMES.find(x => x.id === id);
+  return t ? t.icon + " " + t.name : id;
+}
+const THEME_BY_USER_KEY = "heychum_theme_by_user_v1";
+function loadThemeByUser() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(THEME_BY_USER_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch (e) { return {}; }
+}
+function saveThemeForUser(uid, choice) {
+  if (!uid) return;
+  try {
+    const map = loadThemeByUser();
+    map[uid] = choice;
+    localStorage.setItem(THEME_BY_USER_KEY, JSON.stringify(map));
+  } catch (e) { /* private mode */ }
+}
 function applyTheme() {
-  document.documentElement.dataset.theme =
-    hcPrefs.theme === "light" ? "light" : "dark";
+  hcPrefs.theme = normalizeThemeChoice(hcPrefs.theme);
+  const resolved = resolveTheme(hcPrefs.theme);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themeChoice = hcPrefs.theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", {
+    "night-bazaar": "#06231d", "winter-lantern": "#0a1633",
+    "spring-bazaar": "#123524", "monsoon-lane": "#0b2b33",
+    "light-cream": "#fdf3df" }[resolved] || "#06231d");
+  renderThemePicker();
+  return resolved;
+}
+function setThemeChoice(choice) {
+  hcPrefs.theme = normalizeThemeChoice(choice);
+  savePrefs();
+  if (myUid) {
+    saveThemeForUser(myUid, hcPrefs.theme);
+    if (me) me.appTheme = hcPrefs.theme;
+    try {
+      db.ref("users/" + myUid + "/appTheme")
+        .set(hcPrefs.theme).catch(() => {});
+    } catch (e) { /* offline: device + per-user local save kept */ }
+  }
+  const resolved = applyTheme();
+  toast(hcPrefs.theme === "auto"
+    ? "🗓️ Auto seasonal: " + themeName(resolved)
+    : themeName(resolved) + " theme");
+}
+/* On login: profile appTheme wins (follows user), else this
+   device's saved choice for that user, else device pref. */
+function applySavedThemeForUser() {
+  const fromProfile = me && HC_THEME_IDS.includes(me.appTheme)
+    ? me.appTheme : null;
+  const fromDevice = myUid ? loadThemeByUser()[myUid] : null;
+  hcPrefs.theme = normalizeThemeChoice(
+    fromProfile || fromDevice || hcPrefs.theme);
+  savePrefs();
+  if (myUid) saveThemeForUser(myUid, hcPrefs.theme);
+  applyTheme();
+}
+function renderThemePicker() {
+  const box = document.getElementById("settings-theme-picker");
+  if (!box) return;
+  const choice = normalizeThemeChoice(hcPrefs.theme);
+  const resolved = resolveTheme(choice);
+  box.querySelectorAll("[data-theme-choice]").forEach(btn => {
+    const on = btn.dataset.themeChoice === choice;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const note = document.getElementById("settings-theme-note");
+  if (note) note.textContent = choice === "auto"
+    ? "Auto now: " + themeName(resolved) +
+      " · Dec–Feb Winter · Mar–May Spring · Jun–Aug Monsoon · Sep–Nov Night Bazaar"
+    : "Manual: " + themeName(resolved) +
+      " · tap Auto seasonal to change by month again";
 }
 const CHAT_STYLES = ["comfortable", "compact"];
 const CHAT_FONTS = ["small", "medium", "large"];
@@ -5620,6 +5773,7 @@ async function enterApp(user) {
   }
   me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
+  applySavedThemeForUser();
   // Record hashed device/IP on login. Existing accounts are
   // grandfathered and login is never blocked by this guard.
   loadCoinControl()
@@ -5842,6 +5996,7 @@ function leaveApp() {
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
+  hcPrefs.theme = "auto"; savePrefs(); applyTheme();
   verifyUser = null; verifyResendUntil = 0;
   if (verifyResendTimer) { clearInterval(verifyResendTimer); verifyResendTimer = null; }
   sentFriendRequests = {}; incomingFriendRequests = {};
@@ -6335,7 +6490,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "settings"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "settings"];
   if (!s) { showView("feed"); return; }
   // v20s: reopen every saved chat tab in the background first
   // (presence + listeners), then show the saved view/active tab.
@@ -6438,8 +6593,154 @@ async function restoreViewState() {
   }
 }
 
+
+/* ---------------- v24a Batch 1: Busy Now, Events, Error Log ---- */
+function busyNowItems(rooms, counts, contests, atTs) {
+  const at = atTs || now();
+  const roomItems = (rooms || []).map(r => ({ kind: "room", id: r.id,
+    icon: r.icon || "💬", title: r.name || r.id,
+    count: Number((counts || {})[r.id]) || 0 }))
+    .filter(x => x.count > 0)
+    .sort((x, y) => y.count - x.count).slice(0, 5);
+  const live = (contests || []).filter(c => c &&
+    contestPhase(c, at) === "live" &&
+    contestVisibleTo(c, myUid, me && me.role));
+  const items = [];
+  if (live.length) items.push({ kind: "contest", icon: "🏆",
+    title: live[0].title || "Contest", count: live.length,
+    sub: live.length + " live" });
+  return items.concat(roomItems);
+}
+function renderBusyNow() {
+  const list = $("busy-now-list"); if (!list) return;
+  const allRooms = ROOMS.concat(Object.keys(customRooms || {})
+    .map(id => normalizeCustomRoom(id, customRooms[id])));
+  const items = busyNowItems(allRooms, roomCounts,
+    (typeof contestListCache !== "undefined" && contestListCache.items) || []);
+  if (!items.length) {
+    list.innerHTML = '<button type="button" class="busy-chip" data-busy-rooms="1">💬 Open Rooms — be first in</button>';
+  } else {
+    list.innerHTML = items.map(x => x.kind === "contest"
+      ? `<button type="button" class="busy-chip busy-live" data-busy-contest="1">🏆 ${esc(x.title)} <b>● ${esc(x.sub)}</b></button>`
+      : `<button type="button" class="busy-chip" data-busy-room="${esc(x.id)}">${esc(x.icon)} ${esc(x.title)} <b>${x.count} online</b></button>`
+    ).join("");
+  }
+  list.querySelectorAll("[data-busy-room]").forEach(b =>
+    b.addEventListener("click", () => {
+      const room = allRooms.find(r => r.id === b.dataset.busyRoom);
+      if (room) openRoom(room);
+    }));
+  const cb = list.querySelector("[data-busy-contest]");
+  if (cb) cb.addEventListener("click", () => showView("contests"));
+  const rb = list.querySelector("[data-busy-rooms]");
+  if (rb) rb.addEventListener("click", () => showView("chatrooms"));
+}
+function eventDayGroup(ts, atTs) {
+  const at = atTs || now();
+  const start = new Date(at); start.setHours(0, 0, 0, 0);
+  const day = 86400000;
+  if (ts < start.getTime() + day) return "Today";
+  if (ts < start.getTime() + 2 * day) return "Tomorrow";
+  if (ts < start.getTime() + 7 * day) return "This week";
+  return "Later";
+}
+function buildEventItems(contests, lucky, announcements, atTs) {
+  const at = atTs || now(); const items = [];
+  (contests || []).forEach(c => {
+    if (!c || !contestVisibleTo(c, myUid, me && me.role)) return;
+    const phase = contestPhase(c, at);
+    if (phase !== "live" && phase !== "upcoming") return;
+    items.push({ kind: "contest", icon: "🏆", live: phase === "live",
+      title: c.title || "Contest",
+      ts: phase === "live" ? (Number(c.endsAt) || at) : (Number(c.startsAt) || at),
+      sub: (phase === "live" ? "Ends" : "Starts") + " · 🪙 " +
+        fmtCredits(contestPrizePool(c)) + " prize pool" });
+  });
+  (lucky || []).forEach(d => {
+    if (!d || d.status !== "open" || (d.endsAt && d.endsAt <= at)) return;
+    items.push({ kind: "lucky", icon: "🎟️", live: true,
+      title: d.title || "Lucky Draw", ts: Number(d.endsAt) || at,
+      sub: "Draw ends · 🪙 " + fmtCredits(d.prize || d.prizePool || 0) + " prize" });
+  });
+  (announcements || []).forEach(x => {
+    if (!x || !x.title) return;
+    const ts = Number(x.startsAt || x.eventAt || 0);
+    if (!ts || ts < at - 3600000) return;
+    items.push({ kind: "announcement", icon: "📣", live: ts <= at,
+      title: x.title, ts, sub: x.body ? String(x.body).slice(0, 80) : "Announcement" });
+  });
+  return items.sort((x, y) => (y.live - x.live) || (x.ts - y.ts));
+}
+function eventTimeText(ts) {
+  try {
+    const nepal = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu",
+      day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(ts);
+    const local = new Intl.DateTimeFormat("en-GB",
+      { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(ts);
+    return "🇳🇵 " + nepal + " Nepal · 📱 " + local + " your time";
+  } catch (e) { return new Date(ts).toLocaleString(); }
+}
+let eventsGen = 0;
+async function renderEvents() {
+  const list = $("events-list"); if (!list) return;
+  const gen = ++eventsGen;
+  list.innerHTML = '<p class="empty-note">Loading events…</p>';
+  const [luckySnap, annSnap] = await Promise.all([
+    db.ref("luckyDraws").limitToLast(50).once("value").catch(() => null),
+    db.ref("announcements").limitToLast(50).once("value").catch(() => null)]);
+  if (gen !== eventsGen || currentViewName !== "events") return;
+  const vals = (snap) => snap && snap.exists()
+    ? Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...(v || {}) })) : [];
+  const items = buildEventItems(
+    (typeof contestListCache !== "undefined" && contestListCache.items) || [],
+    vals(luckySnap), vals(annSnap));
+  if (!items.length) {
+    list.innerHTML = '<p class="empty-note">No events yet. Contests and Lucky Draws will show here.</p>';
+    return;
+  }
+  let lastGroup = "", html = "";
+  items.forEach(x => {
+    const g = x.live ? "🔴 Live now" : eventDayGroup(x.ts);
+    if (g !== lastGroup) { html += `<h3 class="section-title">${esc(g)}</h3>`; lastGroup = g; }
+    html += `<button type="button" class="event-card" data-event-kind="${esc(x.kind)}">
+      <span class="event-icon">${esc(x.icon)}</span>
+      <span class="event-main"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small>
+      <small>${esc(eventTimeText(x.ts))}</small></span><span class="more-chev">›</span></button>`;
+  });
+  list.innerHTML = html;
+  list.querySelectorAll("[data-event-kind]").forEach(b =>
+    b.addEventListener("click", () => {
+      if (b.dataset.eventKind === "contest") showView("contests");
+      else if (b.dataset.eventKind === "lucky") openLuckyDraw("events");
+      else showView("announcements");
+    }));
+}
+let ownerErrorRows = [];
+async function renderOwnerErrorLog() {
+  const list = $("error-log-list"); if (!list) return;
+  if (!isFounder()) { list.innerHTML = ""; return; }
+  list.innerHTML = '<p class="empty-note">Loading errors…</p>';
+  let rows = [];
+  try {
+    const snap = await db.ref("ownerOnly/errorLogs")
+      .orderByChild("at").limitToLast(50).once("value");
+    if (snap.exists()) rows = Object.entries(snap.val() || {})
+      .map(([id, v]) => ({ id, ...(v || {}) }));
+  } catch (e) { /* rules v9 not published yet: local ring below */ }
+  if (!rows.length) {
+    try { rows = JSON.parse(localStorage.getItem(HC_ERROR_KEY) || "[]"); }
+    catch (e) { rows = []; }
+  }
+  ownerErrorRows = rows.sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 50);
+  list.innerHTML = ownerErrorRows.length ? ownerErrorRows.map(r =>
+    `<div class="error-log-row"><b>${esc(r.kind || "error")}</b> ${esc(r.message || "")}
+     <small>${esc(r.username || "unknown")} · ${esc(r.version || "")} · ${esc(r.view || "")} · ${r.at ? esc(new Date(r.at).toLocaleString()) : ""}</small>
+     ${r.source ? `<small>${esc(r.source)}</small>` : ""}</div>`).join("")
+    : '<p class="empty-note">✅ No errors logged.</p>';
+}
+
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "settings"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "settings"];
 let vipReturnView = "menu";
 let luckyReturnView = "menu";
 let sellersReturnView = "menu";
@@ -6475,7 +6776,7 @@ function syncRailActive(name) {
   const meViews = ["menu","profile","user-profile",
     "coin-history","buy-coins","store","vip",
     "lucky-draw","sellers","leaderboard","contests",
-    "announcements","settings"];
+    "announcements","events","settings"];
   const activeId = name === "feed" ? "feed"
     : name === "chatrooms" ? (railPlayLane ? "play" : "chatrooms")
     : name === "friends" || name === "peoples" ? "friends"
@@ -6542,6 +6843,8 @@ function showView(name) {
       renderContests();
     }
     if (name === "announcements") renderAnnouncements();
+    if (name === "events") renderEvents();
+    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); }
     if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
@@ -6930,7 +7233,7 @@ function menuAction(action) {
     leaderboardReturnView = "menu";
     openLeaderboard(true);
   } else if (action === "contests" || action === "announcements" ||
-      action === "settings") {
+      action === "events" || action === "settings") {
     showView(action);
     scrollViewTop();
   } else if (action === "streak") {
@@ -7142,6 +7445,10 @@ function paintContestMenu(items) {
   }
   if (cardSub) cardSub.textContent = st.liveCount
     ? st.liveCount + " live now · Win coins" : "Win coins";
+  if (currentViewName === "feed" && typeof renderBusyNow === "function")
+    renderBusyNow();
+  if (currentViewName === "events" && typeof renderEvents === "function")
+    renderEvents();
 }
 function ensureContestListener() {
   if (!me || !myUid) return;
@@ -10035,7 +10342,7 @@ function renderSettings() {
   set("settings-notifications", hcPrefs.notifications);
   set("settings-friend-online", hcPrefs.friendOnline);
   set("settings-sound", hcPrefs.sound);
-  set("settings-theme", hcPrefs.theme !== "light");
+  renderThemePicker();
   set("settings-footprints", hcPrefs.footprints);
   if ($("settings-username"))
     $("settings-username").textContent = me ? "@" + me.username : "—";
@@ -11055,6 +11362,7 @@ function watchRoomCount(roomId) {
       .forEach(el => { el.textContent = roomCounts[roomId] + " online"; });
     if (currentRoom && currentRoom.id === roomId)
       $("room-online").textContent = roomCounts[roomId] + " online";
+    if (currentViewName === "feed") renderBusyNow();
   });
 }
 /* Favorite rooms: users/{uid}/favRooms/{roomId} = true, kept
@@ -21140,6 +21448,7 @@ function applyAdminModalMode() {
     ? "↻ Refresh users" : "↻ Refresh data";
 }
 async function openAdminPanel() {
+  if (typeof renderOwnerErrorLog === "function") renderOwnerErrorLog();
   if (!requireFounder()) return;
   adminEditMode = "owner";
   applyAdminModalMode();
@@ -26362,8 +26671,27 @@ function init() {
     btn.addEventListener("click", () =>
       setPresenceStatus(btn.dataset.statusSet)));
   $("menu-search").addEventListener("input", filterMenuSearch);
+  const busyBtn = $("busy-events-btn");
+  if (busyBtn) busyBtn.addEventListener("click", () => showView("events"));
+  const errRefresh = $("error-log-refresh");
+  if (errRefresh) errRefresh.addEventListener("click", renderOwnerErrorLog);
+  const errCopy = $("error-log-copy");
+  if (errCopy) errCopy.addEventListener("click", async () => {
+    const text = ownerErrorRows.map(r => [r.at ? new Date(r.at).toISOString() : "",
+      r.username || "", r.version || "", r.view || "", r.kind || "",
+      r.message || "", r.source || ""].join(" | ")).join("\n");
+    try { await navigator.clipboard.writeText(text || "No errors"); toast("📋 Error log copied"); }
+    catch (e) { toast("Copy failed on this phone."); }
+  });
+  const errClear = $("error-log-clear");
+  if (errClear) errClear.addEventListener("click", async () => {
+    if (!isFounder() || !twoTapConfirm(errClear, "⚠️ Tap again to clear")) return;
+    localStorage.removeItem(HC_ERROR_KEY);
+    await db.ref("ownerOnly/errorLogs").remove().catch(() => {});
+    ownerErrorRows = []; renderOwnerErrorLog(); toast("🗑️ Error log cleared");
+  });
   const backToMenu = () => { showView("menu"); scrollViewTop(); };
-  ["contests", "announcements", "settings"].forEach(name => {
+  ["contests", "announcements", "events", "settings"].forEach(name => {
     $(name + "-back-btn").addEventListener("click", backToMenu);
     const closeBtn = $(name + "-close-btn");
     if (closeBtn) closeBtn.addEventListener("click", backToMenu);
@@ -26436,10 +26764,9 @@ function init() {
     hcPrefs.sound = on;
     toast(on ? "🔊 Sound on" : "🔇 Sound off");
   });
-  prefToggle("settings-theme", (dark) => {
-    hcPrefs.theme = dark ? "dark" : "light"; applyTheme();
-    toast(dark ? "🌙 Dark theme" : "☀️ Light theme");
-  });
+  document.querySelectorAll("[data-theme-choice]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      setThemeChoice(btn.dataset.themeChoice)));
   prefToggle("settings-footprints", (on) => {
     hcPrefs.footprints = on;
     toast(on ? "👣 Footprints on" : "👣 Footprints off");
@@ -27189,7 +27516,14 @@ document.addEventListener("DOMContentLoaded", init);
         const updateBtn = $id("pwa-update-btn");
         const dismissBtn = $id("pwa-update-dismiss");
         if (updateBtn) updateBtn.onclick = () => worker.postMessage({ type: "SKIP_WAITING" });
-        if (dismissBtn) dismissBtn.onclick = () => banner.classList.add("hidden");
+        if (dismissBtn) dismissBtn.onclick = () => {
+          banner.classList.add("hidden");
+          try { sessionStorage.setItem("hc-update-dismissed", "1"); } catch (e) {}
+        };
+        try {
+          if (sessionStorage.getItem("hc-update-dismissed"))
+            banner.classList.add("hidden");
+        } catch (e) {}
       };
       if (registration.waiting && navigator.serviceWorker.controller) showUpdate(registration.waiting);
       registration.addEventListener("updatefound", () => {
@@ -27206,7 +27540,7 @@ document.addEventListener("DOMContentLoaded", init);
         window.location.reload();
       });
       // Check for a newer HeyChum hourly + when returning to the app.
-      setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+      setInterval(() => registration.update().catch(() => {}), 15 * 60 * 1000);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) registration.update().catch(() => {});
       });
