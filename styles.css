@@ -1,4 +1,4 @@
-/* HeyChum styles v24j */
+/* HeyChum styles v24k */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -3990,3 +3990,31 @@ html[data-theme="light-cream"] .notif-coin-pill{color:#5c3d00!important;backgrou
 @media (max-width:360px){.ad-banner{padding-right:112px!important}.ad-edit-btn{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .rail-chat-close,.room-bar-btn,.contest-head-btn{min-width:44px;min-height:44px}
 html[data-theme="light-cream"] [style*="#ffd54"]{color:#8a5a00!important}
+
+/* v24k audit layer */
+/* Light Cream: .field hard-codes color-scheme:dark, which made
+   native select/date/scrollbar UI dark on the cream theme. */
+html[data-theme="light-cream"] .field,
+html[data-theme="light-cream"] input,
+html[data-theme="light-cream"] select,
+html[data-theme="light-cream"] textarea{color-scheme:light}
+/* Rail sticky tabs must clear the notch: sticky tops include
+   the safe-area inset (rail padding already does). */
+.rail-nav .main-tab:nth-child(2){top:calc(14px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(3){top:calc(80px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(4){top:calc(146px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(5){top:calc(212px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(6){top:calc(278px + env(safe-area-inset-top))}
+@media(max-width:360px){
+  .rail-nav .main-tab:nth-child(3){top:calc(76px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(4){top:calc(138px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(5){top:calc(200px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(6){top:calc(262px + env(safe-area-inset-top))}
+}
+/* Desktop caps: toast/sheets stay app-column width, never
+   stretch across a wide monitor. */
+.toast{max-width:min(560px,calc(100vw - var(--rail-w) - 24px))}
+body:not(.app-open) .toast{max-width:min(560px,calc(100vw - 24px))}
+.share-sheet{width:min(560px,100%)}
+.chat-more-sheet{max-width:min(560px,calc(100vw - var(--rail-w) - 16px))}
+.modal-card{max-width:min(560px,100%)}
