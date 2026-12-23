@@ -1655,17 +1655,17 @@ button.profile-xp-wrap:active{transform:scale(.98)}
 .settings-toggle:checked { background: var(--pink); }
 .settings-toggle:checked::after { left: 25px; }
 /* Light theme (basic variable swap; gradients stay HeyChum pink) */
-html[data-theme="light"] {
+html[data-theme="light-cream"] {
   --bg: #f2f4fb; --card: #ffffff; --card2: #e8ecfa;
   --field: #e3e8f8; --text: #141a38; --muted: #5b6791;
 }
-html[data-theme="light"] .menu-card,
-html[data-theme="light"] .menu-item,
-html[data-theme="light"] .settings-card,
-html[data-theme="light"] .hc-post-card,
-html[data-theme="light"] .hc-create-box { border-color: rgba(20,26,56,.08); }
-html[data-theme="light"] .menu-status-pill { border-color: rgba(20,26,56,.1); }
-html[data-theme="light"] .menu-status-pill.active {
+html[data-theme="light-cream"] .menu-card,
+html[data-theme="light-cream"] .menu-item,
+html[data-theme="light-cream"] .settings-card,
+html[data-theme="light-cream"] .hc-post-card,
+html[data-theme="light-cream"] .hc-create-box { border-color: rgba(20,26,56,.08); }
+html[data-theme="light-cream"] .menu-status-pill { border-color: rgba(20,26,56,.1); }
+html[data-theme="light-cream"] .menu-status-pill.active {
   background: #141a38; color: #fff; border-color: #141a38;
 }
 
@@ -3299,7 +3299,7 @@ input,select,textarea,button{max-width:100%;min-width:0}
   --radius: 20px;
   --rail-w: 68px;
 }
-html[data-theme="light"] {
+html[data-theme="light-cream"] {
   --bg: #fdf3df; --card: #fffaf0; --card2: #f7ead2;
   --field: #f1e2c4; --text: #17352c; --muted: #5f7a6e;
 }
@@ -3312,7 +3312,7 @@ body {
 a { color: var(--gold); }
 .field:focus { border-color: var(--mint); }
 .field::placeholder { color: #7fb59d; }
-html[data-theme="light"] .field::placeholder { color: #8aa294; }
+html[data-theme="light-cream"] .field::placeholder { color: #8aa294; }
 .btn-primary { box-shadow: 0 10px 24px rgba(255,176,32,.35); color: #2a1503; }
 :focus-visible { outline-color: var(--mint); }
 
@@ -3454,8 +3454,8 @@ html[data-theme="light"] .field::placeholder { color: #8aa294; }
   border: 1px solid rgba(123,240,178,.16);
 }
 .page-title, .section-title { color: #fff8e7; }
-html[data-theme="light"] .page-title,
-html[data-theme="light"] .section-title { color: var(--text); }
+html[data-theme="light-cream"] .page-title,
+html[data-theme="light-cream"] .section-title { color: var(--text); }
 .room-section-title { color: var(--gold); }
 .btn-create-room {
   background: var(--gold); color: #2a1503; border-radius: 16px;
@@ -3470,7 +3470,7 @@ html[data-theme="light"] .section-title { color: var(--text); }
   border: 1.5px solid var(--gold); border-radius: 18px;
   background: #04241d;
 }
-html[data-theme="light"] .menu-coin-card { background: #fff3d6; }
+html[data-theme="light-cream"] .menu-coin-card { background: #fff3d6; }
 .menu-ad-banner {
   background: linear-gradient(120deg, #4a2a05, #7a3b06 60%, #b35c07);
   padding-top: 22px;
@@ -3688,4 +3688,132 @@ body:not(.app-open) .toast{left:50%;max-width:calc(100vw - 24px)}
 
 /* v23e double-check fit: room red pin + light contrast */
 @media (max-width:430px){#room-red-pin-coins{display:none}}
-html[data-theme="light"] .room-section-title,html[data-theme="light"] .menu-section-title{color:#8a5a00}
+html[data-theme="light-cream"] .room-section-title,html[data-theme="light-cream"] .menu-section-title{color:#8a5a00}
+
+/* v24a Batch 1 */
+.busy-now{margin:10px 0 4px}.busy-now-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.busy-events-btn{background:none;border:0;color:var(--accent,#f5b942);font-weight:700;min-height:36px}
+.busy-now-list{display:flex;gap:8px;overflow-x:auto;padding:6px 2px;scrollbar-width:none}
+.busy-now-list::-webkit-scrollbar{display:none}
+.busy-chip{flex:0 0 auto;max-width:78vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid rgba(245,185,66,.45);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:9px 13px;font-size:14px}
+.busy-chip b{color:#3ddc97}.busy-live b{color:#ff6b81}
+.event-card{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:rgba(255,255,255,.06);border:1px solid rgba(245,185,66,.35);color:inherit;border-radius:16px;padding:12px;margin:6px 0;box-sizing:border-box}
+.event-icon{font-size:24px}.event-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.event-main b,.event-main small{overflow-wrap:anywhere}.events-sub{margin:8px 2px}
+.error-log-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.error-log-row{border:1px solid rgba(255,107,129,.35);border-radius:12px;padding:9px 11px;margin:6px 0;overflow-wrap:anywhere}
+.error-log-row small{display:block;opacity:.75;margin-top:3px;overflow-wrap:anywhere}
+@media(max-width:360px){.busy-chip{font-size:13px;padding:8px 11px}.event-card{padding:10px}}
+
+/* v24a theme picker + seasonal themes (face only).
+   Night Bazaar = default palette above. Others swap variables
+   + the hardcoded Night Bazaar surfaces. */
+html[data-theme="winter-lantern"]{
+  --bg:#0a1633;--card:#12224a;--card2:#182c5c;--field:#0e1d40;
+  --text:#f4f7ff;--muted:#a9bde0;--pink:#ff8fa8;--gold:#ffc24d;
+  --mint:#9fd8ff;--teal:#16305e;--blue:#7cc4ff;--green:#5eead4;
+  --grad:linear-gradient(120deg,#ff8fa8 0%,#ffc24d 100%);}
+html[data-theme="spring-bazaar"]{
+  --bg:#123524;--card:#1a4a32;--card2:#215c3f;--field:#173f2b;
+  --text:#f6fff2;--muted:#b5dfc0;--pink:#ff8fb8;--gold:#ffd166;
+  --mint:#a7f3c9;--teal:#1d5c3d;--blue:#6ee7b7;--green:#4ade80;
+  --grad:linear-gradient(120deg,#ff8fb8 0%,#ffd166 100%);}
+html[data-theme="monsoon-lane"]{
+  --bg:#0b2b33;--card:#123c47;--card2:#174b59;--field:#0e333e;
+  --text:#eefaff;--muted:#a5cbd6;--pink:#7dd3fc;--gold:#fbbf24;
+  --mint:#67e8f9;--teal:#155e6b;--blue:#38bdf8;--green:#2dd4bf;
+  --grad:linear-gradient(120deg,#38bdf8 0%,#2dd4bf 100%);}
+html[data-theme="light-cream"]{
+  --pink:#e85d8a;--gold:#b97a06;--mint:#0e7a55;--teal:#0a4a3e;
+  --blue:#0e7a8a;--green:#15803d;
+  --grad:linear-gradient(120deg,#e85d8a 0%,#e8a317 100%);}
+/* hardcoded Night Bazaar surfaces follow the theme */
+html[data-theme="winter-lantern"] #app-header,
+html[data-theme="spring-bazaar"] #app-header,
+html[data-theme="monsoon-lane"] #app-header,
+html[data-theme="light-cream"] #app-header{background:color-mix(in srgb,var(--bg) 94%,transparent);border-bottom-color:color-mix(in srgb,var(--gold) 40%,transparent)}
+html[data-theme="winter-lantern"] .chat-tab-bar.rail-nav,
+html[data-theme="spring-bazaar"] .chat-tab-bar.rail-nav,
+html[data-theme="monsoon-lane"] .chat-tab-bar.rail-nav,
+html[data-theme="light-cream"] .chat-tab-bar.rail-nav{background:linear-gradient(180deg,var(--field),var(--bg));border-right-color:color-mix(in srgb,var(--gold) 40%,transparent)}
+html[data-theme="winter-lantern"] .rail-nav .main-tab,
+html[data-theme="spring-bazaar"] .rail-nav .main-tab,
+html[data-theme="monsoon-lane"] .rail-nav .main-tab,
+html[data-theme="light-cream"] .rail-nav .main-tab{background:var(--bg)}
+html[data-theme="winter-lantern"] .auth-header,
+html[data-theme="spring-bazaar"] .auth-header,
+html[data-theme="monsoon-lane"] .auth-header,
+html[data-theme="light-cream"] .auth-header{background:linear-gradient(160deg,var(--teal),var(--bg) 70%)}
+html[data-theme="winter-lantern"] .home-hero,
+html[data-theme="spring-bazaar"] .home-hero,
+html[data-theme="monsoon-lane"] .home-hero,
+html[data-theme="winter-lantern"] .menu-user-card,
+html[data-theme="spring-bazaar"] .menu-user-card,
+html[data-theme="monsoon-lane"] .menu-user-card,
+html[data-theme="winter-lantern"] .coins-balance-card,
+html[data-theme="spring-bazaar"] .coins-balance-card,
+html[data-theme="monsoon-lane"] .coins-balance-card,
+html[data-theme="winter-lantern"] .notif-hero,
+html[data-theme="spring-bazaar"] .notif-hero,
+html[data-theme="monsoon-lane"] .notif-hero{background:linear-gradient(150deg,var(--card2),var(--field) 78%)}
+html[data-theme="light-cream"] .home-hero,
+html[data-theme="light-cream"] .menu-user-card,
+html[data-theme="light-cream"] .coins-balance-card,
+html[data-theme="light-cream"] .notif-hero{background:linear-gradient(150deg,#fff3d6,#ffe3ec 80%);color:var(--text)}
+html[data-theme="winter-lantern"] .composer,
+html[data-theme="spring-bazaar"] .composer,
+html[data-theme="monsoon-lane"] .composer,
+html[data-theme="light-cream"] .composer,
+html[data-theme="winter-lantern"] .room-pill-bar,
+html[data-theme="spring-bazaar"] .room-pill-bar,
+html[data-theme="monsoon-lane"] .room-pill-bar,
+html[data-theme="light-cream"] .room-pill-bar,
+html[data-theme="winter-lantern"] .chat-header,
+html[data-theme="spring-bazaar"] .chat-header,
+html[data-theme="monsoon-lane"] .chat-header,
+html[data-theme="light-cream"] .chat-header{background:var(--field)}
+html[data-theme="winter-lantern"] .chat-action-bar,
+html[data-theme="spring-bazaar"] .chat-action-bar,
+html[data-theme="monsoon-lane"] .chat-action-bar,
+html[data-theme="light-cream"] .chat-action-bar{background:color-mix(in srgb,var(--field) 97%,transparent)}
+html[data-theme="winter-lantern"] .contest-list-main,
+html[data-theme="spring-bazaar"] .contest-list-main,
+html[data-theme="monsoon-lane"] .contest-list-main,
+html[data-theme="light-cream"] .contest-list-main{background:var(--card)}
+html[data-theme="winter-lantern"] .menu-coin-card,
+html[data-theme="spring-bazaar"] .menu-coin-card,
+html[data-theme="monsoon-lane"] .menu-coin-card{background:var(--field)}
+html[data-theme="winter-lantern"] .page-title,
+html[data-theme="spring-bazaar"] .page-title,
+html[data-theme="monsoon-lane"] .page-title,
+html[data-theme="winter-lantern"] .section-title,
+html[data-theme="spring-bazaar"] .section-title,
+html[data-theme="monsoon-lane"] .section-title{color:var(--text)}
+html[data-theme="winter-lantern"] .room-entry-card,
+html[data-theme="spring-bazaar"] .room-entry-card,
+html[data-theme="monsoon-lane"] .room-entry-card{background:linear-gradient(160deg,color-mix(in srgb,var(--mint) 22%,transparent),var(--card) 65%)}
+html[data-theme="light-cream"] .room-entry-card{background:linear-gradient(160deg,#e6f7ec,#fff3d6 70%)}
+html[data-theme="light-cream"] .room-entry-diyo,
+html[data-theme="light-cream"] .room-entry-welcome,
+html[data-theme="light-cream"] .room-entry-line{color:var(--text)}
+html[data-theme="winter-lantern"] .field::placeholder,
+html[data-theme="spring-bazaar"] .field::placeholder,
+html[data-theme="monsoon-lane"] .field::placeholder{color:var(--muted)}
+/* picker */
+.settings-theme-head{border-bottom:0;padding-bottom:2px}
+.theme-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 14px 4px}
+.theme-card{position:relative;display:flex;flex-direction:column;gap:2px;align-items:flex-start;text-align:left;background:var(--card2);color:var(--text);border:2px solid transparent;border-radius:16px;padding:10px;min-height:96px;cursor:pointer;font:inherit;min-width:0}
+.theme-card b{font-size:13.5px;line-height:1.25;overflow-wrap:anywhere}
+.theme-card small{font-size:11.5px;color:var(--muted);line-height:1.3}
+.theme-card .theme-swatch{display:block;width:100%;height:26px;border-radius:9px;margin-bottom:5px;border:1px solid rgba(127,127,127,.35)}
+.theme-card.active{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.theme-card .theme-check{display:none;position:absolute;top:6px;right:8px;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#2a1503;font-weight:1000;font-size:13px;align-items:center;justify-content:center}
+.theme-card.active .theme-check{display:flex}
+.theme-swatch-auto .theme-swatch{background:linear-gradient(90deg,#0a1633 0 25%,#1d5c3d 25% 50%,#155e6b 50% 75%,#06231d 75%)}
+.theme-swatch-night-bazaar .theme-swatch{background:linear-gradient(120deg,#06231d,#0e5a48 55%,#ffb020)}
+.theme-swatch-winter-lantern .theme-swatch{background:linear-gradient(120deg,#0a1633,#16305e 55%,#ffc24d)}
+.theme-swatch-spring-bazaar .theme-swatch{background:linear-gradient(120deg,#123524,#215c3f 55%,#ff8fb8)}
+.theme-swatch-monsoon-lane .theme-swatch{background:linear-gradient(120deg,#0b2b33,#155e6b 55%,#67e8f9)}
+.theme-swatch-light-cream .theme-swatch{background:linear-gradient(120deg,#fdf3df,#ffe3ec 60%,#e8a317)}
+#settings-theme-note{padding:6px 14px 12px}
+@media(max-width:360px){.theme-picker{grid-template-columns:repeat(2,minmax(0,1fr));padding-left:10px;padding-right:10px}.theme-card{min-height:88px;padding:9px}}
