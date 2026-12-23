@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24j";
+const HC_VERSION = "v24k";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -32,6 +32,23 @@ function watchServerOffsetEarly() {
   } catch (e) {}
 }
 watchServerOffsetEarly();
+/* v24k: date-boundary actions (spin/streak/DOB/poll) must not
+   trust a skewed phone clock. Wait briefly for the server
+   offset; callers abort/retry instead of claiming a wrong day. */
+function waitServerOffset(timeoutMs) {
+  if (hcServerOffsetReady) return Promise.resolve(true);
+  watchServerOffsetEarly();
+  return new Promise(resolve => {
+    const started = Date.now();
+    const tick = () => {
+      if (hcServerOffsetReady) return resolve(true);
+      if (Date.now() - started >= (timeoutMs || 3000))
+        return resolve(false);
+      setTimeout(tick, 100);
+    };
+    tick();
+  });
+}
 /* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
@@ -1117,11 +1134,24 @@ function vipDailyClaimPlan(user, settings, atTs) {
   const vip = vipOf(user, at);
   const today = nepalDateStr(at);
   if (!vip) return { ok: false, reason: "not_vip", today, amount: 0 };
-  if (user && user.vipDailyClaimDate === today)
+  if (user && user.vipDailyClaimDate === today) {
+    // v24k: upgraded later the same Nepal day after claiming a
+    // lower tier — the DIFFERENCE is claimable once per tier
+    // (distinct ledger key), never the full amount again.
+    const claimedTier = VIP_TIERS[user.vipDailyClaimTier];
+    const diff = claimedTier && vip.rank > claimedTier.rank
+      ? vipDailyOf(vip.tier, settings) -
+        vipDailyOf(claimedTier.key, settings) : 0;
+    if (diff > 0)
+      return { ok: true, reason: "upgrade_difference", today, vip,
+        amount: diff,
+        ledgerKey: "vip_daily_" + today + "_upgrade_" + vip.tier };
     return { ok: false, reason: "claimed", today, vip,
       amount: vipDailyOf(vip.tier, settings) };
+  }
   return { ok: true, reason: "", today, vip,
-    amount: vipDailyOf(vip.tier, settings) };
+    amount: vipDailyOf(vip.tier, settings),
+    ledgerKey: "vip_daily_" + today };
 }
 /* Room owner/moderator cannot kick/mute an active VIP;
    Owner/Staff/Admin still can (subject to role hierarchy). */
@@ -1194,7 +1224,9 @@ function luckyPrizeReserved(draw) {
 }
 function luckySettleOwnerDebit(draw) {
   const prize = Math.max(0, Math.floor(Number(draw && draw.prizeCoins) || 0));
-  return luckyPrizeReserved(draw) >= prize && prize > 0 ? 0 : prize;
+  // v24k: a PARTIAL reserve only needs the shortfall debited —
+  // debiting the full prize would charge the reserved part twice.
+  return Math.max(0, prize - luckyPrizeReserved(draw));
 }
 // Solo house bank: Owner delta = bet - payout. Net loss credits
 // Owner, net profit (payout > bet) deducts Owner, bet-back = 0.
@@ -1745,8 +1777,12 @@ function coinOrderTransition(order, action, actorUid, actorRole, atTs) {
         return done("cancelled", { escrow: "refund" });
       return { ok: false, reason: "not_allowed" };
     case "paid":
-      return isBuyer && order.status === "accepted"
-        ? done("paid") : { ok: false, reason: "not_allowed" };
+      // v24k: marking paid after the escrow timeout is not
+      // allowed — the order must expire/refund instead, so a
+      // late "paid" cannot strand escrow past its deadline.
+      return isBuyer && order.status === "accepted" && !timedOut
+        ? done("paid")
+        : { ok: false, reason: timedOut ? "expired" : "not_allowed" };
     case "confirm":
       return isSeller && order.status === "paid"
         ? done("completed", { escrow: "release" })
@@ -2456,7 +2492,10 @@ let expirySweepRunning = false;
 /* ---------------- Helpers ---------------- */
 const $ = (id) => document.getElementById(id);
 const now = () => serverNow(); // v24j: server-synced clock for deadlines + strict timestamps
-const todayStr = () => new Date().toISOString().slice(0, 10);
+/* v24k: Daily Spin day = Nepal date on the server-synced
+   clock (was UTC device date). Callers that claim a day
+   waitServerOffset() first. */
+const todayStr = () => nepalDateStr(serverNow());
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const levelFromXP = (xp) => Math.floor(Math.sqrt((xp || 0) / 100)) + 1;
@@ -5054,7 +5093,7 @@ function fmtShortCoins(n) {
   return fmtCredits(v);
 }
 
-/* Daily streak (v19u): open app daily (LOCAL date) counts,
+/* Daily streak (v19u, v24k Nepal server date): open daily counts,
    miss a day resets to 1. Milestone bonuses ONLY, per
    30-day cycle: day 7=5,000, 14=10,000, 21=15,000,
    30=30,000. After day 30 a new cycle starts while the
@@ -5114,7 +5153,8 @@ function streakCountOf(u, today) {
   const s = (u && u.streak) || {};
   const count = Math.max(0, Math.floor(Number(s.count) || 0));
   if (!count) return 0;
-  const diff = dateDiffDays(s.lastDate, today || localDateStr());
+  const diff = dateDiffDays(s.lastDate,
+    today || nepalDateStr(serverNow())); // v24k Nepal server date
   return (diff == null || diff > 1) ? 0 : count;
 }
 // ROOM_PURE_END
@@ -5181,6 +5221,9 @@ function showAuth(which) {
   $("login-card").classList.toggle("hidden", which !== "login");
   $("signup-card").classList.toggle("hidden", which !== "signup");
   $("verify-card").classList.toggle("hidden", which !== "verify");
+  const completeCard = $("complete-card");
+  if (completeCard)
+    completeCard.classList.toggle("hidden", which !== "complete");
 }
 
 /* ---------------- Email verification ----------------
@@ -5318,11 +5361,27 @@ function dobFromParts(year, month, day, today) {
     return { ok: false, error: "Please choose your date of birth (year, month and day)." };
   if (month < 1 || month > 12 || day < 1 || day > dobDaysInMonth(year, month))
     return { ok: false, error: "That date of birth is not a real date. Please check it." };
-  const nowDate = today ? new Date(today) : new Date();
+  // v24k: "today" is the Nepal date on the server-synced clock.
+  // A YYYY-MM-DD string is parsed as a calendar date directly
+  // (new Date(str) is UTC midnight and shifts a day in western
+  // timezones); Date/timestamp inputs keep local-calendar meaning
+  // for existing callers/tests.
+  let t;
+  const todayStrMatch = typeof today === "string" &&
+    /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  if (todayStrMatch)
+    t = new Date(+todayStrMatch[1], +todayStrMatch[2] - 1,
+      +todayStrMatch[3]);
+  else if (today) {
+    const nowDate = new Date(today);
+    t = new Date(nowDate.getFullYear(), nowDate.getMonth(),
+      nowDate.getDate());
+  } else {
+    const parts = nepalDateStr(serverNow()).split("-").map(Number);
+    t = new Date(parts[0], parts[1] - 1, parts[2]);
+  }
   // Compare calendar dates only, so the 18th birthday itself passes
   // at any time of day and the day before always fails.
-  const t = new Date(nowDate.getFullYear(), nowDate.getMonth(),
-    nowDate.getDate());
   const dob = new Date(year, month - 1, day);
   if (dob > t)
     return { ok: false, error: "Date of birth cannot be in the future." };
@@ -5333,10 +5392,13 @@ function dobFromParts(year, month, day, today) {
     String(day).padStart(2, "0");
   return { ok: true, iso };
 }
-function fillDobSelects() {
-  const ySel = $("su-dob-year"), mSel = $("su-dob-month"), dSel = $("su-dob-day");
-  if (!ySel || !mSel || !dSel) return;
-  const thisYear = new Date().getFullYear();
+function fillDobSelects(prefix) {
+  prefix = prefix || "su";
+  const ySel = $(prefix + "-dob-year"), mSel = $(prefix + "-dob-month"),
+    dSel = $(prefix + "-dob-day");
+  if (!ySel || !mSel || !dSel || ySel.options.length > 1) return;
+  // v24k: newest birth year from the server-synced Nepal date.
+  const thisYear = Number(nepalDateStr(serverNow()).slice(0, 4));
   // 18+ only: the newest selectable birth year is 18 years ago
   // (dobFromParts still checks the exact month/day on submit).
   for (let y = thisYear - 18; y >= 1900; y--) {
@@ -5349,12 +5411,14 @@ function fillDobSelects() {
     o.value = String(i + 1); o.textContent = name;
     mSel.appendChild(o);
   });
-  updateDobDays();
-  ySel.addEventListener("change", updateDobDays);
-  mSel.addEventListener("change", updateDobDays);
+  updateDobDays(prefix);
+  ySel.addEventListener("change", () => updateDobDays(prefix));
+  mSel.addEventListener("change", () => updateDobDays(prefix));
 }
-function updateDobDays() {
-  const ySel = $("su-dob-year"), mSel = $("su-dob-month"), dSel = $("su-dob-day");
+function updateDobDays(prefix) {
+  prefix = prefix || "su";
+  const ySel = $(prefix + "-dob-year"), mSel = $(prefix + "-dob-month"),
+    dSel = $(prefix + "-dob-day");
   if (!ySel || !mSel || !dSel) return;
   const year = Number(ySel.value) || 2000; // leap-safe default length
   const month = Number(mSel.value) || 1;
@@ -5378,13 +5442,19 @@ async function doSignup() {
 }
 async function doSignupInner() {
   authError("signup-error", "");
+  // v24k: 18+ check uses the server-synced Nepal date; a skewed
+  // phone clock must not admit an under-18 or block an adult.
+  if (!(await waitServerOffset(3000)))
+    return authError("signup-error",
+      "Syncing time — check your connection and try again in a second.");
   const username = $("su-username").value.trim().toLowerCase();
   const password = $("su-password").value;
   const email = $("su-email").value.trim().toLowerCase();
   const gender = $("su-gender").value;
   const country = $("su-country").value;
   const dobResult = dobFromParts($("su-dob-year").value,
-    $("su-dob-month").value, $("su-dob-day").value);
+    $("su-dob-month").value, $("su-dob-day").value,
+    nepalDateStr(serverNow()));
   const dob = dobResult.ok ? dobResult.iso : "";
   const referralRaw = $("su-referral").value.trim();
   const referral = normalizeReferralCode(referralRaw);
@@ -5489,6 +5559,69 @@ async function doSignupInner() {
     authError("signup-error", friendlyAuthError(e));
   } finally {
     loading(false);
+  }
+}
+
+/* v24k profile completion gate: an interrupted signup
+   (needsProfileCompletion) cannot enter the app — no rooms,
+   coins, spin or streak — until 18+ DOB + agreement are saved.
+   Rules v18 allow the owner to write dob + clear the flag only
+   while the flag is still true, so DOB cannot be re-edited
+   afterwards through this path. */
+let profileCompletionBusy = false;
+function showProfileCompletion(user) {
+  hideSplash();
+  $("banned-screen").classList.add("hidden");
+  $("app-screen").classList.add("hidden");
+  document.body.classList.remove("app-open");
+  $("auth-screen").classList.remove("hidden");
+  fillDobSelects("pc");
+  const agree = $("pc-agree");
+  if (agree) agree.checked = false;
+  authError("complete-error", "");
+  showAuth("complete");
+}
+async function submitProfileCompletion() {
+  if (profileCompletionBusy) return;
+  const user = auth.currentUser;
+  if (!user || !myUid || user.uid !== myUid)
+    return authError("complete-error",
+      "Please sign in again to finish signup.");
+  profileCompletionBusy = true;
+  const btn = $("complete-btn");
+  if (btn) btn.disabled = true;
+  try {
+    if (!(await waitServerOffset(3000)))
+      return authError("complete-error",
+        "Syncing time — check your connection and try again in a second.");
+    const dobResult = dobFromParts($("pc-dob-year").value,
+      $("pc-dob-month").value, $("pc-dob-day").value,
+      nepalDateStr(serverNow()));
+    if (!dobResult.ok)
+      return authError("complete-error", dobResult.error);
+    if (!$("pc-agree").checked)
+      return authError("complete-error",
+        "Please confirm you are 18 or older and agree to the Terms & Community Rules.");
+    loading(true);
+    try {
+      await db.ref("users/" + myUid).update({
+        dob: dobResult.iso,
+        needsProfileCompletion: false,
+        profileCompletedAt: serverNow()
+      });
+    } finally { loading(false); }
+    if (me) {
+      me.dob = dobResult.iso;
+      me.needsProfileCompletion = false;
+    }
+    toast("✅ Signup finished. Welcome to HeyChum!");
+    await enterApp(user);
+  } catch (e) {
+    authError("complete-error",
+      "Could not save. Check your connection and try again.");
+  } finally {
+    profileCompletionBusy = false;
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -5862,7 +5995,6 @@ async function enterApp(user) {
       createdAt: firebase.database.ServerValue.TIMESTAMP };
     recUpdates["usernames/" + base] = { uid: myUid, email: user.email || "" };
     await db.ref().update(recUpdates);
-    setTimeout(() => toast("Finish signup: add date of birth (18+) in Settings ⚙️"), 800);
   } else {
     me = snap.val();
     if (me.username) {
@@ -5922,6 +6054,13 @@ async function enterApp(user) {
     me.emailVerified = true;
     db.ref("users/" + myUid + "/emailVerified").set(true).catch(() => {});
   }
+  // v24k: interrupted signup stays gated on the completion
+  // screen (18+ DOB + agreement) — the app, coins, spin and
+  // streak are unreachable until it is saved.
+  if (me.needsProfileCompletion === true) {
+    showProfileCompletion(user);
+    return;
+  }
   if (staleEnter()) return;
   verifyUser = null;
   bannedHandling = false;
@@ -5955,6 +6094,10 @@ async function enterApp(user) {
     me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
     if (me.banned) { handleBannedAccount(); return; }
+    if (me.needsProfileCompletion === true) {
+      showProfileCompletion(auth.currentUser);
+      return;
+    }
     renderMe();
     if (!canEditUsers()) $("admin-modal").classList.add("hidden");
   });
@@ -6096,7 +6239,8 @@ function leaveApp() {
     try { multiIpAccountsRef.off(); } catch(e){} multiIpAccountsRef = null;
   }
   if (typeof clearMpinSession === "function") clearMpinSession();
-  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-pin","mpin-confirm","mpin-answer","pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-new","mpin-confirm","mpin-answer","mpin-entry","mpin-forgot-answer","pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  { const eb = $("mpin-email-btn"); if (eb) eb.href = "#"; }
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
   document.body.classList.remove("app-open");
   railPlayLane = false;
@@ -7078,7 +7222,7 @@ function stopDailyPollListener() {
 const DAILY_POLL_REWARD = 20000;
 async function claimDailyPollReward(date, uid) {
   uid = uid || myUid;
-  if (!uid || uid !== myUid || !me) return "failed";
+  if (!uid || uid !== myUid || !me || me.banned) return "failed";
   const key = "daily_poll_" + String(date).replace(/-/g, "") + "_" + uid;
   // creditUserOnce ledger is idempotent: first successful claim
   // pays 20,000 once per Nepal day; vote changes/re-taps/retries
@@ -7100,7 +7244,7 @@ async function claimDailyPollReward(date, uid) {
   return me.credits > before ? "paid" : "already";
 }
 async function voteDailyPoll(pick) {
-  if (!myUid || dailyPollBusy) return;
+  if (!myUid || dailyPollBusy || !ensureNotBanned()) return;
   if (!hcServerOffsetReady) {
     toast("🗳️ Syncing time — try again in a second");
     watchServerOffsetEarly(); return;
@@ -7567,6 +7711,36 @@ let winnerWallReturnView = "menu", settingsReturnView = "menu";
    closes any open panel first — tapping home/menu/a tab
    while Owner or Merchant panel is open now actually leaves it
    instead of navigating underneath the panel. */
+/* v24k central layer close: every close path (Escape, Android
+   Back via Escape, backdrop, data-close, closeAllModals) goes
+   through here so guards/cleanup cannot be bypassed. Premium
+   and red overlays are singletons — HIDE, never remove, or the
+   next gift/envelope crashes on a missing node. */
+function closeModalLayer(top) {
+  if (!top) return;
+  if (top.id === "mpin-modal" && typeof closeMpin === "function")
+    closeMpin(false); // resolve awaiting flow, never hang MPIN
+  else if (top.id === "transfer-coins-modal" &&
+      typeof closeTransferCoins === "function")
+    closeTransferCoins(); // busy guard + MPIN field clear
+  else if (top.id === "comments-modal" &&
+      typeof closeComments === "function")
+    closeComments(); // detach comment listener
+  else if (top.id === "contest-popup" &&
+      typeof closeContestPopup === "function") closeContestPopup(false);
+  else if (top.classList.contains("share-sheet-backdrop")) top.remove();
+  else if (top.classList.contains("premium-gift-overlay") &&
+      typeof hidePremiumGift === "function") hidePremiumGift();
+  else if (top.classList.contains("red-envelope-overlay") &&
+      typeof hideRedEnvelopeAnimation === "function")
+    hideRedEnvelopeAnimation();
+  else top.classList.add("hidden");
+}
+/* v24k Android Back map for views without a menu-back button. */
+function backTargetForView(view) {
+  return { pm: "friends", room: "chatrooms",
+    peoples: "friends" }[view] || "";
+}
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const open = [...document.querySelectorAll(
@@ -7574,25 +7748,25 @@ document.addEventListener("keydown", (e) => {
     ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
     ".share-sheet-backdrop:not(.hidden), .premium-gift-overlay:not(.hidden), .red-envelope-overlay:not(.hidden)")];
   if (!open.length) {
+    // Reaction bar is the lowest layer: Escape closes it.
+    if (document.querySelector(".post-react-wrap.bar-open") &&
+        typeof closeReactionBars === "function") {
+      closeReactionBars();
+      return;
+    }
     const tag = e.target && e.target.tagName;
     if (["INPUT","TEXTAREA","SELECT"].includes(tag)) return;
+    const mapped = backTargetForView(currentViewName);
+    if (mapped) { showView(mapped); return; }
     const back = document.querySelector(
       "#view-" + currentViewName + " .menu-back");
-    if (back && !["feed","room","pm"].includes(currentViewName))
-      back.click();
+    if (back && currentViewName !== "feed") back.click();
     return;
   }
   const top = open.slice().sort((a, b) =>
     (parseInt(getComputedStyle(a).zIndex) || 0) -
     (parseInt(getComputedStyle(b).zIndex) || 0)).pop();
-  if (top.id === "mpin-modal" && typeof closeMpin === "function")
-    closeMpin(false); // resolve awaiting flow, never hang MPIN
-  else if (top.id === "contest-popup" &&
-      typeof closeContestPopup === "function") closeContestPopup(false);
-  else if (top.classList.contains("share-sheet-backdrop")) top.remove();
-  else if (top.classList.contains("premium-gift-overlay") ||
-      top.classList.contains("red-envelope-overlay")) top.remove();
-  else top.classList.add("hidden");
+  closeModalLayer(top);
   saveViewState();
 });
 /* v24j Android/browser Back: one guard history entry; Back
@@ -7611,17 +7785,25 @@ window.addEventListener("popstate", () => {
   const open = [...document.querySelectorAll(
     ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
     ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
-    ".share-sheet-backdrop:not(.hidden)")];
+    ".share-sheet-backdrop:not(.hidden), " +
+    ".premium-gift-overlay:not(.hidden), " +
+    ".red-envelope-overlay:not(.hidden), " +
+    ".post-react-wrap.bar-open")];
   if (open.length) {
     document.dispatchEvent(new KeyboardEvent("keydown",
       { key: "Escape" }));
     armBackGuard(); return;
   }
   if (currentViewName && currentViewName !== "feed") {
-    const back = document.querySelector(
-      "#view-" + currentViewName + " .menu-back");
-    if (back) back.click();
-    else showView("feed");
+    // v24k: pm -> friends, room -> chatrooms, peoples -> friends
+    const mapped = backTargetForView(currentViewName);
+    if (mapped) showView(mapped);
+    else {
+      const back = document.querySelector(
+        "#view-" + currentViewName + " .menu-back");
+      if (back) back.click();
+      else showView("feed");
+    }
     armBackGuard(); return;
   }
   // At Home with nothing open: let Back exit normally.
@@ -7631,10 +7813,23 @@ function closeAllModals() {
   const cp = document.getElementById("contest-popup");
   if (cp && !cp.classList.contains("hidden") &&
       typeof closeContestPopup === "function") closeContestPopup(false);
-  document.querySelectorAll(".modal").forEach(m =>
-    m.classList.add("hidden"));
+  document.querySelectorAll(".modal").forEach(m => {
+    // v24k: transfer (busy guard + MPIN clear) and comments
+    // (listener detach) close through their own guards.
+    if (m.id === "transfer-coins-modal" &&
+        typeof closeTransferCoins === "function") {
+      if (!m.classList.contains("hidden")) closeTransferCoins();
+    } else if (m.id === "comments-modal" &&
+        typeof closeComments === "function") closeComments();
+    else m.classList.add("hidden");
+  });
   document.querySelectorAll(".share-sheet-backdrop")
     .forEach(m => m.remove());
+  // Singleton overlays: hide + clear timers, never remove.
+  if (typeof hidePremiumGift === "function") hidePremiumGift();
+  if (typeof hideRedEnvelopeAnimation === "function")
+    hideRedEnvelopeAnimation();
+  if (typeof closeReactionBars === "function") closeReactionBars();
   // Cancel an in-flight MPIN prompt so its awaiting flow resolves
   // instead of hanging after the modal is hidden by navigation.
   if (typeof mpinFlow !== "undefined" && mpinFlow &&
@@ -9225,6 +9420,14 @@ async function approveAdBooking(id) {
       if (!valid)
         return toast("Banner exists but is expired/hidden — " +
           "create a new booking 📣");
+      // v24k: a valid existing banner must also repair
+      // bannerCreated, or the booking shows "starting…" and
+      // the Retry button forever.
+      if (!b.bannerCreated)
+        await adBookingTransaction(id,
+          x => x.status === "approved",
+          x => ({ ...cleanAdBookingRecord(x),
+            bannerCreated: true, updatedAt: serverNow() }));
     } else {
       if (b.bannerCreated)
         return toast("Banner was deleted — create a new booking 📣");
@@ -9279,8 +9482,11 @@ async function rejectAdBooking(id) {
   try {
     const done = await adBookingTransaction(id,
       x => x.status === "pending",
-      x => ({ ...x, status: "rejected", reviewedBy: myUid,
-        reviewedAt: serverNow(), updatedAt: serverNow() }));
+      // v24k: whitelist-reconstruct like approve, so legacy
+      // invalid fields cannot block the reject write.
+      x => ({ ...cleanAdBookingRecord(x), status: "rejected",
+        reviewedBy: myUid, reviewedAt: serverNow(),
+        updatedAt: serverNow() }));
     if (!done.committed) return toast("Booking already decided 📥");
     toast("Booking rejected 🚫");
     const b = done.current;
@@ -9551,7 +9757,7 @@ function contestCardHTML(c) {
       ${c.status==="rejected"&&c.rejectReason?`<p class="contest-state-note">❌ ${esc(c.rejectReason)}</p>`:""}
       <div class="contest-actions">
         ${c.roomId&&contestStatus(c)==="approved"?`<button type="button" class="btn-soft" data-contest-room="${esc(c.roomId)}">💬 Open room</button>`:""}
-        ${contestApprover()&&contestStatus(c)==="pending"?`<button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button><button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>`:""}
+        ${contestApprover()&&contestStatus(c)==="pending"?`${c.createdBy!==myUid?`<button type="button" class="btn-primary" data-approve-contest="${esc(c.id)}">✅ Approve</button>`:`<span class="card-sub">⏳ Waiting another approver</span>`}<button type="button" class="btn-soft danger-soft" data-reject-contest="${esc(c.id)}">❌ Reject + refund</button>`:""}
         ${mine&&contestStatus(c)==="pending"?`<button type="button" class="btn-soft danger-soft" data-cancel-contest="${esc(c.id)}">↩️ Cancel + refund</button>`:""}
         ${contestApprover()&&contestStatus(c)!=="paid"?`<button type="button" class="btn-soft danger-soft" data-delete-contest="${esc(c.id)}">🗑️ Delete${pool&&c.escrowCoins?" + refund":""}</button>`:""}
       </div>
@@ -10107,11 +10313,16 @@ async function decideContest(id, approve, btn) {
       const pre = await db.ref("contests/" + id).once("value")
         .catch(() => null);
       const pv = pre && pre.exists() ? pre.val() : null;
+      // v24k: creator cannot approve their own pending contest
+      // (e.g. created as a normal user, later promoted).
+      if (pv && pv.createdBy === myUid)
+        return toast("🎉 Another approver must approve your contest.");
       if (pv && Number(pv.endsAt) > 0 && Number(pv.endsAt) <= now())
         return toast("🎉 Contest end time already passed — reject to refund, creator can recreate.");
     }
     const tx = await contestTransaction(id,
-      cur => contestStatus(cur) === "pending",
+      cur => contestStatus(cur) === "pending" &&
+        !(approve && cur.createdBy === myUid),
       cur => {
         if (approve && Number(cur.endsAt) > 0 &&
             Number(cur.endsAt) <= now()) return null;
@@ -10478,7 +10689,9 @@ function renderVip() {
       <span>${vip.daysLeft} day(s) left · until ${fmtDate(vip.expiresAt)}</span>
       <button type="button" class="btn-primary vip-claim-btn" id="vip-claim-btn"
         ${claim.ok && !vipBusy ? "" : "disabled"}>${claim.ok
-          ? `🪙 Claim today's ${fmtCredits(claim.amount)} VIP coins`
+          ? claim.reason === "upgrade_difference"
+            ? `🪙 Claim upgrade difference ${fmtCredits(claim.amount)} VIP coins`
+            : `🪙 Claim today's ${fmtCredits(claim.amount)} VIP coins`
           : `✓ Daily coins claimed · come back tomorrow`}</button>
       <div class="vip-toggles">
         <label><input type="checkbox" data-vip-pref="rainbowName" ${prefs.rainbowName !== false ? "checked" : ""}> 🌈 Gradient name</label>
@@ -10563,7 +10776,31 @@ async function buyVip(tierKey, btn) {
     const bubble = bubbleById(cur.equippedBubble);
     if (!cur.equippedBubble || (bubble && bubble.vipTier))
       updates.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
-    await db.ref("users/" + myUid).update(updates);
+    // v24k: whole-profile transaction with stale-balance abort.
+    // A plain update of a computed balance could overwrite a
+    // credit/debit that landed after the re-read; if the balance
+    // (or current VIP) changed, abort and let the user retry
+    // with fresh numbers instead of silently eating coins.
+    let nullCalls = 0, staleAbort = false;
+    const tx = await db.ref("users/" + myUid).transaction(cur2 => {
+      if (!cur2 && ++nullCalls > 1) return undefined;
+      const source = cur2 || cur; // first null may be speculative
+      const srcVip = source.vip && typeof source.vip === "object"
+        ? source.vip : {};
+      if ((Number(source.credits) || 0) !== freshCredits ||
+          (srcVip.tier || "") !== (oldVip.tier || "") ||
+          (Number(srcVip.expiresAt) || 0) !==
+            (Number(oldVip.expiresAt) || 0)) {
+        staleAbort = true;
+        return undefined;
+      }
+      staleAbort = false;
+      return { ...source, ...updates };
+    }, null, false).catch(() => null);
+    if (!tx || !tx.committed)
+      return toast(staleAbort
+        ? "⭐ Balance changed — check your coins and tap buy again."
+        : "⭐ VIP buy failed. Check connection and try again.");
     me.credits = debit.after;
     me.vip = vip;
     me.vipPrefs = vipPrefs;
@@ -10575,8 +10812,15 @@ async function buyVip(tierKey, btn) {
       { balanceAfter: debit.after });
     await applyStoreToHouseBank(p.price, "Star VIP " + p.label,
       "store_income_vip_" + myUid + "_" + p.nextTier + "_" + p.expiresAt);
+    const dailyAfter = vipDailyClaimPlan(
+      { ...cur, vip }, coinControl, now());
     toast("⭐ Star " + VIP_TIERS[p.nextTier].label +
-      " VIP active until " + fmtDate(p.expiresAt) + " 🎉", 5000);
+      " VIP active until " + fmtDate(p.expiresAt) + " 🎉" +
+      (dailyAfter.ok &&
+        dailyAfter.reason === "upgrade_difference"
+        ? " Claim today's upgrade difference: 🪙 " +
+          fmtCredits(dailyAfter.amount) + "."
+        : ""), 5000);
     renderMe(); refreshFrameViews();
   } catch (e) {
     toast("⭐ VIP buy failed. Check connection and try again.");
@@ -10598,10 +10842,12 @@ async function claimVipDaily() {
     // v21g: idempotent ledger credit (one per Nepal day + tier),
     // then claim-date child fields. Retry cannot double-pay.
     const ok = await creditUserOnce(myUid, plan.amount, 0,
-      "vip_daily_" + plan.today,
+      plan.ledgerKey || ("vip_daily_" + plan.today),
       { type: "vip_daily",
         label: "⭐ Star VIP daily coins (" +
-          VIP_TIERS[plan.vip.tier].label + ")" });
+          VIP_TIERS[plan.vip.tier].label + ")" +
+          (plan.reason === "upgrade_difference"
+            ? " — upgrade difference" : "") });
     if (!ok) return toast("Could not claim VIP coins. Try again.");
     await db.ref("users/" + myUid).update({
       vipDailyClaimDate: plan.today,
@@ -10611,7 +10857,9 @@ async function claimVipDaily() {
     if (fresh) me.credits = Number(fresh.val()) || 0;
     me.vipDailyClaimDate = plan.today;
     me.vipDailyClaimTier = plan.vip.tier;
-    toast("🪙 +" + fmtCredits(plan.amount) + " VIP daily coins 🎉");
+    toast("🪙 +" + fmtCredits(plan.amount) + " VIP daily coins" +
+      (plan.reason === "upgrade_difference"
+        ? " (upgrade difference)" : "") + " 🎉");
     renderMe();
   } catch (e) {
     toast("Could not claim VIP coins. Try again.");
@@ -11468,14 +11716,22 @@ async function cancelLuckyDraw(btn, drawId) {
     let allRefunded = true;
     for (const uid of Object.keys(byUser)) {
       const refund = byUser[uid] * (Number(draw.ticketPrice) || 0);
+      let refundOk = true;
       if (refund > 0 && !(await creditUserOnce(uid, refund, 0,
         "lucky_refund_" + drawId + "_" + uid,
         { type: "lucky_refund",
-          label: "↩️ Lucky Draw refund: " + draw.title })))
+          label: "↩️ Lucky Draw refund: " + draw.title }))) {
         allRefunded = false;
+        refundOk = false;
+      }
+      // v24k: notice must be honest — never say "refunded"
+      // when this user's refund is still pending.
       notifyUser(uid, "↩️", "Lucky Draw cancelled",
-        "🎟️ " + draw.title + " cancelled — 🪙 " + fmtCredits(refund) +
-        " refunded.", "lucky_refund").catch(() => {});
+        "🎟️ " + draw.title + " cancelled — 🪙 " +
+        fmtCredits(refund) + (refundOk
+          ? " refunded."
+          : " refund is pending and will complete automatically."),
+        "lucky_refund").catch(() => {});
     }
     // Prize reserve goes back to Owner on cancel. v24g: failure
     // keeps refundDone false so retry/delete-block still work.
@@ -11729,6 +11985,15 @@ function renderRedEnvelopeHistory() {
       <div class="card-sub">${(Number(e.amount) || 0) >= 0 ? "+" : ""}🪙 ${fmtCredits(e.amount)} · ${e.ts ? fmtDate(e.ts) + " " + fmtTime(e.ts) : ""}</div></div>`).join("")
     : `<p class="empty-note">No envelopes yet 🧧</p>`;
 }
+let redEnvelopeOverlayTimer = null;
+function hideRedEnvelopeAnimation() {
+  const overlay = $("red-envelope-overlay");
+  if (overlay) overlay.classList.add("hidden");
+  if (redEnvelopeOverlayTimer) {
+    clearTimeout(redEnvelopeOverlayTimer);
+    redEnvelopeOverlayTimer = null;
+  }
+}
 function showRedEnvelopeAnimation(caption) {
   const overlay = $("red-envelope-overlay");
   if (!overlay) return;
@@ -11738,10 +12003,16 @@ function showRedEnvelopeAnimation(caption) {
   overlay.classList.remove("hidden");
   overlay.classList.remove("pop"); void overlay.offsetWidth;
   overlay.classList.add("pop");
-  setTimeout(() => overlay.classList.add("hidden"), 2600);
+  // v24k: tracked timer — hiding early (Escape/Back/tap) clears
+  // it, so it cannot hide a later envelope animation.
+  if (redEnvelopeOverlayTimer)
+    clearTimeout(redEnvelopeOverlayTimer);
+  redEnvelopeOverlayTimer =
+    setTimeout(hideRedEnvelopeAnimation, 2600);
 }
 async function sendRedEnvelope() {
-  if (!me || !redEnvelopeRoleAllowed(me.role) ||
+  if (!me || !ensureNotBanned() ||
+      !redEnvelopeRoleAllowed(me.role) ||
       redEnvelopeBusy || !redEnvelopeContext) return;
   const err = $("red-envelope-error");
   const fail = msg => { err.textContent = msg;
@@ -11865,8 +12136,9 @@ async function refreshRedEnvelopeCard(envId) {
     .forEach(el => { el.textContent = label; });
 }
 async function grabRedEnvelope(envId) {
-  // All users can grab — no role gate.
-  if (!me || !redEnvelopeRoleAllowed(me.role) ||
+  // All users can grab — no role gate. Banned accounts cannot.
+  if (!me || !ensureNotBanned() ||
+      !redEnvelopeRoleAllowed(me.role) ||
       !envId || redEnvelopeBusy) return;
   redEnvelopeBusy = true;
   try {
@@ -15177,8 +15449,12 @@ function drawPeoples() {
 /* Other-user / owner profile: full page (view-user-profile),
    opened from peoples, feed, room, PM, friends, search.
    Back returns to where the user came from (room/PM reopen). */
+let profileOpenToken = 0;
 async function openUserModal(uid, returnOverride) {
   if (!uid) return;
+  // v24k: rapid profile taps — only the latest open may land.
+  const token = ++profileOpenToken;
+  const openerUid = myUid;
   if (uid === myUid) { showView("profile"); return; }
   if (returnOverride) {
     profileReturn = returnOverride;
@@ -15195,6 +15471,7 @@ async function openUserModal(uid, returnOverride) {
     const snap = await db.ref("users/" + uid).once("value");
     if (snap.exists()) u = snap.val();
   } catch (e) { /* fall back to cached profile */ }
+  if (token !== profileOpenToken || openerUid !== myUid) return;
   if (!u) return toast("User not found.");
   modalUser = { uid, ...u };
   recordFootprint(uid);
@@ -15262,7 +15539,14 @@ function renderUserProfile() {
     }
   };
   applyBlockUI(false);
-  theyBlockedMe(u.uid, u).then(applyBlockUI).catch(() => {});
+  // v24k: block state must not apply to a different profile
+  // opened while this check was in flight.
+  const blockUid = u.uid;
+  theyBlockedMe(u.uid, u).then(theyBlocked => {
+    if (modalUser && modalUser.uid === blockUid &&
+        currentViewName === "user-profile")
+      applyBlockUI(theyBlocked);
+  }).catch(() => {});
   loadProfileSections("up", u.uid);
 }
 
@@ -15754,13 +16038,36 @@ const postBodyHTML = (p) =>
   `${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ""}
    ${p.sharedFrom ? sharedOriginalHTML(p)
      : validPhoto(p.photo) ? `<img class="post-photo" loading="lazy" decoding="async" src="${validPhoto(p.photo)}" alt="Post photo">` : ""}`;
+/* v24k reaction bar: outside tap, Escape (in the keydown
+   handler) and tab-hide all close it; only one bar at a time. */
+function closeReactionBars(except) {
+  document.querySelectorAll(".post-react-wrap.bar-open")
+    .forEach(w => { if (w !== except) w.classList.remove("bar-open"); });
+}
+let reactionBarGuardsReady = false;
+function ensureReactionBarGuards() {
+  if (reactionBarGuardsReady) return;
+  reactionBarGuardsReady = true;
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest ||
+        !e.target.closest(".post-react-wrap")) closeReactionBars();
+  }, true);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) closeReactionBars();
+  });
+}
 function bindPostActions(container, onChange) {
+  ensureReactionBarGuards();
   if (!container) return;
   const done = () => { if (onChange) onChange(); };
   container.querySelectorAll("[data-react-btn]").forEach(btn => {
     let pressTimer = null, longPressed = false;
     const wrap = btn.closest(".post-react-wrap");
-    const open = () => wrap && wrap.classList.add("bar-open");
+    const open = () => {
+      if (!wrap) return;
+      closeReactionBars(wrap);
+      wrap.classList.add("bar-open");
+    };
     const closeSoon = () => setTimeout(() =>
       wrap && wrap.classList.remove("bar-open"), 350);
     btn.addEventListener("pointerdown", () => {
@@ -16014,6 +16321,18 @@ async function createPost() {
 const toggleLike = (postId) => setPostReaction(postId, null);
 
 let commentsRef = null;
+function closeComments() {
+  // v24k: detach the live comment listener on every close path
+  // (Escape/Back/backdrop/data-close/closeAllModals), or it
+  // keeps appending to a hidden list and stacks on reopen.
+  if (commentsRef) {
+    try { commentsRef.off(); } catch (e) {}
+    commentsRef = null;
+  }
+  commentsPostId = "";
+  const modal = $("comments-modal");
+  if (modal) modal.classList.add("hidden");
+}
 async function openComments(postId) {
   if (!(await ensurePostVisible(postId))) return;
   if (commentsRef) { commentsRef.off(); commentsRef = null; }
@@ -16045,7 +16364,11 @@ async function openComments(postId) {
   });
   listeners.push({ ref, event: "child_added" });
   $("comments-modal").classList.remove("hidden");
-  $("comment-input").focus();
+  // v24k: no autofocus on touch — it pops the keyboard and
+  // covers the comments the user just opened to read.
+  if (window.matchMedia &&
+      window.matchMedia("(hover: hover) and (pointer: fine)").matches)
+    $("comment-input").focus();
 }
 
 async function sendComment() {
@@ -16202,7 +16525,13 @@ let streakCheckedDate = "";
 async function checkDailyStreak() {
   if (!myUid || !me || me.banned || loggingOut ||
       streakCheckInFlight) return;
-  const today = localDateStr();
+  // v24k: Nepal date on server-synced clock; if the offset has
+  // not synced yet, wait — never claim/reset on a skewed date.
+  // The hourly/visibility retry covers a still-unsynced clock.
+  if (!(await waitServerOffset(3000))) return;
+  if (!myUid || !me || me.banned || loggingOut ||
+      streakCheckInFlight) return;
+  const today = nepalDateStr(serverNow());
   if (streakCheckedDate === today &&
       me.streak && me.streak.lastDate === today) return;
   streakCheckInFlight = true;
@@ -17462,6 +17791,7 @@ function renderBuyCoins() {
     </div>`).join("");
 }
 function openStore(keepReturn) {
+  if (!ensureNotBanned()) return;
   if (!keepReturn && !["buy-coins", "store"].includes(currentViewName))
     walletReturnView = currentViewName;
   showView("store");
@@ -19570,9 +19900,30 @@ async function retryLedgerHistory(uid, ledgerKey) {
   return ok;
 }
 
+/* v24k: normalize a pending-credit entry so the processor can
+   always pay it. Legacy spin entries carried only
+   {id,type,label,amount,xp} — no ledgerKey/history — and were
+   skipped forever. Their id IS the original ledger key
+   ("spin_<day>_<uid>"), so deriving ledgerKey=id keeps the
+   credit idempotent against the original attempt. */
+function normalizePendingCoinCredit(entry) {
+  if (!entry || typeof entry !== "object" || !entry.id) return null;
+  const out = { ...entry };
+  if (!out.ledgerKey) out.ledgerKey = out.id;
+  if (!out.history && (out.type || out.label))
+    out.history = { type: String(out.type || "refund").slice(0, 40),
+      label: String(out.label || "Coin credit").slice(0, 200) };
+  out.amount = Math.max(0, Math.floor(Number(out.amount) || 0));
+  out.xp = Math.max(0, Math.min(500,
+    Math.floor(Number(out.xp) || 0)));
+  return out;
+}
 async function queuePendingCoinCredit(uid, entry) {
-  return db.ref("users/" + uid + "/pendingCoinCredits/" + entry.id)
-    .set(entry).then(() => true).catch(() => false);
+  const normalized = normalizePendingCoinCredit(entry);
+  if (!normalized) return false;
+  return db.ref("users/" + uid + "/pendingCoinCredits/" +
+    normalized.id)
+    .set(normalized).then(() => true).catch(() => false);
 }
 let pendingCoinCreditsInFlight = false;
 async function processPendingCoinCredits() {
@@ -19606,10 +19957,13 @@ async function processPendingCoinCredits() {
     const snap = await db.ref("users/" + myUid +
       "/pendingCoinCredits").once("value").catch(() => null);
     const entries = snap && snap.exists() ? snap.val() || {} : {};
-    for (const entry of Object.values(entries)) {
-      if (!entry || !entry.id || !entry.ledgerKey) continue;
+    for (const rawEntry of Object.values(entries)) {
+      // v24k: legacy malformed entries (spin) are normalized,
+      // not skipped; xp is honoured instead of always 0.
+      const entry = normalizePendingCoinCredit(rawEntry);
+      if (!entry || !entry.ledgerKey) continue;
       const credited = await creditUserOnce(myUid,
-        Number(entry.amount) || 0, 0, entry.ledgerKey,
+        entry.amount, entry.xp, entry.ledgerKey,
         entry.history || null);
       if (!credited) continue;
       let notified = true;
@@ -19771,6 +20125,33 @@ function botError(msg) {
   gameError(msg);
   if (msg) toast(msg);
 }
+/* v24k: a bot/Patti transaction can report failure locally
+   while actually committing on the server. Refunding blindly
+   then pays the bet back AND leaves it live. Re-read the game
+   state first and refund ONLY if the bet/player is absent.
+   Returns "refunded" | "present" | "unknown" | "failed". */
+function botBetPresentInState(state, check) {
+  if (!state || typeof state !== "object" || !check) return false;
+  if (check.betId) {
+    const bets = state.bets && typeof state.bets === "object"
+      ? state.bets : {};
+    return !!(bets[check.betId] ||
+      Object.values(bets).some(b => b && b.id === check.betId));
+  }
+  if (check.gameId && state.gameId !== check.gameId) return false;
+  return !!(check.uid && state.players && state.players[check.uid]);
+}
+async function refundBotBetIfAbsent(roomId, check, amount,
+    refundKey, label) {
+  const snap = await botGameRef(roomId).once("value")
+    .catch(() => null);
+  if (!snap) return "unknown"; // cannot prove absence: no refund
+  const state = snap.exists() ? snap.val() : null;
+  if (botBetPresentInState(state, check)) return "present";
+  const ok = await creditUserOnce(myUid, amount, 0, refundKey,
+    { type: "refund", label }).catch(() => false);
+  return ok ? "refunded" : "failed";
+}
 async function startBotGame(uiType, betOverride) {
   if (botBusy || gameBusy) return;
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
@@ -19808,12 +20189,18 @@ async function startBotGame(uiType, betOverride) {
     });
     committed = result.committed;
     if (!committed) {
-      if (debited)
-        await creditUserOnce(myUid, bet, 0, "refund_" + gameId,
-          { type: "refund",
-            label: "↩️ Refund: " + botGameTitle(type) + " bet" });
+      const refundState = debited
+        ? await refundBotBetIfAbsent(roomId,
+            { gameId, uid: myUid }, bet, "refund_" + gameId,
+            "↩️ Refund: " + botGameTitle(type) + " bet")
+        : "";
+      if (refundState === "present")
+        return toast(botGameIcon(type) + " " + botGameTitle(type) +
+          " started! Waiting for players…");
       return botError("A bot game is already running in this room." +
-        (debited ? " Your bet was refunded." : ""));
+        (refundState === "refunded" ? " Your bet was refunded."
+          : debited ? " Refund check pending — do not bet again yet."
+          : ""));
     }
     awardCycleTask(myUid, "gamesCount", 1);
     recordGamePlayed();
@@ -19824,13 +20211,11 @@ async function startBotGame(uiType, betOverride) {
     toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
     await processBotGameQueues(roomId);
   } catch (e) {
-    if (debited && !committed) {
-      try {
-        await creditUserOnce(myUid, bet, 0, "refund_" + gameId,
-          { type: "refund",
-            label: "↩️ Refund: " + botGameTitle(type) + " bet" });
-      } catch (ignored) {}
-    }
+    if (debited && !committed)
+      await refundBotBetIfAbsent(roomId, { gameId, uid: myUid },
+        bet, "refund_" + gameId,
+        "↩️ Refund: " + botGameTitle(type) + " bet")
+        .catch(() => "unknown");
     botError("Could not start the game. Please try again.");
   } finally {
     botBusy = false;
@@ -19850,9 +20235,11 @@ async function joinBotGame() {
   let committed = false;
   let attemptId = "";
   let bet = 0;
+  let joinGameId = "";
   try {
     const snap = await botGameRef(roomId).once("value");
     const game = snap.exists() ? snap.val() : null;
+    if (game) joinGameId = game.gameId || "";
     if (!game || game.phase !== "joining")
       return botError("No bot game is open for joining right now.");
     if (!isGameEnabledInRoom(currentRoom, botUiType(game.type)))
@@ -19876,12 +20263,19 @@ async function joinBotGame() {
       undefined); // null would DELETE the game node
     committed = result.committed;
     if (!committed) {
-      if (debited)
-        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId,
-          { type: "refund",
-            label: "↩️ Refund: " + botGameTitle(game.type) + " bet" });
+      const refundState = debited
+        ? await refundBotBetIfAbsent(roomId,
+            { gameId: joinGameId, uid: myUid }, bet,
+            "refund_" + attemptId,
+            "↩️ Refund: " + botGameTitle(game.type) + " bet")
+        : "";
+      if (refundState === "present")
+        return toast("🎮 You joined " + botGameTitle(game.type) +
+          "! Good luck!");
       return botError("Could not join — the game may have started." +
-        (debited ? " Your bet was refunded." : ""));
+        (refundState === "refunded" ? " Your bet was refunded."
+          : debited ? " Refund check pending — do not join again yet."
+          : ""));
     }
     awardCycleTask(myUid, "gamesCount", 1);
     recordGamePlayed();
@@ -19892,12 +20286,11 @@ async function joinBotGame() {
     toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
     await processBotGameQueues(roomId);
   } catch (e) {
-    if (debited && !committed && attemptId) {
-      try {
-        await creditUserOnce(myUid, bet, 0, "refund_" + attemptId,
-          { type: "refund", label: "↩️ Refund: bot game bet" });
-      } catch (ignored) {}
-    }
+    if (debited && !committed && attemptId)
+      await refundBotBetIfAbsent(roomId,
+        { gameId: joinGameId, uid: myUid }, bet,
+        "refund_" + attemptId, "↩️ Refund: bot game bet")
+        .catch(() => "unknown");
     botError("Could not join the game. Please try again.");
   } finally {
     botBusy = false;
@@ -20207,10 +20600,15 @@ async function placePattiBet(option, amountOverride) {
     });
     committed = result.committed;
     if (!committed) {
-      await creditUserOnce(myUid, amount, 0, "refund_" + betId,
-        { type: "refund", label: "↩️ Refund: Gurkha Patti bet" });
+      const refundState = await refundBotBetIfAbsent(roomId,
+        { betId }, amount, "refund_" + betId,
+        "↩️ Refund: Gurkha Patti bet");
+      if (refundState === "present")
+        return toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
+          " on " + PATTI_OPTIONS[option].label + "!");
       return botError((rejectReason || "Betting just closed.") +
-        " Your bet was refunded.");
+        (refundState === "refunded" ? " Your bet was refunded."
+          : " Refund check pending — do not bet again yet."));
     }
     const after = result.snapshot.exists() ? result.snapshot.val() : null;
     const firstBet = !after ||
@@ -20245,11 +20643,15 @@ async function placePattiBet(option, amountOverride) {
     }
     let refunded = false;
     if (debited && betId) {
-      try {
-        refunded = await creditUserOnce(myUid, amount, 0,
-          "refund_" + betId,
-          { type: "refund", label: "↩️ Refund: Gurkha Patti bet" });
-      } catch (ignored) {}
+      const refundState = await refundBotBetIfAbsent(roomId,
+        { betId }, amount, "refund_" + betId,
+        "↩️ Refund: Gurkha Patti bet").catch(() => "unknown");
+      if (refundState === "present") {
+        toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
+          " on " + PATTI_OPTIONS[option].label + "!");
+        return;
+      }
+      refunded = refundState === "refunded";
     }
     botError("Bet not placed — failed while " + stage + ": " + why +
       "." + (debited
@@ -27014,14 +27416,18 @@ async function createCoinOrder() {
 }
 /* Escrow primitives. Guard map escrowOrders/{orderId} makes
    reserve/release/refund idempotent across retries/clients. */
-async function escrowReserve(order) {
+async function escrowReserve(order, cycleOverride) {
   // v21g child writes: claim escrow guard, debit credits,
   // then escrowCoins. Insufficient balance releases the guard.
   const guardRef = db.ref("users/" + order.sellerUid +
     "/escrowOrders/" + order.id);
   await guardRef.once("value").catch(() => null);
   let claimed = false, existingState = "", existingCycle = 0;
-  const cycle = (Number(order.escrowCycle) || 0) + 1;
+  // v24k: caller persists a unique cycle on the order BEFORE
+  // reserving, so a failed accept + retry can never reuse a
+  // refund ledger key from the earlier attempt.
+  const cycle = Math.max(1, Math.floor(Number(cycleOverride) || 0)) ||
+    (Number(order.escrowCycle) || 0) + 1;
   const claim = await guardRef.transaction(cur => {
     if (cur) {
       claimed = false;
@@ -27264,15 +27670,26 @@ async function transitionCoinOrder(orderId, action, btn, note) {
         action);
       if (!claimed) return toast("🧾 Order already changed.");
       let reserve = null, escrowReserved = false;
+      // v24k: persist the unique escrow cycle BEFORE reserving.
+      // If accept fails after reserve and refunds, the record
+      // keeps this cycle, so the next accept gets a fresh one
+      // and its refund key can never collide with this attempt's.
+      const escrowCycle =
+        (Number(claimed.escrowCycle) || 0) + 1;
+      let escrowCycleUsed = escrowCycle;
       try {
+        await db.ref("coinOrders/" + orderId)
+          .update({ escrowCycle });
         await mergeStockIntoCoins(myUid, me).catch(() => {});
         reserve = await reserveSellerTransfer(order.totalCoins);
         if (!reserve.ok) throw new Error(reserve.error);
-        const escrow = await escrowReserve(order);
+        const escrow = await escrowReserve(
+          { ...order, escrowCycle: escrowCycle - 1 }, escrowCycle);
         if (!escrow.ok) throw new Error(
           "Not enough coins to reserve escrow 🪙 " +
           fmtCredits(order.totalCoins) + ". Top up first.");
         escrowReserved = true;
+        escrowCycleUsed = escrow.cycle || escrowCycle;
         if (me) { me.credits = escrow.balanceAfter; renderMe(); }
         const today = nepalDateStr(now());
         const patch = { status: "accepted", acceptedAt: now(),
@@ -27290,7 +27707,7 @@ async function transitionCoinOrder(orderId, action, btn, note) {
         if (escrowReserved) {
           const today0 = nepalDateStr(now());
           await escrowRefundToSeller({ ...order,
-            escrowCycle: (Number(order.escrowCycle) || 0) + 1,
+            escrowCycle: escrowCycleUsed,
             limitDate: today0, limitMonth: today0.slice(0, 7) })
             .catch(() => false);
         }
@@ -27307,6 +27724,10 @@ async function transitionCoinOrder(orderId, action, btn, note) {
       const result = await db.ref("coinOrders/" + orderId)
         .transaction(cur => {
           if (!cur || cur.status !== order.status) return undefined;
+          // v24k: expiry re-checked inside the transaction, so
+          // a paid tap racing the deadline cannot slip through.
+          if (action === "paid" && cur.expiresAt &&
+              cur.expiresAt <= now()) return undefined;
           return { ...cur, ...patch };
         });
       if (!result.committed) return toast("🧾 Order already changed.");
@@ -27512,11 +27933,25 @@ let mpinUnlockedUntil = 0;
 let mpinUnlockedUid = "";
 const mpinUnlocked = () => !!myUid && mpinUnlockedUid === myUid &&
   now() < mpinUnlockedUntil;
+/* v24k: clear every MPIN secret field (correct IDs) and the
+   mailto backup href, which contains the plain PIN. */
+function clearMpinSecrets(keepMailto) {
+  ["mpin-new", "mpin-confirm", "mpin-answer", "mpin-entry",
+   "mpin-forgot-answer", "tc-mpin"].forEach(id => {
+    const el = $(id); if (el) el.value = "";
+  });
+  if (!keepMailto) {
+    const emailBtn = $("mpin-email-btn");
+    if (emailBtn) emailBtn.href = "#";
+  }
+}
 function clearMpinSession() {
   mpinUnlockedUntil = 0; mpinUnlockedUid = "";
-  mpinFails = 0;
+  // v24k: fail counter is per-uid persisted and is NOT reset by
+  // logout/session clear — only by success or lock expiry.
   if (mpinFlow && mpinFlow.resolve) mpinFlow.resolve(false);
   mpinFlow = null;
+  clearMpinSecrets();
   const mm = $("mpin-modal"); if (mm) mm.classList.add("hidden");
   if (typeof tcMpinRecord !== "undefined") tcMpinRecord = undefined;
 }
@@ -27526,6 +27961,82 @@ let mpinLockUid = "";
 try { const rawLock = JSON.parse(localStorage.getItem("heychum_mpin_lock") || "null"); if (rawLock && rawLock.uid && rawLock.until) { mpinLockUntil = Number(rawLock.until) || 0; mpinLockUid = rawLock.uid; } } catch (e) {}
 function persistMpinLock() {
   try { localStorage.setItem("heychum_mpin_lock", JSON.stringify({ uid: myUid || mpinLockUid, until: mpinLockUntil })); } catch (e) {}
+}
+/* v24k MPIN fail counter: persisted PER UID on this device, so
+   reload/logout cannot reset it and one account's failures never
+   count against another. Reset only on a correct entry/create
+   or when a lock expires. (Client-side limit only — the server
+   cannot verify MPINs; see AUDIT-V24K.) */
+const MPIN_FAILS_KEY = "heychum_mpin_fails_v1";
+function loadMpinFailMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MPIN_FAILS_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch (e) { return {}; }
+}
+function saveMpinFailMap(map) {
+  try { localStorage.setItem(MPIN_FAILS_KEY, JSON.stringify(map)); }
+  catch (e) { /* private mode: in-memory vars still apply */ }
+}
+function mpinFailState(uid) {
+  uid = uid || myUid;
+  if (!uid) return { fails: 0, lockUntil: 0 };
+  const map = loadMpinFailMap();
+  let st = map[uid] && typeof map[uid] === "object"
+    ? { fails: Math.max(0, Math.floor(Number(map[uid].fails) || 0)),
+        lockUntil: Number(map[uid].lockUntil) || 0 }
+    : { fails: 0, lockUntil: 0 };
+  // Migrate the legacy single lock record for this uid.
+  if (!st.lockUntil && mpinLockUid === uid && mpinLockUntil > now())
+    st.lockUntil = mpinLockUntil;
+  if (st.lockUntil && st.lockUntil <= now()) {
+    // Lock expired: counter resets (one of only two reset paths).
+    st = { fails: 0, lockUntil: 0 };
+    delete map[uid]; saveMpinFailMap(map);
+    if (mpinLockUid === uid) { mpinLockUntil = 0; mpinLockUid = ""; }
+  }
+  if (uid === myUid) {
+    mpinFails = st.fails;
+    if (st.lockUntil) { mpinLockUntil = st.lockUntil; mpinLockUid = uid; }
+  }
+  return st;
+}
+function recordMpinFail(uid) {
+  uid = uid || myUid;
+  const st = mpinFailState(uid);
+  st.fails += 1;
+  let locked = false;
+  if (st.fails >= MPIN_MAX_FAILS) {
+    st.lockUntil = now() + MPIN_UNLOCK_MS;
+    st.fails = 0;
+    locked = true;
+  }
+  const map = loadMpinFailMap();
+  map[uid] = { fails: st.fails, lockUntil: st.lockUntil, at: now() };
+  saveMpinFailMap(map);
+  if (uid === myUid) {
+    mpinFails = st.fails;
+    if (locked) {
+      mpinLockUntil = st.lockUntil; mpinLockUid = uid;
+      persistMpinLock();
+    }
+  }
+  return { fails: st.fails, locked, lockUntil: st.lockUntil,
+    triesLeft: Math.max(0, MPIN_MAX_FAILS - st.fails) };
+}
+function resetMpinFails(uid) {
+  uid = uid || myUid;
+  if (!uid) return;
+  const map = loadMpinFailMap();
+  delete map[uid]; saveMpinFailMap(map);
+  if (uid === myUid) {
+    mpinFails = 0;
+    if (mpinLockUid === uid) { mpinLockUntil = 0; mpinLockUid = ""; }
+  }
+}
+function mpinLockRemainingMs(uid) {
+  const st = mpinFailState(uid || myUid);
+  return Math.max(0, st.lockUntil - now());
 }
 let mpinFlow = null; // {resolve, mode, record, action, saved, purpose}
 const mpinValidFormat = (pin) => /^\d{4,6}$/.test(String(pin || ""));
@@ -27572,24 +28083,37 @@ async function buildMpinRecord(pin, question, answer) {
 }
 function normalizeMpinRecord(rec) {
   if (!rec || typeof rec !== "object") return rec;
-  const out = { hash: rec.hash || rec.pinHash || "",
-    salt: rec.salt || rec.pinSalt || "",
-    question: rec.question || "",
-    answerHash: rec.answerHash || "",
-    answerSalt: rec.answerSalt || "" };
-  if (Number(rec.createdAt) > 0) out.createdAt = Number(rec.createdAt);
+  const str = (v) => typeof v === "string" ? v : "";
+  const out = { hash: str(rec.hash) || str(rec.pinHash),
+    salt: str(rec.salt) || str(rec.pinSalt),
+    question: str(rec.question),
+    answerHash: str(rec.answerHash),
+    answerSalt: str(rec.answerSalt) };
+  if (typeof rec.createdAt === "number" &&
+      Number.isFinite(rec.createdAt) && rec.createdAt > 0)
+    out.createdAt = rec.createdAt;
   return out;
 }
 function validMpinRecord(rec) {
   const r = normalizeMpinRecord(rec);
-  // v24j: mirror rules v16 lengths; short fallback hashes are
+  // v24k: mirror rules mpinPrivate bounds AND types exactly
+  // (hash/answerHash 32-200, salt/answerSalt 8-100, question
+  // string <=200). Short fallback hashes / non-string fields are
   // malformed and must be reset, never migrated/readable forever.
+  // Question must also be non-empty or forgot-MPIN is unusable.
   return !!(r && typeof r === "object" &&
-    String(r.hash).length >= 32 && String(r.hash).length <= 200 &&
-    String(r.salt).length >= 8 && r.question &&
-    String(r.answerHash).length >= 32 &&
-    String(r.answerHash).length <= 200 &&
-    String(r.answerSalt).length >= 8);
+    typeof r.hash === "string" &&
+    r.hash.length >= 32 && r.hash.length <= 200 &&
+    typeof r.salt === "string" &&
+    r.salt.length >= 8 && r.salt.length <= 100 &&
+    typeof r.question === "string" &&
+    r.question.length >= 1 && r.question.length <= 200 &&
+    typeof r.answerHash === "string" &&
+    r.answerHash.length >= 32 && r.answerHash.length <= 200 &&
+    typeof r.answerSalt === "string" &&
+    r.answerSalt.length >= 8 && r.answerSalt.length <= 100 &&
+    (r.createdAt === undefined ||
+      (typeof r.createdAt === "number" && r.createdAt > 0)));
 }
 async function loadMpinRecord() {
   try {
@@ -27676,6 +28200,9 @@ function mpinShow(mode) {
     : mpinFlow.action ? "Continue transfer" : "Done";
   $("mpin-cancel-btn").textContent =
     mode === "email" ? "Close" : "Cancel";
+  // Email-backup screen: field secrets are cleared at once;
+  // only the mailto href (cleared on close) still carries them.
+  if (mode === "email") clearMpinSecrets(true);
   if (mode === "create") {
     const sel = $("mpin-question");
     if (!sel.options.length)
@@ -27705,8 +28232,7 @@ function openMpinModal(flow, mode) {
 }
 function closeMpin(ok) {
   $("mpin-modal").classList.add("hidden");
-  const emailBtn = $("mpin-email-btn");
-  if (emailBtn) emailBtn.href = "#";
+  clearMpinSecrets();
   const flow = mpinFlow;
   mpinFlow = null;
   if (flow && flow.resolve)
@@ -27772,51 +28298,47 @@ async function mpinSubmitInner(flow) {
   mpinError("");
   if (flow.mode === "email") { closeMpin(true); return; }
   if (flow.mode === "enter") {
-    if (now() < mpinLockUntil && mpinLockUid === myUid)
+    if (mpinLockRemainingMs(myUid) > 0)
       return mpinError("🔒 Too many wrong tries. Try again in " +
-        Math.ceil((mpinLockUntil - now()) / 60000) + " minute(s).");
+        Math.ceil(mpinLockRemainingMs(myUid) / 60000) +
+        " minute(s).");
     const pin = $("mpin-entry").value.trim();
     if (!mpinValidFormat(pin))
       return mpinError("Enter your 4–6 digit MPIN.");
     const ok = await verifySecret(pin, flow.record.salt,
       flow.record.hash);
     if (!ok) {
-      mpinFails++;
-      if (mpinFails >= MPIN_MAX_FAILS) {
-        mpinLockUntil = now() + MPIN_UNLOCK_MS; mpinLockUid = myUid;
-        persistMpinLock();
-        mpinFails = 0;
+      const fail = recordMpinFail(myUid);
+      if (fail.locked)
         return mpinError("🔒 5 wrong tries — MPIN locked for " +
           "5 minutes.");
-      }
-      return mpinError("❌ Wrong MPIN. " +
-        (MPIN_MAX_FAILS - mpinFails) + " tries left.");
+      return mpinError("❌ Wrong MPIN. " + fail.triesLeft +
+        " tries left.");
     }
-    mpinFails = 0;
+    resetMpinFails(myUid);
     mpinUnlockedUntil = now() + MPIN_UNLOCK_MS; mpinUnlockedUid = myUid;
     if (flow.purpose === "security") { mpinShow("create"); return; }
     closeMpin(true);
     return;
   }
   if (flow.mode === "forgot") {
-    if (now() < mpinLockUntil && mpinLockUid === myUid)
+    if (mpinLockRemainingMs(myUid) > 0)
       return mpinError("🔒 Too many wrong tries. Try again in " +
-        Math.ceil((mpinLockUntil - now()) / 60000) + " minute(s).");
+        Math.ceil(mpinLockRemainingMs(myUid) / 60000) +
+        " minute(s).");
     const answer = $("mpin-forgot-answer").value;
     if (!normalizeMpinAnswer(answer))
       return mpinError("Type your security answer.");
     const ok = await verifySecret(normalizeMpinAnswer(answer),
       flow.record.answerSalt, flow.record.answerHash);
     if (!ok) {
-      mpinFails++;
-      if (mpinFails >= MPIN_MAX_FAILS) {
-        mpinLockUntil = now() + MPIN_UNLOCK_MS; mpinLockUid = myUid;
-        persistMpinLock(); mpinFails = 0;
+      const fail = recordMpinFail(myUid);
+      if (fail.locked)
         return mpinError("🔒 5 wrong tries — MPIN locked for 5 minutes.");
-      }
-      return mpinError("❌ Wrong answer. " +
-        (MPIN_MAX_FAILS - mpinFails) + " tries left.");
+      return mpinError("❌ Wrong answer. " + fail.triesLeft +
+        " tries left.");
     }
+    resetMpinFails(myUid);
     toast("✅ Answer correct — set a new MPIN.");
     mpinShow("create");
     return;
@@ -27842,7 +28364,7 @@ async function mpinSubmitInner(flow) {
         .catch(() => {});
       flow.record = record;
       flow.saved = true;
-      mpinFails = 0;
+      resetMpinFails(myUid);
       mpinUnlockedUntil = now() + MPIN_UNLOCK_MS; mpinUnlockedUid = myUid;
       // Offer saving PIN + question + answer to the user's own
       // email via their mail app (HeyChum has no mail server).
@@ -27992,24 +28514,21 @@ async function verifyTcMpin(pinRaw) {
     return "🔐 Create your MPIN first, then transfer.";
   const pin = String(pinRaw || "").trim();
   if (!pin && mpinUnlocked()) return "";
-  if (now() < mpinLockUntil && mpinLockUid === myUid)
+  if (mpinLockRemainingMs(myUid) > 0)
     return "🔒 Too many wrong MPIN tries. Try again in " +
-      Math.ceil((mpinLockUntil - now()) / 60000) + " minute(s).";
+      Math.ceil(mpinLockRemainingMs(myUid) / 60000) +
+      " minute(s).";
   if (!mpinValidFormat(pin))
     return "Enter your 4–6 digit MPIN.";
   const ok = await verifySecret(pin, tcMpinRecord.salt,
     tcMpinRecord.hash);
   if (!ok) {
-    mpinFails++;
-    if (mpinFails >= MPIN_MAX_FAILS) {
-      mpinLockUntil = now() + MPIN_UNLOCK_MS; mpinLockUid = myUid;
-      persistMpinLock(); mpinFails = 0;
+    const fail = recordMpinFail(myUid);
+    if (fail.locked)
       return "🔒 5 wrong MPIN tries — locked for 5 minutes.";
-    }
-    return "❌ Wrong MPIN. " + (MPIN_MAX_FAILS - mpinFails) +
-      " tries left.";
+    return "❌ Wrong MPIN. " + fail.triesLeft + " tries left.";
   }
-  mpinFails = 0;
+  resetMpinFails(myUid);
   mpinUnlockedUntil = now() + MPIN_UNLOCK_MS; mpinUnlockedUid = myUid;
   return "";
 }
@@ -28220,6 +28739,7 @@ function pickSpinSegment() {
   return 0;
 }
 function openSpin() {
+  if (!me || !ensureNotBanned()) return;
   buildSpinWheel();
   if (coinControl.pauseSpin) {
     $("spin-result").className = "spin-result";
@@ -28282,9 +28802,21 @@ function spinJackpotCelebration() {
   setTimeout(() => { box.innerHTML = ""; }, 4600);
 }
 async function doSpin() {
+  if (!me || !ensureNotBanned()) return;
   if (coinControl.pauseSpin) return toast("⏸️ Daily Spin is paused by Owner.");
-  if (spinBusy || me.lastSpin === todayStr()) return;
+  if (spinBusy) return;
+  // v24k: spin day = Nepal date on the server-synced clock.
   spinBusy = true;
+  if (!(await waitServerOffset(3000))) {
+    spinBusy = false;
+    return toast("🎡 Syncing time — try again in a second");
+  }
+  if (!me || me.banned || me.lastSpin === todayStr()) {
+    spinBusy = false;
+    if (me && me.lastSpin === todayStr())
+      $("spin-result").textContent = "✓ Daily Spin already used today.";
+    return;
+  }
   const spinUid = myUid, spinDay = todayStr();
   buildSpinWheel();
   $("spin-btn").disabled = true;
@@ -28320,8 +28852,13 @@ async function doSpin() {
       if (!paid) {
         // v24g: day is claimed; queue prize so it is not lost.
         await queuePendingCoinCredit(uid, {
-          id: "spin_" + day + "_" + uid, amount: prize, xp: 10,
-          type: "spin", label: "🎡 Daily Spin prize", ts: now() })
+          id: "spin_" + day + "_" + uid,
+          ledgerKey: "spin_" + day + "_" + uid,
+          amount: prize, xp: 10,
+          history: { type: "spin",
+            label: SPIN_SEGMENTS[idx].amount === 100000
+              ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize" },
+          ts: now() })
           .catch(() => false);
         throw new Error("spin credit pending");
       }
@@ -28384,7 +28921,8 @@ function rebuildEmojiBars() {
 }
 /* ---------------- HeyChum in-chat bottom bar ---------------- */
 function closeChatPanels() {
-  ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet"]
+  ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
+   "room-users-panel"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
 }
 function popChatBar(barId) {
@@ -28610,6 +29148,13 @@ function init() {
   $("menu-close-btn").addEventListener("click", closeMenu);
   window.__hcAppReady = true;
   fillDobSelects();
+  fillDobSelects("pc");
+  const completeBtn = $("complete-btn");
+  if (completeBtn)
+    completeBtn.addEventListener("click", submitProfileCompletion);
+  const completeLogoutBtn = $("complete-logout-btn");
+  if (completeLogoutBtn)
+    completeLogoutBtn.addEventListener("click", doLogout);
   $("menu-user-card").addEventListener("click", () => menuAction("profile"));
   $("menu-coin-open-btn").addEventListener("click",
     () => menuAction("coin-history"));
@@ -28877,23 +29422,26 @@ function init() {
         el.tagName !== "SELECT") doSignup(); }));
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
-    tab.addEventListener("click", () => { userNavSeq++; railPlayLane = false; showView(tab.dataset.tab); }));
+    tab.addEventListener("click", () => {
+      userNavSeq++;
+      railPlayLane = false;
+      // v24k: an explicit Rooms tap clears Play-lane memory, so
+      // returning from Menu/profile cannot resurrect Play.
+      if (tab.dataset.tab === "chatrooms") lastRoomsLanePlay = false;
+      showView(tab.dataset.tab);
+    }));
   initSwipeNavigation(); // v21m lightweight swipe + tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
     btn.addEventListener("click", () => {
-      if (btn.dataset.close === "mpin-modal") closeMpin(false);
-      else $(btn.dataset.close).classList.add("hidden");
+      closeModalLayer($(btn.dataset.close));
       saveViewState();
     }));
   document.querySelectorAll(".modal").forEach(m =>
     m.addEventListener("click", (e) => {
       if (e.target !== m) return;
-      if (m.id === "mpin-modal") closeMpin(false);
-      else if (m.id === "contest-popup" &&
-          typeof closeContestPopup === "function") closeContestPopup(false);
-      else m.classList.add("hidden");
+      closeModalLayer(m);
       saveViewState();
     }));
   // Any other code path opening/hiding a restorable panel also saves.
@@ -29079,8 +29627,8 @@ function init() {
     openRedEnvelopeActiveList);
   $("pm-red-pin-btn").addEventListener("click",
     openRedEnvelopeActiveList);
-  $("red-envelope-overlay").addEventListener("click", () =>
-    $("red-envelope-overlay").classList.add("hidden"));
+  $("red-envelope-overlay").addEventListener("click",
+    hideRedEnvelopeAnimation);
   const _rgb=$("room-games-btn"); if(_rgb) _rgb.addEventListener("click", openGames);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.addEventListener("click", () => { if (!gameBusy) selectGameTab(tab.dataset.gameTab); }));
@@ -29584,11 +30132,28 @@ document.addEventListener("DOMContentLoaded", init);
     try {
       const registration = await navigator.serviceWorker.register("sw.js");
       let updateAccepted = false;
-      const showUpdate = (worker) => {
+      const workerVersion = (worker) => new Promise(resolve => {
+        // v24k: ask the waiting worker its own version. The old
+        // key used the RUNNING page version + same scriptURL, so
+        // dismissing one update hid every later update too.
+        let done = false;
+        const finish = (v) => { if (!done) { done = true; resolve(v); } };
+        try {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = (e) =>
+            finish((e.data && e.data.version) || "");
+          worker.postMessage({ type: "HC_VERSION_QUERY" },
+            [channel.port2]);
+        } catch (e) { finish(""); }
+        setTimeout(() => finish(""), 800);
+      });
+      const showUpdate = async (worker) => {
         const banner = $id("pwa-update-banner");
         if (!banner || !worker) return;
+        const version = await workerVersion(worker);
         const dismissKey = "hc-update-dismissed-" +
-          (worker.scriptURL || "") + "-" + (typeof HC_VERSION !== "undefined" ? HC_VERSION : "") + "-" +
+          (worker.scriptURL || "") + "-" +
+          (version || ("unknown-" + Date.now())) + "-" +
           (registration.scope || "");
         try {
           if (sessionStorage.getItem(dismissKey)) return;
