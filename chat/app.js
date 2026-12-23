@@ -17,7 +17,9 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24d";
+const HC_VERSION = "v24g";
+let hcServerOffset = 0, hcServerOffsetReady = false;
+function serverNow() { return Date.now() + hcServerOffset; }
 /* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
@@ -31,7 +33,7 @@ function hcSafeErrText(v, max) {
 }
 function hcLogError(kind, message, source) {
   try {
-    const at = Date.now();
+    const at = serverNow();
     if (at - hcErrorLastAt < 1000 && ++hcErrorCount > 5) return;
     if (at - hcErrorLastAt >= 1000) hcErrorCount = 0;
     hcErrorLastAt = at;
@@ -762,12 +764,11 @@ function normalizeCoinControl(raw) {
     merchantMonthlyMax: amount("merchantMonthlyMax"),
     merchantMin: amount("merchantMin"),
     multiAccountWarnDevice: src.multiAccountWarnDevice !== false,
-    multiAccountBlockDeviceSignup:
-      src.multiAccountBlockDeviceSignup === true,
+    multiAccountBlockDeviceSignup: false, // locked OFF v24f
     maxAccountsPerDevice: Math.max(1, amount("maxAccountsPerDevice", 100)),
     multiAccountIpCheck: src.multiAccountIpCheck === true,
     multiAccountWarnIp: src.multiAccountWarnIp !== false,
-    multiAccountBlockIpSignup: src.multiAccountBlockIpSignup === true,
+    multiAccountBlockIpSignup: false, // locked OFF v24f
     maxAccountsPerIp: Math.max(1, amount("maxAccountsPerIp", 100)),
     vipSilverPrice: amount("vipSilverPrice"),
     vipGoldPrice: amount("vipGoldPrice"),
@@ -1273,6 +1274,11 @@ function luckyDeleteCheck(draw) {
   const tickets = luckyDrawTickets(draw).length;
   if (draw.status === "open" && tickets > 0)
     return { ok: false, reason: "tickets", tickets };
+  // v24f: deleting destroys the only refund/payout record.
+  if (draw.status === "cancelled" && tickets > 0 && !draw.refundDone)
+    return { ok: false, reason: "refund_pending", tickets };
+  if (draw.status === "drawn" && !draw.payoutDone)
+    return { ok: false, reason: "payout_pending", tickets };
   return { ok: true, reason: "", tickets };
 }
 function luckyBuyCheck(draw, uid, qty, atTs, role) {
@@ -1431,8 +1437,17 @@ function contestRawStatus(c) {
   return String((c && c.status) || "").trim().toLowerCase()
     .replace(/[\s-]+/g, "_");
 }
+function normalizeArray(v) {
+  if (Array.isArray(v)) return v.filter(x => x != null);
+  if (v && typeof v === "object")
+    return Object.keys(v).sort((a,b)=>Number(a)-Number(b)).map(k=>v[k]).filter(x=>x!=null);
+  return [];
+}
 function contestStatus(c) {
   const st = contestRawStatus(c);
+  // v24g: deleted is terminal — approval evidence on a deleted
+  // record must never resurrect it (double refund + payout).
+  if (["deleted","delete","removed"].includes(st)) return "deleted";
   if (["paid","completed","complete","settled","finished"]
       .includes(st)) return "paid";
   if (["rejected","reject","declined"].includes(st)) return "rejected";
@@ -1519,8 +1534,7 @@ function contestMetricLabel(c) {
 }
 function contestRanking(contest, activity) {
   if (!contest) return [];
-  const countries = Array.isArray(contest.countries)
-    ? contest.countries.filter(Boolean) : [];
+  const countries = normalizeArray(contest.countries).filter(Boolean);
   const byUid = {};
   (Array.isArray(activity) ? activity : []).forEach(a => {
     if (!a || !a.uid) return;
@@ -1844,20 +1858,37 @@ function applyCoinControl(raw) {
     renderCoinBusiness();
   return coinControl;
 }
-let coinControlPromise = null;
+let coinControlPromise = null, coinControlUid = "";
+function resetCoinControlLoad() {
+  coinControlPromise = null; coinControlUid = "";
+  if (coinControlRef) { try { coinControlRef.off(); } catch (e) {} coinControlRef = null; }
+}
 function loadCoinControl() {
-  // v21s: enterApp asked twice (multi-account + await); share one
-  // fetch + one live listener instead of two round-trips.
-  if (coinControlPromise) return coinControlPromise;
+  // v24g: rules v14 coinControl is signed-in read only. Loading
+  // pre-auth used to cache defaults + a cancelled listener for
+  // the whole session. Only load signed-in; reset on error/auth.
+  const uid = (typeof auth !== "undefined" && auth.currentUser)
+    ? auth.currentUser.uid : (myUid || "");
+  if (!uid) return Promise.resolve(coinControl);
+  if (coinControlPromise && coinControlUid === uid)
+    return coinControlPromise;
+  resetCoinControlLoad();
+  coinControlUid = uid;
   coinControlPromise = (async () => {
     try {
       const snap = await db.ref("appSettings/coinControl").once("value");
+      if (coinControlUid !== uid) return coinControl;
       applyCoinControl(snap.exists() ? snap.val() : null);
-    } catch (e) { applyCoinControl(null); }
-    if (!coinControlRef) {
+    } catch (e) {
+      if (coinControlUid === uid) resetCoinControlLoad();
+      return coinControl;
+    }
+    if (!coinControlRef && coinControlUid === uid) {
       coinControlRef = db.ref("appSettings/coinControl");
-      coinControlRef.on("value", snap =>
-        applyCoinControl(snap.exists() ? snap.val() : null));
+      coinControlRef.on("value", snap => {
+        if (coinControlUid === uid)
+          applyCoinControl(snap.exists() ? snap.val() : null);
+      }, () => { if (coinControlUid === uid) resetCoinControlLoad(); });
     }
     return coinControl;
   })();
@@ -2071,10 +2102,11 @@ async function alertOwnerMultiAccount(decision, uid, username) {
       (me && me.role === "founder")) return;
   const key = nepalDateStr(Date.now()) + "_" + decision.kind + "_" +
     uid + "_" + decision.countAfter;
-  let created = false;
+  let created = false; // reset in update fn below
   try {
     const result = await db.ref("ownerOnly/multiAccountAlerts/" + key)
       .transaction(current => {
+        created = false;
         if (current) return current;
         created = true;
         return { kind: decision.kind, uid, username: username || "",
@@ -2504,7 +2536,7 @@ function saveThemeForUser(uid, choice) {
   if (!uid) return;
   try {
     const map = loadThemeByUser();
-    map[uid] = { choice, at: now() };
+    map[uid] = { choice, at: serverNow() };
     localStorage.setItem(THEME_BY_USER_KEY, JSON.stringify(map));
   } catch (e) { /* private mode */ }
 }
@@ -2526,10 +2558,10 @@ function setThemeChoice(choice) {
   savePrefs();
   if (myUid) {
     saveThemeForUser(myUid, hcPrefs.theme);
-    if (me) { me.appTheme = hcPrefs.theme; me.appThemeAt = now(); }
+    if (me) { me.appTheme = hcPrefs.theme; me.appThemeAt = serverNow(); }
     try {
       db.ref("users/" + myUid)
-        .update({ appTheme: hcPrefs.theme, appThemeAt: now() })
+        .update({ appTheme: hcPrefs.theme, appThemeAt: serverNow() })
         .catch(() => {});
     } catch (e) { /* offline: device + per-user local save kept */ }
   }
@@ -2553,7 +2585,8 @@ function applySavedThemeForUser() {
     (fromDevice && devAt > profAt) ? fromDevice
       : (fromProfile || fromDevice || hcPrefs.theme));
   savePrefs();
-  if (myUid) saveThemeForUser(myUid, hcPrefs.theme);
+  // v24e: do not refresh per-user timestamp on login; only a
+  // real pick (setThemeChoice) counts as newer.
   applyTheme();
 }
 function renderThemePicker() {
@@ -2653,7 +2686,7 @@ function detachAll() {
 /* Profile photos: compressed JPEG data URLs stored in
    users/{uid}/avatarPhoto + coverPhoto (no Firebase Storage).
    Only strict data:image base64 is ever rendered. */
-const validPhoto = (p) => typeof p === "string" && p.length < 400000 &&
+const validPhoto = (p, max) => typeof p === "string" && p.length < (max || 400000) &&
   /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : "";
 function avatarPhotoOf(user) {
   if (!user) return "";
@@ -3543,7 +3576,7 @@ function recordCoinHistory(uid, amount, type, label, opts) {
   if (!uid || (!amount && !opts.allowZero)) return Promise.resolve(false);
   const entry = { amount: Math.max(-1000000000000, Math.min(1000000000000, Math.floor(Number(amount) || 0))),
     type: String(type || "other").slice(0, 40),
-    label: String(label || "Coin change").slice(0, 200), ts: now() };
+    label: String(label || "Coin change").slice(0, 200), ts: serverNow() };
   if (opts.balanceAfter != null && Number(opts.balanceAfter) >= 0)
     entry.balanceAfter = Number(opts.balanceAfter);
   if (opts.remarks) entry.remarks = String(opts.remarks).slice(0, 120);
@@ -3653,7 +3686,7 @@ function notifSenderSnapshot() {
 function notifEntry(icon, title, body, type, extra) {
   const entry = {
     icon: String(icon || "🔔").slice(0, 16), title: String(title || "Notification").slice(0, 80),
-    body: String(body || "").slice(0, 200), ts: now(), read: false,
+    body: String(body || "").slice(0, 200), ts: serverNow(), read: false,
     type: String(type || "info").slice(0, 40), ...notifSenderSnapshot()
   };
   if (extra && typeof extra === "object") {
@@ -4620,7 +4653,7 @@ function notifCategory(n) {
        "red_envelope", "red_envelope_grab", "red_envelope_refund",
        "trail", "trail_payout", "game_win", "admin_add",
        "admin_remove", "vip_daily", "spin", "spin_ready",
-       "daily", "daily_poll"].includes(type))
+       "daily", "daily_poll", "lucky_refund"].includes(type))
     return "coins";
   return "alerts";
 }
@@ -4827,7 +4860,8 @@ async function openNotification(id) {
               "admin_add", "admin_remove", "trail",
               "trail_payout", "game_win", "red_envelope",
               "red_envelope_grab", "red_envelope_refund",
-              "vip_daily", "spin", "lucky_refund"].includes(type) ||
+              "vip_daily", "spin", "lucky_refund",
+              "daily_poll"].includes(type) ||
              type.startsWith("red_envelope")) {
     openCoinHistory();
   } else if (["contest_prize","contest","contest_live","contest_refund"].includes(type)) {
@@ -5094,9 +5128,9 @@ function showAuth(which) {
 const EMAIL_VERIFICATION_SINCE = 1797593537000; // 2026-12-18 20:32 JST deploy
 function needsEmailVerification(user, profile) {
   if (!user || user.emailVerified) return false;
-  if (profile && profile.emailVerified === true) return false;
-  // Grandfathered: pre-existing account without the flag.
-  if (profile && profile.emailVerified === undefined &&
+  // Grandfathered pre-deploy accounts only; profile flag alone
+  // is not proof (v24f rules make it staff/founder writable).
+  if (profile && (profile.createdAt || 0) > 0 &&
       (profile.createdAt || 0) < EMAIL_VERIFICATION_SINCE) return false;
   return true;
 }
@@ -5551,7 +5585,7 @@ async function doForgotPasswordInner() {
   if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
   try {
     if (!candidates.length) {
-      // No match: same message, similar timing, no email sent.
+      // No match — game rooms are in Play ›: same message, similar timing, no email sent.
       await new Promise(r => setTimeout(r, 600));
     } else {
       for (const email of candidates) {
@@ -5718,10 +5752,16 @@ function deferNoncriticalListeners() {
   }, 3000);
 }
 
+let enterAppGen = 0;
 async function enterApp(user) {
+  const gen = ++enterAppGen;
+  const enterUid = user.uid;
+  const staleEnter = () => gen !== enterAppGen || myUid !== enterUid;
+  if (myUid && myUid !== user.uid) leaveApp();
   loggingOut = false;
   myUid = user.uid;
-  const snap = await db.ref("users/" + myUid).once("value");
+  const snap = await db.ref("users/" + enterUid).once("value");
+  if (staleEnter()) return; // v24g: newer account entry wins
   if (!snap.exists()) {
     // Auth account exists but profile missing (interrupted signup) — create a basic one.
     let base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase() || "user";
@@ -5764,8 +5804,6 @@ async function enterApp(user) {
       user.email.toLowerCase() !== String(me.email).toLowerCase()) {
     const syncUpdates = {};
     syncUpdates["users/" + myUid + "/email"] = user.email;
-    syncUpdates["users/" + myUid + "/emailVerified"] =
-      !!user.emailVerified;
     syncUpdates["users/" + myUid + "/pendingEmail"] = null;
     syncUpdates["users/" + myUid + "/pendingEmailSetAt"] = null;
     syncUpdates["users/" + myUid + "/pendingEmailSetBy"] = null;
@@ -5806,9 +5844,14 @@ async function enterApp(user) {
     me.emailVerified = true;
     db.ref("users/" + myUid + "/emailVerified").set(true).catch(() => {});
   }
+  if (staleEnter()) return;
   verifyUser = null;
   bannedHandling = false;
   await loadCoinControl().catch(() => {});
+  if (staleEnter()) return;
+  // v24g: migrate legacy readable MPIN hash on login, not only
+  // when MPIN is first used.
+  loadMpinRecord().catch(() => {});
   // Coins only: merge any legacy selling stock into credits once.
   await mergeStockIntoCoins(myUid, me).catch(() => {});
   // Referral reward pays out once the new user is email-verified
@@ -5825,9 +5868,11 @@ async function enterApp(user) {
   // refresh never flashes the Feed/home page first.
   setupPresence();
   // Keep my profile fresh (credits/xp/friends change from many places)
-  myProfileRef = db.ref("users/" + myUid);
+  if (myProfileRef) myProfileRef.off();
+  const profileUid = myUid;
+  myProfileRef = db.ref("users/" + profileUid);
   myProfileRef.on("value", (s) => {
-    if (!s.exists()) return;
+    if (profileUid !== myUid || !s.exists()) return;
     me = s.val();
     me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
@@ -5847,7 +5892,9 @@ async function enterApp(user) {
   if (friendBadgeRef) friendBadgeRef.off();
   friendBadgeRef = db.ref("friendRequests/" + myUid);
   friendBadgeRef.on("value", (s) => {
-    const n = s.exists() ? Object.keys(s.val()).length : 0;
+    const n = s.exists() ? Object.keys(s.val())
+      .filter(uid => !(typeof blockedByMe === "function" &&
+        blockedByMe(uid))).length : 0;
     const badge = $("friends-badge");
     badge.textContent = n > 99 ? "99+" : n;
     badge.classList.toggle("hidden", n === 0);
@@ -5947,6 +5994,27 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  // v24g: cross-account residue reset
+  if (typeof resetCoinControlLoad === "function") resetCoinControlLoad();
+  pendingCoinCreditsInFlight = false;
+  if (typeof streakCheckInFlight !== "undefined") streakCheckInFlight = false;
+  if (typeof contestSweepInFlight !== "undefined") contestSweepInFlight = false;
+  if (typeof dailyPollClaimInFlight !== "undefined") dailyPollClaimInFlight = false;
+  enterAppGen++; // stale enterApp for old account aborts
+  if (typeof coinBizLiveStarted !== "undefined") coinBizLiveStarted = false;
+  if (typeof coinBizLiveRefs !== "undefined") {
+    coinBizLiveRefs.forEach(r => { try { r.off(); } catch(e){} });
+    coinBizLiveRefs = [];
+  }
+  if (typeof ownerRevenueRef !== "undefined" && ownerRevenueRef) {
+    try { ownerRevenueRef.off(); } catch(e){} ownerRevenueRef = null;
+  }
+  if (typeof multiDeviceAccountsRef !== "undefined" && multiDeviceAccountsRef) {
+    try { multiDeviceAccountsRef.off(); } catch(e){} multiDeviceAccountsRef = null;
+  }
+  if (typeof multiIpAccountsRef !== "undefined" && multiIpAccountsRef) {
+    try { multiIpAccountsRef.off(); } catch(e){} multiIpAccountsRef = null;
+  }
   if (typeof clearMpinSession === "function") clearMpinSession();
   ["login-password","su-password","su-email","forgot-identifier"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
@@ -6494,7 +6562,11 @@ function saveViewState(panelOverride) {
       : view === "vip" ? vipReturnView
       : view === "lucky-draw" ? luckyReturnView
       : view === "sellers" ? sellersReturnView
-      : ["contests", "announcements", "events", "winner-wall", "settings"].includes(view) ? "menu"
+      : view === "events" ? eventsReturnView
+      : view === "contests" ? contestsReturnView
+      : view === "announcements" ? announcementsReturnView
+      : view === "winner-wall" ? winnerWallReturnView
+      : view === "settings" ? settingsReturnView
       : null,
     playLane: view === "chatrooms" && railPlayLane,
     ts: now()
@@ -6602,6 +6674,14 @@ async function restoreViewState() {
       luckyReturnView = s.returnView;
     if (s.view === "sellers" && tabs.includes(s.returnView))
       sellersReturnView = s.returnView;
+    if (s.view === "events" && tabs.includes(s.returnView))
+      eventsReturnView = s.returnView;
+    if (tabs.includes(s.returnView)) {
+      if (s.view === "contests") contestsReturnView = s.returnView;
+      if (s.view === "announcements") announcementsReturnView = s.returnView;
+      if (s.view === "winner-wall") winnerWallReturnView = s.returnView;
+      if (s.view === "settings") settingsReturnView = s.returnView;
+    }
     if (s.view === "chatrooms" && s.playLane) openPlayLane();
     else showView(tabs.includes(s.view) ? s.view : "feed");
   }
@@ -6690,6 +6770,7 @@ function eventDayGroup(ts, atTs) {
   const at = atTs || now();
   const start = new Date(at); start.setHours(0, 0, 0, 0);
   const day = 86400000;
+  if (ts < start.getTime()) return "Recent";
   if (ts < start.getTime() + day) return "Today";
   if (ts < start.getTime() + 2 * day) return "Tomorrow";
   if (ts < start.getTime() + 7 * day) return "This week";
@@ -6701,7 +6782,7 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     if (!c || !contestVisibleTo(c, myUid, me && me.role)) return;
     const phase = contestPhase(c, at);
     if (phase !== "live" && phase !== "upcoming") return;
-    items.push({ kind: "contest", icon: "🏆", live: phase === "live",
+    items.push({ kind: "contest", id: c.id || "", icon: "🏆", live: phase === "live",
       title: c.title || "Contest",
       ts: phase === "live" ? (normalizeEventTs(c.endsAt) || at) : (normalizeEventTs(c.startsAt) || at),
       sub: (phase === "live" ? "Ends" : "Starts") + " · 🪙 " +
@@ -6709,7 +6790,7 @@ function buildEventItems(contests, lucky, announcements, atTs) {
   });
   (lucky || []).forEach(d => {
     if (!d || d.status !== "open" || (normalizeEventTs(d.endsAt) && normalizeEventTs(d.endsAt) <= at)) return;
-    items.push({ kind: "lucky", icon: "🎟️", live: true,
+    items.push({ kind: "lucky", id: d.id || "", icon: "🎟️", live: true,
       title: d.title || "Lucky Draw", ts: normalizeEventTs(d.endsAt) || at,
       sub: "Draw ends · 🪙 " + fmtCredits(d.prizeCoins || d.prize || d.prizePool || 0) + " prize" });
   });
@@ -6718,11 +6799,17 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     if (x.contestPopup || x.broadcast || x.kind === "broadcast") return;
     const ts = normalizeEventTs(x.startsAt || x.eventAt || x.createdAt || 0);
     const exp = normalizeEventTs(x.expiresAt || 0);
-    if (!ts || (exp && exp <= at) || ts < at - 7 * 86400000) return;
-    items.push({ kind: "announcement", icon: "📣", live: ts <= at,
+    if (!ts || (exp && exp <= at) || ts < at - 86400000 ||
+        ts > at + 30 * 86400000) return; // 24h recent, cap future
+    items.push({ kind: "announcement", id: x.id || "", icon: "📣",
+      live: false, // past announcements group as Recent, not Live
       title: x.title, ts, sub: x.body ? String(x.body).slice(0, 80) : "Announcement" });
   });
-  return items.sort((x, y) => (y.live - x.live) || (x.ts - y.ts));
+  const rank = x => x.live && x.kind !== "announcement" ? 0
+    : x.live ? 1 : 2;
+  return items.sort((x, y) => (rank(x) - rank(y)) ||
+    (x.kind === "announcement" && y.kind === "announcement"
+      ? y.ts - x.ts : x.ts - y.ts));
 }
 function eventTimeText(ts) {
   try {
@@ -6750,14 +6837,14 @@ async function renderEvents() {
     (typeof contestListCache !== "undefined" && contestListCache.items) || [],
     vals(luckySnap), vals(annSnap));
   if (!items.length) {
-    list.innerHTML = '<p class="empty-note">No events yet. Contests and Lucky Draws will show here.</p>';
+    list.innerHTML = '<p class="empty-note">No events yet. Contests, Lucky Draws and announcements will show here.</p>';
     return;
   }
   let lastGroup = "", html = "";
   items.forEach(x => {
     const g = x.live ? "🔴 Live now" : eventDayGroup(x.ts);
     if (g !== lastGroup) { html += `<h3 class="section-title">${esc(g)}</h3>`; lastGroup = g; }
-    html += `<button type="button" class="event-card" data-event-kind="${esc(x.kind)}">
+    html += `<button type="button" class="event-card" data-event-kind="${esc(x.kind)}" data-event-id="${esc(x.id || "")}">
       <span class="event-icon">${esc(x.icon)}</span>
       <span class="event-main"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small>
       <small>${esc(eventTimeText(x.ts))}</small></span><span class="more-chev">›</span></button>`;
@@ -6765,7 +6852,8 @@ async function renderEvents() {
   list.innerHTML = html;
   list.querySelectorAll("[data-event-kind]").forEach(b =>
     b.addEventListener("click", () => {
-      if (b.dataset.eventKind === "contest") showView("contests");
+      if (b.dataset.eventKind === "contest")
+        openContestById(b.dataset.eventId || "");
       else if (b.dataset.eventKind === "lucky") openLuckyDraw("events");
       else showView("announcements");
     }));
@@ -6832,9 +6920,10 @@ function pollVoteCounts(votes, optionCount) {
   return counts;
 }
 let dailyPollRef = null, dailyPollUid = "", dailyPollDate = "";
-let hcServerOffset = 0, hcServerOffsetReady = false;
-function serverNow() { return now() + hcServerOffset; }
+let hcServerOffsetWatching = false;
 function watchServerOffset() {
+  if (hcServerOffsetWatching) return;
+  hcServerOffsetWatching = true;
   try { db.ref(".info/serverTimeOffset").on("value", snap => {
     hcServerOffset = Number(snap.val()) || 0;
     hcServerOffsetReady = true;
@@ -6842,6 +6931,7 @@ function watchServerOffset() {
   }); } catch (e) {}
 }
 let dailyPollVotes = {}, dailyPollBusy = false, dailyPollClaimed = false;
+let dailyPollClaimRetryAt = 0, dailyPollClaimInFlight = false;
 function pollPickOf(v) {
   const i = v && typeof v === "object" ? Number(v.pick) : Number(v);
   return Number.isInteger(i) && i >= 0 && i <= 3 ? i : -1;
@@ -6894,12 +6984,16 @@ function ensureDailyPollListener() {
     renderDailyPoll();
     // Vote saved earlier but reward claim failed/app closed:
     // idempotent claim retries itself, never pays twice.
-    if (pollPickOf(dailyPollVotes[uid]) >= 0 && !dailyPollClaimed)
+    if (pollPickOf(dailyPollVotes[uid]) >= 0 && !dailyPollClaimed &&
+        !dailyPollClaimInFlight && now() >= dailyPollClaimRetryAt) {
+      dailyPollClaimInFlight = true;
       claimDailyPollReward(date, uid).then(r => {
         if (r === "paid" || r === "already") {
           dailyPollClaimed = true; renderDailyPoll();
-        }
-      }).catch(() => {});
+        } else dailyPollClaimRetryAt = now() + 60000;
+      }).catch(() => { dailyPollClaimRetryAt = now() + 60000; })
+        .finally(() => { dailyPollClaimInFlight = false; });
+    }
   }, () => { /* card still shows question */ });
   renderDailyPoll();
 }
@@ -7032,12 +7126,14 @@ async function renderWinnerWall() {
 }
 async function shareWinnerWall() {
   const top = winnerWallItems.slice(0, 5);
+  if (!top.length)
+    return toast("🏅 No winners yet — share after first winner");
   const link = "https://halojuwa.com/?ref=" +
     encodeURIComponent((me && me.username) || "chum");
   const text = "🏅 HeyChum Winner Wall\n" + (top.length
     ? top.map(x => x.icon + " " + x.name + " won 🪙 " +
         fmtCredits(x.prize) + " — " + x.title).join("\n")
-    : "Contests and Lucky Draws are live!") +
+    : "Join HeyChum contests and Lucky Draws!") +
     "\nJoin HeyChum: " + link;
   try {
     if (navigator.share) await navigator.share({ title: "HeyChum Winner Wall", text });
@@ -7045,7 +7141,10 @@ async function shareWinnerWall() {
       await navigator.clipboard.writeText(text);
       toast("📋 Winner Wall copied — paste anywhere");
     }
-  } catch (e) { /* user cancelled share */ }
+  } catch (e) {
+    if (!e || e.name !== "AbortError")
+      toast("📋 Could not share — try again");
+  }
 }
 
 /* Gurkha Patti Practice: exact original betting, local-only.
@@ -7136,6 +7235,8 @@ let practiceState = null;
 let practiceLastTap = { option: "", at: 0 };
 let practiceDoubleTapLockUntil = 0;
 function openPattiPractice() {
+  practiceLastTap = { option: "", at: 0 };
+  practiceDoubleTapLockUntil = 0;
   if (!practiceState || practiceState.revealed) newPracticeRound();
   else renderPattiPractice();
   $("patti-practice-modal").classList.remove("hidden");
@@ -7144,8 +7245,13 @@ function newPracticeRound() {
   const seed = "practice-" + Date.now() + "-" +
     Math.random().toString(36).slice(2, 10);
   const old = practiceState;
+  practiceLastTap = { option: "", at: 0 };
+  practiceDoubleTapLockUntil = 0;
+  // v24e: unrevealed bets refund fake points, never forfeit.
+  const refund = old && !old.revealed
+    ? practicePattiTotals(old.bets).pool : 0;
   practiceState = practicePattiCreate(seed,
-    old ? old.balance : PRACTICE_PATTI_START_POINTS,
+    old ? old.balance + refund : PRACTICE_PATTI_START_POINTS,
     old && old.selected, old && old.amount);
   renderPattiPractice();
   if (practiceState.refilled && old)
@@ -7376,6 +7482,8 @@ const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications
 let vipReturnView = "menu";
 let luckyReturnView = "menu";
 let sellersReturnView = "menu";
+let contestsReturnView = "menu", announcementsReturnView = "menu";
+let winnerWallReturnView = "menu", settingsReturnView = "menu";
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -7384,16 +7492,31 @@ let sellersReturnView = "menu";
    instead of navigating underneath the panel. */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = [...document.querySelectorAll(".modal:not(.hidden)")];
+  const open = [...document.querySelectorAll(
+    ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
+    ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
+    ".share-sheet-backdrop")];
   if (!open.length) return;
-  const top = open[open.length - 1];
+  const top = open.slice().sort((a, b) =>
+    (parseInt(getComputedStyle(a).zIndex) || 0) -
+    (parseInt(getComputedStyle(b).zIndex) || 0)).pop();
   if (top.id === "mpin-modal" && typeof closeMpin === "function")
     closeMpin(false); // resolve awaiting flow, never hang MPIN
+  else if (top.id === "contest-popup" &&
+      typeof closeContestPopup === "function") closeContestPopup(false);
+  else if (top.classList.contains("share-sheet-backdrop")) top.remove();
   else top.classList.add("hidden");
+  saveViewState();
 });
 function closeAllModals() {
+  // Record contest popup seen even when rail navigation closes it.
+  const cp = document.getElementById("contest-popup");
+  if (cp && !cp.classList.contains("hidden") &&
+      typeof closeContestPopup === "function") closeContestPopup(false);
   document.querySelectorAll(".modal").forEach(m =>
     m.classList.add("hidden"));
+  document.querySelectorAll(".share-sheet-backdrop")
+    .forEach(m => m.remove());
   // Cancel an in-flight MPIN prompt so its awaiting flow resolves
   // instead of hanging after the modal is hidden by navigation.
   if (typeof mpinFlow !== "undefined" && mpinFlow &&
@@ -7435,6 +7558,14 @@ function openPlayLane() {
   scrollViewTop("chatrooms");
 }
 function showView(name) {
+  // v24f: Back returns where user came from, not always Menu.
+  if (currentViewName && currentViewName !== name &&
+      !["room","pm"].includes(currentViewName)) {
+    if (name === "contests") contestsReturnView = currentViewName;
+    if (name === "announcements") announcementsReturnView = currentViewName;
+    if (name === "winner-wall") winnerWallReturnView = currentViewName;
+    if (name === "settings") settingsReturnView = currentViewName;
+  }
   closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
@@ -7619,7 +7750,7 @@ function swipeStartExcluded(target) {
       "input, textarea, select, [contenteditable], a[href], video, " +
       "audio, canvas, iframe, [data-swipe-ignore], " +
       ".chat-tab-bar, .composer, .chat-action-bar, .emoji-bar, " +
-      ".chat-more-sheet, .users-panel, .post-react-wrap, " +
+      ".chat-more-sheet, .users-panel, .post-react-wrap, .busy-now-list, " +
       ".share-sheet-backdrop, .modal, .game-pane"))
     return true;
   const selection = window.getSelection && window.getSelection();
@@ -7808,6 +7939,8 @@ function openMenu() {
     menuReturnView = ["room", "pm"].includes(currentViewName)
       ? "feed" : currentViewName;
   }
+  const searchEl = $("menu-search");
+  if (searchEl && currentViewName !== "menu") searchEl.value = "";
   try { renderMenuUser(); } catch (e) { /* page still opens */ }
   showView("menu");
   scrollViewTop();
@@ -7861,7 +7994,7 @@ function menuAction(action) {
     if (isStaff()) openCreateRoom();
     else { showView("chatrooms"); toast("➕ Create your room from the Rooms tab"); }
   } else if (action === "coin-history") {
-    openCoinHistory();
+    openCoinHistory("menu");
   } else if (action === "buy-coins") {
     walletReturnView = "menu"; openBuyCoins(true);
   } else if (action === "store") {
@@ -7871,7 +8004,13 @@ function menuAction(action) {
     openLeaderboard(true);
   } else if (action === "contests" || action === "announcements" ||
       action === "events" || action === "winner-wall" || action === "settings") {
+    if (action === "events") eventsReturnView = "menu";
     showView(action);
+    // Menu children Back -> Menu (showView captured pre-Menu view)
+    if (action === "contests") contestsReturnView = "menu";
+    if (action === "announcements") announcementsReturnView = "menu";
+    if (action === "winner-wall") winnerWallReturnView = "menu";
+    if (action === "settings") settingsReturnView = "menu";
     scrollViewTop();
   } else if (action === "streak") {
     openStreakSheet(me, true);
@@ -7913,7 +8052,7 @@ function filterMenuSearch() {
       const roleHidden = item.dataset.roleHidden === "1";
       const hay = ((item.dataset.search || "") + " " +
         item.textContent).toLowerCase();
-      const show = !roleHidden && (!q || hay.includes(q));
+      const show = !roleHidden && (!q || q.split(/\s+/).every(w => hay.includes(w)));
       item.classList.toggle("hidden", !show);
       if (show) sectionVisible = true;
     });
@@ -7927,7 +8066,7 @@ function filterMenuSearch() {
   if (adWrap && adBtn) {
     const hay = ((adBtn.dataset.search || "") + " " +
       adBtn.textContent).toLowerCase();
-    const show = !q || hay.includes(q);
+    const show = !q || q.split(/\s+/).every(w => hay.includes(w));
     adWrap.classList.toggle("hidden", !show);
     if (show && q) anyVisible = true;
   }
@@ -7935,7 +8074,7 @@ function filterMenuSearch() {
   if (install) {
     const hay = ((install.dataset.search || "") + " " +
       install.textContent).toLowerCase();
-    const show = !q || hay.includes(q);
+    const show = !q || q.split(/\s+/).every(w => hay.includes(w));
     install.classList.toggle("hidden", !show);
     if (show) {
       anyVisible = true;
@@ -7949,10 +8088,27 @@ function filterMenuSearch() {
     .forEach(([id, words]) => {
       const el = $(id); if (!el) return;
       const hay = (words + " " + el.textContent).toLowerCase();
-      const show = !q || hay.includes(q);
+      const show = !q || q.split(/\s+/).every(w => hay.includes(w));
       el.classList.toggle("hidden", !show);
       if (show && q) anyVisible = true;
     });
+  // v24g: games live in Play rail — hint instead of dead end.
+  let hint = $("menu-play-hint");
+  const playQuery = q && ["play","game","games","patti","battle",
+    "practice","dice","slot","ludo","cricket"].some(w =>
+    q.split(/\s+/).includes(w));
+  if (playQuery) {
+    if (!hint) {
+      hint = document.createElement("button");
+      hint.id = "menu-play-hint"; hint.type = "button";
+      hint.className = "menu-card";
+      hint.textContent = "🎮 Games are in Play (left rail) ›";
+      hint.addEventListener("click", () => openPlayLane());
+      const sec = document.querySelector("[data-menu-section]");
+      if (sec && sec.parentNode) sec.parentNode.insertBefore(hint, sec);
+    }
+    hint.classList.remove("hidden"); anyVisible = true;
+  } else if (hint) hint.classList.add("hidden");
   const empty = $("menu-search-empty");
   if (empty) empty.classList.toggle("hidden", anyVisible || !q);
 }
@@ -8039,6 +8195,7 @@ async function enrichContestItems(items) {
     if (role) {
       contestCreatorRoleCache[c.createdBy] = role;
       c.createdByRole = role;
+      c._roleFromCurrent = true; // not proof of role at creation
     }
   }));
   return list;
@@ -8051,6 +8208,10 @@ function repairContestStatuses(items) {
   (items || []).forEach(c => {
     if (!c || !c.id || contestStatus(c) !== "approved" ||
         contestRawStatus(c) === "approved") return;
+    // Never stamp the viewer as approver based only on the
+    // creator's CURRENT role (promotion would auto-approve).
+    if (c._roleFromCurrent && !c.approvedBy &&
+        !(Number(c.approvedAt) > 0)) return;
     if (!(contestApprover() || c.createdBy === myUid)) return;
     const key = c.id + "|" + contestRawStatus(c);
     if (contestRepairAttempted.has(key)) return;
@@ -8271,7 +8432,7 @@ function openAdBannerModal(manage) {
 function fillAdForm(ad) {
   if (!canManageAds()) return;
   adEditingId = ad ? ad.id : "";
-  adPhotoData = ad ? (validPhoto(ad.image) || "") : "";
+  adPhotoData = ad ? (validPhoto(ad.image, 600000) || "") : "";
   $("ad-title").value = ad ? (ad.title || "") : "";
   $("ad-subtitle").value = ad ? (ad.subtitle || "") : "";
   $("ad-link").value = ad ? (ad.link || "") : "";
@@ -8379,17 +8540,27 @@ async function saveAdBannerInner() {
   }
   const packageDays = [1, 7, 30].includes(Number($("ad-package").value))
     ? Number($("ad-package").value) : 7;
-  const existing = adBannerItems.find(b => b.id === adEditingId);
+  let existing = adBannerItems.find(b => b.id === adEditingId);
+  if (adEditingId) {
+    const freshAd = await db.ref("adBanners/" + adEditingId)
+      .once("value").catch(() => null);
+    if (!freshAd || !freshAd.exists()) {
+      toast("📣 This banner was already deleted — not saved.");
+      return;
+    }
+    existing = { id: adEditingId, ...freshAd.val() };
+  }
   // Editing never revives/extends a package free: original
   // start/end stay. Renewal = create a new banner.
-  const startsAt = existing && existing.startsAt ? existing.startsAt : now();
-  const endsAt = existing && existing.endsAt
-    ? existing.endsAt : startsAt + packageDays * 86400000;
+  const startsAt = existing && Number(existing.startsAt) > 0
+    ? Number(existing.startsAt) : now();
+  const endsAt = existing && Number(existing.endsAt) > 0
+    ? Number(existing.endsAt) : startsAt + packageDays * 86400000;
   const data = {
     title, subtitle: $("ad-subtitle").value.trim().slice(0, 140),
     advertiser: $("ad-advertiser").value.trim().slice(0, 60),
-    packageDays: existing ? (existing.packageDays || packageDays)
-      : packageDays, startsAt, endsAt,
+    packageDays: existing && [1,7,30].includes(Number(existing.packageDays))
+      ? Number(existing.packageDays) : packageDays, startsAt, endsAt,
     approved: $("ad-approved").checked,
     image: adPhotoData || null, link: link || null,
     contactUid: contactUid || null,
@@ -8398,7 +8569,19 @@ async function saveAdBannerInner() {
     updatedAt: now(), updatedBy: myUid
   };
   try {
-    if (adEditingId) await db.ref("adBanners/" + adEditingId).update(data);
+    if (adEditingId) {
+      let adGone = false;
+        const tx = await db.ref("adBanners/" + adEditingId)
+        .transaction(cur => {
+          adGone = !cur;
+          return cur ? { ...cur, ...data,
+            createdBy: String(cur.createdBy || myUid).slice(0, 80),
+            createdAt: Number(cur.createdAt) > 0
+              ? Number(cur.createdAt) : now() } : undefined;
+        }, null, false);
+      if (!tx.committed || adGone)
+        return toast("📣 This banner was already deleted — not saved.");
+    }
     else {
       data.createdAt = now(); data.createdBy = myUid;
       const ref = await db.ref("adBanners").push(data);
@@ -8765,7 +8948,7 @@ async function fetchContestRankings(items) {
   await Promise.all(rooms.map(async roomId => {
     try {
       const snap = await contestOnce(db.ref("contestActivity/" + roomId)
-        .limitToLast(2000), 6000, "Leaderboard timed out");
+        .orderByChild("ts").limitToLast(5000), 6000, "Leaderboard timed out");
       const rows = [];
       if (snap.exists()) snap.forEach(ch =>
         rows.push({ id: ch.key, ...(ch.val() || {}) }));
@@ -9150,6 +9333,11 @@ async function createContest() {
     contestBusy = false; btn.disabled = false;
   }
 }
+async function zeroContestEscrow(id) {
+  if (!id) return;
+  await db.ref("contests/" + id).update(
+    { escrowCoins: 0, refundDone: true }).catch(() => {});
+}
 async function refundContestPool(c, reason) {
   const amount = Math.max(0, Math.floor(Number(c.escrowCoins) || 0));
   if (!amount || !c.createdBy) return true;
@@ -9176,7 +9364,11 @@ async function contestTransaction(id, eligible, mutate) {
       ? { id, ...(snap.val() || {}) } : null;
     last = { committed: false, snapshot: snap, current: primed };
     if (!primed || !eligible(primed)) return last;
+    let nullCalls = 0;
     const tx = await ref.transaction(cur => {
+      // v24f: first null may be speculative; a later null after
+      // server value seen means deleted — never resurrect.
+      if (!cur && ++nullCalls > 1) return undefined;
       const source = cur ? { id, ...cur } : primed;
       if (!eligible(source)) return undefined;
       const next = mutate({ ...source });
@@ -9197,11 +9389,18 @@ async function decideContest(id, approve, btn) {
       "⚠️ Tap again: reject + refund pool")) return;
   contestBusy = true;
   try {
+    if (approve) {
+      const pre = await db.ref("contests/" + id).once("value")
+        .catch(() => null);
+      const pv = pre && pre.exists() ? pre.val() : null;
+      if (pv && Number(pv.endsAt) > 0 && Number(pv.endsAt) <= now())
+        return toast("🎉 Contest end time already passed — reject to refund, creator can recreate.");
+    }
     const tx = await contestTransaction(id,
-      cur => ["pending","awaiting","waiting","submitted",
-        "pending_approval","awaiting_approval"]
-        .includes(contestRawStatus(cur)),
+      cur => contestStatus(cur) === "pending",
       cur => {
+        if (approve && Number(cur.endsAt) > 0 &&
+            Number(cur.endsAt) <= now()) return null;
         const next = { ...cur,
           status: approve ? "approved" : "rejected",
           approvedBy: approve ? myUid : (cur.approvedBy || ""),
@@ -9217,7 +9416,10 @@ async function decideContest(id, approve, btn) {
       return toast("🎉 Contest already decided or removed.");
     const c = tx.current;
     let refundOk = true;
-    if (!approve) refundOk = await refundContestPool(c, "rejected");
+    if (!approve) {
+      refundOk = await refundContestPool(c, "rejected");
+      if (refundOk) await zeroContestEscrow(id);
+    }
     if (approve) announceContestLive(c).catch(()=>{});
     notifyEither(c.createdBy, approve ? "✅" : "❌",
       approve ? "Contest approved!" : "Contest rejected",
@@ -9252,6 +9454,7 @@ async function cancelContest(id, btn) {
     if (!tx.committed || !tx.current)
       return toast("🎉 Contest already decided — cannot cancel now.");
     const refundOk = await refundContestPool(tx.current, "cancelled");
+    if (refundOk) await zeroContestEscrow(id);
     toast(refundOk ? "↩️ Contest cancelled — prize pool refunded."
       : "↩️ Contest cancelled — refund pending, will retry.");
     renderContests(true);
@@ -9264,13 +9467,31 @@ async function deleteContest(id, btn) {
   if (!twoTapConfirm(btn, "⚠️ Tap again: delete contest")) return;
   contestBusy = true;
   try {
-    const snap = await db.ref("contests/" + id).once("value");
-    if (!snap.exists()) { renderContests(true); return; }
-    const c = { id, ...snap.val() };
-    // Unpaid reserved pool goes back to the creator first.
-    if (contestStatus(c) !== "paid" && c.escrowCoins &&
-        !(await refundContestPool(c, "deleted")))
-      return toast("🎉 Refund pending — contest not deleted yet.");
+    // v24e: claim deletion atomically so delete cannot race
+    // settlement (full refund + winner prizes). Paid contests
+    // with incomplete payout keep their retry record.
+    const claim = await contestTransaction(id,
+      cur => contestStatus(cur) !== "paid" &&
+        contestStatus(cur) !== "deleted",
+      cur => ({ ...cur, status: "deleted", deletedAt: now(),
+        deletedBy: myUid }));
+    if (!claim.committed || !claim.current) {
+      const snap = await db.ref("contests/" + id).once("value")
+        .catch(() => null);
+      if (!snap || !snap.exists()) { renderContests(true); return; }
+      const cur = { id, ...snap.val() };
+      if (contestStatus(cur) === "paid" && !cur.payoutDone)
+        return toast("🎉 Payout still pending — contest cannot be deleted yet.");
+      if (contestStatus(cur) === "paid") {
+        await db.ref("contests/" + id).remove();
+        contestBannerAt = 0; toast("🗑️ Contest deleted.");
+        renderContests(true); return;
+      }
+      return toast("🎉 Contest changed — refresh and try again.");
+    }
+    const c = claim.current;
+    if (c.escrowCoins && !(await refundContestPool(c, "deleted")))
+      return toast("🎉 Refund pending — contest marked deleted, refund will retry.");
     await db.ref("contests/" + id).remove();
     contestBannerAt = 0;
     toast("🗑️ Contest deleted.");
@@ -9305,7 +9526,7 @@ async function settleContestInner(id) {
           winners.reduce((s, w) => s + w.prize, 0)) };
   } else {
     const actSnap = await db.ref("contestActivity/" + c.roomId)
-      .limitToLast(2000).once("value").catch(() => null);
+      .orderByChild("ts").startAt(Number(c.startsAt) || 0).endAt(Number(c.endsAt) || now()).limitToLast(5000).once("value").catch(() => null);
     if (!actSnap) return false; // read failed: retry, never settle empty
     const activity = [];
     if (actSnap && actSnap.exists()) actSnap.forEach(ch =>
@@ -9374,9 +9595,20 @@ async function sweepEndedContests(items, force) {
   try {
     const list=Array.isArray(items)?items:await fetchContests();
     for (const c of list) {
-      if (["rejected","cancelled"].includes(contestStatus(c)) &&
-          Number(c.escrowCoins) > 0)
-        await refundContestPool(c, contestStatus(c)).catch(()=>false);
+      if (contestStatus(c) === "deleted" && c.refundDone &&
+          !(Number(c.escrowCoins) > 0)) {
+        await db.ref("contests/" + c.id).remove().catch(() => {});
+      }
+      if (["rejected","cancelled","deleted"].includes(contestStatus(c)) &&
+          Number(c.escrowCoins) > 0) {
+        const ok = await refundContestPool(c, contestStatus(c))
+          .catch(()=>false);
+        if (ok) {
+          await zeroContestEscrow(c.id);
+          if (contestStatus(c) === "deleted")
+            await db.ref("contests/" + c.id).remove().catch(() => {});
+        }
+      }
       if ((contestPhase(c,now())==="ended"&&c.roomId) ||
           (c.status==="paid"&&!c.payoutDone))
         await settleContest(c.id).catch(()=>false);
@@ -9556,9 +9788,12 @@ function renderVip() {
 }
 async function setVipPref(key, value) {
   if (!me || !vipOf(me)) return;
-  me.vipPrefs = { ...(me.vipPrefs || {}), [key]: !!value };
-  await db.ref("users/" + myUid + "/vipPrefs/" + key).set(!!value)
-    .catch(() => {});
+  const before = { ...(me.vipPrefs || {}) };
+  me.vipPrefs = { ...before, [key]: !!value };
+  const ok = await db.ref("users/" + myUid + "/vipPrefs/" + key)
+    .set(!!value).then(() => true).catch(() => false);
+  if (!ok) { me.vipPrefs = before; renderMe(); renderVip();
+    return toast("⭐ VIP setting could not save. Try again."); }
   renderMe(); renderVip();
   toast("⭐ VIP setting saved");
 }
@@ -9883,7 +10118,7 @@ async function renderLuckyDraw(providedItems) {
         <label class="field-label" for="lucky-title">Title</label>
         <input id="lucky-title" class="field" maxlength="80" placeholder="e.g. 🎉 Friday Mega Draw">
         <div class="coin-control-grid">
-          <label>🏆 Prize pool (guaranteed)<input id="lucky-prize" class="field" type="number" min="0" step="1" value="${LUCKY_DEFAULT_PRIZE_COINS}" inputmode="numeric"></label>
+          <label>🏆 Prize pool (guaranteed)<input id="lucky-prize" class="field" type="number" min="1" max="900000000" step="1" value="${LUCKY_DEFAULT_PRIZE_COINS}" inputmode="numeric"></label>
           <label>🎟️ Ticket price (auto)<input id="lucky-ticket-price" class="field" type="number" value="${LUCKY_DEFAULT_TICKET_PRICE}" readonly aria-readonly="true"></label>
           <label>👤 Max tickets / user (0 = no max)<input id="lucky-max" class="field" type="number" min="0" step="1" value="100" inputmode="numeric"></label>
           <label>⏰ End time<input id="lucky-end" class="field" type="datetime-local" value="${endVal}"></label>
@@ -10026,6 +10261,8 @@ async function createLuckyDraw() {
   if (!title) return fail("Write a draw title.");
   if (!Number.isFinite(prizeCoins) || prizeCoins < 1)
     return fail("Prize pool must be at least 🪙 1.");
+  if (prizeCoins > 900000000)
+    return fail("Prize pool max is 🪙 900,000,000 per draw.");
   if (!endsAt || endsAt <= now()) return fail("End time must be in the future.");
   const preCheck = luckyCreateCheck(luckyDrawsCache, now(),
     luckyMaxActiveDraws(coinControl));
@@ -10253,9 +10490,15 @@ async function buyLuckyTickets(drawId, qtyRaw) {
         (abortReason ? " Coins refunded." : ""));
     }
     me.credits = deducted.after;
-    await creditLuckyTicketIncome(
+    const incomeOk = await creditLuckyTicketIncome(
       tx.snapshot.exists() ? tx.snapshot.val() : draw,
       drawId, check, ticketIds);
+    if (!incomeOk && luckyIsHouseIncome(draw))
+      await enqueueHouseBank(check.cost,
+        "lucky_ticket_" + drawId + "_" + ticketIds[0],
+        { type: "lucky_ticket", source: "lucky_ticket",
+          gameId: drawId, pot: check.cost, ts: now(),
+          uid: myUid, username: me ? me.username : "" }, "ledger");
     recordCoinHistory(myUid, -check.cost, "lucky_ticket",
       "🎟️ Lucky Draw tickets ×" + check.qty + ": " + draw.title,
       { balanceAfter: deducted.after });
@@ -10296,12 +10539,31 @@ async function settleLuckyDraw(drawId, auto) {
   const before = snap.val();
   if (!before) return false;
   if (before.status === "drawn") {
+    if (before.payoutDone) return true;
     // Retry payout after crash/failure; ledger keys idempotent.
+    // v24e: legacy unreserved prize must still debit House Bank
+    // on retry (same deterministic key as the fresh path).
+    const retryDebit = luckySettleOwnerDebit(before);
+    if (retryDebit > 0) {
+      const debited = await debitHouseBank(retryDebit,
+        "lucky_prize_" + drawId, {
+          type: "lucky_prize", source: "lucky_prize",
+          gameId: drawId, pot: retryDebit, ts: now(),
+          uid: before.winnerUid || "",
+          username: before.winnerName || "",
+          label: "🏆 Lucky prize paid by Owner: " + before.title
+        }).catch(() => false);
+      if (!debited) return false;
+    }
+    let winnerPaid = true;
     if (before.winnerUid && Number(before.winnerCoins) > 0)
-      await creditUserOnce(before.winnerUid,
+      winnerPaid = await creditUserOnce(before.winnerUid,
         Number(before.winnerCoins), 0, "lucky_win_" + drawId,
         { type: "lucky_win",
           label: "🏆 Lucky Draw prize: " + before.title });
+    if (!winnerPaid) return false;
+    await db.ref("luckyDraws/" + drawId)
+      .update({ payoutDone: true }).catch(() => {});
     if (Number(before.houseFee) > 0)
       await creditHouseFee(Number(before.houseFee),
         "lucky_fee_" + drawId, { gameId: drawId,
@@ -10311,29 +10573,38 @@ async function settleLuckyDraw(drawId, auto) {
     return true;
   }
   if (before.status === "cancelled") {
+    if (before.refundDone) return true;
     const byUser = {};
     luckyDrawTickets(before).forEach(t => {
       byUser[t.uid] = (byUser[t.uid] || 0) + 1;
     });
+    let allRefunded = true;
     for (const uid of Object.keys(byUser)) {
       const refund = byUser[uid] * (Number(before.ticketPrice) || 0);
-      if (refund > 0) await creditUserOnce(uid, refund, 0,
+      if (refund > 0 && !(await creditUserOnce(uid, refund, 0,
         "lucky_refund_" + drawId + "_" + uid,
         { type: "lucky_refund",
-          label: "↩️ Lucky Draw refund: " + before.title });
+          label: "↩️ Lucky Draw refund: " + before.title })))
+        allRefunded = false;
     }
-    await refundLuckyPrizeReserve(before, drawId).catch(() => {});
+    const reserveOk = await refundLuckyPrizeReserve(before, drawId)
+      .catch(() => false);
+    if (luckyPrizeReserved(before) > 0 && !reserveOk) allRefunded = false;
     if (luckyIsHouseIncome(before)) {
       const income = luckyDrawPot(before);
-      if (income > 0) await moveHouseBank(-income,
+      var clawOk = true;
+      if (income > 0) clawOk = await moveHouseBank(-income,
         "lucky_ticket_clawback_" + drawId, {
           type: "lucky_ticket", source: "lucky_ticket",
           gameId: drawId, pot: income, ts: now(), uid: myUid,
           username: me ? me.username : "",
           label: "↩️ Lucky ticket income returned: " + before.title
-        }).catch(() => {});
+        }).catch(() => false);
+      if (income > 0 && !clawOk) allRefunded = false;
     }
-    return true;
+    if (allRefunded) await db.ref("luckyDraws/" + drawId)
+      .update({ refundDone: true }).catch(() => {});
+    return allRefunded;
   }
   if (before.status !== "open") return false;
   if (auto && before.endsAt && before.endsAt > now()) return false;
@@ -10386,18 +10657,30 @@ async function settleLuckyDraw(drawId, auto) {
   // Owner now, so the winner is never paid with new coins.
   // (Reserved draws already deducted at create; debit = 0.)
   const ownerDebit = luckySettleOwnerDebit(finalDraw);
-  if (ownerDebit > 0)
-    await debitHouseBank(ownerDebit, "lucky_prize_" + drawId, {
-      type: "lucky_prize", source: "lucky_prize",
-      gameId: drawId, pot: ownerDebit, ts,
-      uid: winnerUid, username: finalDraw.winnerName || "",
-      label: "🏆 Lucky prize paid by Owner: " + before.title
-    }).catch(() => {});
+  if (ownerDebit > 0) {
+    const debited = await debitHouseBank(ownerDebit,
+      "lucky_prize_" + drawId, {
+        type: "lucky_prize", source: "lucky_prize",
+        gameId: drawId, pot: ownerDebit, ts,
+        uid: winnerUid, username: finalDraw.winnerName || "",
+        label: "🏆 Lucky prize paid by Owner: " + before.title
+      }).catch(() => false);
+    if (!debited) {
+      toast("🏦 House Bank could not pay Lucky prize yet — will retry.");
+      return false;
+    }
+  }
   if (winnerCoins > 0) {
-    await creditUserOnce(winnerUid, winnerCoins, 0,
+    const winnerPaid = await creditUserOnce(winnerUid, winnerCoins, 0,
       "lucky_win_" + drawId,
       { type: "lucky_win",
         label: "🏆 Lucky Draw prize: " + before.title });
+    if (!winnerPaid) {
+      toast("🏆 Winner prize pending — will retry.");
+      return false;
+    }
+    await db.ref("luckyDraws/" + drawId)
+      .update({ payoutDone: true }).catch(() => {});
     if (winnerUid === myUid && me) {
       const fresh = await db.ref("users/" + myUid + "/credits")
         .once("value").catch(() => null);
@@ -10445,34 +10728,41 @@ async function cancelLuckyDraw(btn, drawId) {
     luckyDrawTickets(draw).forEach(t => {
       byUser[t.uid] = (byUser[t.uid] || 0) + 1;
     });
+    let allRefunded = true;
     for (const uid of Object.keys(byUser)) {
       const refund = byUser[uid] * (Number(draw.ticketPrice) || 0);
-      if (refund > 0) await creditUserOnce(uid, refund, 0,
+      if (refund > 0 && !(await creditUserOnce(uid, refund, 0,
         "lucky_refund_" + drawId + "_" + uid,
         { type: "lucky_refund",
-          label: "↩️ Lucky Draw refund: " + draw.title });
+          label: "↩️ Lucky Draw refund: " + draw.title })))
+        allRefunded = false;
       notifyUser(uid, "↩️", "Lucky Draw cancelled",
         "🎟️ " + draw.title + " cancelled — 🪙 " + fmtCredits(refund) +
         " refunded.", "lucky_refund").catch(() => {});
     }
-    // Prize reserve goes back to Owner on cancel.
-    await refundLuckyPrizeReserve(draw, drawId).catch(() => {});
+    // Prize reserve goes back to Owner on cancel. v24g: failure
+    // keeps refundDone false so retry/delete-block still work.
+    if (!(await refundLuckyPrizeReserve(draw, drawId)
+        .catch(() => false))) allRefunded = false;
     // House-income draws already paid ticket coins to the
     // Owner on each buy; refunding buyers must claw that income
     // back (negative house-bank entry, idempotent) so a cancel
     // never mints coins.
     if (luckyIsHouseIncome(draw)) {
       const income = luckyDrawPot(draw);
-      if (income > 0)
-        await moveHouseBank(-income,
+      if (income > 0 &&
+          !(await moveHouseBank(-income,
           "lucky_ticket_clawback_" + drawId, {
             type: "lucky_ticket", source: "lucky_ticket",
             gameId: drawId, pot: income, ts: now(),
             uid: myUid, username: me ? me.username : "",
             label: "↩️ Lucky ticket income returned: " + draw.title
-          }).catch(() => {});
+          }).catch(() => false))) allRefunded = false;
     }
-    toast("↩️ Lucky Draw cancelled and tickets refunded.");
+    if (allRefunded) await db.ref("luckyDraws/" + drawId)
+      .update({ refundDone: true }).catch(() => {});
+    toast(allRefunded ? "↩️ Lucky Draw cancelled and tickets refunded."
+      : "↩️ Lucky Draw cancelled — some refunds pending, will retry.");
   } catch (e) {
     toast("Could not cancel draw. Try again.");
   } finally {
@@ -10509,10 +10799,24 @@ async function deleteLuckyDraw(btn, drawId) {
       toast("🎟️ Tickets were sold — Cancel + refund first, then Delete.");
       return;
     }
+    if (abortReason === "refund_pending" ||
+        abortReason === "payout_pending") {
+      toast("🎟️ Money still pending for this draw — wait for refund/payout, then Delete.");
+      settleLuckyDraw(drawId, true).catch(() => {});
+      return;
+    }
     // Deleting an open/cancelled draw returns any held prize
     // reserve to Owner (idempotent; drawn draws keep it paid).
-    if (tx.committed && deletedDraw && deletedDraw.status !== "drawn")
-      await refundLuckyPrizeReserve(deletedDraw, drawId).catch(() => {});
+    if (tx.committed && deletedDraw && deletedDraw.status !== "drawn" &&
+        luckyPrizeReserved(deletedDraw) > 0) {
+      const reserveOk = await refundLuckyPrizeReserve(deletedDraw, drawId)
+        .catch(() => false);
+      if (!reserveOk) {
+        await db.ref("luckyDraws/" + drawId).set(deletedDraw)
+          .catch(() => {});
+        return toast("🎟️ Reserve refund failed — draw kept, try again.");
+      }
+    }
     // Committed delete, or it was already gone: either way it
     // must vanish from the list immediately.
     luckyDrawsCache = luckyDrawsCache.filter(d => d.id !== drawId);
@@ -10969,8 +11273,11 @@ async function renderAnnouncements() {
     const items = [];
     if (snap.exists()) snap.forEach(c =>
       items.push({ id: c.key, ...(c.val() || {}) }));
-    items.sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
-    list.innerHTML = items.length ? items.map(announcementCardHTML).join("")
+    const annNow = now();
+    const visibleItems = items.filter(x => !x.contestPopup &&
+      !(x.expiresAt && Number(x.expiresAt) <= annNow));
+    visibleItems.sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+    list.innerHTML = visibleItems.length ? visibleItems.map(announcementCardHTML).join("")
       : `<p class="empty-note">No announcements yet 📣</p>`;
   } catch (e) {
     list.innerHTML = `<p class="empty-note">Could not load announcements. Try again.</p>`;
@@ -11003,7 +11310,6 @@ function renderSettings() {
   const set = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
   set("settings-notifications", hcPrefs.notifications);
   set("settings-friend-online", hcPrefs.friendOnline);
-  set("settings-sound", hcPrefs.sound);
   renderThemePicker();
   set("settings-footprints", hcPrefs.footprints);
   if ($("settings-username"))
@@ -11097,7 +11403,6 @@ async function completePendingEmailChange() {
     // to the pending email meanwhile — no lockout).
     const updates = {};
     updates["users/" + myUid + "/email"] = pending;
-    updates["users/" + myUid + "/emailVerified"] = false;
     updates["users/" + myUid + "/pendingEmail"] = null;
     updates["users/" + myUid + "/pendingEmailSetAt"] = null;
     updates["users/" + myUid + "/pendingEmailSetBy"] = null;
@@ -11490,7 +11795,7 @@ async function moveHouseBank(amount, key, entry, opts) {
         Math.min(900000000, Math.abs(remaining));
       remaining -= chunk;
       if (!await moveHouseBank(chunk, key + "_c" + i, entry,
-          { ...options, noQueue: true })) ok = false;
+          { ...options, noQueue: true })) { ok = false; break; }
       i++;
     }
     if (!ok && !options.noQueue)
@@ -11606,11 +11911,11 @@ async function moveHouseBank(amount, key, entry, opts) {
         { ...(entry || {}), fee: amount,
           ts: (entry && entry.ts) || now() }).catch(() => false);
       if (!recorded) {
-        // Bank moved but ledger missing: appliedKeys stops a
-        // second bank move; retry only writes the ledger row.
-        // From the queue, return false so the entry stays for
-        // that retry instead of being removed as "done".
-        if (options.noQueue) return false;
+        // v24f: bank already moved — never report not-moved.
+        // Queue only the ledger retry (appliedKeys prevents a
+        // second bank move), except when called FROM the queue:
+        // return false there so the queue entry stays.
+        if (options.fromQueue) return false;
         await enqueueHouseBank(amount, key, entry, "ledger");
       }
       if (applied && amount < 0 && houseBankKnown &&
@@ -11667,7 +11972,7 @@ async function processHouseBankQueue() {
         try {
           ok = await Promise.race([
             moveHouseBank(item.amount, item.key, item.entry || {},
-              { requireEnough: item.amount < 0, noQueue: true }),
+              { requireEnough: item.amount < 0, noQueue: true, fromQueue: true }),
             new Promise(resolve => setTimeout(() => resolve(false),
               25000))
           ]);
@@ -12050,6 +12355,9 @@ async function toggleFavRoom(roomId) {
     else await ref.set(true);
     toast(wasFav ? "☆ Removed from favorites" : "⭐ Added to favorites");
   } catch (e) {
+    if (wasFav) favRooms[roomId] = true;
+    else delete favRooms[roomId];
+    renderRoomList(); refreshRoomMoreSheet(); refreshRoomEntryBar();
     toast("Could not update favorites. Try again.");
   }
 }
@@ -14433,7 +14741,8 @@ async function openPM(uid) {
     online: u.online, presenceStatus: u.presenceStatus,
     lastSeen: u.lastSeen, emailVerified: u.emailVerified,
     equippedFrame: u.equippedFrame || "", vip: u.vip };
-  const tab = existing || createPMTab(pm);
+  const tab = findChatTab(chatTabKeyOf("pm", uid)) ||
+    existing || createPMTab(pm);
   tab.pm = pm;
   activateChatTab(tab.key);
 }
@@ -14605,6 +14914,7 @@ async function togglePinPost(postId, currentlyPinned) {
       await db.ref("posts/" + postId).update({
         pinned: true, pinnedAt: now(),
         pinnedBy: myUid, pinnedByName: (me && me.username) || "" });
+    feedPinnedCache.at = 0;
     toast(currentlyPinned
       ? "📌 Pin removed" : "📌 Pinned to top for everyone");
   } catch (e) { toast("Could not update pin. Try again."); }
@@ -16073,10 +16383,11 @@ async function compressProfilePhoto(file, kind) {
     }
     const sx = (img.naturalWidth - cropW) / 2;
     const sy = (img.naturalHeight - cropH) / 2;
+    let lastCanvas = null;
     let outW = Math.min(kind === "avatar" ? 400 : kind === "contest" ? 800 : 1000, Math.round(cropW));
     for (let attempt = 0; attempt < 8; attempt++) {
       const outH = Math.round(outW / ratio);
-      const canvas = document.createElement("canvas");
+      const canvas = document.createElement("canvas"); lastCanvas = canvas;
       canvas.width = outW; canvas.height = outH;
       canvas.getContext("2d").drawImage(img, sx, sy, cropW, cropH, 0, 0, outW, outH);
       for (const q of [0.72, 0.6, 0.5, 0.4]) {
@@ -16085,7 +16396,7 @@ async function compressProfilePhoto(file, kind) {
       }
       outW = Math.round(outW * 0.8);
     }
-    return canvas.toDataURL("image/jpeg", 0.4);
+    return lastCanvas.toDataURL("image/jpeg", 0.4);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -16720,10 +17031,16 @@ async function toggleEquipFrame(frameId) {
   if (!own) return;
   if (own.expired)
     return toast("🖼️ " + frame.name + " expired. Buy again in Store.");
-  const next = me.equippedFrame === frameId ? "" : frameId;
+  const prevFrame = me.equippedFrame || "";
+  const next = prevFrame === frameId ? "" : frameId;
   me.equippedFrame = next;
-  await db.ref("users/" + myUid + "/equippedFrame").set(next || null)
-    .catch(() => {});
+  const frameOk = await db.ref("users/" + myUid + "/equippedFrame")
+    .set(next || null).then(() => true).catch(() => false);
+  if (!frameOk) {
+    me.equippedFrame = prevFrame;
+    renderStore(); renderMe(); refreshFrameViews();
+    return toast("🖼️ Could not save — check connection.");
+  }
   toast(next ? "🖼️ " + (frame ? frame.name : "Frame") + " equipped!"
     : "🖼️ Frame taken off.");
   renderStore(); renderMe(); refreshFrameViews();
@@ -16761,10 +17078,16 @@ async function buyBubbleInner(bubbleId) {
 }
 async function toggleEquipBubble(bubbleId) {
   if (!me || !bubbleOwned(bubbleById(bubbleId), me)) return;
-  const next = me.equippedBubble === bubbleId ? "" : bubbleId;
+  const prevBubble = me.equippedBubble || "";
+  const next = prevBubble === bubbleId ? "" : bubbleId;
   me.equippedBubble = next;
-  await db.ref("users/" + myUid + "/equippedBubble").set(next || null)
-    .catch(() => {});
+  const bubbleOk = await db.ref("users/" + myUid + "/equippedBubble")
+    .set(next || null).then(() => true).catch(() => false);
+  if (!bubbleOk) {
+    me.equippedBubble = prevBubble;
+    renderStore(); renderMe();
+    return toast("💬 Could not save — check connection.");
+  }
   const bubble = bubbleById(bubbleId);
   toast(next ? "💬 " + (bubble ? bubble.name : "Bubble") + " equipped!"
     : "💬 Bubble taken off.");
@@ -17173,28 +17496,29 @@ async function playGameInner(game, animate, outcomeFn) {
       ". Lower your bet and try again.");
   }
   const roomId = currentRoom.id;
+  const soloUid = myUid;
   gameError("");
   $("games-result").textContent = "";
   try {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
-    const soloAttempt = "solo_" + myUid + "_" + now() + "_" + Math.random().toString(36).slice(2,8);
-    const debited = await adjustUserCredits(myUid, -bet, true);
+    const soloAttempt = "solo_" + soloUid + "_" + now() + "_" + Math.random().toString(36).slice(2,8);
+    const debited = await adjustUserCredits(soloUid, -bet, true);
     if (!debited.committed) return gameError("Not enough credits — balance changed. Try again.");
-    me.credits = debited.after;
-    recordCoinHistory(myUid, -bet, "game_solo", soloLabel + " bet", { balanceAfter: debited.after });
-    awardCycleTask(myUid, "gamesCount", 1);
+    if (me && myUid === soloUid) me.credits = debited.after;
+    recordCoinHistory(soloUid, -bet, "game_solo", soloLabel + " bet", { balanceAfter: debited.after });
+    awardCycleTask(soloUid, "gamesCount", 1);
     recordGamePlayed();
     payTrailCommission(bet, "placed a game bet");
     updateBalanceDisplays();
     await animate();
     const outcome = outcomeFn(bet);
     if (outcome.payout > 0) {
-      const paid = await creditUserOnce(myUid, outcome.payout, 0,
+      const paid = await creditUserOnce(soloUid, outcome.payout, 0,
         soloAttempt + "_payout", { type: "game_solo",
           label: soloLabel + " winnings" });
       if (!paid) {
-        await queuePendingCoinCredit(myUid, {
+        await queuePendingCoinCredit(soloUid, {
           id: soloAttempt + "_payout",
           ledgerKey: soloAttempt + "_payout",
           amount: outcome.payout,
@@ -17213,7 +17537,7 @@ async function playGameInner(game, animate, outcomeFn) {
         : outcome.payout === bet ? "Bet back 🪙 " + fmtCredits(outcome.payout)
         : outcome.payout > 0 ? "Won 🪙 " + fmtCredits(outcome.payout)
         : "Lost 🪙 " + fmtCredits(bet) });
-    await announceGame(roomId, outcome.announce);
+    await announceGame(roomId, outcome.announce).catch(() => {});
     $("games-result").textContent = outcome.result;
     toast(outcome.result);
     addXP(5, roomId);
@@ -18924,8 +19248,8 @@ async function addBotWarrior() {
     const result = await botGameRef(roomId).transaction((current) => {
       if (!current || current.type !== "gurkha" ||
           current.phase !== "joining" || current.hostUid !== myUid ||
-          current.players[BOT_WARRIOR_UID] ||
-          Object.keys(current.players).length >= BOT_GURKHA_MAX_PLAYERS)
+          (current.players || {})[BOT_WARRIOR_UID] ||
+          Object.keys(current.players || {}).length >= BOT_GURKHA_MAX_PLAYERS)
         return;
       const state = botClone(current);
       state.botWarriorHouseFunded = true;
@@ -21216,6 +21540,7 @@ let coinBizDetailQuery = "";
 let coinBizDetailFilter = "";
 let coinBizDetailLimit = 100;
 let coinBizLiveStarted = false;
+let coinBizLiveRefs = [];
 const COIN_BIZ_PERIOD_LABELS = { today: "Today (Nepal)",
   "7d": "Last 7 days (Nepal)", "30d": "Last 30 days (Nepal)",
   all: "All time" };
@@ -22069,7 +22394,7 @@ async function deleteOwnerRevenue(id) {
 function ensureCoinBizLive() {
   if (coinBizLiveStarted || !isFounder()) return;
   coinBizLiveStarted = true;
-  db.ref("houseFees").on("value", (snap) => {
+  coinBizLiveRefs.push(db.ref("houseFees")); coinBizLiveRefs[coinBizLiveRefs.length-1].on("value", (snap) => {
     if (!isFounder()) return;
     const fees = [];
     snap.forEach(child => fees.push({ id: child.key, ...child.val() }));
@@ -22077,26 +22402,26 @@ function ensureCoinBizLive() {
     if (!$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
-  db.ref("houseBank").on("value", (snap) => {
+  coinBizLiveRefs.push(db.ref("houseBank")); coinBizLiveRefs[coinBizLiveRefs.length-1].on("value", (snap) => {
     if (snap.exists()) applyHouseBankValue(snap.val());
     else houseBankKnown = false; // missing != verified zero
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
-  db.ref("houseBankQueue").on("value", (snap) => {
+  coinBizLiveRefs.push(db.ref("houseBankQueue")); coinBizLiveRefs[coinBizLiveRefs.length-1].on("value", (snap) => {
     summarizeHouseBankQueue(snap.exists() ? snap.val() : {});
-    if (houseBankQueueCount > 0) processHouseBankQueue().catch(() => {});
+    if (houseBankQueueCount > 0 && isFounder()) processHouseBankQueue().catch(() => {});
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
-  db.ref("luckyDraws").on("value", (snap) => {
+  coinBizLiveRefs.push(db.ref("luckyDraws")); coinBizLiveRefs[coinBizLiveRefs.length-1].on("value", (snap) => {
     const draws = [];
     snap.forEach(child => draws.push({ id: child.key, ...child.val() }));
     coinBizLuckyDraws = draws;
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderCoinBusiness();
   });
-  db.ref("users").on("value", (snap) => {
+  coinBizLiveRefs.push(db.ref("users")); coinBizLiveRefs[coinBizLiveRefs.length-1].on("value", (snap) => {
     if (!isFounder() || $("admin-modal").classList.contains("hidden"))
       return;
     adminUsers = snap.exists() ? snap.val() : {};
@@ -24052,6 +24377,10 @@ async function decideRoleApplicationCore(app, approve) {
       ", so this " + roleName(type) +
       " application no longer applies. It has been removed." };
   }
+  if (approve && !(await requireMpin("give 🪙 " +
+      fmtCredits(amount) + " coins to " + applicantName +
+      " for " + roleName(type) + " role")))
+    return { removed: false, error: "🔐 MPIN needed to approve." };
   let claimed = false, deducted = null, credited = null,
     roleGranted = false, tagger = null;
   const refundApprover = async () => {
@@ -26001,6 +26330,12 @@ async function escrowRefundToSeller(order) {
 }
 async function rollbackOrderSellerLimits(order) {
   if (!order.limitDate) return;
+  // Idempotent: one rollback per order, retries cannot eat
+  // later legitimate seller usage.
+  const claim = await claimLedgerKey(order.sellerUid,
+    "order_limit_rollback_" + order.id, { amount: 0, xp: 0 })
+    .catch(() => "pending");
+  if (claim !== "claimed") return;
   const ref = db.ref("users/" + order.sellerUid + "/sellerTransferUsage");
   await ref.transaction(cur => {
     if (!cur || typeof cur !== "object") return cur;
@@ -26013,6 +26348,8 @@ async function rollbackOrderSellerLimits(order) {
         (Number(next.monthly.total) || 0) - order.totalCoins) };
     return next;
   }).catch(() => {});
+  await finishLedgerKey(order.sellerUid,
+    "order_limit_rollback_" + order.id).catch(() => {});
 }
 async function escrowReleaseToBuyer(order, resolverName) {
   const credited = await creditUserOnce(order.buyerUid,
@@ -26116,11 +26453,8 @@ async function settleCoinOrder(orderId, action, note) {
 }
 async function transitionCoinOrder(orderId, action, btn, note) {
   if (!me || coinOrderBusy || !ensureNotBanned()) return;
-  const cached = coinOrdersCache.find(o => o.id === orderId);
-  if (action === "confirm" && cached &&
-      !(await requireMpin("release 🪙 " +
-        fmtCredits(cached.totalCoins) + " escrow coins to " +
-        cached.buyerName))) return;
+  // v24g: MPIN gate runs on the FRESH order below (cache miss
+  // used to skip MPIN entirely).
   if (action === "dispute") {
     const reason = window.prompt(
       "Dispute reason (Owner/Staff will solve):", "");
@@ -26140,6 +26474,17 @@ async function transitionCoinOrder(orderId, action, btn, note) {
     if (!check.ok)
       return toast("🧾 This order cannot do that now (" +
         coinOrderStatusLabel(order) + ").");
+    const mpinActions = { accept: "reserve escrow coins",
+      confirm: "release escrow coins",
+      resolve_release: "release escrow coins",
+      resolve_refund: "refund escrow coins" };
+    if ((mpinActions[action] ||
+        (action === "cancel" && order.escrowReserved)) &&
+        !(await requireMpin((mpinActions[action] ||
+          "refund escrow coins") + " 🪙 " +
+          fmtCredits(order.totalCoins) + " for " +
+          (order.buyerName || "buyer"))))
+      return toast("🔐 MPIN needed — order not changed.");
     let finalOrder = null;
     if (action === "accept") {
       const claimed = await claimCoinOrder(orderId, ["requested"],
@@ -26168,8 +26513,12 @@ async function transitionCoinOrder(orderId, action, btn, note) {
           { balanceAfter: escrow.balanceAfter });
         finalOrder = { ...order, ...patch };
       } catch (e) {
-        if (escrowReserved)
-          await escrowRefundToSeller(order).catch(() => false);
+        if (escrowReserved) {
+          const today0 = nepalDateStr(now());
+          await escrowRefundToSeller({ ...order,
+            limitDate: today0, limitMonth: today0.slice(0, 7) })
+            .catch(() => false);
+        }
         else if (reserve && reserve.rollback) await reserve.rollback();
         await db.ref("coinOrders/" + orderId).update({
           status: "requested", settleFrom: null,
@@ -26415,7 +26764,7 @@ function makeSalt() {
     bytes[i] = Math.floor(Math.random() * 256);
   return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-async function sha256Hex(text) {
+async function secretHashHex(text) {
   if (window.crypto && crypto.subtle && crypto.subtle.digest) {
     const buf = await crypto.subtle.digest("SHA-256",
       new TextEncoder().encode(text));
@@ -26431,7 +26780,7 @@ async function sha256Hex(text) {
   return h1.toString(16).padStart(8, "0") +
     h2.toString(16).padStart(8, "0");
 }
-const hashSecret = (secret, salt) => sha256Hex(salt + ":" + secret);
+const hashSecret = (secret, salt) => secretHashHex(salt + ":" + secret);
 async function verifySecret(secret, salt, hash) {
   if (!salt || !hash) return false;
   return (await hashSecret(secret, salt)) === hash;
@@ -26446,10 +26795,55 @@ async function buildMpinRecord(pin, question, answer) {
     answerSalt, createdAt: now()
   };
 }
+function normalizeMpinRecord(rec) {
+  if (!rec || typeof rec !== "object") return rec;
+  return { ...rec, hash: rec.hash || rec.pinHash || "",
+    salt: rec.salt || rec.pinSalt || "" };
+}
+function validMpinRecord(rec) {
+  const r = normalizeMpinRecord(rec);
+  return !!(r && typeof r === "object" && r.hash && r.salt &&
+    r.question && r.answerHash && r.answerSalt);
+}
 async function loadMpinRecord() {
   try {
-    const snap = await db.ref("users/" + myUid + "/mpin").once("value");
-    return snap.exists() ? snap.val() : null;
+    const uid = myUid;
+    const [snap, legacy] = await Promise.all([
+      db.ref("mpinPrivate/" + uid).once("value"),
+      db.ref("users/" + uid + "/mpin").once("value").catch(() => null)]);
+    if (snap.exists()) {
+      const rec = normalizeMpinRecord(snap.val());
+      if (validMpinRecord(rec)) {
+        // Only delete readable legacy after private copy is valid.
+        if (legacy && legacy.exists())
+          await db.ref("users/" + uid + "/mpin").remove().catch(() => {});
+        return rec;
+      }
+      // Private malformed but legacy valid: restore from legacy
+      // instead of destroying the only working MPIN.
+      const legacyRec = legacy && legacy.exists()
+        ? normalizeMpinRecord(legacy.val()) : null;
+      if (validMpinRecord(legacyRec)) {
+        await db.ref("mpinPrivate/" + uid).set(legacyRec).catch(() => {});
+        await db.ref("users/" + uid + "/mpin").remove().catch(() => {});
+        return legacyRec;
+      }
+      return { __malformed: true };
+    }
+    if (!legacy || !legacy.exists()) return null;
+    const rec = normalizeMpinRecord(legacy.val());
+    if (!validMpinRecord(rec)) return { __malformed: true };
+    // Create-if-absent so a newer MPIN on another device wins.
+    const tx = await db.ref("mpinPrivate/" + uid)
+      .transaction(cur => cur ? undefined : rec, null, false)
+      .catch(() => null);
+    const finalSnap = await db.ref("mpinPrivate/" + uid)
+      .once("value").catch(() => null);
+    const finalRec = normalizeMpinRecord(finalSnap && finalSnap.exists()
+      ? finalSnap.val() : (tx && tx.committed ? rec : null));
+    if (finalRec)
+      await db.ref("users/" + uid + "/mpin").remove().catch(() => {});
+    return validMpinRecord(finalRec) ? finalRec : { __error: true };
   } catch (e) { return { __error: true }; }
 }
 function mpinError(msg) {
@@ -26534,9 +26928,17 @@ async function requireMpin(action) {
   if (!me || !myUid) return false;
   if (mpinUnlocked()) return true;
   if (mpinFlow) return false; // a PIN prompt is already open
+  mpinFlow = { resolve: null, loading: true, uid: myUid };
   const record = await loadMpinRecord();
+  if (!mpinFlow || !mpinFlow.loading || mpinFlow.uid !== myUid)
+    return false;
+  mpinFlow = null;
   if (record && record.__error) {
     toast("🔐 Could not check MPIN — check connection and try again.");
+    return false;
+  }
+  if (record && record.__malformed) {
+    toast("🔐 MPIN record problem — open Menu → Settings → MPIN to set a new MPIN.");
     return false;
   }
   return new Promise(resolve => {
@@ -26547,13 +26949,18 @@ async function requireMpin(action) {
 /* Menu/Profile → MPIN Security: create, or verify then change. */
 async function openMpinSecurity() {
   if (!me || !myUid || mpinFlow) return;
+  mpinFlow = { resolve: null, loading: true, uid: myUid };
   const record = await loadMpinRecord();
+  if (!mpinFlow || !mpinFlow.loading || mpinFlow.uid !== myUid)
+    return;
+  mpinFlow = null;
   if (record && record.__error)
     return toast("🔐 Could not check MPIN — check connection and try again.");
-  openMpinModal({ resolve: null, record, action: "",
+  const usable = record && !record.__malformed ? record : null;
+  openMpinModal({ resolve: null, record: usable, action: "",
     saved: false, purpose: "security" },
-    record ? "enter" : "create");
-  if (record)
+    usable ? "enter" : "create");
+  if (usable)
     $("mpin-sub").textContent =
       "Enter your current MPIN to change it, or tap Forgot MPIN.";
 }
@@ -26639,7 +27046,9 @@ async function mpinSubmitInner(flow) {
     try {
       const record = await buildMpinRecord(pin, question, answer);
       if (flow.uid !== myUid || mpinFlow !== flow) return;
-      await db.ref("users/" + flow.uid + "/mpin").set(record);
+      await db.ref("mpinPrivate/" + flow.uid).set(record);
+      await db.ref("users/" + flow.uid + "/mpin").remove()
+        .catch(() => {});
       flow.record = record;
       flow.saved = true;
       mpinFails = 0;
@@ -26700,7 +27109,10 @@ function closeTransferCoins() {
   $("transfer-coins-modal").classList.add("hidden");
 }
 async function refreshTcMpinState() {
-  tcMpinRecord = await loadMpinRecord();
+  const uid = myUid;
+  const rec = await loadMpinRecord();
+  if (uid !== myUid) return; // account switched mid-load
+  tcMpinRecord = rec;
   if (tcMpinRecord && tcMpinRecord.__error) {
     $("tc-mpin").disabled = true;
     $("tc-mpin-create-btn").classList.add("hidden");
@@ -27082,6 +27494,7 @@ async function doSpin() {
   if (coinControl.pauseSpin) return toast("⏸️ Daily Spin is paused by Owner.");
   if (spinBusy || me.lastSpin === todayStr()) return;
   spinBusy = true;
+  const spinUid = myUid, spinDay = todayStr();
   buildSpinWheel();
   $("spin-btn").disabled = true;
   $("spin-btn").textContent = "Spinning…";
@@ -27098,22 +27511,35 @@ async function doSpin() {
   spinCounterTick(prize, 3950);
   setTimeout(async () => {
     try {
-      const newBal = (me.credits || 0) + prize;
-      await db.ref("users/" + myUid).update({
-        credits: newBal, lastSpin: todayStr(), lastSpinPrize: prize
-      });
-      me.credits = newBal;
-      me.lastSpin = todayStr();
-      me.lastSpinPrize = prize;
-      addXP(10);
-      const historyOk = await recordCoinHistory(myUid, prize, "spin",
-        SPIN_SEGMENTS[idx].amount === 100000
-          ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize",
-        { balanceAfter: newBal,
-          key: "spin_" + todayStr() + "_" + myUid });
-      if (!historyOk)
-        toast("⚠️ Spin prize credited, but coin history could not " +
-          "be saved yet. It will retry automatically.", 6000);
+      const uid = spinUid, day = spinDay;
+      if (!uid) throw new Error("signed out");
+      // Claim day transactionally first: two tabs cannot both win.
+      const claimTx = await db.ref("users/" + uid + "/lastSpin")
+        .transaction(cur => cur === day ? undefined : day, null, false);
+      if (!claimTx.committed) {
+        $("spin-result").textContent = "✓ Daily Spin already used today.";
+        return;
+      }
+      await db.ref("users/" + uid + "/lastSpinPrize").set(prize)
+        .catch(() => {});
+      const paid = await creditUserOnce(uid, prize, 10,
+        "spin_" + day + "_" + uid,
+        { type: "spin", label: SPIN_SEGMENTS[idx].amount === 100000
+          ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize" });
+      if (!paid) {
+        // v24g: day is claimed; queue prize so it is not lost.
+        await queuePendingCoinCredit(uid, {
+          id: "spin_" + day + "_" + uid, amount: prize, xp: 10,
+          type: "spin", label: "🎡 Daily Spin prize", ts: now() })
+          .catch(() => false);
+        throw new Error("spin credit pending");
+      }
+      if (uid === myUid && me) {
+        const fresh = await db.ref("users/" + uid + "/credits")
+          .once("value").catch(() => null);
+        if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+        me.lastSpin = day; me.lastSpinPrize = prize;
+      }
       if (typeof renderMe === "function") renderMe();
       const result = $("spin-result");
       if (SPIN_SEGMENTS[idx].amount === 100000) {
@@ -27431,11 +27857,18 @@ function init() {
     ownerErrorGen++; ownerErrorRows = [];
     renderOwnerErrorLog(); toast("🗑️ Error log cleared");
   });
-  const backToMenu = () => { showView("menu"); scrollViewTop(); };
+  const childBack = (name) => {
+    const back = { contests: contestsReturnView,
+      announcements: announcementsReturnView,
+      "winner-wall": winnerWallReturnView,
+      settings: settingsReturnView }[name] || "menu";
+    showView(VIEWS.includes(back) && back !== name ? back : "menu");
+    scrollViewTop();
+  };
   ["contests", "announcements", "winner-wall", "settings"].forEach(name => {
-    $(name + "-back-btn").addEventListener("click", backToMenu);
+    $(name + "-back-btn").addEventListener("click", () => childBack(name));
     const closeBtn = $(name + "-close-btn");
-    if (closeBtn) closeBtn.addEventListener("click", backToMenu);
+    if (closeBtn) closeBtn.addEventListener("click", () => childBack(name));
   });
   const backEvents = () => {
     showView(eventsReturnView || "menu"); scrollViewTop(); };
@@ -27548,9 +27981,10 @@ function init() {
       await unblockUser(ub.dataset.unblock, ub.dataset.unblockName);
     }
   });
-  const prefToggle = (id, apply) => $(id).addEventListener("change", (e) => {
+  const prefToggle = (id, apply) => { const el = $(id);
+    if (el) el.addEventListener("change", (e) => {
     apply(e.target.checked); savePrefs();
-  });
+    }); };
   prefToggle("settings-notifications", (on) => {
     hcPrefs.notifications = on; updateNotificationBadges();
     toast(on ? "🔔 Notifications on" : "🔕 Notifications off");
@@ -27559,10 +27993,6 @@ function init() {
     hcPrefs.friendOnline = on;
     setupFriendOnlineWatcher();
     toast(on ? "🟢 Friend online alerts on" : "⚪ Friend online alerts off");
-  });
-  prefToggle("settings-sound", (on) => {
-    hcPrefs.sound = on;
-    toast(on ? "🔊 Sound on" : "🔇 Sound off");
   });
   document.querySelectorAll("[data-theme-choice]").forEach(btn =>
     btn.addEventListener("click", () =>
@@ -27576,8 +28006,7 @@ function init() {
   $("settings-about-btn").addEventListener("click", () =>
     $("about-modal").classList.remove("hidden"));
 
-  loadCoinControl().catch(() => {});
-  fillCountries();
+  fillCountries(); // coinControl loads after auth (v24g)
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
   // the signup referral field and land on the signup form.
   try {
@@ -27639,6 +28068,8 @@ function init() {
     m.addEventListener("click", (e) => {
       if (e.target !== m) return;
       if (m.id === "mpin-modal") closeMpin(false);
+      else if (m.id === "contest-popup" &&
+          typeof closeContestPopup === "function") closeContestPopup(false);
       else m.classList.add("hidden");
       saveViewState();
     }));
@@ -27811,7 +28242,7 @@ function init() {
   }, { passive: true });
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendRoomMessage(); });
-  $("room-emoji-btn").addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
+  const _reb=$("room-emoji-btn"); if(_reb) _reb.addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
   $("room-envelope-btn").addEventListener("click", () =>
     openRedEnvelope({ kind: "room", roomId: currentRoom && currentRoom.id }));
   $("pm-envelope-btn").addEventListener("click", () =>
@@ -27823,7 +28254,7 @@ function init() {
     openRedEnvelopeActiveList);
   $("red-envelope-overlay").addEventListener("click", () =>
     $("red-envelope-overlay").classList.add("hidden"));
-  $("room-games-btn").addEventListener("click", openGames);
+  const _rgb=$("room-games-btn"); if(_rgb) _rgb.addEventListener("click", openGames);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.addEventListener("click", () => { if (!gameBusy) selectGameTab(tab.dataset.gameTab); }));
   document.querySelectorAll("[data-game-help]").forEach(btn =>
@@ -27903,11 +28334,11 @@ function init() {
   $("cricket-play-btn").addEventListener("click", playCricket);
   $("lucky-play-btn").addEventListener("click", playLucky);
   $("slot-play-btn").addEventListener("click", playSlot);
-  $("room-users-btn").addEventListener("click", () => $("room-users-panel").classList.toggle("hidden"));
+  const _rub=$("room-users-btn"); if(_rub) _rub.addEventListener("click", () => $("room-users-panel").classList.toggle("hidden"));
 
   $("pm-send-btn").addEventListener("click", sendPM);
   $("pm-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendPM(); });
-  $("pm-emoji-btn").addEventListener("click", () => toggleEmojiPanel("pm-emoji-bar", "pm-messages"));
+  const _peb=$("pm-emoji-btn"); if(_peb) _peb.addEventListener("click", () => toggleEmojiPanel("pm-emoji-bar", "pm-messages"));
   $("pm-profile-btn").addEventListener("click", () => { if (currentPM) openUserModal(currentPM.uid); });
 
   document.querySelectorAll("[data-room-action]").forEach(btn =>
@@ -28226,6 +28657,7 @@ function init() {
       return;
     }
     if (user) {
+      if (myUid && myUid !== user.uid) leaveApp();
       enterApp(user).catch(() => {
         hideSplash();
         $("app-screen").classList.add("hidden");
@@ -28329,7 +28761,7 @@ document.addEventListener("DOMContentLoaded", init);
         const banner = $id("pwa-update-banner");
         if (!banner || !worker) return;
         const dismissKey = "hc-update-dismissed-" +
-          (worker.scriptURL || "") + "-" +
+          (worker.scriptURL || "") + "-" + (typeof HC_VERSION !== "undefined" ? HC_VERSION : "") + "-" +
           (registration.scope || "");
         try {
           if (sessionStorage.getItem(dismissKey)) return;
