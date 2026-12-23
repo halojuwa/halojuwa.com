@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24b";
+const HC_VERSION = "v24c";
 /* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
@@ -6637,6 +6637,25 @@ function renderBusyNow() {
   const rb = list.querySelector("[data-busy-rooms]");
   if (rb) rb.addEventListener("click", () => showView("chatrooms"));
 }
+function normalizeEventTs(v) {
+  if (v && typeof v === "object")
+    v = v.seconds != null ? Number(v.seconds) * 1000 : v.ts || v.at || 0;
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (/^\d{8}$/.test(s)) // YYYYMMDD legacy
+      return Date.UTC(+s.slice(0,4), +s.slice(4,6)-1, +s.slice(6,8));
+    if (!/^\d+(\.\d+)?$/.test(s)) {
+      const parsed = Date.parse(s);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    v = Number(s);
+  }
+  const n = Number(v) || 0;
+  if (!n) return 0;
+  if (n < 100000000000) return n * 1000; // seconds -> ms
+  if (n > 100000000000000) return Math.floor(n / 1000); // micros -> ms
+  return n;
+}
 function eventDayGroup(ts, atTs) {
   const at = atTs || now();
   const start = new Date(at); start.setHours(0, 0, 0, 0);
@@ -6654,19 +6673,19 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     if (phase !== "live" && phase !== "upcoming") return;
     items.push({ kind: "contest", icon: "🏆", live: phase === "live",
       title: c.title || "Contest",
-      ts: phase === "live" ? (Number(c.endsAt) || at) : (Number(c.startsAt) || at),
+      ts: phase === "live" ? (normalizeEventTs(c.endsAt) || at) : (normalizeEventTs(c.startsAt) || at),
       sub: (phase === "live" ? "Ends" : "Starts") + " · 🪙 " +
         fmtCredits(contestPrizePool(c)) + " prize pool" });
   });
   (lucky || []).forEach(d => {
-    if (!d || d.status !== "open" || (d.endsAt && d.endsAt <= at)) return;
+    if (!d || d.status !== "open" || (normalizeEventTs(d.endsAt) && normalizeEventTs(d.endsAt) <= at)) return;
     items.push({ kind: "lucky", icon: "🎟️", live: true,
-      title: d.title || "Lucky Draw", ts: Number(d.endsAt) || at,
+      title: d.title || "Lucky Draw", ts: normalizeEventTs(d.endsAt) || at,
       sub: "Draw ends · 🪙 " + fmtCredits(d.prize || d.prizePool || 0) + " prize" });
   });
   (announcements || []).forEach(x => {
     if (!x || !x.title) return;
-    const ts = Number(x.startsAt || x.eventAt || 0);
+    const ts = normalizeEventTs(x.startsAt || x.eventAt || 0);
     if (!ts || ts < at - 3600000) return;
     items.push({ kind: "announcement", icon: "📣", live: ts <= at,
       title: x.title, ts, sub: x.body ? String(x.body).slice(0, 80) : "Announcement" });
@@ -6675,10 +6694,11 @@ function buildEventItems(contests, lucky, announcements, atTs) {
 }
 function eventTimeText(ts) {
   try {
+    const when = normalizeEventTs(ts) || ts;
     const nepal = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu",
-      day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(ts);
+      day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }).format(when);
     const local = new Intl.DateTimeFormat("en-GB",
-      { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(ts);
+      { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }).format(when);
     return "🇳🇵 " + nepal + " Nepal · 📱 " + local + " your time";
   } catch (e) { return new Date(ts).toLocaleString(); }
 }
@@ -6741,8 +6761,8 @@ async function renderOwnerErrorLog() {
     : '<p class="empty-note">✅ No errors logged.</p>';
 }
 
-/* ---------------- v24b Batch 2: Daily Poll, Winner Wall,
-   Patti Practice (all free, no coins) ---------------- */
+/* ---------------- v24c Daily Poll reward + Winner Wall,
+   Patti Practice (practice: no coins) ---------------- */
 const DAILY_POLLS = [
   { q: "Best time to chat in HeyChum?", options: ["🌅 Morning", "☀️ Daytime", "🌙 Evening", "🦉 Late night"] },
   { q: "Which room do you visit most?", options: ["🇳🇵 Nepal", "🇯🇵 Japan", "🎮 Game rooms", "🏠 Personal room"] },
@@ -6797,7 +6817,8 @@ function renderDailyPoll() {
       </button>`;
     }).join("") +
     `<small class="daily-poll-note">${total} vote${total === 1 ? "" : "s"} · ` +
-    (myPick >= 0 ? "tap another option to change · " : "tap one to vote · ") +
+    (myPick >= 0 ? "🪙 20,000 daily reward claimed · tap another option to change · "
+      : "first vote today: 🪙 +20,000 coins · ") +
     `new question tomorrow, Nepal time</small>`;
   body.querySelectorAll("[data-poll-pick]").forEach(btn =>
     btn.addEventListener("click", () =>
@@ -6826,6 +6847,29 @@ function stopDailyPollListener() {
   dailyPollRef = null; dailyPollUid = ""; dailyPollDate = "";
   dailyPollVotes = {};
 }
+const DAILY_POLL_REWARD = 20000;
+async function claimDailyPollReward(date) {
+  if (!myUid || !me) return "failed";
+  const key = "daily_poll_" + String(date).replace(/-/g, "") + "_" + myUid;
+  // creditUserOnce ledger is idempotent: first successful claim
+  // pays 20,000 once per Nepal day; vote changes/re-taps/retries
+  // and a second device can never pay again.
+  const before = Number(me.credits) || 0;
+  const ok = await creditUserOnce(myUid, DAILY_POLL_REWARD, 0, key,
+    { type: "daily_poll",
+      label: "🗳️ Daily Poll reward (" + date + ")" }).catch(() => false);
+  if (!ok) return "failed";
+  const fresh = await db.ref("users/" + myUid + "/credits")
+    .once("value").catch(() => null);
+  if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
+  await notifySelfOnce("daily_poll_" + date.replace(/-/g, ""),
+    "🗳️", "Daily Poll reward",
+    "You received 🪙 20,000 coins for voting in today's Daily Poll.",
+    "daily_poll", { amount: DAILY_POLL_REWARD, action: "coins" })
+    .catch(() => false);
+  renderMe();
+  return me.credits > before ? "paid" : "already";
+}
 async function voteDailyPoll(pick) {
   if (!myUid || dailyPollBusy) return;
   const date = nepalDateStr(now());
@@ -6839,7 +6883,10 @@ async function voteDailyPoll(pick) {
   renderDailyPoll();
   try {
     await db.ref("dailyPolls/" + date + "/votes/" + myUid).set(pick);
-    toast("🗳️ Vote saved — " + poll.options[pick]);
+    const rewarded = await claimDailyPollReward(date);
+    toast(rewarded === "paid"
+      ? "🗳️ Vote saved + 🪙 20,000 coins 🎉"
+      : "🗳️ Vote saved — " + poll.options[pick]);
   } catch (e) {
     dailyPollVotes = { ...dailyPollVotes };
     if (before === undefined) delete dailyPollVotes[myUid];
