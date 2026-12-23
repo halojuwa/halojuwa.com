@@ -2352,7 +2352,8 @@ let pmNotifyAt = {};       // recipient uid -> last PM-notification ts (throttle
 let currentViewName = "feed"; // last view shown (for refresh restore)
 let restoringView = false;    // true while enterApp restores saved view
 let loggingOut = false;       // true from logout tap: never re-save view state
-let userNavSeq = 0;           // bumped on manual menu/home tap; restore must not override it
+let userNavSeq = 0;
+let railPlayLane = false; // v23b Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
 let verifyResendTimer = null; // resend cooldown interval
@@ -4391,7 +4392,7 @@ const checkMyRenewal = () =>
 function updateNotificationBadges() {
   const unread = myNotifications.filter(n => !n.read &&
     !blockedByMe(n.fromUid)).length;
-  [["notifications-badge"]].forEach(([id]) => {
+  [["notifications-badge"],["menu-notif-badge"]].forEach(([id]) => {
     const badge = $(id);
     if (!badge) return;
     badge.textContent = unread > 99 ? "99+" : unread;
@@ -5592,6 +5593,7 @@ async function enterApp(user) {
   $("banned-screen").classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
+  document.body.classList.add("app-open");
   // Splash stays up until the saved view is restored below, so a
   // refresh never flashes the Feed/home page first.
   setupPresence();
@@ -5616,7 +5618,7 @@ async function enterApp(user) {
   db.ref("friendRequests/" + myUid).on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
     const badge = $("friends-badge");
-    badge.textContent = n;
+    badge.textContent = n > 99 ? "99+" : n;
     badge.classList.toggle("hidden", n === 0);
   });
   // Room online counts deferred (v21s): attach on Chatrooms/idle.
@@ -5711,6 +5713,10 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  document.body.classList.remove("app-open");
+  railPlayLane = false;
+  ["friends-badge","notifications-badge","menu-notif-badge"].forEach(id=>{const b=$(id);if(b){b.textContent="0";b.classList.add("hidden")}});
+  document.querySelectorAll("#chat-tab-bar .main-tab").forEach(t=>{t.classList.remove("active");t.removeAttribute("aria-current")});
   closeAllChatTabs();
   clearRedEnvelopePins();
   clearSavedViewState(); // logged out: refresh stays on login
@@ -5803,9 +5809,7 @@ function renderChatTabs(scrollActive) {
   const list = $("chat-tab-list");
   if (!bar || !list) return;
   bar.classList.toggle("hidden", !me);
-  document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]")
-    .forEach(t => t.classList.toggle("active",
-      t.dataset.tab === currentViewName));
+  syncRailActive(currentViewName);
   list.innerHTML = chatTabs.map(tab => {
     const active = tab.key === activeChatTabKey &&
       (currentViewName === "room" || currentViewName === "pm");
@@ -5933,6 +5937,7 @@ function activateChatTab(key, opts) {
   closeAllModals();
   detachAll(); // view listeners only; tab listeners stay alive
   activeChatTabKey = tab.key;
+  railPlayLane = false;
   tab.unread = 0;
   closeChatPanels();
   if (tab.kind === "room") {
@@ -6239,6 +6244,7 @@ function saveViewState(panelOverride) {
       : view === "sellers" ? sellersReturnView
       : ["contests", "announcements", "settings"].includes(view) ? "menu"
       : null,
+    playLane: view === "chatrooms" && railPlayLane,
     ts: now()
   };
   try { localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(state)); }
@@ -6344,7 +6350,8 @@ async function restoreViewState() {
       luckyReturnView = s.returnView;
     if (s.view === "sellers" && tabs.includes(s.returnView))
       sellersReturnView = s.returnView;
-    showView(tabs.includes(s.view) ? s.view : "feed");
+    if (s.view === "chatrooms" && s.playLane) openPlayLane();
+    else showView(tabs.includes(s.view) ? s.view : "feed");
   }
   if (userNavSeq !== navAtStart) return; // manual nav wins over restore
   // Reopen panel/modal on top, permission-checked (no toast on loss).
@@ -6396,12 +6403,47 @@ function scrollViewTop(name) {
   if (el) el.scrollTop = 0;
   window.scrollTo(0, 0);
 }
+/* v23b rail: exactly one gold item. Play replaces Rooms;
+   menu children light Me; open chat lights only its tab. */
+function syncRailActive(name) {
+  const meViews = ["menu","profile","user-profile","peoples",
+    "notifications","coin-history","buy-coins","store","vip",
+    "lucky-draw","sellers","leaderboard","contests",
+    "announcements","settings"];
+  const activeId = name === "feed" ? "feed"
+    : name === "chatrooms" ? (railPlayLane ? "play" : "chatrooms")
+    : name === "friends" ? "friends"
+    : meViews.includes(name) ? "me" : "";
+  document.querySelectorAll("#chat-tab-bar .main-tab").forEach(t => {
+    const key = t.id === "rail-play-btn" ? "play"
+      : t.id === "menu-btn" ? "me" : t.dataset.tab;
+    const on = key === activeId;
+    t.classList.toggle("active", on);
+    if (on) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  });
+}
+function openPlayLane() {
+  userNavSeq++;
+  const search = $("room-search");
+  if (search) search.value = "";
+  railPlayLane = true;
+  showView("chatrooms");
+  requestAnimationFrame(() => {
+    if (roomSectionCollapsed.game) {
+      roomSectionCollapsed.game = false; // expand, don't persist
+      renderRoomList();
+    }
+    const target = document.querySelector('[data-room-section="game"]');
+    if (target) target.scrollIntoView({ block: "start" });
+  });
+}
 function showView(name) {
   closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
-  document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]")
-    .forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+  if (name !== "chatrooms") railPlayLane = false;
+  syncRailActive(name);
   closeChatPanels();
   $("app-header").classList.toggle("hidden", name === "room" || name === "pm");
   // v20s: navigating away keeps open chat tabs (presence +
@@ -6538,6 +6580,9 @@ function updateTabPill(scrollActive) {
   }
   const geometry = tabGeometryInBar(activeTabElement());
   setTabPillGeometry(geometry);
+  const activeEl = activeTabElement();
+  if (scrollActive && activeEl && activeEl.classList.contains("chat-tab"))
+    activeEl.scrollIntoView({ block: "nearest" });
   if (scrollActive && geometry) {
     const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
     const left = Math.max(0, Math.min(max,
@@ -11489,7 +11534,7 @@ function roomWelcomeText(room) {
   if (currentRoomWelcome) return currentRoomWelcome;
   const name = room ? room.name : "HeyChum";
   const desc = room && room.desc ? "\n" + room.desc : "";
-  return "👋 Welcome to " + name + "!" + desc +
+  return "🪔 Welcome to the " + name + " lane!" + desc +
     "\n🎮 Play games · 🎁 Send gifts · 🤝 Make friends";
 }
 function roomHereNames() {
@@ -11506,8 +11551,9 @@ function renderRoomEntryCard() {
   if (!card || !currentRoom) return;
   const room = currentRoom;
   card.innerHTML =
-    '<div class="room-entry-flags" aria-hidden="true">' +
-      '<i></i><i></i><i></i><i></i><i></i></div>' +
+    '<div class="room-entry-flags string-lights-row" aria-hidden="true">' +
+      '<i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<div class="room-entry-diyo">🪔 Diyo light welcome</div>' +
     '<div class="room-entry-welcome"><span class="room-entry-room">' +
       esc(room.icon + " " + room.name) + ':</span> ' +
       esc(roomWelcomeText(room)) + '</div>' +
@@ -11740,7 +11786,7 @@ function entryBubbleHTML(u, bubble) {
     avatarHTML(u, "entry-avatar") +
     `<span>${esc(icon)} ${vip ? vip.icon + " " : ""}` +
     `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
-    `has entered.</span></span>`;
+    `joined the lane 🪔</span></span>`;
 }
 function renderRoomExitBubble(u) {
   const box = $("room-messages");
@@ -11752,7 +11798,7 @@ function renderRoomExitBubble(u) {
   div.innerHTML = `<span class="entry-bubble exit-bubble">` +
     avatarHTML(u, "entry-avatar") +
     `<span>👋 ${vip ? vip.icon + " " : ""}${esc(u.username)} ` +
-    `[${Number(u.level) || 1}] has left.</span></span>`;
+    `[${Number(u.level) || 1}] left the lane.</span></span>`;
   box.appendChild(div);
 }
 function renderRoomEntryBubble(u) {
@@ -11769,7 +11815,7 @@ function renderRoomEntryBubble(u) {
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
       avatarHTML(u, "entry-avatar") +
       `<span>⭐ ${vip.icon} Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
-      `[${Number(u.level) || 1}] has entered 🚩</span>`;
+      `[${Number(u.level) || 1}] joined the lane 🪔</span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
     div.innerHTML = entryBubbleHTML(u, bubble);
@@ -25893,6 +25939,7 @@ function init() {
   // inline fallback in index.html so one tap = exactly one handler
   // (no triple-fire / state desync that could close the menu).
   $("menu-btn").addEventListener("click", openMenu);
+  $("rail-play-btn").addEventListener("click", openPlayLane);
   $("home-logo-btn").addEventListener("click", goHome);
   $("notifications-btn").addEventListener("click", openNotifications);
   $("me-card").addEventListener("click", openOwnProfile);
@@ -26045,7 +26092,7 @@ function init() {
   $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter") doSignup(); });
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
-    tab.addEventListener("click", () => showView(tab.dataset.tab)));
+    tab.addEventListener("click", () => { userNavSeq++; railPlayLane = false; showView(tab.dataset.tab); }));
   initSwipeNavigation(); // v21m lightweight swipe + tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
     btn.addEventListener("click", () => showView(btn.dataset.back)));
@@ -26613,6 +26660,9 @@ function init() {
   $("banned-ok-btn").addEventListener("click", () => {
     $("banned-screen").classList.add("hidden");
     bannedHandling = false;
+    document.body.classList.remove("app-open");
+    $("app-screen").classList.add("hidden");
+    $("auth-screen").classList.remove("hidden");
     showAuth("login");
   });
 
