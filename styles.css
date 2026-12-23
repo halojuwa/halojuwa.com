@@ -3690,7 +3690,7 @@ body:not(.app-open) .toast{left:50%;max-width:calc(100vw - 24px)}
 @media (max-width:430px){#room-red-pin-coins{display:none}}
 html[data-theme="light-cream"] .room-section-title,html[data-theme="light-cream"] .menu-section-title{color:#8a5a00}
 
-/* v24a Batch 1 */
+/* v24b Batch 1 */
 .busy-now{margin:10px 0 4px}.busy-now-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .busy-events-btn{background:none;border:0;color:var(--accent,#f5b942);font-weight:700;min-height:36px}
 .busy-now-list{display:flex;gap:8px;overflow-x:auto;padding:6px 2px;scrollbar-width:none}
@@ -3705,7 +3705,7 @@ html[data-theme="light-cream"] .room-section-title,html[data-theme="light-cream"
 .error-log-row small{display:block;opacity:.75;margin-top:3px;overflow-wrap:anywhere}
 @media(max-width:360px){.busy-chip{font-size:13px;padding:8px 11px}.event-card{padding:10px}}
 
-/* v24a theme picker + seasonal themes (face only).
+/* v24b theme picker + seasonal themes (face only).
    Night Bazaar = default palette above. Others swap variables
    + the hardcoded Night Bazaar surfaces. */
 html[data-theme="winter-lantern"]{
@@ -3817,3 +3817,53 @@ html[data-theme="monsoon-lane"] .field::placeholder{color:var(--muted)}
 .theme-swatch-light-cream .theme-swatch{background:linear-gradient(120deg,#fdf3df,#ffe3ec 60%,#e8a317)}
 #settings-theme-note{padding:6px 14px 12px}
 @media(max-width:360px){.theme-picker{grid-template-columns:repeat(2,minmax(0,1fr));padding-left:10px;padding-right:10px}.theme-card{min-height:88px;padding:9px}}
+
+/* v24b Batch 2: Daily Poll, Winner Wall, Patti Practice */
+.daily-poll{margin:12px 0 4px;border:1px solid rgba(245,185,66,.4);border-radius:18px;padding:12px;background:rgba(255,255,255,.05);box-sizing:border-box}
+.daily-poll-head{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.daily-poll-head span{font-size:12px;opacity:.8;white-space:nowrap}
+.daily-poll-q{display:block;margin:8px 0;overflow-wrap:anywhere}
+.poll-option{position:relative;display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;border:1px solid rgba(245,185,66,.35);background:rgba(255,255,255,.04);color:inherit;border-radius:12px;padding:11px 12px;margin:6px 0;overflow:hidden;box-sizing:border-box;min-height:44px}
+.poll-option.mine{border-color:#3ddc97}
+.poll-bar{position:absolute;inset:0 auto 0 0;background:rgba(61,220,151,.22);pointer-events:none}
+.poll-label,.poll-pct{position:relative;overflow-wrap:anywhere}
+.poll-pct{white-space:nowrap}
+.daily-poll-note{display:block;opacity:.8;margin-top:6px;overflow-wrap:anywhere}
+.winner-share-btn{margin:8px 0}
+.winner-card{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.06);border:1px solid rgba(245,185,66,.35);border-radius:16px;padding:12px;margin:6px 0;box-sizing:border-box}
+.winner-medal{font-size:24px;flex:0 0 auto}
+.winner-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.winner-main b,.winner-main small{overflow-wrap:anywhere}
+.winner-prize{white-space:nowrap;color:#f5b942}
+.practice-entry{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:linear-gradient(135deg,rgba(61,220,151,.16),rgba(245,185,66,.14));border:1px solid rgba(61,220,151,.5);color:inherit;border-radius:16px;padding:12px;margin:6px 0 10px;box-sizing:border-box}
+.practice-entry-icon{font-size:26px}
+.practice-entry-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.practice-entry-main b,.practice-entry-main small{overflow-wrap:anywhere}
+.practice-card{max-width:min(520px,94vw)}
+.practice-sides{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;margin:12px 0}
+.practice-side{border-radius:14px;padding:10px;text-align:center;min-width:0}
+.practice-side.red-side{background:rgba(255,80,100,.14);border:1px solid rgba(255,80,100,.45)}
+.practice-side.blue-side{background:rgba(80,140,255,.14);border:1px solid rgba(80,140,255,.45)}
+.practice-side small{display:block;margin-top:6px;overflow-wrap:anywhere}
+.practice-vs{font-weight:800;opacity:.8}
+.practice-cards{display:flex;justify-content:center;gap:5px;margin-top:8px;flex-wrap:wrap}
+.practice-card-face{display:inline-flex;align-items:center;justify-content:center;min-width:38px;min-height:52px;padding:4px;background:#fff8ec;color:#222;border-radius:8px;font-weight:800;box-sizing:border-box}
+.practice-card-face.red-suit{color:#d92b3a}
+.practice-card-face.back{background:linear-gradient(160deg,#0a4a3e,#06231d);color:#f5b942}
+.practice-result{text-align:center;overflow-wrap:anywhere}
+.practice-picks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:10px 0}
+.practice-pick{display:flex;flex-direction:column;gap:2px;align-items:center;border:1px solid rgba(245,185,66,.4);background:rgba(255,255,255,.05);color:inherit;border-radius:12px;padding:9px 4px;min-height:48px;overflow-wrap:anywhere}
+.practice-pick.mine{border-color:#3ddc97;background:rgba(61,220,151,.16)}
+.practice-pick:disabled{opacity:.65}
+.practice-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.practice-actions .btn-primary,.practice-actions .btn-soft{flex:1;min-width:140px}
+.practice-guide{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid rgba(245,185,66,.3);padding-top:10px}
+.practice-guide b{width:100%}
+.practice-guide span{border:1px solid rgba(245,185,66,.35);border-radius:999px;padding:5px 9px;font-size:12px}
+.practice-guide small{width:100%;opacity:.85;overflow-wrap:anywhere}
+@media(max-width:360px){
+  .poll-option,.winner-card,.practice-entry{padding:10px}
+  .practice-picks{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .practice-card-face{min-width:32px;min-height:46px}
+  .practice-sides{gap:5px}
+}

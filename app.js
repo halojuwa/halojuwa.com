@@ -17,8 +17,8 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24a";
-/* v24a Owner Error Log: capture errors early, keep a local ring,
+const HC_VERSION = "v24b";
+/* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
 const HC_ERROR_KEY = "heychum-error-log-v1";
@@ -2452,7 +2452,7 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(hcPrefs)); }
   catch (e) { /* private mode: pref lasts this session only */ }
 }
-/* v24a theme picker: Auto seasonal by month + manual override.
+/* v24b theme picker: Auto seasonal by month + manual override.
    Auto: Dec-Feb Winter Lantern, Mar-May Spring Bazaar,
    Jun-Aug Monsoon Lane, Sep-Nov Night Bazaar (Dashain/Tihar).
    Manual choice always wins until user picks Auto again.
@@ -5828,6 +5828,7 @@ async function enterApp(user) {
   checkDailyNotifReminders().catch(() => {});
   setupBroadcastBanner();
   ensureContestListener(); // v22m contest badge/list
+  ensureDailyPollListener(); // v24b daily poll
   ensureAdBannerListener(); // v22m advertisement banner
   // Friend request badge
   db.ref("friendRequests/" + myUid).on("value", (s) => {
@@ -5960,6 +5961,7 @@ function leaveApp() {
   stopFriendOnlineWatcher();
   if (broadcastRef) { broadcastRef.off(); broadcastRef = null; }
   stopContestListener(); // v22m
+  stopDailyPollListener(); // v24b
   stopAdBannerListener();
   contestListCache = { at: 0, items: null };
   contestAutoShowId = ""; contestScope = "all"; contestFilter = "all";
@@ -6463,7 +6465,7 @@ function saveViewState(panelOverride) {
       : view === "vip" ? vipReturnView
       : view === "lucky-draw" ? luckyReturnView
       : view === "sellers" ? sellersReturnView
-      : ["contests", "announcements", "settings"].includes(view) ? "menu"
+      : ["contests", "announcements", "events", "winner-wall", "settings"].includes(view) ? "menu"
       : null,
     playLane: view === "chatrooms" && railPlayLane,
     ts: now()
@@ -6490,7 +6492,7 @@ function hideSplash() {
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
-  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "settings"];
+  const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "winner-wall", "settings"];
   if (!s) { showView("feed"); return; }
   // v20s: reopen every saved chat tab in the background first
   // (presence + listeners), then show the saved view/active tab.
@@ -6594,7 +6596,7 @@ async function restoreViewState() {
 }
 
 
-/* ---------------- v24a Batch 1: Busy Now, Events, Error Log ---- */
+/* ---------------- v24b Batch 1: Busy Now, Events, Error Log ---- */
 function busyNowItems(rooms, counts, contests, atTs) {
   const at = atTs || now();
   const roomItems = (rooms || []).map(r => ({ kind: "room", id: r.id,
@@ -6739,8 +6741,260 @@ async function renderOwnerErrorLog() {
     : '<p class="empty-note">✅ No errors logged.</p>';
 }
 
+/* ---------------- v24b Batch 2: Daily Poll, Winner Wall,
+   Patti Practice (all free, no coins) ---------------- */
+const DAILY_POLLS = [
+  { q: "Best time to chat in HeyChum?", options: ["🌅 Morning", "☀️ Daytime", "🌙 Evening", "🦉 Late night"] },
+  { q: "Which room do you visit most?", options: ["🇳🇵 Nepal", "🇯🇵 Japan", "🎮 Game rooms", "🏠 Personal room"] },
+  { q: "Your favourite HeyChum game?", options: ["🗡️ Gurkha Patti", "⚔️ Gurkha Battle", "🃏 LowCard", "🎰 Slot"] },
+  { q: "Best gift to receive?", options: ["🌹 Rose", "🚁 Helicopter", "🏎️ Super Car", "🛩️ Private Jet"] },
+  { q: "Tea or coffee, bro?", options: ["🍵 Tea", "☕ Coffee", "🥛 Milk tea", "🧋 Bubble tea"] },
+  { q: "Dream trip from Nepal?", options: ["🇯🇵 Japan", "🇰🇷 Korea", "🇦🇺 Australia", "🇺🇸 USA"] },
+  { q: "What makes a room fun?", options: ["😂 Funny people", "🎵 Music talk", "🎁 Gift shower", "🏆 Contests"] },
+  { q: "Momo or chowmein today?", options: ["🥟 Momo", "🍜 Chowmein", "🍛 Dal bhat", "🍕 Pizza"] },
+  { q: "Your lucky Patti pick?", options: ["🔴 Red", "🔵 Blue", "J · Jutt", "T · Tirel"] },
+  { q: "Best festival feeling?", options: ["🪔 Tihar lights", "🎋 Dashain", "🌸 New Year", "🎂 Birthday"] },
+  { q: "How did you find HeyChum?", options: ["👥 Friend invited", "📱 Facebook", "🎵 TikTok", "🔍 Search"] },
+  { q: "Next big HeyChum event?", options: ["🏆 Gift contest", "🎟️ Lucky Draw", "🗡️ Patti night", "🎉 Room party"] },
+  { q: "Morning person or night owl?", options: ["🌅 Morning", "🦉 Night owl", "😴 Sleep lover", "💪 Work first"] },
+  { q: "Pick a HeyChum theme", options: ["🪔 Night Bazaar", "❄️ Winter Lantern", "🌸 Spring Bazaar", "🌧️ Monsoon Lane"] }
+];
+function dailyPollForDate(dateStr) {
+  const parts = String(dateStr || "").split("-").map(Number);
+  const day = Math.floor(Date.UTC(parts[0] || 2026,
+    (parts[1] || 1) - 1, parts[2] || 1) / 86400000);
+  const idx = ((day % DAILY_POLLS.length) + DAILY_POLLS.length) %
+    DAILY_POLLS.length;
+  return { date: dateStr, index: idx, ...DAILY_POLLS[idx] };
+}
+function pollVoteCounts(votes, optionCount) {
+  const counts = Array.from({ length: optionCount || 0 }, () => 0);
+  Object.values(votes || {}).forEach(v => {
+    const i = Math.floor(Number(v));
+    if (i >= 0 && i < counts.length) counts[i]++;
+  });
+  return counts;
+}
+let dailyPollRef = null, dailyPollUid = "", dailyPollDate = "";
+let dailyPollVotes = {}, dailyPollBusy = false;
+function renderDailyPoll() {
+  const body = $("daily-poll-body"); if (!body) return;
+  const date = nepalDateStr(now());
+  if (date !== dailyPollDate && myUid) ensureDailyPollListener();
+  const poll = dailyPollForDate(date);
+  const counts = pollVoteCounts(dailyPollVotes, poll.options.length);
+  const total = counts.reduce((s, n) => s + n, 0);
+  const mine = dailyPollVotes[myUid];
+  const myPick = Number.isInteger(mine) ? mine : -1;
+  body.innerHTML = `<b class="daily-poll-q">${esc(poll.q)}</b>` +
+    poll.options.map((label, i) => {
+      const pct = total ? Math.round(counts[i] * 100 / total) : 0;
+      return `<button type="button" class="poll-option${i === myPick ? " mine" : ""}"
+        data-poll-pick="${i}" aria-pressed="${i === myPick}">
+        ${myPick >= 0 ? `<span class="poll-bar" style="width:${pct}%"></span>` : ""}
+        <span class="poll-label">${esc(label)}${i === myPick ? " ✓" : ""}</span>
+        ${myPick >= 0 ? `<b class="poll-pct">${pct}% · ${counts[i]}</b>` : ""}
+      </button>`;
+    }).join("") +
+    `<small class="daily-poll-note">${total} vote${total === 1 ? "" : "s"} · ` +
+    (myPick >= 0 ? "tap another option to change · " : "tap one to vote · ") +
+    `new question tomorrow, Nepal time</small>`;
+  body.querySelectorAll("[data-poll-pick]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      voteDailyPoll(Number(btn.dataset.pollPick))));
+}
+function ensureDailyPollListener() {
+  if (!me || !myUid) return;
+  const date = nepalDateStr(now());
+  if (dailyPollRef && dailyPollUid === myUid && dailyPollDate === date) {
+    renderDailyPoll(); return;
+  }
+  stopDailyPollListener();
+  dailyPollUid = myUid; dailyPollDate = date;
+  const uid = myUid;
+  dailyPollRef = db.ref("dailyPolls/" + date + "/votes");
+  dailyPollRef.on("value", snap => {
+    if (uid !== myUid) return; // stale account listener
+    dailyPollVotes = snap.exists() && typeof snap.val() === "object"
+      ? snap.val() : {};
+    renderDailyPoll();
+  }, () => { /* rules v10 pending: card still shows question */ });
+  renderDailyPoll();
+}
+function stopDailyPollListener() {
+  if (dailyPollRef) { try { dailyPollRef.off(); } catch (e) {} }
+  dailyPollRef = null; dailyPollUid = ""; dailyPollDate = "";
+  dailyPollVotes = {};
+}
+async function voteDailyPoll(pick) {
+  if (!myUid || dailyPollBusy) return;
+  const date = nepalDateStr(now());
+  const poll = dailyPollForDate(date);
+  if (!Number.isInteger(pick) || pick < 0 ||
+      pick >= poll.options.length) return;
+  if (dailyPollVotes[myUid] === pick) return;
+  dailyPollBusy = true;
+  const before = dailyPollVotes[myUid];
+  dailyPollVotes = { ...dailyPollVotes, [myUid]: pick };
+  renderDailyPoll();
+  try {
+    await db.ref("dailyPolls/" + date + "/votes/" + myUid).set(pick);
+    toast("🗳️ Vote saved — " + poll.options[pick]);
+  } catch (e) {
+    dailyPollVotes = { ...dailyPollVotes };
+    if (before === undefined) delete dailyPollVotes[myUid];
+    else dailyPollVotes[myUid] = before;
+    renderDailyPoll();
+    toast("Vote could not save. Please try again.");
+  } finally { dailyPollBusy = false; }
+}
+
+/* Winner Wall: paid contest winners + drawn Lucky winners,
+   newest first. Reads existing records only — no new money. */
+function buildWinnerWallItems(contests, lucky, atTs) {
+  const at = atTs || now(); const items = [];
+  (contests || []).forEach(c => {
+    if (!c || contestStatus(c) !== "paid") return;
+    contestWinners(c).forEach(w => items.push({
+      kind: "contest", icon: "🏆", name: w.username || w.name || "user",
+      place: w.place, prize: w.prize,
+      title: c.title || "Contest",
+      ts: Number(c.paidAt || c.settledAt || c.endsAt) || 0 }));
+  });
+  (lucky || []).forEach(d => {
+    if (!d || d.status !== "drawn" || !d.winnerName) return;
+    items.push({ kind: "lucky", icon: "🎟️", name: d.winnerName,
+      place: 1, prize: Math.max(0, Math.floor(
+        Number(d.winnerCoins || d.prize || d.prizePool) || 0)),
+      title: d.title || "Lucky Draw",
+      ts: Number(d.drawnAt || d.endsAt) || 0 });
+  });
+  return items.filter(x => x.ts > 0 && x.ts <= at + 60000)
+    .sort((x, y) => (y.ts - x.ts) || (x.place - y.place))
+    .slice(0, 30)
+    .map(x => ({ ...x,
+      group: at - x.ts < 7 * 86400000 ? "🌟 This week" : "🏅 Earlier winners" }));
+}
+let winnerWallGen = 0, winnerWallItems = [];
+async function renderWinnerWall() {
+  const list = $("winner-wall-list"); if (!list) return;
+  const gen = ++winnerWallGen;
+  list.innerHTML = '<p class="empty-note">Loading winners…</p>';
+  const [contestSnap, luckySnap] = await Promise.all([
+    db.ref("contests").limitToLast(100).once("value").catch(() => null),
+    db.ref("luckyDraws").limitToLast(50).once("value").catch(() => null)]);
+  if (gen !== winnerWallGen || currentViewName !== "winner-wall") return;
+  const vals = snap => snap && snap.exists()
+    ? Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...(v || {}) })) : [];
+  const byId = new Map(vals(contestSnap).map(c => [c.id, c]));
+  ((typeof contestListCache !== "undefined" &&
+    contestListCache.items) || []).forEach(c => {
+    if (c && c.id && !byId.has(c.id)) byId.set(c.id, c);
+  });
+  winnerWallItems = buildWinnerWallItems(
+    [...byId.values()], vals(luckySnap));
+  if (!winnerWallItems.length) {
+    list.innerHTML = '<p class="empty-note">No winners yet. ' +
+      'First contest winner will shine here 🏆</p>';
+    return;
+  }
+  let lastGroup = "", html = "";
+  winnerWallItems.forEach(x => {
+    if (x.group !== lastGroup) {
+      html += `<h3 class="section-title">${esc(x.group)}</h3>`;
+      lastGroup = x.group;
+    }
+    html += `<div class="winner-card">
+      <span class="winner-medal">${x.place === 1 ? "👑" : x.icon}</span>
+      <span class="winner-main"><b>${esc(x.name)}</b>
+      <small>${x.kind === "contest" ? "#" + x.place + " · " : ""}${esc(x.title)} · ${esc(fmtDate(x.ts))}</small></span>
+      <b class="winner-prize">🪙 ${fmtCredits(x.prize)}</b></div>`;
+  });
+  list.innerHTML = html;
+}
+async function shareWinnerWall() {
+  const top = winnerWallItems.slice(0, 5);
+  const link = "https://halojuwa.com/?ref=" +
+    encodeURIComponent((me && me.username) || "chum");
+  const text = "🏅 HeyChum Winner Wall\n" + (top.length
+    ? top.map(x => x.icon + " " + x.name + " won 🪙 " +
+        fmtCredits(x.prize) + " — " + x.title).join("\n")
+    : "Contests and Lucky Draws are live!") +
+    "\nJoin HeyChum: " + link;
+  try {
+    if (navigator.share) await navigator.share({ title: "HeyChum Winner Wall", text });
+    else {
+      await navigator.clipboard.writeText(text);
+      toast("📋 Winner Wall copied — paste anywhere");
+    }
+  } catch (e) { /* user cancelled share */ }
+}
+
+/* Patti Practice: local-only table. Uses the real hand ranking,
+   fake 100 practice points, never touches coins/House Bank/DB. */
+function practiceRound(seed) {
+  const deal = pattiDealFromSeed(String(seed));
+  const result = pattiCompareHands(deal.red, deal.blue);
+  return { red: deal.red, blue: deal.blue, result,
+    redName: result.red.name, blueName: result.blue.name };
+}
+function practiceScore(pick, round) {
+  const opt = PATTI_OPTIONS[pick];
+  if (!opt || !round) return { won: false, points: 0 };
+  const won = pick === round.result.side ||
+    pick === round.result.winning.key;
+  return { won, points: won ? Math.floor(100 * opt.mult) : 0 };
+}
+let practiceState = null;
+function openPattiPractice() {
+  if (!practiceState || practiceState.revealed) newPracticeRound();
+  else renderPattiPractice();
+  $("patti-practice-modal").classList.remove("hidden");
+}
+function newPracticeRound() {
+  const seed = "practice-" + Date.now() + "-" +
+    Math.random().toString(36).slice(2, 10);
+  practiceState = { round: practiceRound(seed), pick: "", revealed: false };
+  renderPattiPractice();
+}
+function renderPattiPractice() {
+  const body = $("patti-practice-body"); if (!body) return;
+  const st = practiceState ||
+    (practiceState = { round: practiceRound("practice"), pick: "", revealed: false });
+  const cards = list => st.revealed
+    ? list.map(c => `<span class="practice-card-face${"♥♦".includes(c.suit) ? " red-suit" : ""}">${esc(c.label)}</span>`).join("")
+    : list.map(() => '<span class="practice-card-face back">🪔</span>').join("");
+  const score = st.revealed && st.pick
+    ? practiceScore(st.pick, st.round) : null;
+  body.innerHTML = `
+    <div class="practice-sides">
+      <div class="practice-side red-side"><b>🔴 Red</b>
+        <div class="practice-cards">${cards(st.round.red)}</div>
+        <small>${st.revealed ? esc(st.round.redName) : "3 cards hidden"}</small></div>
+      <div class="practice-vs">VS</div>
+      <div class="practice-side blue-side"><b>🔵 Blue</b>
+        <div class="practice-cards">${cards(st.round.blue)}</div>
+        <small>${st.revealed ? esc(st.round.blueName) : "3 cards hidden"}</small></div>
+    </div>
+    ${st.revealed ? `<p class="practice-result">${st.round.result.side === "red" ? "🔴 Red" : "🔵 Blue"} wins with ${esc(st.round.result.winning.name)}!${
+      score ? (score.won
+        ? ` 🎉 Your pick wins ${score.points} practice points.`
+        : " Your pick did not win this time — try again free.")
+      : " Pick next round before reveal."}</p>`
+      : `<p class="practice-result">${st.pick
+        ? "Your pick: <b>" + esc(PATTI_OPTIONS[st.pick].label) + "</b> · 100 practice points"
+        : "Tap one pick below — 100 practice points, no coins."}</p>`}
+    <div class="practice-picks">${Object.keys(PATTI_OPTIONS).map(key =>
+      `<button type="button" class="practice-pick${st.pick === key ? " mine" : ""}"
+        data-practice-pick="${key}" ${st.revealed ? "disabled" : ""}>
+        ${esc(PATTI_OPTIONS[key].label)}<small>${PATTI_OPTIONS[key].mult}×</small></button>`).join("")}
+    </div>`;
+  const reveal = $("patti-practice-reveal-btn");
+  if (reveal) reveal.disabled = st.revealed;
+}
+
 /* ---------------- Navigation ---------------- */
-const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "settings"];
+const VIEWS = ["feed", "chatrooms", "room", "peoples", "friends", "notifications", "pm", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "winner-wall", "settings"];
 let vipReturnView = "menu";
 let luckyReturnView = "menu";
 let sellersReturnView = "menu";
@@ -6776,7 +7030,7 @@ function syncRailActive(name) {
   const meViews = ["menu","profile","user-profile",
     "coin-history","buy-coins","store","vip",
     "lucky-draw","sellers","leaderboard","contests",
-    "announcements","events","settings"];
+    "announcements","events","winner-wall","settings"];
   const activeId = name === "feed" ? "feed"
     : name === "chatrooms" ? (railPlayLane ? "play" : "chatrooms")
     : name === "friends" || name === "peoples" ? "friends"
@@ -6844,7 +7098,8 @@ function showView(name) {
     }
     if (name === "announcements") renderAnnouncements();
     if (name === "events") renderEvents();
-    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); }
+    if (name === "winner-wall") renderWinnerWall();
+    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); ensureDailyPollListener(); }
     if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
@@ -7233,7 +7488,7 @@ function menuAction(action) {
     leaderboardReturnView = "menu";
     openLeaderboard(true);
   } else if (action === "contests" || action === "announcements" ||
-      action === "events" || action === "settings") {
+      action === "events" || action === "winner-wall" || action === "settings") {
     showView(action);
     scrollViewTop();
   } else if (action === "streak") {
@@ -7449,6 +7704,8 @@ function paintContestMenu(items) {
     renderBusyNow();
   if (currentViewName === "events" && typeof renderEvents === "function")
     renderEvents();
+  if (currentViewName === "winner-wall" && typeof renderWinnerWall === "function")
+    renderWinnerWall();
 }
 function ensureContestListener() {
   if (!me || !myUid) return;
@@ -11507,7 +11764,13 @@ function renderRoomList() {
           ? "Your rooms are official — they show under 👑 Official Rooms above."
           : "No personal rooms yet — create your own above! 🏠", false]
     ];
-    list.innerHTML = sections
+    const practiceCard = railPlayLane ? `<button type="button"
+        class="practice-entry" id="patti-practice-entry">
+        <span class="practice-entry-icon">🗡️</span>
+        <span class="practice-entry-main"><b>Patti Practice Table</b>
+        <small>Learn free · no coins · cards explained</small></span>
+        <span class="more-chev">›</span></button>` : "";
+    list.innerHTML = practiceCard + sections
       .filter(([id, title, shown]) =>
         shown.length || id === "favorites" || id === "personal" ||
         id === "game-favorites")
@@ -11515,6 +11778,8 @@ function renderRoomList() {
         sectionHTML(title, shown, emptyHint, showType, id))
       .join("");
   }
+  const practiceEntry = $("patti-practice-entry");
+  if (practiceEntry) practiceEntry.addEventListener("click", openPattiPractice);
   list.querySelectorAll("[data-room-section]").forEach(el =>
     el.addEventListener("click", () =>
       toggleRoomSection(el.dataset.roomSection)));
@@ -26691,11 +26956,29 @@ function init() {
     ownerErrorRows = []; renderOwnerErrorLog(); toast("🗑️ Error log cleared");
   });
   const backToMenu = () => { showView("menu"); scrollViewTop(); };
-  ["contests", "announcements", "events", "settings"].forEach(name => {
+  ["contests", "announcements", "events", "winner-wall", "settings"].forEach(name => {
     $(name + "-back-btn").addEventListener("click", backToMenu);
     const closeBtn = $(name + "-close-btn");
     if (closeBtn) closeBtn.addEventListener("click", backToMenu);
   });
+  const winnerShare = $("winner-wall-share-btn");
+  if (winnerShare) winnerShare.addEventListener("click", shareWinnerWall);
+  const practiceModal = $("patti-practice-modal");
+  if (practiceModal) practiceModal.addEventListener("click", (e) => {
+    const pick = e.target.closest("[data-practice-pick]");
+    if (pick && practiceState && !practiceState.revealed) {
+      practiceState.pick = pick.dataset.practicePick;
+      renderPattiPractice();
+    }
+  });
+  const practiceReveal = $("patti-practice-reveal-btn");
+  if (practiceReveal) practiceReveal.addEventListener("click", () => {
+    if (!practiceState) return;
+    if (!practiceState.pick) { toast("👆 Pick Red, Blue or a hand first"); return; }
+    practiceState.revealed = true; renderPattiPractice();
+  });
+  const practiceNew = $("patti-practice-new-btn");
+  if (practiceNew) practiceNew.addEventListener("click", newPracticeRound);
   $("contest-create-toggle").addEventListener("click", () => {
     const box = $("contest-create-box");
     const open = box.classList.toggle("hidden") === false;
