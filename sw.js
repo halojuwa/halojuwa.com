@@ -1,16 +1,17 @@
-/* HeyChum service worker v24g.
+/* HeyChum service worker v24j.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const CACHE = "heychum-v24g-" +
+const HC_SW_VERSION = "v24j";
+const CACHE = "heychum-v24j-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261223v24g",
-  "styles.css?v=20261223v24g",
+  "app.js?v=20261223v24j",
+  "styles.css?v=20261223v24j",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -25,13 +26,29 @@ const STATIC = [
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"
 ];
+
+async function hcVerifiedAdd(cache, u) {
+  const res = await fetch(u, { cache: "no-cache" });
+  if (!res.ok) throw new Error("precache " + u + " " + res.status);
+  if (String(u).includes("app.js")) {
+    const t = await res.clone().text();
+    if (!t.includes('HC_VERSION = "' + HC_SW_VERSION + '"'))
+      throw new Error("stale app.js during deploy");
+  }
+  if (String(u).includes("styles.css")) {
+    const t = await res.clone().text();
+    if (!t.includes("HeyChum styles " + HC_SW_VERSION))
+      throw new Error("stale styles.css during deploy");
+  }
+  await cache.put(u, res);
+}
 self.addEventListener("install", (event) => {
   const CORE = STATIC.filter((u) =>
     u === "./" || u === "index.html" || u.startsWith("app.js") ||
     u.startsWith("styles.css"));
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
-    await Promise.all(CORE.map((u) => cache.add(u)));
+    await Promise.all(CORE.map((u) => hcVerifiedAdd(cache, u)));
     await Promise.allSettled(OPTIONAL.map((u) => cache.add(u)));
   }));
 });
