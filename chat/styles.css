@@ -1,3 +1,4 @@
+/* HeyChum styles v24j */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -3931,3 +3932,61 @@ html[data-theme="light-cream"] .rail-nav .chat-tab.active{color:#5b3a08}
 .theme-card b{overflow-wrap:normal;word-break:normal}
 .winner-prize{white-space:normal}
 #menu-play-hint{width:100%;text-align:left;margin:8px 0}
+
+/* v24h Batch 3: Ad Booking + Ad Report */
+.ad-manager-tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:10px 0}
+.ad-manager-tab{min-height:44px;border:1px solid var(--border,rgba(255,255,255,.18));border-radius:12px;background:var(--card2,#0e463a);color:var(--text,#fff8e7);font-weight:900;font-size:13px;padding:6px 4px;cursor:pointer;overflow-wrap:anywhere}
+.ad-manager-tab.active{background:var(--gold,#ffb020);color:#2a1503;border-color:transparent}
+.ad-booking-badge{display:inline-block;min-width:20px;padding:1px 6px;border-radius:999px;background:#e11d48;color:#fff;font-size:11px;line-height:1.4;vertical-align:middle}
+.ad-booking-card{display:flex;flex-direction:column;gap:4px;padding:12px;margin:8px 0;border:1px solid var(--border,rgba(255,255,255,.16));border-radius:14px;background:var(--card2,#0e463a);color:var(--text,#fff8e7);overflow-wrap:anywhere}
+.ad-booking-card b{font-size:16px}
+.ad-booking-card small{color:var(--muted,#a8d8c3);line-height:1.35;overflow-wrap:anywhere}
+.ad-booking-img{width:100%;max-height:140px;object-fit:cover;border-radius:10px}
+.ad-booking-status{font-weight:900;font-size:13px}
+.ad-stat-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.ad-stat-chips span{padding:4px 9px;border-radius:999px;background:rgba(255,176,32,.16);border:1px solid rgba(255,176,32,.45);font-size:12px;font-weight:900;white-space:nowrap}
+.ad-booking-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ad-booking-actions .btn{min-height:44px;flex:1 1 130px}
+.ad-report-total{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;text-align:center;padding:12px;border-radius:14px;background:rgba(255,176,32,.14);border:1px solid rgba(255,176,32,.4);margin:8px 0}
+.ad-report-total b{font-size:20px;overflow-wrap:anywhere}
+.ad-report-total small{grid-row:2;color:var(--muted,#a8d8c3);font-weight:800}
+#ad-booking-note{resize:vertical;min-height:64px}
+@media(max-width:360px){
+  .ad-manager-tab{font-size:12px;padding:6px 2px}
+  .ad-report-total b{font-size:16px}
+  .ad-booking-actions .btn{flex-basis:100%}
+}
+
+/* v24i final-check fixes */
+.btn{min-height:44px;padding:11px 16px;border-radius:999px;border:1px solid var(--border,rgba(255,255,255,.25));background:var(--field,rgba(255,255,255,.12));color:var(--text,#fff8e7);font-weight:900;font-size:14.5px;cursor:pointer;touch-action:manipulation}
+.btn.primary{background:linear-gradient(135deg,#ffb020,#ff7a1a);color:#2a1503;border-color:transparent}
+.btn.ghost{background:var(--field,rgba(255,255,255,.12));color:var(--text,#fff8e7)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn-soft{background:var(--field,rgba(255,255,255,.16));color:var(--text,#fff);border-color:var(--border,rgba(255,255,255,.35))}
+.home-actions .btn-soft{background:rgba(255,255,255,.16);color:#fff}
+html[data-theme="light-cream"] .home-actions .btn-soft{color:#4a2c05;background:rgba(91,58,8,.14)}
+html[data-theme="light-cream"] .busy-events-btn{color:#8a5a00}
+html[data-theme="light-cream"] .menu-coin-store{color:#b3124f;background:rgba(255,46,126,.12)}
+html[data-theme="light-cream"] .coins-transfer-btn{color:#5b3a08;background:rgba(91,58,8,.14);border-color:rgba(91,58,8,.35)}
+html[data-theme="light-cream"] .field::placeholder{color:#6f6250}
+.menu-ad-book{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;min-height:44px;margin-top:8px;padding:10px 14px;border-radius:14px;border:1px solid rgba(255,176,32,.5);background:rgba(255,176,32,.14);color:inherit;font-weight:900;font-size:14.5px;cursor:pointer;box-sizing:border-box}
+.menu-ad-book.hidden{display:none}
+.menu-ad-wrap:has(.menu-ad-edit:not(.hidden)) .menu-ad-banner{padding-right:96px}
+#ad-banner-modal .modal-card{text-align:left}
+#ad-banner-modal h2{text-align:center;padding:0 48px;overflow-wrap:anywhere}
+.busy-events-btn{min-height:44px;padding:8px 4px}
+.menu-ad-edit{min-height:44px;min-width:64px}
+.header-bell{min-width:44px;min-height:44px}
+@media(max-width:360px){.menu-card{padding:12px 8px}.menu-card b{font-size:14px}}
+
+/* v24j Light Cream contrast layer */
+html[data-theme="light-cream"]{color-scheme:light}
+html[data-theme="light-cream"] .owner-panel-row,html[data-theme="light-cream"] .admin-panel-row{color:#17352c!important;background:#fff8ec!important}
+html[data-theme="light-cream"] .room-topic,html[data-theme="light-cream"] .gift-price,html[data-theme="light-cream"] .store-price,html[data-theme="light-cream"] .spin-result,html[data-theme="light-cream"] .coin-amount{color:#8a5a00!important}
+html[data-theme="light-cream"] .msg.own,html[data-theme="light-cream"] .pm-msg.own{color:#ffffff!important}
+html[data-theme="light-cream"] .error-text,html[data-theme="light-cream"] .danger-text{color:#b3261e!important}
+html[data-theme="light-cream"] .success-text{color:#137333!important}
+html[data-theme="light-cream"] .notif-coin-pill{color:#5c3d00!important;background:#ffe1a8!important}
+@media (max-width:360px){.ad-banner{padding-right:112px!important}.ad-edit-btn{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.rail-chat-close,.room-bar-btn,.contest-head-btn{min-width:44px;min-height:44px}
+html[data-theme="light-cream"] [style*="#ffd54"]{color:#8a5a00!important}
