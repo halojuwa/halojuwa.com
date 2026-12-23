@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24c";
+const HC_VERSION = "v24d";
 /* v24b Owner Error Log: capture errors early, keep a local ring,
    and (signed-in) push a small safe record for the Owner.
    Never saves passwords, MPINs or message text. */
@@ -2504,7 +2504,7 @@ function saveThemeForUser(uid, choice) {
   if (!uid) return;
   try {
     const map = loadThemeByUser();
-    map[uid] = choice;
+    map[uid] = { choice, at: now() };
     localStorage.setItem(THEME_BY_USER_KEY, JSON.stringify(map));
   } catch (e) { /* private mode */ }
 }
@@ -2526,10 +2526,11 @@ function setThemeChoice(choice) {
   savePrefs();
   if (myUid) {
     saveThemeForUser(myUid, hcPrefs.theme);
-    if (me) me.appTheme = hcPrefs.theme;
+    if (me) { me.appTheme = hcPrefs.theme; me.appThemeAt = now(); }
     try {
-      db.ref("users/" + myUid + "/appTheme")
-        .set(hcPrefs.theme).catch(() => {});
+      db.ref("users/" + myUid)
+        .update({ appTheme: hcPrefs.theme, appThemeAt: now() })
+        .catch(() => {});
     } catch (e) { /* offline: device + per-user local save kept */ }
   }
   const resolved = applyTheme();
@@ -2542,9 +2543,15 @@ function setThemeChoice(choice) {
 function applySavedThemeForUser() {
   const fromProfile = me && HC_THEME_IDS.includes(me.appTheme)
     ? me.appTheme : null;
-  const fromDevice = myUid ? loadThemeByUser()[myUid] : null;
+  const devRaw = myUid ? loadThemeByUser()[myUid] : null;
+  const fromDevice = devRaw && typeof devRaw === "object"
+    ? devRaw.choice : devRaw;
+  const devAt = devRaw && typeof devRaw === "object"
+    ? Number(devRaw.at) || 0 : 0;
+  const profAt = Number(me && me.appThemeAt) || 0;
   hcPrefs.theme = normalizeThemeChoice(
-    fromProfile || fromDevice || hcPrefs.theme);
+    (fromDevice && devAt > profAt) ? fromDevice
+      : (fromProfile || fromDevice || hcPrefs.theme));
   savePrefs();
   if (myUid) saveThemeForUser(myUid, hcPrefs.theme);
   applyTheme();
@@ -4613,7 +4620,7 @@ function notifCategory(n) {
        "red_envelope", "red_envelope_grab", "red_envelope_refund",
        "trail", "trail_payout", "game_win", "admin_add",
        "admin_remove", "vip_daily", "spin", "spin_ready",
-       "daily"].includes(type))
+       "daily", "daily_poll"].includes(type))
     return "coins";
   return "alerts";
 }
@@ -4896,10 +4903,10 @@ const COIN_HISTORY_CATEGORIES = {
   transfer: ["transfer_in", "transfer_out"],
   gift: ["gift_sent", "gift_received"],
   game: ["game_solo", "game_bot", "refund"],
-  reward: ["signup", "daily", "spin", "referral", "admin_add", "streak"],
+  reward: ["signup", "daily", "spin", "referral", "admin_add", "streak", "daily_poll"],
   contest_funding: ["contest_funding"],
   contest_refund: ["contest_refund", "contest_prize"],
-  daily_reward: ["spin", "daily", "streak", "vip_daily"],
+  daily_reward: ["spin", "daily", "streak", "vip_daily", "daily_poll"],
   level_bonus: [],
   purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent", "merchant_buy", "merchant_sale", "merchant_stock", "escrow_reserve",
     "role_fee", "stock_move", "stock_merge", "admin_remove"],
@@ -4907,7 +4914,7 @@ const COIN_HISTORY_CATEGORIES = {
   room: ["room_create", "house_fee"]
 };
 const COIN_HISTORY_ICONS = {
-  signup: "🎉", daily: "🎁", spin: "🎡", streak: "🔥", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
+  signup: "🎉", daily: "🎁", daily_poll: "🗳️", spin: "🎡", streak: "🔥", referral: "🎁", game_solo: "🎮", game_bot: "🃏",
   house_fee: "🏦", gift_sent: "🎁", gift_received: "🎁",
   transfer_in: "💸", transfer_out: "💸", admin_add: "👑",
   admin_remove: "👑", room_create: "🏠", refund: "↩️",
@@ -5602,9 +5609,14 @@ async function doLogout() {
 }
 
 /* ---------------- Presence & session ---------------- */
+let presenceConnRef = null, friendBadgeRef = null, customRoomsRef = null;
 function setupPresence() {
-  const myRef = db.ref("users/" + myUid);
-  db.ref(".info/connected").on("value", (snap) => {
+  const uid = myUid;
+  const myRef = db.ref("users/" + uid);
+  if (presenceConnRef) presenceConnRef.off();
+  presenceConnRef = db.ref(".info/connected");
+  presenceConnRef.on("value", (snap) => {
+    if (uid !== myUid) return;
     if (snap.val() === true) {
       myRef.onDisconnect().update({ online: false, lastSeen: firebase.database.ServerValue.TIMESTAMP });
       myRef.update({ online: true, lastSeen: now() });
@@ -5828,17 +5840,22 @@ async function enterApp(user) {
   checkDailyNotifReminders().catch(() => {});
   setupBroadcastBanner();
   ensureContestListener(); // v22m contest badge/list
+  watchServerOffset();
   ensureDailyPollListener(); // v24b daily poll
   ensureAdBannerListener(); // v22m advertisement banner
   // Friend request badge
-  db.ref("friendRequests/" + myUid).on("value", (s) => {
+  if (friendBadgeRef) friendBadgeRef.off();
+  friendBadgeRef = db.ref("friendRequests/" + myUid);
+  friendBadgeRef.on("value", (s) => {
     const n = s.exists() ? Object.keys(s.val()).length : 0;
     const badge = $("friends-badge");
     badge.textContent = n > 99 ? "99+" : n;
     badge.classList.toggle("hidden", n === 0);
   });
   // Room online counts deferred (v21s): attach on Chatrooms/idle.
-  db.ref("customRooms").on("value", (s) => {
+  if (customRoomsRef) customRoomsRef.off();
+  customRoomsRef = db.ref("customRooms");
+  customRoomsRef.on("value", (s) => {
     customRooms = s.exists() ? s.val() : {};
     customRoomsLoaded = true;
     if (roomCountsStarted) Object.keys(customRooms).forEach(watchRoomCount);
@@ -5866,6 +5883,7 @@ async function enterApp(user) {
       renderRoomEntryCard();
     }
     renderChatTabs();
+    if (currentViewName === "feed") renderBusyNow();
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderAdminRooms();
@@ -5951,6 +5969,14 @@ function leaveApp() {
   storeEmojiPacksRef = giftStatsRef = null;
   storeListenersStarted = false; storeCatalogueLoaded = false;
   roomCountsStarted = false;
+  Object.values(watchedRoomCounts).forEach(r => {
+    if (r && r.off) r.off(); });
+  watchedRoomCounts = {}; roomCounts = {};
+  if (presenceConnRef) { presenceConnRef.off(); presenceConnRef = null; }
+  if (friendBadgeRef) { friendBadgeRef.off(); friendBadgeRef = null; }
+  if (customRoomsRef) { customRoomsRef.off(); customRoomsRef = null; }
+  practiceState = null; battlePracticeState = null;
+  ownerErrorRows = []; winnerWallItems = [];
   if (roomSettingsRef) { roomSettingsRef.off(); roomSettingsRef = null; }
   storeGiftOverrides = {}; storeFrameOverrides = {};
   storeBubbleOverrides = {}; storeEmojiPackOverrides = {};
@@ -5998,7 +6024,10 @@ function leaveApp() {
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
-  hcPrefs.theme = "auto"; savePrefs(); applyTheme();
+  // Auth screen shows Auto seasonal, but do not destroy the
+  // saved device theme preference.
+  { const savedTheme = hcPrefs.theme; hcPrefs.theme = "auto";
+    applyTheme(); hcPrefs.theme = savedTheme; }
   verifyUser = null; verifyResendUntil = 0;
   if (verifyResendTimer) { clearInterval(verifyResendTimer); verifyResendTimer = null; }
   sentFriendRequests = {}; incomingFriendRequests = {};
@@ -6616,15 +6645,16 @@ function busyNowItems(rooms, counts, contests, atTs) {
 function renderBusyNow() {
   const list = $("busy-now-list"); if (!list) return;
   const allRooms = ROOMS.concat(Object.keys(customRooms || {})
-    .map(id => normalizeCustomRoom(id, customRooms[id])));
+    .map(id => normalizeCustomRoom(id, customRooms[id]))
+    .filter(r => r.official || r.ownerUid === myUid || isFavRoom(r.id)));
   const items = busyNowItems(allRooms, roomCounts,
     (typeof contestListCache !== "undefined" && contestListCache.items) || []);
   if (!items.length) {
     list.innerHTML = '<button type="button" class="busy-chip" data-busy-rooms="1">💬 Open Rooms — be first in</button>';
   } else {
     list.innerHTML = items.map(x => x.kind === "contest"
-      ? `<button type="button" class="busy-chip busy-live" data-busy-contest="1">🏆 ${esc(x.title)} <b>● ${esc(x.sub)}</b></button>`
-      : `<button type="button" class="busy-chip" data-busy-room="${esc(x.id)}">${esc(x.icon)} ${esc(x.title)} <b>${x.count} online</b></button>`
+      ? `<button type="button" class="busy-chip busy-live" data-busy-contest="1"><span class="busy-title">🏆 ${esc(x.title)}</span> <b>● ${esc(x.sub)}</b></button>`
+      : `<button type="button" class="busy-chip" data-busy-room="${esc(x.id)}"><span class="busy-title">${esc(x.icon)} ${esc(x.title)}</span> <b>${x.count} online</b></button>`
     ).join("");
   }
   list.querySelectorAll("[data-busy-room]").forEach(b =>
@@ -6681,12 +6711,14 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     if (!d || d.status !== "open" || (normalizeEventTs(d.endsAt) && normalizeEventTs(d.endsAt) <= at)) return;
     items.push({ kind: "lucky", icon: "🎟️", live: true,
       title: d.title || "Lucky Draw", ts: normalizeEventTs(d.endsAt) || at,
-      sub: "Draw ends · 🪙 " + fmtCredits(d.prize || d.prizePool || 0) + " prize" });
+      sub: "Draw ends · 🪙 " + fmtCredits(d.prizeCoins || d.prize || d.prizePool || 0) + " prize" });
   });
   (announcements || []).forEach(x => {
     if (!x || !x.title) return;
-    const ts = normalizeEventTs(x.startsAt || x.eventAt || 0);
-    if (!ts || ts < at - 3600000) return;
+    if (x.contestPopup || x.broadcast || x.kind === "broadcast") return;
+    const ts = normalizeEventTs(x.startsAt || x.eventAt || x.createdAt || 0);
+    const exp = normalizeEventTs(x.expiresAt || 0);
+    if (!ts || (exp && exp <= at) || ts < at - 7 * 86400000) return;
     items.push({ kind: "announcement", icon: "📣", live: ts <= at,
       title: x.title, ts, sub: x.body ? String(x.body).slice(0, 80) : "Announcement" });
   });
@@ -6702,11 +6734,12 @@ function eventTimeText(ts) {
     return "🇳🇵 " + nepal + " Nepal · 📱 " + local + " your time";
   } catch (e) { return new Date(ts).toLocaleString(); }
 }
-let eventsGen = 0;
+let eventsGen = 0, eventsReturnView = "menu";
 async function renderEvents() {
   const list = $("events-list"); if (!list) return;
   const gen = ++eventsGen;
-  list.innerHTML = '<p class="empty-note">Loading events…</p>';
+  if (!list.querySelector(".event-card"))
+    list.innerHTML = '<p class="empty-note">Loading events…</p>';
   const [luckySnap, annSnap] = await Promise.all([
     db.ref("luckyDraws").limitToLast(50).once("value").catch(() => null),
     db.ref("announcements").limitToLast(50).once("value").catch(() => null)]);
@@ -6737,19 +6770,22 @@ async function renderEvents() {
       else showView("announcements");
     }));
 }
-let ownerErrorRows = [];
+let ownerErrorRows = [], ownerErrorGen = 0;
 async function renderOwnerErrorLog() {
   const list = $("error-log-list"); if (!list) return;
   if (!isFounder()) { list.innerHTML = ""; return; }
-  list.innerHTML = '<p class="empty-note">Loading errors…</p>';
-  let rows = [];
+  const gen = ++ownerErrorGen;
+  if (!ownerErrorRows.length)
+    list.innerHTML = '<p class="empty-note">Loading errors…</p>';
+  let rows = [], readFailed = false;
   try {
     const snap = await db.ref("ownerOnly/errorLogs")
       .orderByChild("at").limitToLast(50).once("value");
     if (snap.exists()) rows = Object.entries(snap.val() || {})
       .map(([id, v]) => ({ id, ...(v || {}) }));
-  } catch (e) { /* rules v9 not published yet: local ring below */ }
-  if (!rows.length) {
+  } catch (e) { readFailed = true; }
+  if (gen !== ownerErrorGen) return;
+  if (readFailed && !rows.length) {
     try { rows = JSON.parse(localStorage.getItem(HC_ERROR_KEY) || "[]"); }
     catch (e) { rows = []; }
   }
@@ -6790,22 +6826,34 @@ function dailyPollForDate(dateStr) {
 function pollVoteCounts(votes, optionCount) {
   const counts = Array.from({ length: optionCount || 0 }, () => 0);
   Object.values(votes || {}).forEach(v => {
-    const i = Math.floor(Number(v));
+    const i = Math.floor(Number(v && typeof v === "object" ? v.pick : v));
     if (i >= 0 && i < counts.length) counts[i]++;
   });
   return counts;
 }
 let dailyPollRef = null, dailyPollUid = "", dailyPollDate = "";
-let dailyPollVotes = {}, dailyPollBusy = false;
+let hcServerOffset = 0, hcServerOffsetReady = false;
+function serverNow() { return now() + hcServerOffset; }
+function watchServerOffset() {
+  try { db.ref(".info/serverTimeOffset").on("value", snap => {
+    hcServerOffset = Number(snap.val()) || 0;
+    hcServerOffsetReady = true;
+    if (myUid) ensureDailyPollListener();
+  }); } catch (e) {}
+}
+let dailyPollVotes = {}, dailyPollBusy = false, dailyPollClaimed = false;
+function pollPickOf(v) {
+  const i = v && typeof v === "object" ? Number(v.pick) : Number(v);
+  return Number.isInteger(i) && i >= 0 && i <= 3 ? i : -1;
+}
 function renderDailyPoll() {
   const body = $("daily-poll-body"); if (!body) return;
-  const date = nepalDateStr(now());
+  const date = nepalDateStr(serverNow());
   if (date !== dailyPollDate && myUid) ensureDailyPollListener();
   const poll = dailyPollForDate(date);
   const counts = pollVoteCounts(dailyPollVotes, poll.options.length);
   const total = counts.reduce((s, n) => s + n, 0);
-  const mine = dailyPollVotes[myUid];
-  const myPick = Number.isInteger(mine) ? mine : -1;
+  const myPick = pollPickOf(dailyPollVotes[myUid]);
   body.innerHTML = `<b class="daily-poll-q">${esc(poll.q)}</b>` +
     poll.options.map((label, i) => {
       const pct = total ? Math.round(counts[i] * 100 / total) : 0;
@@ -6817,8 +6865,11 @@ function renderDailyPoll() {
       </button>`;
     }).join("") +
     `<small class="daily-poll-note">${total} vote${total === 1 ? "" : "s"} · ` +
-    (myPick >= 0 ? "🪙 20,000 daily reward claimed · tap another option to change · "
-      : "first vote today: 🪙 +20,000 coins · ") +
+    (myPick >= 0 && dailyPollClaimed
+      ? "🪙 20,000 daily reward claimed · tap another option to change · "
+      : myPick >= 0
+        ? "🪙 tap your option again to claim 20,000 · "
+        : "first vote today: 🪙 +20,000 coins · ") +
     `new question tomorrow, Nepal time</small>`;
   body.querySelectorAll("[data-poll-pick]").forEach(btn =>
     btn.addEventListener("click", () =>
@@ -6826,7 +6877,7 @@ function renderDailyPoll() {
 }
 function ensureDailyPollListener() {
   if (!me || !myUid) return;
-  const date = nepalDateStr(now());
+  const date = nepalDateStr(serverNow());
   if (dailyPollRef && dailyPollUid === myUid && dailyPollDate === date) {
     renderDailyPoll(); return;
   }
@@ -6834,32 +6885,43 @@ function ensureDailyPollListener() {
   dailyPollUid = myUid; dailyPollDate = date;
   const uid = myUid;
   dailyPollRef = db.ref("dailyPolls/" + date + "/votes");
-  dailyPollRef.on("value", snap => {
-    if (uid !== myUid) return; // stale account listener
+  const ref = dailyPollRef;
+  ref.on("value", snap => {
+    if (uid !== myUid || ref !== dailyPollRef || date !== dailyPollDate)
+      return; // stale account/date listener
     dailyPollVotes = snap.exists() && typeof snap.val() === "object"
       ? snap.val() : {};
     renderDailyPoll();
-  }, () => { /* rules v10 pending: card still shows question */ });
+    // Vote saved earlier but reward claim failed/app closed:
+    // idempotent claim retries itself, never pays twice.
+    if (pollPickOf(dailyPollVotes[uid]) >= 0 && !dailyPollClaimed)
+      claimDailyPollReward(date, uid).then(r => {
+        if (r === "paid" || r === "already") {
+          dailyPollClaimed = true; renderDailyPoll();
+        }
+      }).catch(() => {});
+  }, () => { /* card still shows question */ });
   renderDailyPoll();
 }
 function stopDailyPollListener() {
   if (dailyPollRef) { try { dailyPollRef.off(); } catch (e) {} }
   dailyPollRef = null; dailyPollUid = ""; dailyPollDate = "";
-  dailyPollVotes = {};
+  dailyPollVotes = {}; dailyPollClaimed = false;
 }
 const DAILY_POLL_REWARD = 20000;
-async function claimDailyPollReward(date) {
-  if (!myUid || !me) return "failed";
-  const key = "daily_poll_" + String(date).replace(/-/g, "") + "_" + myUid;
+async function claimDailyPollReward(date, uid) {
+  uid = uid || myUid;
+  if (!uid || uid !== myUid || !me) return "failed";
+  const key = "daily_poll_" + String(date).replace(/-/g, "") + "_" + uid;
   // creditUserOnce ledger is idempotent: first successful claim
   // pays 20,000 once per Nepal day; vote changes/re-taps/retries
   // and a second device can never pay again.
   const before = Number(me.credits) || 0;
-  const ok = await creditUserOnce(myUid, DAILY_POLL_REWARD, 0, key,
+  const ok = await creditUserOnce(uid, DAILY_POLL_REWARD, 0, key,
     { type: "daily_poll",
       label: "🗳️ Daily Poll reward (" + date + ")" }).catch(() => false);
   if (!ok) return "failed";
-  const fresh = await db.ref("users/" + myUid + "/credits")
+  const fresh = await db.ref("users/" + uid + "/credits")
     .once("value").catch(() => null);
   if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
   await notifySelfOnce("daily_poll_" + date.replace(/-/g, ""),
@@ -6872,25 +6934,33 @@ async function claimDailyPollReward(date) {
 }
 async function voteDailyPoll(pick) {
   if (!myUid || dailyPollBusy) return;
-  const date = nepalDateStr(now());
+  const uid = myUid;
+  const date = nepalDateStr(serverNow());
   const poll = dailyPollForDate(date);
   if (!Number.isInteger(pick) || pick < 0 ||
       pick >= poll.options.length) return;
-  if (dailyPollVotes[myUid] === pick) return;
   dailyPollBusy = true;
-  const before = dailyPollVotes[myUid];
-  dailyPollVotes = { ...dailyPollVotes, [myUid]: pick };
+  const before = dailyPollVotes[uid];
+  dailyPollVotes = { ...dailyPollVotes,
+    [uid]: { pick, at: serverNow() } };
   renderDailyPoll();
   try {
-    await db.ref("dailyPolls/" + date + "/votes/" + myUid).set(pick);
-    const rewarded = await claimDailyPollReward(date);
+    await db.ref("dailyPolls/" + date + "/votes/" + uid)
+      .set({ pick, at: firebase.database.ServerValue.TIMESTAMP });
+    if (uid !== myUid) return;
+    const rewarded = await claimDailyPollReward(date, uid);
+    if (rewarded === "paid" || rewarded === "already")
+      dailyPollClaimed = true;
+    renderDailyPoll();
     toast(rewarded === "paid"
       ? "🗳️ Vote saved + 🪙 20,000 coins 🎉"
-      : "🗳️ Vote saved — " + poll.options[pick]);
+      : rewarded === "failed"
+        ? "🗳️ Vote saved — tap your option again to claim 🪙 20,000"
+        : "🗳️ Vote saved — " + poll.options[pick]);
   } catch (e) {
     dailyPollVotes = { ...dailyPollVotes };
-    if (before === undefined) delete dailyPollVotes[myUid];
-    else dailyPollVotes[myUid] = before;
+    if (before === undefined) delete dailyPollVotes[uid];
+    else dailyPollVotes[uid] = before;
     renderDailyPoll();
     toast("Vote could not save. Please try again.");
   } finally { dailyPollBusy = false; }
@@ -6912,7 +6982,7 @@ function buildWinnerWallItems(contests, lucky, atTs) {
     if (!d || d.status !== "drawn" || !d.winnerName) return;
     items.push({ kind: "lucky", icon: "🎟️", name: d.winnerName,
       place: 1, prize: Math.max(0, Math.floor(
-        Number(d.winnerCoins || d.prize || d.prizePool) || 0)),
+        Number(d.winnerCoins || d.prizeCoins || d.prize || d.prizePool) || 0)),
       title: d.title || "Lucky Draw",
       ts: Number(d.drawnAt || d.endsAt) || 0 });
   });
@@ -6926,7 +6996,8 @@ let winnerWallGen = 0, winnerWallItems = [];
 async function renderWinnerWall() {
   const list = $("winner-wall-list"); if (!list) return;
   const gen = ++winnerWallGen;
-  list.innerHTML = '<p class="empty-note">Loading winners…</p>';
+  if (!list.querySelector(".winner-card"))
+    list.innerHTML = '<p class="empty-note">Loading winners…</p>';
   const [contestSnap, luckySnap] = await Promise.all([
     db.ref("contests").limitToLast(100).once("value").catch(() => null),
     db.ref("luckyDraws").limitToLast(50).once("value").catch(() => null)]);
@@ -6977,14 +7048,20 @@ async function shareWinnerWall() {
   } catch (e) { /* user cancelled share */ }
 }
 
-/* Patti Practice: local-only table. Uses the real hand ranking,
-   fake 100 practice points, never touches coins/House Bank/DB. */
+/* Gurkha Patti Practice: exact original betting, local-only.
+   Multiple bets on many places (same tile too), chips/custom
+   100-100,000 fake points each, double-tap tile to bid, pool,
+   reveal payout + profit/loss. Fake points only: never touches
+   coins, House Bank, DB, XP, history or notifications. */
+const PRACTICE_PATTI_CHIPS = [100, 500, 1000, 5000, 20000, 50000, 100000];
+const PRACTICE_PATTI_START_POINTS = 1000000;
 function practiceRound(seed) {
   const deal = pattiDealFromSeed(String(seed));
   const result = pattiCompareHands(deal.red, deal.blue);
   return { red: deal.red, blue: deal.blue, result,
     redName: result.red.name, blueName: result.blue.name };
 }
+// Legacy single-pick helper kept for old tests/callers.
 function practiceScore(pick, round) {
   const opt = PATTI_OPTIONS[pick];
   if (!opt || !round) return { won: false, points: 0 };
@@ -6992,7 +7069,72 @@ function practiceScore(pick, round) {
     pick === round.result.winning.key;
   return { won, points: won ? Math.floor(100 * opt.mult) : 0 };
 }
+function practicePattiCreate(seed, balance, selected, amount) {
+  const start = Number.isFinite(Number(balance)) && Number(balance) >= 100
+    ? Math.floor(Number(balance)) : PRACTICE_PATTI_START_POINTS;
+  return { round: practiceRound(seed), bets: [], revealed: false,
+    balance: start, startBalance: start,
+    selected: PATTI_OPTIONS[selected] ? selected : "red",
+    amount: PRACTICE_PATTI_CHIPS.includes(Number(amount))
+      ? Number(amount) : 1000,
+    custom: "", seq: 0, refilled: start !== Math.floor(Number(balance)) };
+}
+function practicePattiTotals(bets) {
+  const byOption = {};
+  let pool = 0, side = 0, hand = 0;
+  (bets || []).forEach(b => {
+    if (!b || !PATTI_OPTIONS[b.option]) return;
+    const amount = Math.floor(Number(b.amount) || 0);
+    byOption[b.option] = (byOption[b.option] || 0) + amount;
+    pool += amount;
+    if (b.option === "red" || b.option === "blue") side += amount;
+    else hand += amount;
+  });
+  return { byOption, pool, side, hand, count: (bets || []).length };
+}
+function practicePattiPlaceBet(state, option, amount) {
+  if (!state || state.revealed)
+    return { error: "Betting is closed — start a new practice round." };
+  if (!PATTI_OPTIONS[option]) return { error: "Pick a valid bet tile." };
+  amount = Number(amount);
+  if (!Number.isInteger(amount) || amount < 100 || amount > 100000)
+    return { error: "Each practice bet must be 100 – 100,000 fake points." };
+  if (amount > state.balance)
+    return { error: "Not enough fake points. Balance: " +
+      fmtCredits(state.balance) + " points." };
+  state.balance -= amount;
+  state.selected = option;
+  const bet = { id: ++state.seq, option, amount };
+  state.bets.push(bet);
+  return { bet, totals: practicePattiTotals(state.bets) };
+}
+function practicePattiSettlement(state) {
+  const bets = (state && state.bets) || [];
+  const result = state && state.round && state.round.result;
+  const rows = bets.map(b => {
+    const won = !!result && (b.option === result.side ||
+      b.option === result.winning.key);
+    const payout = won
+      ? Math.floor(b.amount * PATTI_OPTIONS[b.option].mult) : 0;
+    return { ...b, won, payout, net: payout - b.amount };
+  });
+  const stake = rows.reduce((s, r) => s + r.amount, 0);
+  const payout = rows.reduce((s, r) => s + r.payout, 0);
+  return { rows, stake, payout, net: payout - stake, pool: stake };
+}
+function practicePattiReveal(state) {
+  if (!state || state.revealed) return null;
+  if (!state.bets.length)
+    return { error: "Place at least one practice bet first." };
+  const settlement = practicePattiSettlement(state);
+  state.revealed = true;
+  state.balance += settlement.payout;
+  state.settlement = settlement;
+  return settlement;
+}
 let practiceState = null;
+let practiceLastTap = { option: "", at: 0 };
+let practiceDoubleTapLockUntil = 0;
 function openPattiPractice() {
   if (!practiceState || practiceState.revealed) newPracticeRound();
   else renderPattiPractice();
@@ -7001,19 +7143,57 @@ function openPattiPractice() {
 function newPracticeRound() {
   const seed = "practice-" + Date.now() + "-" +
     Math.random().toString(36).slice(2, 10);
-  practiceState = { round: practiceRound(seed), pick: "", revealed: false };
+  const old = practiceState;
+  practiceState = practicePattiCreate(seed,
+    old ? old.balance : PRACTICE_PATTI_START_POINTS,
+    old && old.selected, old && old.amount);
   renderPattiPractice();
+  if (practiceState.refilled && old)
+    toast("🎓 Fake points refilled to 1,000,000 — still no coins");
+}
+function practiceBetAmountFromUI() {
+  const input = $("patti-practice-custom");
+  const raw = input ? String(input.value || "").trim() : "";
+  if (practiceState) practiceState.custom = raw;
+  return raw === "" ? Number(practiceState && practiceState.amount)
+    : Number(raw);
+}
+function placePattiPracticeBet(option) {
+  if (!practiceState) return;
+  const amount = practiceBetAmountFromUI();
+  const placed = practicePattiPlaceBet(practiceState, option, amount);
+  if (placed.error) { toast("🗡️ " + placed.error); renderPattiPractice(); return; }
+  renderPattiPractice();
+  toast("🎯 Practice bet " + fmtCredits(amount) + " points on " +
+    PATTI_OPTIONS[option].label + " · Pool " +
+    fmtCredits(placed.totals.pool) + " points");
 }
 function renderPattiPractice() {
   const body = $("patti-practice-body"); if (!body) return;
   const st = practiceState ||
-    (practiceState = { round: practiceRound("practice"), pick: "", revealed: false });
+    (practiceState = practicePattiCreate("practice"));
+  const totals = practicePattiTotals(st.bets);
+  const settlement = st.revealed
+    ? (st.settlement || practicePattiSettlement(st)) : null;
   const cards = list => st.revealed
     ? list.map(c => `<span class="practice-card-face${"♥♦".includes(c.suit) ? " red-suit" : ""}">${esc(c.label)}</span>`).join("")
     : list.map(() => '<span class="practice-card-face back">🪔</span>').join("");
-  const score = st.revealed && st.pick
-    ? practiceScore(st.pick, st.round) : null;
+  const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") +
+    fmtCredits(Math.abs(n));
+  const betRows = (settlement ? settlement.rows : st.bets).map(r =>
+    `<div class="practice-bet-row${st.revealed ? (r.won ? " won" : " lost") : ""}">
+      <span>${esc(PATTI_OPTIONS[r.option].label)} <small>${PATTI_OPTIONS[r.option].mult}×</small></span>
+      <b>${fmtCredits(r.amount)} pts${st.revealed
+        ? ` · payout ${fmtCredits(r.payout)} · ${r.net >= 0 ? "Profit" : "Loss"} ${signed(r.net)}`
+        : ""}</b></div>`).join("");
   body.innerHTML = `
+    <div class="practice-wallet">
+      <span>🎓 Fake balance<b>${fmtCredits(st.balance)} pts</b></span>
+      <span>🏊 Pool<b>${fmtCredits(totals.pool)} pts</b>
+        <small>Side ${fmtCredits(totals.side)} · Hand ${fmtCredits(totals.hand)}</small></span>
+      <span>🎯 My bets<b>${totals.count}</b>
+        <small>${fmtCredits(totals.pool)} pts in</small></span>
+    </div>
     <div class="practice-sides">
       <div class="practice-side red-side"><b>🔴 Red</b>
         <div class="practice-cards">${cards(st.round.red)}</div>
@@ -7023,21 +7203,172 @@ function renderPattiPractice() {
         <div class="practice-cards">${cards(st.round.blue)}</div>
         <small>${st.revealed ? esc(st.round.blueName) : "3 cards hidden"}</small></div>
     </div>
-    ${st.revealed ? `<p class="practice-result">${st.round.result.side === "red" ? "🔴 Red" : "🔵 Blue"} wins with ${esc(st.round.result.winning.name)}!${
-      score ? (score.won
-        ? ` 🎉 Your pick wins ${score.points} practice points.`
-        : " Your pick did not win this time — try again free.")
-      : " Pick next round before reveal."}</p>`
-      : `<p class="practice-result">${st.pick
-        ? "Your pick: <b>" + esc(PATTI_OPTIONS[st.pick].label) + "</b> · 100 practice points"
-        : "Tap one pick below — 100 practice points, no coins."}</p>`}
+    ${st.revealed ? `<p class="practice-result">${st.round.result.side === "red" ? "🔴 Red" : "🔵 Blue"} wins with ${esc(st.round.result.winning.name)}!<br>
+      <b>Bet ${fmtCredits(settlement.stake)} · Payout ${fmtCredits(settlement.payout)} · ${settlement.net >= 0 ? "Profit" : "Loss"} ${signed(settlement.net)} fake points</b></p>`
+      : `<p class="practice-result">Exact original betting, free: tap tile to select, <b>double-tap tile to bid</b>, or tap Bet. Bet many places, many times.</p>`}
     <div class="practice-picks">${Object.keys(PATTI_OPTIONS).map(key =>
-      `<button type="button" class="practice-pick${st.pick === key ? " mine" : ""}"
-        data-practice-pick="${key}" ${st.revealed ? "disabled" : ""}>
-        ${esc(PATTI_OPTIONS[key].label)}<small>${PATTI_OPTIONS[key].mult}×</small></button>`).join("")}
-    </div>`;
+      `<button type="button" class="practice-pick${st.selected === key ? " mine" : ""}${st.revealed && (key === st.round.result.side || key === st.round.result.winning.key) ? " winner" : ""}"
+        data-practice-pick="${key}" ${st.revealed ? "disabled" : ""}
+        aria-pressed="${st.selected === key}">
+        ${esc(PATTI_OPTIONS[key].label)}<small>${PATTI_OPTIONS[key].mult}×${PATTI_OPTIONS[key].sub ? " · " + esc(PATTI_OPTIONS[key].sub) : ""}</small>
+        <small class="practice-in">${totals.byOption[key]
+          ? fmtCredits(totals.byOption[key]) + " pts in" : "No bet yet"}</small></button>`).join("")}
+    </div>
+    <div class="practice-chips" aria-label="Practice bet amount">${PRACTICE_PATTI_CHIPS.map(n =>
+      `<button type="button" class="bet-chip${st.amount === n && !st.custom ? " selected" : ""}"
+        data-practice-chip="${n}" ${st.revealed ? "disabled" : ""}>${n >= 1000 ? (n / 1000) + "k" : n}</button>`).join("")}
+    </div>
+    <div class="practice-betbar">
+      <input id="patti-practice-custom" type="number" inputmode="numeric"
+        min="100" max="100000" step="1" value="${esc(st.custom || "")}"
+        placeholder="Custom 100–100,000" ${st.revealed ? "disabled" : ""}
+        aria-label="Custom practice bet amount">
+      <button type="button" id="patti-practice-bet-btn" class="btn-primary"
+        ${st.revealed ? "disabled" : ""}>🎯 Bet ${fmtCredits(st.custom ? Number(st.custom) || 0 : st.amount)} pts</button>
+    </div>
+    <p class="practice-note">Selected: <b>${esc(PATTI_OPTIONS[st.selected].label)}</b> · each bet 100–100,000 fake points · unlimited bets while balance allows · no coin loss, no coin profit.</p>
+    ${st.bets.length ? `<div class="practice-my-bets">
+      <div class="practice-my-title">🎯 My practice bets (${st.bets.length} · ${fmtCredits(totals.pool)} pts)</div>
+      ${betRows}</div>` : `<p class="practice-note">No practice bets yet this round.</p>`}`;
   const reveal = $("patti-practice-reveal-btn");
-  if (reveal) reveal.disabled = st.revealed;
+  if (reveal) {
+    reveal.disabled = st.revealed || !st.bets.length;
+    reveal.textContent = st.revealed ? "🃏 Cards revealed"
+      : st.bets.length ? "🃏 Reveal cards" : "🃏 Place a bet first";
+  }
+  const custom = $("patti-practice-custom");
+  if (custom) custom.addEventListener("input", () => {
+    st.custom = custom.value;
+    const btn = $("patti-practice-bet-btn");
+    if (btn) btn.textContent = "🎯 Bet " +
+      fmtCredits(custom.value === "" ? st.amount : Number(custom.value) || 0) + " pts";
+  });
+  const betBtn = $("patti-practice-bet-btn");
+  if (betBtn) betBtn.addEventListener("click", () =>
+    placePattiPracticeBet(st.selected));
+}
+
+/* Gurkha Battle Practice: local-only vs 3 bots.
+   Same rules as real battle (HP 100, damage 10-30, 15%
+   critical double, shield blocks half once, 15% shield /
+   12% heal +15). No coins, no DB, no House Bank, no XP. */
+function battlePracticeCreate(youName) {
+  const names = [youName || "You", "🪔 Lantern Bot",
+    "🥟 Momo Bot", "🏔️ Himal Bot"];
+  return { warriors: names.map((name, i) => ({
+      id: "w" + i, name, hp: 100, shield: false,
+      alive: true, you: i === 0 })),
+    turn: 0, log: ["⚔️ Practice battle started — HP 100 each. " +
+      "Tap ATTACK on your turn. No coins here!"],
+    over: false, winner: "" };
+}
+function battlePracticeTurn(state, rng) {
+  const random = rng || Math.random;
+  if (!state || state.over) return state;
+  const alive = state.warriors.filter(w => w.alive);
+  if (alive.length <= 1) {
+    state.over = true;
+    state.winner = alive.length ? alive[0].name : "";
+    return state;
+  }
+  let attacker = state.warriors[state.turn % state.warriors.length];
+  let guard = 0;
+  while (!attacker.alive && guard++ < 8) {
+    state.turn = (state.turn + 1) % state.warriors.length;
+    attacker = state.warriors[state.turn];
+  }
+  const rivals = alive.filter(w => w.id !== attacker.id);
+  const target = rivals[Math.floor(random() * rivals.length)];
+  let damage = 10 + Math.floor(random() * 21);
+  const critical = random() < 0.15;
+  if (critical) damage *= 2;
+  let shielded = false;
+  if (target.shield) {
+    target.shield = false;
+    damage = Math.floor(damage / 2);
+    shielded = true;
+  }
+  target.hp = Math.max(0, target.hp - damage);
+  let text = "⚔️ " + attacker.name + " strikes " + target.name +
+    " for " + damage + (critical ? " 💥 CRITICAL!" : "") +
+    (shielded ? " 🛡️ shield blocked half!" : "") +
+    " — HP " + target.hp + "/100.";
+  if (target.hp <= 0) {
+    target.alive = false;
+    text += " 💀 " + target.name + " eliminated!";
+  }
+  if (random() < 0.15 && !attacker.shield) {
+    attacker.shield = true;
+    text += " 🛡️ " + attacker.name + " gains a shield!";
+  } else if (random() < 0.12 && attacker.hp < 100) {
+    const healed = Math.min(15, 100 - attacker.hp);
+    attacker.hp += healed;
+    text += " 💚 Heal +" + healed + " HP.";
+  }
+  state.log = [...state.log, text].slice(-6);
+  const left = state.warriors.filter(w => w.alive);
+  if (left.length === 1) {
+    state.over = true; state.winner = left[0].name;
+    state.log.push("🏆 " + left[0].name +
+      " is the last warrior standing!");
+    return state;
+  }
+  do { state.turn = (state.turn + 1) % state.warriors.length; }
+  while (!state.warriors[state.turn].alive);
+  return state;
+}
+let battlePracticeState = null, battlePracticeTimer = null;
+function openBattlePractice() {
+  if (!battlePracticeState || battlePracticeState.over)
+    battlePracticeState = battlePracticeCreate(
+      (me && me.username) || "You");
+  renderBattlePractice();
+  $("battle-practice-modal").classList.remove("hidden");
+  scheduleBattlePracticeBots();
+}
+function newBattlePractice() {
+  if (battlePracticeTimer) clearTimeout(battlePracticeTimer);
+  battlePracticeState = battlePracticeCreate(
+    (me && me.username) || "You");
+  renderBattlePractice();
+}
+function scheduleBattlePracticeBots() {
+  if (battlePracticeTimer) clearTimeout(battlePracticeTimer);
+  const st = battlePracticeState;
+  if (!st || st.over) return;
+  const cur = st.warriors[st.turn % st.warriors.length];
+  if (!cur || cur.you) return;
+  battlePracticeTimer = setTimeout(() => {
+    if (battlePracticeState !== st || st.over) return;
+    if ($("battle-practice-modal").classList.contains("hidden"))
+      return;
+    battlePracticeTurn(st);
+    renderBattlePractice();
+    scheduleBattlePracticeBots();
+  }, 750);
+}
+function renderBattlePractice() {
+  const body = $("battle-practice-body"); if (!body) return;
+  const st = battlePracticeState ||
+    (battlePracticeState = battlePracticeCreate("You"));
+  const cur = st.warriors[st.turn % st.warriors.length];
+  body.innerHTML =
+    st.warriors.map(w => `<div class="battle-practice-row${
+      w.alive ? "" : " dead"}${!st.over && cur && cur.id === w.id
+        ? " turn" : ""}">
+      <span class="battle-practice-name">${esc(w.name)}${
+        w.shield ? " 🛡️" : ""}${w.alive ? "" : " 💀"}</span>
+      <span class="battle-practice-hp"><i style="width:${
+        w.hp}%"></i></span>
+      <b>${w.hp}</b></div>`).join("") +
+    `<p class="practice-result">${st.over
+      ? "🏆 " + esc(st.winner) + " wins the practice battle!"
+      : cur && cur.you ? "👉 Your turn — tap ATTACK!"
+        : "⏳ " + esc(cur ? cur.name : "") + " attacks…"}</p>` +
+    `<div class="battle-practice-log">${st.log.map(l =>
+      `<div>${esc(l)}</div>`).join("")}</div>`;
+  const atk = $("battle-practice-attack-btn");
+  if (atk) atk.disabled = st.over || !cur || !cur.you;
 }
 
 /* ---------------- Navigation ---------------- */
@@ -7054,7 +7385,11 @@ let sellersReturnView = "menu";
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const open = [...document.querySelectorAll(".modal:not(.hidden)")];
-  if (open.length) open[open.length - 1].classList.add("hidden");
+  if (!open.length) return;
+  const top = open[open.length - 1];
+  if (top.id === "mpin-modal" && typeof closeMpin === "function")
+    closeMpin(false); // resolve awaiting flow, never hang MPIN
+  else top.classList.add("hidden");
 });
 function closeAllModals() {
   document.querySelectorAll(".modal").forEach(m =>
@@ -7608,6 +7943,16 @@ function filterMenuSearch() {
       if (sec) sec.classList.remove("hidden");
     }
   }
+  [["menu-user-card", "profile my account user level"],
+   ["menu-coin-card", "coins balance buy store wallet"],
+   ["menu-status-row", "status online busy away offline"]]
+    .forEach(([id, words]) => {
+      const el = $(id); if (!el) return;
+      const hay = (words + " " + el.textContent).toLowerCase();
+      const show = !q || hay.includes(q);
+      el.classList.toggle("hidden", !show);
+      if (show && q) anyVisible = true;
+    });
   const empty = $("menu-search-empty");
   if (empty) empty.classList.toggle("hidden", anyVisible || !q);
 }
@@ -7881,7 +8226,7 @@ function ensureAdBannerListener() {
   if (adBannersRef && adBannersUid === myUid) { paintAdBanner(); return; }
   stopAdBannerListener();
   adBannersUid = myUid; const uid = myUid;
-  adBannersRef = db.ref("adBanners").orderByChild("updatedAt").limitToLast(20);
+  adBannersRef = db.ref("adBanners").orderByChild("updatedAt").limitToLast(100);
   adBannersRef.on("value", snap => {
     if (uid !== myUid) return;
     adBannerItems = [];
@@ -8217,7 +8562,8 @@ function handleContestPhaseFlip(){
   },800);
 }
 function tickContestCountdowns(){
-  const els=document.querySelectorAll("[data-contest-countdown]");
+  const els=[...document.querySelectorAll("[data-contest-countdown]")]
+    .filter(el=>el.offsetParent!==null||el.closest(".modal:not(.hidden)"));
   if(!els.length&&contestCountdownTimer){
     clearInterval(contestCountdownTimer);contestCountdownTimer=null;return;}
   els.forEach(el=>{
@@ -8960,6 +9306,7 @@ async function settleContestInner(id) {
   } else {
     const actSnap = await db.ref("contestActivity/" + c.roomId)
       .limitToLast(2000).once("value").catch(() => null);
+    if (!actSnap) return false; // read failed: retry, never settle empty
     const activity = [];
     if (actSnap && actSnap.exists()) actSnap.forEach(ch =>
       activity.push({ id: ch.key, ...(ch.val() || {}) }));
@@ -9248,10 +9595,17 @@ async function buyVip(tierKey, btn) {
       source: "coins", lastTierBought: tierKey };
     const vipPrefs = { rainbowName: true, grandEntrance: true,
       quietEntry: false, ...(cur.vipPrefs || {}) };
-    const debit = await adjustUserCredits(myUid, -p.price, true);
-    if (!debit.committed)
+    // Rules require the credits drop in the SAME write as the
+    // VIP grant (separate debit first = drop 0 = denied for
+    // every non-Owner). Re-read fresh, then one update.
+    const snap2 = await db.ref("users/" + myUid + "/credits")
+      .once("value").catch(() => null);
+    const freshCredits = snap2 && snap2.exists()
+      ? Number(snap2.val()) || 0 : (Number(cur.credits) || 0);
+    if (freshCredits < p.price)
       return toast("⭐ VIP buy failed — check your coin balance.");
-    const updates = { vip, vipPrefs };
+    const debit = { after: freshCredits - p.price };
+    const updates = { vip, vipPrefs, credits: debit.after };
     // Auto-wear the exclusive set unless a bought frame/bubble
     // is already worn (VIP items can be re-equipped in Store).
     const frame = frameById(cur.equippedFrame);
@@ -9260,14 +9614,7 @@ async function buyVip(tierKey, btn) {
     const bubble = bubbleById(cur.equippedBubble);
     if (!cur.equippedBubble || (bubble && bubble.vipTier))
       updates.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
-    try {
-      await db.ref("users/" + myUid).update(updates);
-    } catch (e) {
-      const back = await adjustUserCredits(myUid, p.price, false)
-        .catch(() => null);
-      if (back && back.committed) me.credits = back.after;
-      throw e;
-    }
+    await db.ref("users/" + myUid).update(updates);
     me.credits = debit.after;
     me.vip = vip;
     me.vipPrefs = vipPrefs;
@@ -9848,12 +10195,23 @@ async function buyLuckyTickets(drawId, qtyRaw) {
   let check = null;
   let ticketIds = [];
   let refunded = false;
+  const purchaseId = "lucky_buy_" + drawId + "_" + myUid + "_" +
+    now().toString(36) + Math.random().toString(36).slice(2, 8);
   const refundOnce = async () => {
     if (refunded || !deducted || !deducted.committed || !check) return;
     refunded = true;
-    const back = await adjustUserCredits(myUid, check.cost, false)
-      .catch(() => null);
-    if (back && back.committed) me.credits = back.after;
+    const key = purchaseId + "_refund";
+    const ok = await creditUserOnce(myUid, check.cost, 0, key,
+      { type: "lucky_refund", label: "↩️ Lucky Draw ticket refund" })
+      .catch(() => false);
+    if (!ok) await queuePendingCoinCredit(myUid, {
+      id: key, ledgerKey: key, amount: check.cost,
+      history: { type: "lucky_refund",
+        label: "↩️ Lucky Draw ticket refund" }, ts: now() })
+      .catch(() => false);
+    const fresh = await db.ref("users/" + myUid + "/credits")
+      .once("value").catch(() => null);
+    if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
   };
   try {
     const snap = await db.ref("luckyDraws/" + drawId).once("value");
@@ -11657,8 +12015,9 @@ function allRoomIds() {
 }
 function watchRoomCount(roomId) {
   if (watchedRoomCounts[roomId]) return;
-  watchedRoomCounts[roomId] = true;
-  db.ref("rooms/" + roomId + "/presence").on("value", (s) => {
+  const ref = db.ref("rooms/" + roomId + "/presence");
+  watchedRoomCounts[roomId] = ref;
+  ref.on("value", (s) => {
     roomCounts[roomId] = s.exists() ? Object.keys(s.val()).length : 0;
     // A favorited room's card appears twice (Favorites + its home
     // section), so update every count label for this room.
@@ -11814,8 +12173,14 @@ function renderRoomList() {
     const practiceCard = railPlayLane ? `<button type="button"
         class="practice-entry" id="patti-practice-entry">
         <span class="practice-entry-icon">🗡️</span>
-        <span class="practice-entry-main"><b>Patti Practice Table</b>
-        <small>Learn free · no coins · cards explained</small></span>
+        <span class="practice-entry-main"><b>Gurkha Patti Practice</b>
+        <small>Exact multi-bet · fake points · no coins</small></span>
+        <span class="more-chev">›</span></button>
+      <button type="button"
+        class="practice-entry" id="battle-practice-entry">
+        <span class="practice-entry-icon">⚔️</span>
+        <span class="practice-entry-main"><b>Gurkha Battle Practice</b>
+        <small>Warriors only · learn free · fight 3 bots · no coins</small></span>
         <span class="more-chev">›</span></button>` : "";
     list.innerHTML = practiceCard + sections
       .filter(([id, title, shown]) =>
@@ -11827,6 +12192,8 @@ function renderRoomList() {
   }
   const practiceEntry = $("patti-practice-entry");
   if (practiceEntry) practiceEntry.addEventListener("click", openPattiPractice);
+  const battleEntry = $("battle-practice-entry");
+  if (battleEntry) battleEntry.addEventListener("click", openBattlePractice);
   list.querySelectorAll("[data-room-section]").forEach(el =>
     el.addEventListener("click", () =>
       toggleRoomSection(el.dataset.roomSection)));
@@ -14513,10 +14880,16 @@ function renderFeed() {
       postVisibleTo(p, authors[p.uid], viewer, null, authors))).slice(0, 50);
     // v21s: skip the full innerHTML rebuild when nothing visible
     // changed (listener also fires for posts outside the slice).
-    const signature = posts.map(post => post.id + ":" +
-      Object.keys(post.reactions || post.likes || {}).length + ":" +
-      Object.keys(post.comments || {}).length + ":" +
-      (post.shareCount || 0) + ":" + (post.pinned ? 1 : 0)).join("|");
+    const signature = posts.map(post => {
+      const rx = post.reactions || {};
+      const byType = {};
+      Object.values(rx).forEach(t => { byType[t] = (byType[t] || 0) + 1; });
+      return post.id + ":" + (rx[myUid] || "") + ":" +
+        JSON.stringify(byType) + ":" +
+        Object.keys(post.likes || {}).length + ":" +
+        Object.keys(post.comments || {}).length + ":" +
+        (post.shareCount || 0) + ":" + (post.pinned ? 1 : 0);
+    }).join("|");
     if (signature === feedLastSignature &&
         $("feed-list").children.length) return;
     feedLastSignature = signature;
@@ -14789,6 +15162,12 @@ async function checkDailyStreak() {
         plan.claimKey,
         { type: "streak",
           label: "🔥 " + plan.cycleDay + "-day streak bonus" });
+      if (!ok) await queuePendingCoinCredit(uid, {
+        id: plan.claimKey, ledgerKey: plan.claimKey,
+        amount: plan.bonus,
+        history: { type: "streak",
+          label: "🔥 " + plan.cycleDay + "-day streak bonus" },
+        ts: now() }).catch(() => false);
       if (ok) {
         const ts = now();
         await db.ref("users/" + uid + "/notifications/" +
@@ -18020,7 +18399,9 @@ async function claimLedgerKey(uid, ledgerKey, entry) {
       state = "claimed";
       return { ...entry, pending: true, token, ts: now() };
     }
-    if (cur.pending && now() - (Number(cur.ts) || 0) > 60000) {
+    if (cur.pending && now() - (Number(cur.ts) || 0) > 60000 &&
+        !(String(ledgerKey).startsWith("daily_poll_") &&
+          now() - (Number(cur.ts) || 0) < 172800000)) {
       state = "claimed";
       return { ...cur, ...entry, pending: true, token, ts: now() };
     }
@@ -18052,8 +18433,10 @@ async function pruneChildMap(uid, child) {
   if (child === "coinHistory" && uid !== myUid) return;
   const cap = child === "botGameLedger" ? 1000 : 1000;
   const entries = Object.entries(snap.val() || {})
-    .filter(([, v]) => !(v && (v.pending || v.historyPending ||
-      v.pendingLog)))
+    .filter(([key, v]) => !(v && (v.pending || v.historyPending ||
+      v.pendingLog)) &&
+      !(String(key).startsWith("daily_poll_") &&
+        now() - (Number(v && v.ts) || 0) < 172800000))
     .sort((a, b) => ((a[1] && a[1].ts) || 0) -
       ((b[1] && b[1].ts) || 0));
   const excess = entries.slice(0, Math.max(0, entries.length - cap));
@@ -18401,7 +18784,8 @@ async function joinBotGame() {
     if (!debited)
       return botError("Not enough credits to join this game.");
     const result = await botGameRef(roomId).transaction((current) =>
-      joinBotGameState(current, myUid, botPlayerSnapshot(), now()));
+      joinBotGameState(current, myUid, botPlayerSnapshot(), now()) ||
+      undefined); // null would DELETE the game node
     committed = result.committed;
     if (!committed) {
       if (debited)
@@ -18455,7 +18839,7 @@ async function drawBotCard() {
       return botError("You already drew " + player.card.label + " this round.");
     const card = game.type === "cricket" ? randomCricketCard() : randomLowCard();
     const result = await botGameRef(roomId).transaction((current) =>
-      drawBotGameState(current, myUid, card, now()));
+      drawBotGameState(current, myUid, card, now()) || undefined);
     if (!result.committed)
       return botError("Your draw did not go through — you may have already drawn.");
     toast(botGameIcon(game.type) + " You drew " + card.label + "!");
@@ -18490,7 +18874,7 @@ async function attackBotGame() {
         (turn ? " — " + turn.name + " attacks now." : "."));
     }
     const result = await botGameRef(roomId).transaction((current) =>
-      attackBotGameState(current, myUid, now()));
+      attackBotGameState(current, myUid, now()) || undefined);
     if (!result.committed)
       return botError("Your attack did not go through — turn may have moved.");
     toast("⚔️ Khukuri strike!");
@@ -19865,10 +20249,10 @@ const COIN_BIZ_TYPE_LABELS = {
   merchant_sale: "🏪 Seller sale out", merchant_buy: "🏪 Seller buy in",
   role_fee: "🎖️ Role coins", room_create: "🏠 Room created",
   stock_merge: "🏪 Stock merged", store_income: "🏪 Store income",
-  other: "🪙 Other"
+  daily_poll: "🗳️ Daily Poll reward", other: "🪙 Other"
 };
 const COIN_BIZ_BONUS_TYPES = ["signup", "daily", "spin", "referral",
-  "streak", "bonus", "vip_daily"];
+  "streak", "bonus", "vip_daily", "daily_poll"];
 const COIN_BIZ_STORE_TYPES = ["frame_buy", "bubble_buy",
   "emoji_pack_buy", "vip_buy"];
 function coinBizGameName(label, type) {
@@ -20116,7 +20500,7 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
       if (type === "admin_add" && amt > 0) {
         pu.created += amt; totals.created += amt; totals.createdCount += 1;
       } else if (["signup", "spin", "streak", "referral", "daily",
-          "bonus", "vip_daily"].includes(type) && amt > 0) {
+          "bonus", "vip_daily", "daily_poll"].includes(type) && amt > 0) {
         pu.bonuses += amt; totals.bonuses += amt; totals.bonusCount += 1;
         totals.bonusBreakdown[type] =
           (totals.bonusBreakdown[type] || 0) + amt;
@@ -22450,8 +22834,9 @@ async function adminGrantVip() {
     if (adminUsers[target.uid]) adminUsers[target.uid].vip = vip;
     if (target.uid === myUid && me) { me.vip = vip; renderMe(); }
     await writeAdminLog("vip_grant", target, 0,
-      "Star " + tier.label + " " + tier.days + "d until " +
-      fmtDate(plan.expiresAt)).catch(() => {});
+      "Star " + VIP_TIERS[plan.nextTier].label + " " + tier.days +
+      "d until " + fmtDate(plan.expiresAt) +
+      (plan.blockedLower ? " (higher tier kept)" : "")).catch(() => {});
     notifyUser(target.uid, "⭐", "Star VIP granted!",
       "Owner gave you Star " + VIP_TIERS[plan.nextTier].label +
       " VIP until " + fmtDate(plan.expiresAt) + ".",
@@ -23670,9 +24055,11 @@ async function decideRoleApplicationCore(app, approve) {
   let claimed = false, deducted = null, credited = null,
     roleGranted = false, tagger = null;
   const refundApprover = async () => {
-    if (!deducted || !deducted.committed) return;
-    await adjustUserCredits(myUid, amount, false).catch(() => {});
-    deducted = null;
+    if (!deducted || !deducted.committed) return true;
+    const back = await adjustUserCredits(myUid, amount, false)
+      .catch(() => null);
+    if (back && back.committed) { deducted = null; return true; }
+    return false;
   };
   try {
     // Claim first so a double-tap / second approver cannot decide
@@ -23790,10 +24177,28 @@ async function decideRoleApplicationCore(app, approve) {
         applicantName + " and coins given, but a final step " +
         "failed. Refresh the panel." };
     }
-    // Roll back coins + claim so nothing is half-applied.
-    if (credited && credited.committed)
-      await adjustUserCredits(app.uid, -amount, false).catch(() => {});
-    await refundApprover();
+    // Roll back only when clawback truly commits. If applicant
+    // already spent coins or role actually granted, never refund
+    // approver too (that would mint) and never reopen for a
+    // second approval.
+    if (credited && credited.committed) {
+      const roleSnap = await db.ref("users/" + app.uid + "/role")
+        .once("value").catch(() => null);
+      if (roleSnap && roleSnap.val() === type)
+        return { removed: true, error: roleName(type) +
+          " granted to " + applicantName +
+          " and coins given. Refresh the panel." };
+      const claw = await adjustUserCredits(app.uid, -amount, true)
+        .catch(() => null);
+      if (!claw || !claw.committed)
+        return { removed: true, error: "⚠️ Coins were given to " +
+          applicantName + " but role step failed. Do NOT approve " +
+          "again — check their balance/role first." };
+    }
+    const refunded = await refundApprover();
+    if (!refunded)
+      return { removed: true, error: "⚠️ Approver refund failed. " +
+        "Do NOT approve again — check balances first." };
     if (claimed)
       await db.ref("merchantApplications/" + app.id + "/status")
         .set("pending").catch(() => {});
@@ -25000,7 +25405,8 @@ async function merchantSell() {
     return merchantError("You cannot sell coins to yourself.");
   merchantError("");
   setMerchantBusy(true);
-  let sellerReserve = null;
+  let sellerReserve = null, saleDebited = false, saleIdOuter = "",
+    buyerUidOuter = "";
   try {
     const nameSnap = await db.ref("usernames/" + buyerName).once("value");
     if (!nameSnap.exists() || !nameSnap.val().uid)
@@ -25031,9 +25437,11 @@ async function merchantSell() {
       return merchantError("Not enough coins. You have 🪙 " +
         fmtCredits(deducted.after) + " coins.");
     }
+    saleDebited = true; buyerUidOuter = buyerUid;
     const coinsAfter = deducted.after;
     const saleId = "merchant_sale_" + myUid + "_" + now() + "_" +
       Math.random().toString(36).slice(2, 8);
+    saleIdOuter = saleId;
     const buyerCredited = await creditUserOnce(buyerUid, amount, 0,
       saleId + "_credit", { type: "merchant_buy",
         label: "🏪 Bought coins from merchant " + me.username });
@@ -25095,9 +25503,23 @@ async function merchantSell() {
     merchantBusy = false;
     await loadMerchantData();
   } catch (e) {
-    if (sellerReserve && sellerReserve.rollback)
-      await sellerReserve.rollback();
-    merchantError("Sale failed. Please try again.");
+    if (saleDebited) {
+      // Coins already left seller: queue buyer credit with the
+      // same deterministic key, keep limit reserve, never say
+      // "failed, try again" (retry would double-sell).
+      if (saleIdOuter && buyerUidOuter)
+        await queuePendingCoinCredit(buyerUidOuter, {
+          id: saleIdOuter + "_credit",
+          ledgerKey: saleIdOuter + "_credit", amount,
+          history: { type: "merchant_buy",
+            label: "🏪 Bought coins from merchant " + me.username },
+          ts: now() }).catch(() => false);
+      merchantError("⚠️ Sale coins queued for buyer — do not sell again.");
+    } else {
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
+      merchantError("Sale failed. Please try again.");
+    }
   } finally {
     setMerchantBusy(false);
   }
@@ -25968,7 +26390,10 @@ const mpinUnlocked = () => !!myUid && mpinUnlockedUid === myUid &&
   now() < mpinUnlockedUntil;
 function clearMpinSession() {
   mpinUnlockedUntil = 0; mpinUnlockedUid = "";
-  mpinFails = 0; mpinFlow = null;
+  mpinFails = 0;
+  if (mpinFlow && mpinFlow.resolve) mpinFlow.resolve(false);
+  mpinFlow = null;
+  const mm = $("mpin-modal"); if (mm) mm.classList.add("hidden");
   if (typeof tcMpinRecord !== "undefined") tcMpinRecord = undefined;
 }
 let mpinFails = 0;
@@ -26984,7 +27409,8 @@ function init() {
       setPresenceStatus(btn.dataset.statusSet)));
   $("menu-search").addEventListener("input", filterMenuSearch);
   const busyBtn = $("busy-events-btn");
-  if (busyBtn) busyBtn.addEventListener("click", () => showView("events"));
+  if (busyBtn) busyBtn.addEventListener("click", () => {
+    eventsReturnView = "feed"; showView("events"); });
   const errRefresh = $("error-log-refresh");
   if (errRefresh) errRefresh.addEventListener("click", renderOwnerErrorLog);
   const errCopy = $("error-log-copy");
@@ -26998,34 +27424,78 @@ function init() {
   const errClear = $("error-log-clear");
   if (errClear) errClear.addEventListener("click", async () => {
     if (!isFounder() || !twoTapConfirm(errClear, "⚠️ Tap again to clear")) return;
+    const ok = await db.ref("ownerOnly/errorLogs").remove()
+      .then(() => true).catch(() => false);
+    if (!ok) return toast("Could not clear — check connection.");
     localStorage.removeItem(HC_ERROR_KEY);
-    await db.ref("ownerOnly/errorLogs").remove().catch(() => {});
-    ownerErrorRows = []; renderOwnerErrorLog(); toast("🗑️ Error log cleared");
+    ownerErrorGen++; ownerErrorRows = [];
+    renderOwnerErrorLog(); toast("🗑️ Error log cleared");
   });
   const backToMenu = () => { showView("menu"); scrollViewTop(); };
-  ["contests", "announcements", "events", "winner-wall", "settings"].forEach(name => {
+  ["contests", "announcements", "winner-wall", "settings"].forEach(name => {
     $(name + "-back-btn").addEventListener("click", backToMenu);
     const closeBtn = $(name + "-close-btn");
     if (closeBtn) closeBtn.addEventListener("click", backToMenu);
   });
+  const backEvents = () => {
+    showView(eventsReturnView || "menu"); scrollViewTop(); };
+  $("events-back-btn").addEventListener("click", backEvents);
+  const evClose = $("events-close-btn");
+  if (evClose) evClose.addEventListener("click", backEvents);
   const winnerShare = $("winner-wall-share-btn");
   if (winnerShare) winnerShare.addEventListener("click", shareWinnerWall);
   const practiceModal = $("patti-practice-modal");
   if (practiceModal) practiceModal.addEventListener("click", (e) => {
-    const pick = e.target.closest("[data-practice-pick]");
-    if (pick && practiceState && !practiceState.revealed) {
-      practiceState.pick = pick.dataset.practicePick;
+    if (!practiceState || practiceState.revealed) return;
+    const chip = e.target.closest("[data-practice-chip]");
+    if (chip) {
+      practiceState.amount = Number(chip.dataset.practiceChip);
+      practiceState.custom = "";
       renderPattiPractice();
+      return;
     }
+    const pick = e.target.closest("[data-practice-pick]");
+    if (!pick) return;
+    const option = pick.dataset.practicePick;
+    practiceState.selected = option;
+    const t = Date.now();
+    const isDouble = practiceLastTap.option === option &&
+      t - practiceLastTap.at <= 350;
+    practiceLastTap = { option, at: t };
+    if (!isDouble) { renderPattiPractice(); return; }
+    practiceLastTap = { option: "", at: 0 };
+    if (t < practiceDoubleTapLockUntil) return;
+    practiceDoubleTapLockUntil = t + 700;
+    pick.classList.remove("patti-tile-bid-flash");
+    void pick.offsetWidth;
+    pick.classList.add("patti-tile-bid-flash");
+    placePattiPracticeBet(option);
+  });
+  if (practiceModal) practiceModal.addEventListener("dblclick", (e) => {
+    if (e.target.closest("[data-practice-pick]")) e.preventDefault();
   });
   const practiceReveal = $("patti-practice-reveal-btn");
   if (practiceReveal) practiceReveal.addEventListener("click", () => {
     if (!practiceState) return;
-    if (!practiceState.pick) { toast("👆 Pick Red, Blue or a hand first"); return; }
-    practiceState.revealed = true; renderPattiPractice();
+    const settled = practicePattiReveal(practiceState);
+    if (!settled) return;
+    if (settled.error) { toast("👆 " + settled.error); return; }
+    renderPattiPractice();
   });
   const practiceNew = $("patti-practice-new-btn");
   if (practiceNew) practiceNew.addEventListener("click", newPracticeRound);
+  const battleAtk = $("battle-practice-attack-btn");
+  if (battleAtk) battleAtk.addEventListener("click", () => {
+    const st = battlePracticeState;
+    if (!st || st.over) return;
+    const cur = st.warriors[st.turn % st.warriors.length];
+    if (!cur || !cur.you) return;
+    battlePracticeTurn(st);
+    renderBattlePractice();
+    scheduleBattlePracticeBots();
+  });
+  const battleNew = $("battle-practice-new-btn");
+  if (battleNew) battleNew.addEventListener("click", newBattlePractice);
   $("contest-create-toggle").addEventListener("click", () => {
     const box = $("contest-create-box");
     const open = box.classList.toggle("hidden") === false;
@@ -27145,8 +27615,14 @@ function init() {
   $("verify-resend-btn").addEventListener("click", resendVerificationEmail);
   $("verify-logout-btn").addEventListener("click", doLogout);
   $("signup-btn").addEventListener("click", doSignup);
-  $("login-password").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) doLogin(); });
-  $("su-referral").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) doSignup(); });
+  ["login-username", "login-password"].forEach(id => {
+    const el = $(id); if (el) el.addEventListener("keydown",
+      (e) => { if (e.key === "Enter" && !e.isComposing) doLogin(); });
+  });
+  document.querySelectorAll("#signup-card input, #signup-card select")
+    .forEach(el => el.addEventListener("keydown",
+      (e) => { if (e.key === "Enter" && !e.isComposing &&
+        el.tagName !== "SELECT") doSignup(); }));
 
   document.querySelectorAll("#chat-tab-bar .main-tab[data-tab]").forEach(tab =>
     tab.addEventListener("click", () => { userNavSeq++; railPlayLane = false; showView(tab.dataset.tab); }));
@@ -27155,12 +27631,16 @@ function init() {
     btn.addEventListener("click", () => showView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
     btn.addEventListener("click", () => {
-      $(btn.dataset.close).classList.add("hidden");
+      if (btn.dataset.close === "mpin-modal") closeMpin(false);
+      else $(btn.dataset.close).classList.add("hidden");
       saveViewState();
     }));
   document.querySelectorAll(".modal").forEach(m =>
     m.addEventListener("click", (e) => {
-      if (e.target === m) { m.classList.add("hidden"); saveViewState(); }
+      if (e.target !== m) return;
+      if (m.id === "mpin-modal") closeMpin(false);
+      else m.classList.add("hidden");
+      saveViewState();
     }));
   // Any other code path opening/hiding a restorable panel also saves.
   if (window.MutationObserver) {
@@ -27179,6 +27659,11 @@ function init() {
       sweepEndedContests().catch(() => {});
       refreshRoomContestOverlay(true).catch(() => {});
       settleTrailPending(myUid).catch(() => {});
+      applyTheme(); // seasonal month may have changed
+      ensureDailyPollListener(); // Nepal day may have changed
+      if (currentViewName === "feed") renderBusyNow();
+      if (currentViewName === "events") renderEvents();
+      if (currentViewName === "winner-wall") renderWinnerWall();
     }
   });
   window.addEventListener("beforeunload", () => saveViewState());
@@ -27839,21 +28324,30 @@ document.addEventListener("DOMContentLoaded", init);
   window.addEventListener("load", async () => {
     try {
       const registration = await navigator.serviceWorker.register("sw.js");
+      let updateAccepted = false;
       const showUpdate = (worker) => {
         const banner = $id("pwa-update-banner");
         if (!banner || !worker) return;
+        const dismissKey = "hc-update-dismissed-" +
+          (worker.scriptURL || "") + "-" +
+          (registration.scope || "");
+        try {
+          if (sessionStorage.getItem(dismissKey)) return;
+        } catch (e) {}
         banner.classList.remove("hidden");
         const updateBtn = $id("pwa-update-btn");
         const dismissBtn = $id("pwa-update-dismiss");
-        if (updateBtn) updateBtn.onclick = () => worker.postMessage({ type: "SKIP_WAITING" });
+        if (updateBtn) updateBtn.onclick = () => {
+          updateAccepted = true;
+          worker.postMessage({ type: "SKIP_WAITING" });
+          setTimeout(() => { if (!refreshingForUpdate) {
+            refreshingForUpdate = true; window.location.reload();
+          } }, 2500);
+        };
         if (dismissBtn) dismissBtn.onclick = () => {
           banner.classList.add("hidden");
-          try { sessionStorage.setItem("hc-update-dismissed", "1"); } catch (e) {}
+          try { sessionStorage.setItem(dismissKey, "1"); } catch (e) {}
         };
-        try {
-          if (sessionStorage.getItem("hc-update-dismissed"))
-            banner.classList.add("hidden");
-        } catch (e) {}
       };
       if (registration.waiting && navigator.serviceWorker.controller) showUpdate(registration.waiting);
       registration.addEventListener("updatefound", () => {
@@ -27865,7 +28359,8 @@ document.addEventListener("DOMContentLoaded", init);
       });
       const hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || refreshingForUpdate) return;
+        if ((!hadController && !updateAccepted) ||
+            refreshingForUpdate) return;
         refreshingForUpdate = true;
         window.location.reload();
       });

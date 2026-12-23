@@ -3867,3 +3867,49 @@ html[data-theme="monsoon-lane"] .field::placeholder{color:var(--muted)}
   .practice-card-face{min-width:32px;min-height:46px}
   .practice-sides{gap:5px}
 }
+
+/* v24d small-error audit + Gurkha Battle Practice */
+.busy-chip{display:inline-flex;align-items:center;gap:6px}
+.busy-chip .busy-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.busy-chip b{flex:none}
+.daily-poll-head{flex-wrap:wrap}
+.daily-poll-head b{min-width:0;overflow-wrap:anywhere}
+@media(max-width:360px){.daily-poll-head span{white-space:normal;font-size:11px}}
+.battle-practice-row{display:flex;align-items:center;gap:8px;padding:8px 10px;margin:6px 0;border:1px solid rgba(245,185,66,.35);border-radius:12px;box-sizing:border-box}
+.battle-practice-row.turn{border-color:#3ddc97;background:rgba(61,220,151,.12)}
+.battle-practice-row.dead{opacity:.55}
+.battle-practice-name{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700}
+.battle-practice-hp{flex:0 1 110px;height:10px;border-radius:999px;background:rgba(127,127,127,.3);overflow:hidden}
+.battle-practice-hp i{display:block;height:100%;background:linear-gradient(90deg,#3ddc97,#f5b942);border-radius:999px}
+.battle-practice-log{font-size:13px;line-height:1.45;overflow-wrap:anywhere;opacity:.92}
+.battle-practice-log div{padding:2px 0}
+html[data-theme="light-cream"] .busy-chip,
+html[data-theme="light-cream"] .poll-option,
+html[data-theme="light-cream"] .winner-card,
+html[data-theme="light-cream"] .event-card,
+html[data-theme="light-cream"] .battle-practice-row{background:rgba(255,255,255,.75);border-color:rgba(120,80,10,.35)}
+html[data-theme="light-cream"] .busy-chip b{color:#0a7a4b}
+html[data-theme="light-cream"] .busy-live b{color:#c2183f}
+html[data-theme="light-cream"] .winner-prize{color:#9a6200}
+
+/* v24d exact multi-bet Gurkha Patti Practice */
+.practice-wallet{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}
+.practice-wallet span{display:flex;flex-direction:column;gap:2px;border:1px solid rgba(245,185,66,.4);background:rgba(255,255,255,.05);border-radius:12px;padding:8px;min-width:0;overflow-wrap:anywhere}
+.practice-wallet b{font-size:15px}.practice-wallet small{opacity:.8}
+.practice-pick.winner{border-color:#3ddc97;background:rgba(61,220,151,.2)}
+.practice-in{font-weight:700;color:#f5b942}
+.practice-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.practice-chips .bet-chip{flex:1 1 58px;min-height:42px}
+.practice-betbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(132px,auto);gap:8px;margin:8px 0}
+.practice-betbar input{min-width:0;box-sizing:border-box;border-radius:12px;padding:11px;border:1px solid rgba(245,185,66,.45);background:rgba(255,255,255,.06);color:inherit;font-size:16px}
+.practice-note{text-align:center;opacity:.88;overflow-wrap:anywhere}
+.practice-my-bets{margin:10px 0;border:1px solid rgba(245,185,66,.35);border-radius:14px;padding:10px}
+.practice-my-title{font-weight:800;margin-bottom:6px;overflow-wrap:anywhere}
+.practice-bet-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid rgba(245,185,66,.18);overflow-wrap:anywhere}
+.practice-bet-row:first-of-type{border-top:0}.practice-bet-row b{text-align:right}
+.practice-bet-row.won b{color:#3ddc97}.practice-bet-row.lost{opacity:.78}
+html[data-theme="light-cream"] .practice-wallet span,
+html[data-theme="light-cream"] .practice-my-bets{background:rgba(255,255,255,.75);border-color:rgba(120,80,10,.35)}
+html[data-theme="light-cream"] .practice-in{color:#9a6200}
+@media(max-width:430px){.practice-picks{grid-template-columns:repeat(3,minmax(0,1fr))}.practice-wallet{grid-template-columns:1fr 1fr 1fr;gap:5px}.practice-wallet span{padding:7px 5px;font-size:12px}.practice-wallet b{font-size:13px}}
+@media(max-width:360px){.practice-picks{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-betbar{grid-template-columns:1fr}.practice-bet-row{flex-direction:column;gap:2px}.practice-bet-row b{text-align:left}}
