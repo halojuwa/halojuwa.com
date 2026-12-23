@@ -3276,7 +3276,7 @@ input,select,textarea,button{max-width:100%;min-width:0}
 }
 
 /* ============================================================
-   v23b Night Bazaar face — B1 Lantern Lane + B4 Tihar Lights.
+   v23c Night Bazaar face — Night Bazaar.
    Own identity: deep green/teal, mint diyo glow, marigold gold,
    pink/gold stall awnings, string lights, left rail nav.
    Same functions/data/roles/coins; face only.
@@ -3585,7 +3585,7 @@ html[data-theme="light"] .menu-coin-card { background: #fff3d6; }
 .rail-nav .rail-label { font-size: 11px; }
 @media (max-width: 430px) { .rail-nav .rail-label { font-size: 10.5px; } }
 
-/* v23b pre-deploy screen-fit pass (320/360/390/430 with rail):
+/* v23c pre-deploy screen-fit pass (320/360/390/430 with rail):
    Patti board, reactions, spin wheel, status pills, notif hero,
    composer, store/contest/leaderboard heads, long amounts. */
 #games-modal.patti-compact{padding-left:calc(var(--rail-w) + 6px)}
@@ -3633,7 +3633,7 @@ html[data-theme="light"] .menu-coin-card { background: #fff3d6; }
 
 @media(max-width:360px){.menu-page-title{font-size:16px}.menu-page-head .menu-back{padding:7px 8px;font-size:12.5px}.contest-head-actions{gap:6px}.contest-head-btn{width:34px;height:34px;font-size:20px}}
 
-/* v23b small-error fixes: auth offsets, wide modal, admin close,
+/* v23c small-error fixes: auth offsets, wide modal, admin close,
    share sheet, sticky rail nav, bigger chat-tab close target. */
 body:not(.app-open) .modal{padding-left:0}
 body:not(.app-open) .toast{left:50%;max-width:calc(100vw - 24px)}
@@ -3655,3 +3655,12 @@ body:not(.app-open) .toast{left:50%;max-width:calc(100vw - 24px)}
   .rail-nav .main-tab:nth-child(5){top:188px}
   .rail-nav .main-tab:nth-child(6){top:246px}
 }
+
+.rooms-page-sub{margin:-4px 0 12px;color:var(--muted,#b8d8cc);font-size:14px}
+/* v23c Rooms/Play split + compact room cards */
+.room-card{flex-wrap:nowrap}
+.room-card .room-icon{width:46px;height:46px;font-size:24px}
+.room-card .room-name,.room-card .room-desc{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
+.room-card .room-online{font-size:12px;white-space:nowrap}
+.room-card .room-fav-btn{padding:8px 0 8px 2px}
+@media(max-width:360px){.room-card{gap:8px;padding-left:10px;padding-right:10px}.room-card .room-icon{width:40px;height:40px;font-size:21px}.room-card .room-name{font-size:15px}.room-card .room-desc{font-size:12px}}
