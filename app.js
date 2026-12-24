@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24k";
+const HC_VERSION = "v24l";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -57,7 +57,12 @@ let hcErrorLastAt = 0, hcErrorCount = 0;
 function hcSafeErrText(v, max) {
   return String(v == null ? "" : v)
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    // v24l: hide the number on EITHER side of pin/password
+    // words ("mpin 1234" leaked before), and strip URL query
+    // strings (tokens/ref codes) from sources.
     .replace(/\b\d{4,6}\b(?=.*(?:mpin|pin|password|code))/gi, "[hidden]")
+    .replace(/(mpin|pin|password|code)(\D{0,12})\d{4,6}\b/gi, "$1$2[hidden]")
+    .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/g, "$1")
     .slice(0, max || 300);
 }
 function hcLogError(kind, message, source) {
@@ -3304,7 +3309,7 @@ function renderRecentDecisions(elId, apps, stockReqs) {
 const decisionInFlight = new Set();
 async function claimStatus(path, fromStatus, toStatus) {
   const ref = db.ref(path);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const snap = await ref.once("value").catch(() => null);
     const current = snap && snap.exists() ? snap.val() : null;
     if (current !== fromStatus)
@@ -3742,8 +3747,14 @@ async function mergeStockIntoCoins(uid, knownProfile) {
       if (!claim.committed || !claimed) return 0;
     } else if (!amount) return 0;
     if (amount > 0) {
+      // v24l: stock that reappears AFTER a completed merge
+      // needs its own key, else the old done-key zeroes it
+      // unpaid. First merge keeps the legacy key.
       const ok = await creditUserOnce(uid, amount, 0,
-        "stock_merge_" + uid,
+        profile.stockMerged
+          ? "stock_merge_" + uid + "_" + amount + "_" +
+            (Number(profile.stockMergedAt) || 0)
+          : "stock_merge_" + uid,
         { type: "stock_merge",
           label: "🏪 Stock merged into coins" });
       if (!ok) return 0; // merchantStock kept; next login retries
@@ -4040,6 +4051,8 @@ function setupFriendOnlineWatcher() {
       friendOnlineState[uid] = online;
       if (first) { first = false; return; }
       if (!online || was || !hcPrefs.friendOnline) return;
+      // v24l: appear-offline friends must not announce.
+      if ((allUsers[uid] || {}).presenceStatus === "offline") return;
       if (now() - (friendOnlineAt[uid] || 0) < 30 * 60000) return;
       friendOnlineAt[uid] = now();
       const u = allUsers[uid] || {};
@@ -5396,24 +5409,37 @@ function fillDobSelects(prefix) {
   prefix = prefix || "su";
   const ySel = $(prefix + "-dob-year"), mSel = $(prefix + "-dob-month"),
     dSel = $(prefix + "-dob-day");
-  if (!ySel || !mSel || !dSel || ySel.options.length > 1) return;
-  // v24k: newest birth year from the server-synced Nepal date.
+  if (!ySel || !mSel || !dSel) return;
+  // v24l: refill years when the server-synced year differs
+  // from the phone-clock year used at first fill — a phone a
+  // year behind hid the exact-18 birth year forever.
   const thisYear = Number(nepalDateStr(serverNow()).slice(0, 4));
-  // 18+ only: the newest selectable birth year is 18 years ago
-  // (dobFromParts still checks the exact month/day on submit).
-  for (let y = thisYear - 18; y >= 1900; y--) {
-    const o = document.createElement("option");
-    o.value = String(y); o.textContent = String(y);
-    ySel.appendChild(o);
+  if (ySel.dataset.filledYear !== String(thisYear)) {
+    const keepY = ySel.value;
+    while (ySel.options.length > 1) ySel.remove(1);
+    // 18+ only: newest selectable birth year is 18 years ago
+    // (dobFromParts still checks exact month/day on submit).
+    for (let y = thisYear - 18; y >= 1900; y--) {
+      const o = document.createElement("option");
+      o.value = String(y); o.textContent = String(y);
+      ySel.appendChild(o);
+    }
+    ySel.dataset.filledYear = String(thisYear);
+    if (keepY) ySel.value = keepY;
   }
-  DOB_MONTH_NAMES.forEach((name, i) => {
-    const o = document.createElement("option");
-    o.value = String(i + 1); o.textContent = name;
-    mSel.appendChild(o);
-  });
+  if (mSel.options.length <= 1) {
+    DOB_MONTH_NAMES.forEach((name, i) => {
+      const o = document.createElement("option");
+      o.value = String(i + 1); o.textContent = name;
+      mSel.appendChild(o);
+    });
+  }
   updateDobDays(prefix);
-  ySel.addEventListener("change", () => updateDobDays(prefix));
-  mSel.addEventListener("change", () => updateDobDays(prefix));
+  if (!ySel.dataset.dobWired) {
+    ySel.dataset.dobWired = "1";
+    ySel.addEventListener("change", () => updateDobDays(prefix));
+    mSel.addEventListener("change", () => updateDobDays(prefix));
+  }
 }
 function updateDobDays(prefix) {
   prefix = prefix || "su";
@@ -5614,7 +5640,15 @@ async function submitProfileCompletion() {
       me.dob = dobResult.iso;
       me.needsProfileCompletion = false;
     }
-    toast("✅ Signup finished. Welcome to HeyChum!");
+    // v24l: interrupted signup created the profile with 0
+    // credits; grant the same welcome coins normal signup
+    // gets, once only (ledger key), now that 18+ is proven.
+    await creditUserOnce(myUid, WELCOME_CREDITS, 0,
+      "welcome_completion_" + myUid,
+      { type: "signup", label: "🎁 Welcome bonus" })
+      .catch(() => false);
+    toast("✅ Signup finished. Welcome to HeyChum! 🪙 +" +
+      fmtCredits(WELCOME_CREDITS) + " welcome coins");
     await enterApp(user);
   } catch (e) {
     authError("complete-error",
@@ -5792,17 +5826,22 @@ async function doForgotPasswordInner() {
       // No match — game rooms are in Play ›: same message, similar timing, no email sent.
       await new Promise(r => setTimeout(r, 600));
     } else {
+      // v24l: send to EVERY candidate. With email-enumeration
+      // protection the old email "succeeds" silently even if
+      // it no longer exists, so breaking after the first meant
+      // a pending-email change could strand the reset.
+      let firstHardError = null;
       for (const email of candidates) {
         try {
           await auth.sendPasswordResetEmail(email);
-          break;
         } catch (e) {
           const code = (e && e.code) || "";
           if (code.includes("user-not-found") ||
               code.includes("invalid-email")) continue;
-          throw e;
+          if (!firstHardError) firstHardError = e;
         }
       }
+      if (firstHardError) throw firstHardError;
     }
     forgotMsg("success", FORGOT_GENERIC_SUCCESS);
     startForgotCooldown();
@@ -5969,13 +6008,22 @@ async function enterApp(user) {
   if (staleEnter()) return; // v24g: newer account entry wins
   if (!snap.exists()) {
     // Auth account exists but profile missing (interrupted signup) — create a basic one.
-    let base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase() || "user";
+    // v24l: cap at 20 chars (rules validate 3-20; a long email
+    // prefix used to fail the write and loop login forever),
+    // never land on a reserved name, retry suffix on collision.
+    let base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase().slice(0, 20) || "user";
     if (base.length < 7) base = (base + "_chum" + myUid.slice(0, 4).toLowerCase()).slice(0, 20);
-    const baseSnap = await db.ref("usernames/" + base).once("value")
-      .catch(() => null);
-    if (baseSnap && baseSnap.exists() &&
-        (baseSnap.val() || {}).uid !== myUid)
-      base = (base.slice(0, 14) + "_" + myUid.slice(0, 5).toLowerCase()).slice(0, 20);
+    const RESERVED_STUB = ["heychum","support","official","adminteam","moderator","founder"];
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (RESERVED_STUB.includes(base))
+        base = (base.slice(0, 14) + "_" + myUid.slice(0, 5).toLowerCase()).slice(0, 20);
+      const baseSnap = await db.ref("usernames/" + base).once("value")
+        .catch(() => null);
+      if (!baseSnap || !baseSnap.exists() ||
+          (baseSnap.val() || {}).uid === myUid) break;
+      base = (base.slice(0, 13) + "_" +
+        myUid.slice(attempt, attempt + 6).toLowerCase()).slice(0, 20);
+    }
     // v24j: interrupted signup must finish 18+ DOB + agreement
     // before welcome coins. Profile is created locked-down with
     // 0 credits and needsProfileCompletion; Settings prompt and
@@ -6217,6 +6265,8 @@ async function enterApp(user) {
 
 function leaveApp() {
   hideThemeToast();
+  // v24l: shared device — previous user's error ring goes too.
+  try { localStorage.removeItem(HC_ERROR_KEY); } catch (e) {}
   // v24g: cross-account residue reset
   if (typeof resetCoinControlLoad === "function") resetCoinControlLoad();
   pendingCoinCreditsInFlight = false;
@@ -6502,7 +6552,9 @@ function activateChatTab(key, opts) {
     popChatBar("room-chat-bar");
     watchRedEnvelopePins({ kind: "room", roomId: tab.room.id });
     renderBotGames();
-    if (!restoringView && !(opts && opts.noFocus)) $("room-input").focus();
+    if (!restoringView && !(opts && opts.noFocus) &&
+        window.matchMedia("(hover:hover) and (pointer:fine)").matches)
+      $("room-input").focus(); // v24l: no keyboard pop on phones
   } else {
     currentPM = tab.pm;
     currentRoom = null;
@@ -6517,7 +6569,9 @@ function activateChatTab(key, opts) {
     rebuildPMMessages(tab);
     popChatBar("pm-chat-bar");
     watchRedEnvelopePins({ kind: "pm", uid: tab.pm.uid });
-    if (!restoringView && !(opts && opts.noFocus)) $("pm-input").focus();
+    if (!restoringView && !(opts && opts.noFocus) &&
+        window.matchMedia("(hover:hover) and (pointer:fine)").matches)
+      $("pm-input").focus(); // v24l: no keyboard pop on phones
   }
   renderChatTabs(true);
   saveViewState();
@@ -7201,7 +7255,14 @@ function ensureDailyPollListener() {
     renderDailyPoll();
     // Vote saved earlier but reward claim failed/app closed:
     // idempotent claim retries itself, never pays twice.
-    if (pollPickOf(dailyPollVotes[uid]) >= 0 && !dailyPollClaimed &&
+    // v24l: a vote pre-cast for a future date (via API) must
+    // not auto-claim tomorrow without voting that day: the
+    // vote's own timestamp must fall on the claim date.
+    const myVote = dailyPollVotes[uid];
+    const voteDayOk = !(myVote && typeof myVote === "object" &&
+      Number(myVote.at) > 0) ||
+      nepalDateStr(Number(myVote.at)) === date;
+    if (voteDayOk && pollPickOf(myVote) >= 0 && !dailyPollClaimed &&
         !dailyPollClaimInFlight && now() >= dailyPollClaimRetryAt) {
       dailyPollClaimInFlight = true;
       claimDailyPollReward(date, uid).then(r => {
@@ -9345,10 +9406,13 @@ async function adBookingTransaction(id, eligible, mutate) {
       ? { id, ...(snap.val() || {}) } : null;
     if (!primed || !eligible(primed))
       return { committed: false, current: primed };
-    let nullCalls = 0;
     const tx = await ref.transaction(cur => {
-      if (!cur && ++nullCalls > 1) return undefined;
-      const source = cur ? { id, ...cur } : primed;
+      // v24l: server-null after priming = deleted/cancelled
+      // between read and transaction. Abort and re-prime on
+      // the next attempt instead of resurrecting the booking
+      // from the stale primed snapshot.
+      if (!cur) return undefined;
+      const source = { id, ...cur };
       if (!eligible(source)) return undefined;
       const next = mutate({ ...source });
       if (!next) return undefined;
@@ -10829,7 +10893,7 @@ async function buyVip(tierKey, btn) {
   }
 }
 async function claimVipDaily() {
-  if (!me || vipBusy) return;
+  if (!me || vipBusy || me.banned) return; // v24l banned check
   const plan = vipDailyClaimPlan(me, coinControl, now());
   if (!plan.ok) {
     toast(plan.reason === "claimed"
@@ -14754,6 +14818,23 @@ async function sendRoomMessage() {
   const text = input.value.trim();
   if (!text || !roomTarget) return;
   if (text.startsWith("/")) {
+    // v24l: mute/silence applies to commands too (gift/bump/
+    // invite spam). Help + moderator commands stay allowed
+    // for those who can moderate.
+    const cmdWord = text.slice(1).split(/\s+/)[0].toLowerCase();
+    const exempt = ["help", "commands"].includes(cmdWord) ||
+      canModerateRoom(roomTarget);
+    if (!exempt && !roomChatAllowed(roomTarget,
+        currentRoomSilenced, me.role, myUid, currentRoomModerators)) {
+      toast("🔇 This room is silenced. Only the creator, moderators " +
+        "and Owner/Staff/Admin can chat.");
+      updateMuteUI(); return;
+    }
+    if (!exempt && currentMutedUntil > now()) {
+      toast("🔇 You are muted in this room. " +
+        minutesLeft(currentMutedUntil, now()) + " min left.");
+      updateMuteUI(); return;
+    }
     input.value = "";
     $("room-emoji-bar").classList.add("hidden");
     if (await handleGiftCommand(text, { kind: "room", roomId: roomTarget.id, roomName: roomTarget.name })) return;
@@ -16559,6 +16640,22 @@ async function checkDailyStreak() {
     streakCheckedDate = today;
     if (result.snapshot.exists())
       me.streak = result.snapshot.val() || me.streak;
+    // v24l recovery: app died after the streak transaction
+    // claimed today but before the bonus credit. Re-derive
+    // the milestone from the saved streak; same ledger key,
+    // so it can only ever pay once.
+    if ((!plan || !plan.bonus) && me.streak &&
+        me.streak.lastDate === today &&
+        me.streak.lastBonusDate !== today &&
+        !coinControl.pauseBonuses) {
+      const cycleDay = streakCycleDay(
+        Math.max(0, Math.floor(Number(me.streak.count) || 0)));
+      const bonus = streakBonuses()[cycleDay] || 0;
+      if (bonus > 0) plan = { bonus, cycleDay,
+        count: Number(me.streak.count) || 0,
+        claimKey: "streak_" + today.replace(/-/g, "") +
+          "_" + cycleDay };
+    }
     let claim = null;
     if (plan && plan.bonus) {
       const ok = await creditUserOnce(uid, plan.bonus, 0,
@@ -28752,6 +28849,12 @@ function openSpin() {
     return;
   }
   const used = me.lastSpin === todayStr();
+  // v24l: app died after claiming the day but before credit:
+  // same ledger key, so this pays the prize once, never twice.
+  if (used && Number(me.lastSpinPrize) > 0)
+    creditUserOnce(myUid, Number(me.lastSpinPrize), 10,
+      "spin_" + todayStr() + "_" + myUid,
+      { type: "spin", label: "🎡 Daily Spin prize" }).catch(() => {});
   $("spin-jackpot").classList.add("hidden");
   $("spin-confetti").innerHTML = "";
   $("spin-result").className = "spin-result";
