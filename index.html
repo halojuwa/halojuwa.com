@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://heychum-5cc41-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
 <link rel="dns-prefetch" href="https://heychum-5cc41.firebaseapp.com">
 <script>(function(){try{var p=JSON.parse(localStorage.getItem("heychum_prefs_v1")||"{}");var c=p.theme;if(c==="dark")c="night-bazaar";if(c==="light")c="light-cream";var ids=["auto","night-bazaar","winter-lantern","spring-bazaar","monsoon-lane","light-cream"];if(ids.indexOf(c)<0)c="auto";var m=new Date().getMonth();var r=c==="auto"?(m===11||m<=1?"winter-lantern":m>=2&&m<=4?"spring-bazaar":m>=5&&m<=7?"monsoon-lane":"night-bazaar"):c;document.documentElement.dataset.theme=r;document.documentElement.dataset.themeChoice=c;}catch(e){}})();</script>
-<link rel="stylesheet" href="styles.css?v=20261224v24l">
+<link rel="stylesheet" href="styles.css?v=20261224v24n">
 </head>
 <body>
 
@@ -43,8 +43,8 @@
     <section id="login-card" class="auth-card">
       <h1>Welcome to HeyChum</h1>
       <p class="auth-sub">Sign in to your account</p>
-      <label class="field-label" for="login-username">Username</label>
-      <input id="login-username" class="field" type="text" autocomplete="username" placeholder="Your username" maxlength="20">
+      <label class="field-label" for="login-username">Username or email</label>
+      <input id="login-username" class="field" type="text" autocomplete="username" placeholder="Your username or email" maxlength="120">
       <label class="field-label" for="login-password">Password</label>
       <div class="password-wrap">
         <input id="login-password" class="field" type="password" autocomplete="current-password" placeholder="Your password">
@@ -100,6 +100,7 @@
     <!-- Email verification (new accounts) -->
     <section id="verify-card" class="auth-card hidden">
       <h1>📧 Verify your email</h1>
+      <p id="verify-username-text" class="auth-sub"></p>
       <p class="auth-sub" id="verify-email-text">We sent a verification link to your email. Open it, then tap below.</p>
       <p class="auth-sub">Check your inbox (and spam folder). The link confirms this is your real email.</p>
       <p id="verify-error" class="form-error hidden"></p>
@@ -112,6 +113,7 @@
          stays gated until 18+ DOB + agreement are saved. -->
     <section id="complete-card" class="auth-card hidden">
       <h1>🔞 Finish your signup</h1>
+      <p id="complete-username-text" class="auth-sub"></p>
       <p class="auth-sub">Your account was created but signup did not finish. HeyChum is <b>18+ only</b> — add your date of birth and confirm to enter.</p>
       <label class="field-label">Date of birth <span class="optional">(18+ only)</span></label>
       <div class="dob-row">
@@ -155,7 +157,7 @@
 
   <!-- App header with main menu -->
   <header id="app-header">
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v24l</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v24n</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -970,7 +972,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.24v24l</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.24v24n</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -2174,7 +2176,7 @@
     <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.24v24l</b></p>
+    <p class="about-line">Version <b>2026.12.24v24n</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2198,6 +2200,10 @@
       <select id="mpin-question" class="field"></select>
       <label class="field-label" for="mpin-answer">Your answer</label>
       <input id="mpin-answer" class="field" type="text" autocomplete="off" maxlength="80" placeholder="Answer only you know">
+      <div id="mpin-password-wrap" class="hidden">
+        <label class="field-label" for="mpin-password">Account password (confirm it is you)</label>
+        <input id="mpin-password" class="field" type="password" autocomplete="current-password" placeholder="Your HeyChum password">
+      </div>
     </div>
 
     <div id="mpin-enter-fields" class="hidden">
@@ -2310,7 +2316,7 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script defer src="app.js?v=20261224v24l"></script>
+<script defer src="app.js?v=20261224v24n"></script>
 <div id="contest-popup" class="modal hidden" role="dialog" aria-label="New contest">
   <div class="modal-card contest-popup-card"><div class="contest-popup-icon">🏆</div><h3>🎉 New HeyChum contest!</h3><p id="contest-popup-body"></p><div class="contest-popup-actions"><button type="button" id="contest-popup-open" class="btn-primary">View contest</button><button type="button" id="contest-popup-close" class="btn-soft">Later</button></div></div>
 </div>
