@@ -1,17 +1,17 @@
-/* HeyChum service worker v24l.
+/* HeyChum service worker v24n.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v24l";
-const CACHE = "heychum-v24l-" +
+const HC_SW_VERSION = "v24n";
+const CACHE = "heychum-v24n-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261224v24l",
-  "styles.css?v=20261224v24l",
+  "app.js?v=20261224v24n",
+  "styles.css?v=20261224v24n",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -88,14 +88,24 @@ async function networkFirst(request, fallbackUrl) {
       new Promise((_, reject) => setTimeout(
         () => reject(new Error("timeout")), 8000))]);
     if (fresh && fresh.ok) {
-      // v24l: only the APP shell gets the canonical key.
+      // v24m: only the APP shell gets the canonical key.
       // Terms/Privacy navigations used to overwrite it, so
       // opening HeyChum offline showed the Terms page.
       const path = new URL(request.url).pathname;
       const isAppShell = /\/(chat\/?|index\.html)?$/.test(path);
       if (request.mode !== "navigate" || isAppShell) {
-        const key = request.mode === "navigate" ? "index.html" : request;
-        cache.put(key, fresh.clone()).catch(() => {});
+        if (request.mode === "navigate") {
+          // v24n: refresh BOTH shell keys ("./" precache used to
+          // serve a stale shell offline) and await the writes.
+          await Promise.all([
+            cache.put("index.html", fresh.clone()),
+            cache.put("./", fresh.clone())]).catch(() => {});
+        } else {
+          await cache.put(request, fresh.clone()).catch(() => {});
+        }
+      } else {
+        // Terms/Privacy refresh under their OWN url only.
+        await cache.put(request, fresh.clone()).catch(() => {});
       }
       return fresh;
     }
@@ -103,10 +113,13 @@ async function networkFirst(request, fallbackUrl) {
     return fresh;
   } catch (err) {
     const isAppPath = /\/(chat\/?|index\.html)?$/.test(new URL(request.url).pathname);
-    const cached = await cache.match(request, { ignoreSearch: false }) ||
-      await cache.match(request, { ignoreSearch: true }) ||
-      (isAppPath ? await cache.match("index.html", { ignoreSearch: true }) ||
-        await cache.match("./", { ignoreSearch: true }) : null);
+    // v24n: app path prefers refreshed index.html over "./".
+    const cached = isAppPath
+      ? await cache.match("index.html", { ignoreSearch: true }) ||
+        await cache.match("./", { ignoreSearch: true }) ||
+        await cache.match(request, { ignoreSearch: true })
+      : await cache.match(request, { ignoreSearch: false }) ||
+        await cache.match(request, { ignoreSearch: true });
     if (cached) return cached;
     if (fallbackUrl) {
       const fallback = await cache.match(fallbackUrl);
@@ -137,7 +150,7 @@ async function cacheFirst(request) {
       }
     } catch (e) { cacheable = false; }
     if (cacheable)
-      cache.put(request, fresh.clone()).catch(() => {});
+      await cache.put(request, fresh.clone()).catch(() => {});
   }
   return fresh;
 }
