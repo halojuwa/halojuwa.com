@@ -1,4 +1,4 @@
-/* HeyChum styles v24l */
+/* HeyChum styles v24n */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -4065,3 +4065,77 @@ body:not(.app-open) .modal{padding-right:0}
 /* Tap targets 44px. */
 .room-pill-close{width:44px;height:44px}
 .broadcast-banner-dismiss{width:44px;height:44px}
+
+/* v24m audit layer */
+/* White-on-pink/orange missed by v24l (1.83-3.53:1) -> dark. */
+.more-actions button,.more-chips button.active,.btn-create-room,
+.lb-tab.active,.coin-biz-tab.active,.room-game-filter-btn.active,
+.room-new-msg-pill,.vip-get-btn,.share-main-btn,.notif-follow-btn,
+.notif-action-btn,.upline-apply-btn,.streak-day.done,.pinned-badge,
+.vip-boost-badge,.lucky-status,.renewal-card,.avatar-camera,
+.stat-grid-count{color:#2a1503!important}
+/* Light Cream pale gold text -> readable brown-gold. */
+html[data-theme="light-cream"] .spin-counter,
+html[data-theme="light-cream"] .spin-jackpot,
+html[data-theme="light-cream"] .gift-item .g-price,
+html[data-theme="light-cream"] .achievement-chip,
+html[data-theme="light-cream"] .referral-stat span,
+html[data-theme="light-cream"] .task-pts,
+html[data-theme="light-cream"] .xp-source-row b,
+html[data-theme="light-cream"] .stat-grid-value,
+html[data-theme="light-cream"] .gift-wall-item small,
+html[data-theme="light-cream"] .tc-balance-line b,
+html[data-theme="light-cream"] .store-gift-price,
+html[data-theme="light-cream"] .admin-user-balance,
+html[data-theme="light-cream"] .admin-record b,
+html[data-theme="light-cream"] .bot-pot,
+html[data-theme="light-cream"] .gurkha-pot{color:#8a5a00!important}
+html[data-theme="light-cream"] .post-reaction-bar{background:#fff7e8!important;color:#2a1503}
+/* Room header 320px fix: real selector in v24n layer below. */
+/* Tap targets 44px hit area. */
+.modal-close{min-width:44px;min-height:44px}
+.avatar-camera{min-width:44px;min-height:44px}
+.chat-tab-close{min-width:44px;min-height:44px}
+.msg-report-btn{min-width:44px;min-height:44px}
+.room-fav-btn{min-width:44px;min-height:44px}
+
+/* v24n audit layer */
+/* Own messages + Coins balance are DARK green cards: light text.
+   v24l dark-text list wrongly included them (1.06-2.13:1). */
+.msg.mine .msg-body{color:#ffffff!important}
+.msg.mine .msg-name,.msg.mine .msg-text{color:#ffffff!important}
+.coins-balance-card{color:#ffffff!important}
+html[data-theme="light-cream"] .coins-balance-card{color:var(--text)!important}
+html[data-theme="light-cream"] .msg.mine .msg-body,
+html[data-theme="light-cream"] .msg.mine .msg-name,
+html[data-theme="light-cream"] .msg.mine .msg-text{color:#ffffff!important}
+.coin-history-balance-card{color:#2a1503}
+/* Following state is muted-on-field, not pink gradient. */
+.notif-follow-btn.following{color:var(--muted)!important;background:var(--field)}
+.upline-apply-btn.confirm-armed{color:#ffffff!important}
+/* Badges: dark text on pink/sky. */
+.rail-nav .tab-badge,.tab-badge,.chat-tab-unread{color:#2a1503!important}
+.chat-tab.active .chat-tab-unread{color:#5b2c00!important}
+/* Light Cream leftovers: pale gold/red/pink on cream. */
+html[data-theme="light-cream"] .lb-score,
+html[data-theme="light-cream"] .lb-pod-score,
+html[data-theme="light-cream"] .streak-stat b,
+html[data-theme="light-cream"] .post-prize{color:#8a5a00!important}
+html[data-theme="light-cream"] .danger-soft,
+html[data-theme="light-cream"] .btn-danger-soft{color:#b3261e!important}
+html[data-theme="light-cream"] .contest-your-rank{color:#ffffff}
+html[data-theme="light-cream"] .contest-your-rank small{color:#ffd98a}
+html[data-theme="light-cream"] .contest-scope-toggle button{color:#d9ffe9}
+html[data-theme="light-cream"] .contest-scope-toggle button.active{color:#2a1503}
+/* Report button: 44px hit area without inflating every bubble. */
+.msg-report-btn{min-width:44px;min-height:44px;margin:-14px -10px -14px 0;padding:0;vertical-align:middle;background:none;border:0}
+/* Chat tab close: visible circle stays small, hit area grows. */
+.rail-nav .chat-tab-close{width:30px;height:30px;min-width:30px;min-height:30px;position:relative}
+.rail-nav .chat-tab-close::after{content:"";position:absolute;inset:-7px}
+/* Room header 320px with Red Envelope pin (real selector). */
+@media (max-width:380px){
+  .room-online-bar:has(.red-pin-btn:not(.hidden)) .room-bar-btn{min-width:34px;min-height:44px;padding:0 4px}
+  .room-online-bar:has(.red-pin-btn:not(.hidden)) .room-online-count{font-size:12px;white-space:nowrap}
+}
+/* Announcement exact-tap highlight. */
+.hc-post-card.ann-highlight{outline:3px solid var(--gold);outline-offset:2px}
