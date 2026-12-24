@@ -1,17 +1,17 @@
-/* HeyChum service worker v24k.
+/* HeyChum service worker v24l.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v24k";
-const CACHE = "heychum-v24k-" +
+const HC_SW_VERSION = "v24l";
+const CACHE = "heychum-v24l-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261223v24k",
-  "styles.css?v=20261223v24k",
+  "app.js?v=20261224v24l",
+  "styles.css?v=20261224v24l",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -88,9 +88,15 @@ async function networkFirst(request, fallbackUrl) {
       new Promise((_, reject) => setTimeout(
         () => reject(new Error("timeout")), 8000))]);
     if (fresh && fresh.ok) {
-      // Canonical shell key: ?ref=/?post= must not grow cache.
-      const key = request.mode === "navigate" ? "index.html" : request;
-      cache.put(key, fresh.clone()).catch(() => {});
+      // v24l: only the APP shell gets the canonical key.
+      // Terms/Privacy navigations used to overwrite it, so
+      // opening HeyChum offline showed the Terms page.
+      const path = new URL(request.url).pathname;
+      const isAppShell = /\/(chat\/?|index\.html)?$/.test(path);
+      if (request.mode !== "navigate" || isAppShell) {
+        const key = request.mode === "navigate" ? "index.html" : request;
+        cache.put(key, fresh.clone()).catch(() => {});
+      }
       return fresh;
     }
     if (fresh && fresh.status >= 500) throw new Error("server");
