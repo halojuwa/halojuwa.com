@@ -1,4 +1,4 @@
-/* HeyChum styles v24k */
+/* HeyChum styles v24l */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -4018,3 +4018,50 @@ body:not(.app-open) .toast{max-width:min(560px,calc(100vw - 24px))}
 .share-sheet{width:min(560px,100%)}
 .chat-more-sheet{max-width:min(560px,calc(100vw - var(--rail-w) - 16px))}
 .modal-card{max-width:min(560px,100%)}
+
+/* v24l audit layer */
+/* White text on --grad failed contrast in every theme
+   (1.44-3.3:1). Dark text like .btn-primary (5.27-12:1). */
+.game-tab.active,.bet-chip.selected,.history-chip.active,
+.history-retry-btn,.menu-coin-buy,.tc-submit-btn,
+.merchant-tab.active,.profile-actions .btn-follow,
+.profile-tab.active,.fb-filter-chip.active,.fb-post-btn,
+.trail-tab.active,.store-tab.active,.store-send-btn,
+.store-filter-chip.active,.send-btn,.coin-history-balance-card,
+.coins-balance-card,.msg.mine .msg-body{color:#2a1503}
+html[data-theme="light-cream"] .msg.own,
+html[data-theme="light-cream"] .pm-msg.own,
+html[data-theme="light-cream"] .msg.mine .msg-body{color:#2a1503!important}
+/* Light Cream leftovers: pale dark-theme colours on cream. */
+html[data-theme="light-cream"] .form-error{color:#b3261e!important}
+html[data-theme="light-cream"] .form-success{color:#137333!important}
+html[data-theme="light-cream"] .btn-danger{color:#b3261e!important}
+html[data-theme="light-cream"] .menu-item.founder,
+html[data-theme="light-cream"] .menu-item.staff{color:#8a5a00!important}
+html[data-theme="light-cream"] .menu-item.danger,
+html[data-theme="light-cream"] .history-amount.neg{color:#b3261e!important}
+html[data-theme="light-cream"] .presence-busy,
+html[data-theme="light-cream"] .referral-code,
+html[data-theme="light-cream"] .game-payouts b,
+html[data-theme="light-cream"] .admin-stat b{color:#8a5a00!important}
+html[data-theme="light-cream"] .system-msg.gift,
+html[data-theme="light-cream"] .system-msg.game{color:#5b3a08!important}
+html[data-theme="light-cream"]{--muted:#46538a}
+/* Rail sticky pitch = real tab height + gap (was overlapping
+   labels/badges when the rail scrolled). */
+.rail-nav .main-tab:nth-child(3){top:calc(86px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(4){top:calc(158px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(5){top:calc(230px + env(safe-area-inset-top))}
+.rail-nav .main-tab:nth-child(6){top:calc(302px + env(safe-area-inset-top))}
+@media(max-width:360px){
+  .rail-nav .main-tab:nth-child(3){top:calc(82px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(4){top:calc(150px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(5){top:calc(218px + env(safe-area-inset-top))}
+  .rail-nav .main-tab:nth-child(6){top:calc(286px + env(safe-area-inset-top))}
+}
+/* Desktop modal centred on the app column, not pushed right. */
+.modal{padding-right:calc(max(0px,50% - 280px))}
+body:not(.app-open) .modal{padding-right:0}
+/* Tap targets 44px. */
+.room-pill-close{width:44px;height:44px}
+.broadcast-banner-dismiss{width:44px;height:44px}
