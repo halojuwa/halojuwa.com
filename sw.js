@@ -1,17 +1,17 @@
-/* HeyChum service worker v24n.
+/* HeyChum service worker v24s.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v24n";
-const CACHE = "heychum-v24n-" +
+const HC_SW_VERSION = "v24s";
+const CACHE = "heychum-v24s-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261224v24n",
-  "styles.css?v=20261224v24n",
+  "app.js?v=20261225v24s",
+  "styles.css?v=20261225v24s",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -81,10 +81,25 @@ self.addEventListener("message", (event) => {
     event.ports[0].postMessage(
       { type: "HC_VERSION", version: HC_SW_VERSION });
 });
-async function networkFirst(request, fallbackUrl) {
+async function networkFirst(request, fallbackUrl, event) {
   const cache = await caches.open(CACHE);
+  const fetchPromise = fetch(request);
+  // v24r: if the 8s race times out and cached shell is served,
+  // still cache the late fresh shell in the background.
+  if (event && event.waitUntil) event.waitUntil(
+    fetchPromise.then(async (late) => {
+      if (!late || !late.ok || request.mode !== "navigate") return;
+      const path = new URL(request.url).pathname;
+      const scopePath = new URL(self.registration.scope).pathname;
+      const isAppShell = scopePath === "/chat/"
+        ? /^\/chat\/(index\.html)?$/.test(path)
+        : /^\/(index\.html)?$/.test(path);
+      if (isAppShell) await Promise.all([
+        cache.put("index.html", late.clone()),
+        cache.put("./", late.clone())]).catch(() => {});
+    }).catch(() => {}));
   try {
-    const fresh = await Promise.race([fetch(request),
+    const fresh = await Promise.race([fetchPromise,
       new Promise((_, reject) => setTimeout(
         () => reject(new Error("timeout")), 8000))]);
     if (fresh && fresh.ok) {
@@ -92,7 +107,10 @@ async function networkFirst(request, fallbackUrl) {
       // Terms/Privacy navigations used to overwrite it, so
       // opening HeyChum offline showed the Terms page.
       const path = new URL(request.url).pathname;
-      const isAppShell = /\/(chat\/?|index\.html)?$/.test(path);
+      const scopePath = new URL(self.registration.scope).pathname;
+      const isAppShell = scopePath === "/chat/"
+        ? /^\/chat\/(index\.html)?$/.test(path)
+        : /^\/(index\.html)?$/.test(path);
       if (request.mode !== "navigate" || isAppShell) {
         if (request.mode === "navigate") {
           // v24n: refresh BOTH shell keys ("./" precache used to
@@ -112,7 +130,11 @@ async function networkFirst(request, fallbackUrl) {
     if (fresh && fresh.status >= 500) throw new Error("server");
     return fresh;
   } catch (err) {
-    const isAppPath = /\/(chat\/?|index\.html)?$/.test(new URL(request.url).pathname);
+    const reqPath = new URL(request.url).pathname;
+    const scopePath2 = new URL(self.registration.scope).pathname;
+    const isAppPath = scopePath2 === "/chat/"
+      ? /^\/chat\/(index\.html)?$/.test(reqPath)
+      : /^\/(index\.html)?$/.test(reqPath);
     // v24n: app path prefers refreshed index.html over "./".
     const cached = isAppPath
       ? await cache.match("index.html", { ignoreSearch: true }) ||
@@ -166,7 +188,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) return; // Firebase RTDB: network only
   if (req.mode === "navigate") {
-    event.respondWith(networkFirst(req, "offline.html"));
+    event.respondWith(networkFirst(req, "offline.html", event));
     return;
   }
   // Versioned assets are immutable per ?v= stamp.
@@ -177,7 +199,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (/\/(app\.js|styles\.css)$/.test(url.pathname) ||
       url.pathname.endsWith(".html")) {
-    event.respondWith(networkFirst(req));
+    event.respondWith(networkFirst(req, null, event));
     return;
   }
   if (url.pathname.includes("/icons/") || url.pathname.endsWith("manifest.webmanifest")) {
