@@ -1,4 +1,4 @@
-/* HeyChum styles v24n */
+/* HeyChum styles v24s */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -4130,7 +4130,7 @@ html[data-theme="light-cream"] .contest-scope-toggle button.active{color:#2a1503
 /* Report button: 44px hit area without inflating every bubble. */
 .msg-report-btn{min-width:44px;min-height:44px;margin:-14px -10px -14px 0;padding:0;vertical-align:middle;background:none;border:0}
 /* Chat tab close: visible circle stays small, hit area grows. */
-.rail-nav .chat-tab-close{width:30px;height:30px;min-width:30px;min-height:30px;position:relative}
+.rail-nav .chat-tab{position:relative}.rail-nav .chat-tab-close{width:30px;height:30px;min-width:30px;min-height:30px;position:absolute;top:-5px;right:-3px}
 .rail-nav .chat-tab-close::after{content:"";position:absolute;inset:-7px}
 /* Room header 320px with Red Envelope pin (real selector). */
 @media (max-width:380px){
@@ -4139,3 +4139,101 @@ html[data-theme="light-cream"] .contest-scope-toggle button.active{color:#2a1503
 }
 /* Announcement exact-tap highlight. */
 .hc-post-card.ann-highlight{outline:3px solid var(--gold);outline-offset:2px}
+
+/* v24q Light Cream readable gold + post actions fit. */
+html[data-theme="light-cream"] .profile-house-fees,
+html[data-theme="light-cream"] .profile-vip-status,
+html[data-theme="light-cream"] .stat-recent-coins,
+html[data-theme="light-cream"] .streak-next b,
+html[data-theme="light-cream"] .streak-day small,
+html[data-theme="light-cream"] .game-result{color:#8a5a00!important}
+html[data-theme="light-cream"] .notif-mark-all{color:#5b3a00!important;background:#fff3d6!important}
+html[data-theme="light-cream"] .room-bar-btn.is-fav,
+html[data-theme="light-cream"] .room-bar-btn.can-mod{color:#8a5a00!important}
+@media (max-width:380px){.post-actions{flex-wrap:wrap}.post-actions>*{flex:1 1 30%}}
+
+/* v24q audit layer */
+/* Light Cream: pale green/red/pink/gold text on cream was
+   unreadable. Dark readable colours, Light Cream only. */
+html[data-theme="light-cream"]{--gold:#9c6500;--pink:#c2185b}
+html[data-theme="light-cream"] .history-amount.pos,
+html[data-theme="light-cream"] .profile-presence .on,
+html[data-theme="light-cream"] .trail-amount{color:#137333!important}
+html[data-theme="light-cream"] .menu-item.help,
+html[data-theme="light-cream"] .history-amount.neg{color:#b3261e!important}
+html[data-theme="light-cream"] .coin-package-soon{color:#c2185b!important}
+html[data-theme="light-cream"] .store-price-pill{color:#8a5a00!important;background:rgba(255,213,77,.35)}
+html[data-theme="light-cream"] .lucky-stats b,
+html[data-theme="light-cream"] .contest-list-title strong{color:#8a5a00!important}
+html[data-theme="light-cream"] .contest-list-room{color:#ad1457!important;background:rgba(255,46,126,.14)}
+/* Chat-tab close hit area must not overlap the tab above. */
+.rail-nav .chat-tab-close{top:0;right:0}
+.rail-nav .chat-tab-close::after{content:"";position:absolute;inset:0 -7px -7px -7px}
+/* Rail in landscape / short height: compact, no sticky stack. */
+@media (max-height:500px){
+  .chat-tab-bar.rail-nav{gap:4px;padding-top:8px;padding-bottom:8px}
+  .rail-nav .main-tab{position:relative;top:auto!important;min-height:44px;padding:4px 2px;font-size:10px}
+  .rail-nav .rail-ico{width:26px;height:26px;font-size:14px}
+  .rail-nav .rail-label{font-size:9.5px}
+  .rail-nav .chat-tab{padding:4px 2px 3px}
+  .rail-nav .chat-tab-main{font-size:9px}
+}
+
+/* v24q Light Cream readable leftovers + 320px online bar */
+html[data-theme="light-cream"] .profile-glass{background:rgba(255,250,240,.92);border-color:rgba(90,60,20,.25);color:#17352c}
+html[data-theme="light-cream"] .menu-item.admin-panel{color:#334155}
+html[data-theme="light-cream"] .menu-item.staff-panel{color:#9a4a00}
+html[data-theme="light-cream"] .room-id-name.id-admin{color:#334155}
+html[data-theme="light-cream"] .room-id-name.id-room-mod{color:#00695c}
+html[data-theme="light-cream"] .id-staff{color:#9a4a00}
+html[data-theme="light-cream"] .id-user{color:#1d4ed8}
+html[data-theme="light-cream"] .notif-hero-text p{color:#5f4b8b}
+html[data-theme="light-cream"] .presence-away{color:#8a5a00}
+html[data-theme="light-cream"] .peoples-count{color:#9d174d}
+html[data-theme="light-cream"] .tc-mpin-note{color:#9d174d}
+html[data-theme="light-cream"] .gift-log-price{color:#8a5a00}
+@media (max-width:380px){.room-online-bar:has(.red-pin-btn:not(.hidden)) #room-online{font-size:12px;white-space:nowrap}}
+@media (max-width:340px){.room-online-bar:has(.red-pin-btn:not(.hidden)) #room-fav-btn{display:none}}
+
+/* v24r final-check layer: safe-area, Light Cream leftovers,
+   320px notification pill, iOS input zoom. */
+#app-header{padding-top:calc(8px + env(safe-area-inset-top)) !important}
+.chat-header,.room-header{padding-top:calc(12px + env(safe-area-inset-top)) !important}
+.auth-header{padding-top:calc(12px + env(safe-area-inset-top)) !important}
+.coins-category{font-size:16px !important}
+@media (max-width:380px){
+  .notif-main{flex-wrap:wrap}
+  .notif-coin-pill{order:3;margin-left:54px}
+}
+html[data-theme="light-cream"] .room-id-name.id-founder{
+  background:none !important;-webkit-text-fill-color:#8a5a00 !important;color:#8a5a00 !important}
+html[data-theme="light-cream"] .room-id-name.id-mentor{color:#b3261e !important}
+html[data-theme="light-cream"] .room-id-name.id-merchant{color:#6d28a8 !important}
+html[data-theme="light-cream"] .room-entry-topic{color:#8a5a00 !important}
+html[data-theme="light-cream"] .room-entry-announce{color:#9a4a00 !important}
+html[data-theme="light-cream"] .room-entry-line b{color:#3d2c00 !important}
+html[data-theme="light-cream"] .cr-note,
+html[data-theme="light-cream"] .games-room-note{color:#8a5a00 !important}
+html[data-theme="light-cream"] .chat-more-sheet button.danger,
+html[data-theme="light-cream"] #room-more-sheet .more-row.danger,
+html[data-theme="light-cream"] .profile-actions .btn-report,
+html[data-theme="light-cream"] .profile-actions .btn-block,
+html[data-theme="light-cream"] .photo-edit-row .photo-remove,
+html[data-theme="light-cream"] .post-delete-btn,
+html[data-theme="light-cream"] .menu-item.danger,
+html[data-theme="light-cream"] .history-amount.neg{color:#b3261e !important}
+
+/* v24s Light Cream: dark cards keep light text; pale text on cream darkened */
+html[data-theme="light-cream"] .vip-tier,
+html[data-theme="light-cream"] .lucky-card,
+html[data-theme="light-cream"] .store-card.premium{color:#fff8e7}
+html[data-theme="light-cream"] .lucky-card-head small,
+html[data-theme="light-cream"] .lucky-card .muted{color:#cbd5e1}
+html[data-theme="light-cream"] .store-card-price,
+html[data-theme="light-cream"] .coin-biz-card b{color:#8a5a00}
+html[data-theme="light-cream"] .seller-trusted{color:#15803d}
+html[data-theme="light-cream"] .seller-method-chip,
+html[data-theme="light-cream"] .order-escrow-note{color:#166534}
+html[data-theme="light-cream"] .seller-promo,
+html[data-theme="light-cream"] .coin-order-status{color:#92400e}
+html[data-theme="light-cream"] .contest-list-more{color:#be123c}
