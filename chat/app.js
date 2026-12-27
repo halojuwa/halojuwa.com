@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25b";
+const HC_VERSION = "v25c";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -18544,7 +18544,7 @@ const LB_CATEGORIES = {
     empty: "No winners yet 🏆 Win a game to shine!",
     hint: "🏆 You are not ranked yet — win a game to join!" },
   chatrooms: { score: () => 0, scoreText: () => "",
-    empty: "No chatroom spending yet 🏠 Send a gift or play in a room!",
+    empty: "No gift coins in a room yet 🏠 Send a private or shower gift in a room!",
     hint: "" },
   followers: { score: (u) => countOf(u.followers),
     scoreText: (u) => "👥 " + fmtCredits(countOf(u.followers)) +
@@ -18602,13 +18602,15 @@ function lbGameChipsHTML() {
       `<button type="button" class="lb-game-chip${lbGame === k ? " active" : ""}" data-lb-game="${k}" role="tab" aria-selected="${lbGame === k}">${label}</button>`).join("") +
     `</div>`;
 }
-/* v25b Top Chatrooms + Top Winners + periods. Source is the
-   timestamped room activity already recorded for contests
-   (contestActivity: gift coins, game bet coins, played, won).
-   Daily = today Nepal time; Weekly = last 7 days;
-   Monthly = last 30 days; All time = all recorded activity.
-   Top Chatrooms ranks rooms by coins spent in the room
-   (gifts + game bets). Winners ranks by games won, All Games
+/* v25b Top Chatrooms + Top Winners + periods; v25c owner
+   correction. Source is the timestamped room activity already
+   recorded for contests (contestActivity: gift coins, game
+   bet coins, played, won). Daily = today Nepal time;
+   Weekly = last 7 days; Monthly = last 30 days;
+   All time = all recorded activity.
+   Top Chatrooms ranks rooms ONLY by gift coins spent in the
+   room (private gift + shower gift); game bet coins never
+   count there. Winners ranks by games won, All Games
    or each official game. Own HeyChum Stars design. */
 const LB_PERIODS = [["daily", "Daily"], ["weekly", "Weekly"],
   ["monthly", "Monthly"], ["all", "All time"]];
@@ -18662,15 +18664,17 @@ function lbWonOf(u) {
 function lbRoomRankings(period, at) {
   const map = {};
   for (const e of lbEntries(period, at)) {
-    if (!e.roomId) continue;
+    // v25c: gift coins only (private + shower in the room).
+    // Game bet activity is for contests/Winners, never here.
+    if (!e.roomId || e.kind !== "gift") continue;
     const coins = Math.max(0, Number(e.coins) || 0);
     if (!coins) continue;
     const r = map[e.roomId] = map[e.roomId] ||
       { roomId: e.roomId, coins: 0, giftCoins: 0,
-        gameCoins: 0, people: {} };
+        gifts: 0, people: {} };
     r.coins += coins;
-    if (e.kind === "gift") r.giftCoins += coins;
-    else if (e.kind === "game") r.gameCoins += coins;
+    r.giftCoins += coins;
+    r.gifts += Math.max(0, Number(e.gifts) || 0);
     if (e.uid) r.people[e.uid] = true;
   }
   return Object.values(map)
@@ -18797,7 +18801,7 @@ function renderLeaderboardBody() {
       return r ? r.name : String(id).replace(/[-_]/g, " "); };
     const roomIcon = (id) => { const r = roomOf(id);
       return r ? (r.icon || "🏠") : "🏠"; };
-    const score = (r) => "🪙 " + fmtCredits(r.coins) + " spent";
+    const score = (r) => "🎁 🪙 " + fmtCredits(r.coins) + " gift coins";
     if (!rooms.length) {
       body.innerHTML = lbPeriodChipsHTML() +
         `<p class="empty-note">${cat.empty}</p>`;
@@ -18819,7 +18823,7 @@ function renderLeaderboardBody() {
           <span class="lb-room-icon">${roomIcon(r.roomId)}</span>
           <span class="card-info">
             <span class="card-name">${esc(roomName(r.roomId))}</span>
-            <span class="card-sub">🎁 ${fmtCredits(r.giftCoins)} gifts · 🎮 ${fmtCredits(r.gameCoins)} games · 👥 ${r.participants}</span>
+            <span class="card-sub">🎁 ${fmtCredits(r.gifts)} gifts sent · 👥 ${r.participants} gift senders</span>
           </span>
           <span class="lb-score">${score(r)}</span>
         </button>`).join("");
@@ -18827,8 +18831,8 @@ function renderLeaderboardBody() {
     }
     myRank.classList.remove("hidden");
     myRank.innerHTML = rooms.length
-      ? `<span>🏠 Top chatroom <b>${esc(roomName(rooms[0].roomId))}</b> · 🪙 ${fmtCredits(rooms[0].coins)} spent</span><span>Tap a room to join</span>`
-      : `<span>🏠 Coins spent in a room = gifts + game bets there</span>`;
+      ? `<span>🏠 Top chatroom <b>${esc(roomName(rooms[0].roomId))}</b> · 🎁 🪙 ${fmtCredits(rooms[0].coins)} gift coins</span><span>Tap a room to join</span>`
+      : `<span>🏠 Top Chatrooms = private + shower gift coins only, no game bets</span>`;
     return;
   }
   const ranked = lbRankedUsers();
