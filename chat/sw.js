@@ -1,17 +1,17 @@
-/* HeyChum service worker v25b.
+/* HeyChum service worker v25c.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v25b";
-const CACHE = "heychum-v25b-" +
+const HC_SW_VERSION = "v25c";
+const CACHE = "heychum-v25c-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261227v25b",
-  "styles.css?v=20261227v25b",
+  "app.js?v=20261227v25c",
+  "styles.css?v=20261227v25c",
   "terms.html",
   "privacy.html",
   "offline.html",
