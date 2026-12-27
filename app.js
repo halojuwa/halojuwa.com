@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24z";
+const HC_VERSION = "v25b";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -4281,11 +4281,44 @@ function setupFriendOnlineWatcher() {
 /* Lifetime profile counters (v19q): games played + gift value
    sent, for ALL users (cycle tasks only count sellers and reset
    monthly). Best-effort transactions; never break the action. */
-function recordGamePlayed() {
+/* v25a Top Game Played: per-game lifetime stats at
+   users/{uid}/gameStats/{gameKey} = {played, won}. Keys match
+   official room games: patti, gurkha (Battle), lowcard,
+   cricketbot (Cricket Bot), ludo, dice, cricket (Single
+   Cricket), slot, lucky. Played counts once per game joined/
+   bet round (Patti: first bet of a round only). Won counts
+   solo profit wins and bot/Patti winner payouts. */
+const GAME_STAT_KEYS = ["patti","gurkha","lowcard","cricketbot",
+  "ludo","dice","cricket","slot","lucky"];
+function bumpGameStat(uid, gameKey, field) {
+  if (!uid || !GAME_STAT_KEYS.includes(gameKey)) return;
+  if (uid === myUid && me) {
+    me.gameStats = me.gameStats || {};
+    const s = me.gameStats[gameKey] =
+      me.gameStats[gameKey] || { played: 0, won: 0 };
+    s[field] = (Number(s[field]) || 0) + 1;
+  }
+  db.ref("users/" + uid + "/gameStats/" + gameKey + "/" + field)
+    .transaction(v => (Number(v) || 0) + 1).catch(() => {});
+}
+function recordGamePlayed(gameKey) {
   if (!myUid) return;
   if (me) me.gamesPlayedTotal = (Number(me.gamesPlayedTotal) || 0) + 1;
   db.ref("users/" + myUid + "/gamesPlayedTotal")
     .transaction(v => (Number(v) || 0) + 1).catch(() => {});
+  bumpGameStat(myUid, gameKey, "played");
+}
+async function recordGameWonOnce(uid, gameKey, onceKey) {
+  if (!uid || !GAME_STAT_KEYS.includes(gameKey)) return;
+  // Ledger-claimed so a payout retry cannot count a win twice.
+  const claim = await claimLedgerKey(uid,
+    "gamewin_" + String(onceKey).replace(/[^a-zA-Z0-9_-]/g, "_"),
+    { amount: 0, xp: 0 }).catch(() => "pending");
+  if (claim !== "claimed") return;
+  bumpGameStat(uid, gameKey, "won");
+  finishLedgerKey(uid,
+    "gamewin_" + String(onceKey).replace(/[^a-zA-Z0-9_-]/g, "_"))
+    .catch(() => {});
 }
 /* Contest activity (v20p): room-scoped gift/game activity used
    for live contest ranking. Best-effort; never breaks the
@@ -18481,7 +18514,7 @@ document.addEventListener("click", (e) => {
    "🏆 HeyChum Stars" page — HeyChum's own pink/navy design
    (podium top 3, ranked list, sticky your-rank bar). Tabs:
    ⭐ Level (XP) · 🎁 Top gift sender · 💝 Top gift receiver ·
-   🎮 Top games · 👥 Top followers · 🔥 Top streak (current
+   🎮 Top Game Played (All + each official game) · 👥 Top followers · 🔥 Top streak (current
    valid streak). More categories can be added later; Contests
    and Announcements are separate future work. The old Feed
    "🏆 Top members" preview was removed (duplicate). */
@@ -18500,11 +18533,19 @@ const LB_CATEGORIES = {
       " received",
     empty: "No gift receivers yet 💝",
     hint: "💝 You are not ranked yet — receive a gift to join!" },
-  games: { score: (u) => gamesPlayedTotalOf(u),
-    scoreText: (u) => "🎮 " + fmtCredits(gamesPlayedTotalOf(u)) +
-      " games",
+  games: { score: (u) => lbPlayedOf(u),
+    scoreText: (u) => "🎮 " + fmtCredits(lbPlayedOf(u)) +
+      " played · 🏆 " + fmtCredits(lbWonOf(u)) + " won",
     empty: "No gamers yet 🎮 Play a game in a chatroom!",
     hint: "🎮 You are not ranked yet — play a game to join!" },
+  winners: { score: (u) => lbWonOf(u),
+    scoreText: (u) => "🏆 " + fmtCredits(lbWonOf(u)) +
+      " won · 🎮 " + fmtCredits(lbPlayedOf(u)) + " played",
+    empty: "No winners yet 🏆 Win a game to shine!",
+    hint: "🏆 You are not ranked yet — win a game to join!" },
+  chatrooms: { score: () => 0, scoreText: () => "",
+    empty: "No chatroom spending yet 🏠 Send a gift or play in a room!",
+    hint: "" },
   followers: { score: (u) => countOf(u.followers),
     scoreText: (u) => "👥 " + fmtCredits(countOf(u.followers)) +
       " followers",
@@ -18515,6 +18556,136 @@ const LB_CATEGORIES = {
     empty: "No streaks yet 🔥 Open HeyChum every day!",
     hint: "🔥 You are not ranked yet — start your daily streak!" }
 };
+
+/* v25a Top Game Played: All Games total + each official room
+   game separately. Ranked by games played; wins shown beside.
+   Legacy fallback: old gameLog entries (pre-v25a) count when
+   they exceed the new per-game counter. */
+const LB_GAMES = [
+  ["all", "🎮 All Games"], ["patti", "🗡️ Gurkha Patti"],
+  ["gurkha", "⚔️ Gurkha Battle"], ["lowcard", "🃏 LowCard"],
+  ["cricketbot", "🏏 Cricket Bot"], ["ludo", "🏁 Ludo"],
+  ["dice", "🎲 Dice"], ["cricket", "🏏 Single Cricket"],
+  ["slot", "🎰 Slot"], ["lucky", "🍀 Lucky Number"]];
+let lbGame = "all";
+function legacyGameLogCount(u, key, wonOnly) {
+  return Object.values(u.gameLog || {}).filter(g => g &&
+    (key === "all" || g.game === key) &&
+    (!wonOnly || /^Won/.test(String(g.result || "")))).length;
+}
+function gamePlayedOf(u, key) {
+  if (!key || key === "all")
+    return Math.max(gamesPlayedTotalOf(u),
+      GAME_STAT_KEYS.reduce((s, k) =>
+        s + (Number(u.gameStats && u.gameStats[k] &&
+          u.gameStats[k].played) || 0), 0));
+  return Math.max(
+    Number(u.gameStats && u.gameStats[key] &&
+      u.gameStats[key].played) || 0,
+    legacyGameLogCount(u, key, false));
+}
+function gameWonOf(u, key) {
+  if (!key || key === "all")
+    return Math.max(GAME_STAT_KEYS.reduce((s, k) =>
+        s + (Number(u.gameStats && u.gameStats[k] &&
+          u.gameStats[k].won) || 0), 0),
+      legacyGameLogCount(u, "all", true));
+  return Math.max(
+    Number(u.gameStats && u.gameStats[key] &&
+      u.gameStats[key].won) || 0,
+    legacyGameLogCount(u, key, true));
+}
+function lbGameChipsHTML() {
+  if (lbTab !== "games" && lbTab !== "winners") return "";
+  return `<div class="lb-game-chips" role="tablist" aria-label="Game">` +
+    LB_GAMES.map(([k, label]) =>
+      `<button type="button" class="lb-game-chip${lbGame === k ? " active" : ""}" data-lb-game="${k}" role="tab" aria-selected="${lbGame === k}">${label}</button>`).join("") +
+    `</div>`;
+}
+/* v25b Top Chatrooms + Top Winners + periods. Source is the
+   timestamped room activity already recorded for contests
+   (contestActivity: gift coins, game bet coins, played, won).
+   Daily = today Nepal time; Weekly = last 7 days;
+   Monthly = last 30 days; All time = all recorded activity.
+   Top Chatrooms ranks rooms by coins spent in the room
+   (gifts + game bets). Winners ranks by games won, All Games
+   or each official game. Own HeyChum Stars design. */
+const LB_PERIODS = [["daily", "Daily"], ["weekly", "Weekly"],
+  ["monthly", "Monthly"], ["all", "All time"]];
+let lbPeriod = "all";
+let lbActivity = null; // flattened contestActivity entries
+function lbPeriodStart(period, at) {
+  const t = Number(at) || now();
+  if (period === "daily") {
+    const d = nepalDateStr(t).split("-").map(Number);
+    return Date.UTC(d[0], d[1] - 1, d[2]) - NEPAL_OFFSET_MS;
+  }
+  if (period === "weekly") return t - 7 * 86400000;
+  if (period === "monthly") return t - 30 * 86400000;
+  return 0;
+}
+function lbEntries(period, at) {
+  const start = lbPeriodStart(period, at);
+  return (lbActivity || []).filter(e => e &&
+    (Number(e.ts) || 0) >= start);
+}
+function lbGameStatsMap(period, game, at) {
+  const map = {};
+  for (const e of lbEntries(period, at)) {
+    if (e.kind !== "game" || !e.uid) continue;
+    if (game && game !== "all" && e.game !== game) continue;
+    const s = map[e.uid] = map[e.uid] || { played: 0, won: 0 };
+    s.played += Math.max(0, Number(e.played) || 0);
+    s.won += Math.max(0, Number(e.won) || 0);
+  }
+  return map;
+}
+let lbStatsCache = { key: "", map: {} };
+function lbStatsOf(uid) {
+  const key = lbPeriod + "|" + lbGame + "|" +
+    (lbActivity ? lbActivity.length : 0) + "|" +
+    Math.floor(now() / 60000);
+  if (lbStatsCache.key !== key)
+    lbStatsCache = { key, map: lbGameStatsMap(lbPeriod, lbGame) };
+  return lbStatsCache.map[uid] || { played: 0, won: 0 };
+}
+function lbPlayedOf(u) {
+  if (lbPeriod === "all" && lbTab === "games")
+    return gamePlayedOf(u, lbGame);
+  return lbStatsOf(u.uid).played;
+}
+function lbWonOf(u) {
+  if (lbPeriod === "all" && lbTab === "games")
+    return gameWonOf(u, lbGame);
+  return lbStatsOf(u.uid).won;
+}
+function lbRoomRankings(period, at) {
+  const map = {};
+  for (const e of lbEntries(period, at)) {
+    if (!e.roomId) continue;
+    const coins = Math.max(0, Number(e.coins) || 0);
+    if (!coins) continue;
+    const r = map[e.roomId] = map[e.roomId] ||
+      { roomId: e.roomId, coins: 0, giftCoins: 0,
+        gameCoins: 0, people: {} };
+    r.coins += coins;
+    if (e.kind === "gift") r.giftCoins += coins;
+    else if (e.kind === "game") r.gameCoins += coins;
+    if (e.uid) r.people[e.uid] = true;
+  }
+  return Object.values(map)
+    .map(r => ({ ...r, participants: Object.keys(r.people).length }))
+    .sort((x, y) => (y.coins - x.coins) ||
+      (y.participants - x.participants) ||
+      String(x.roomId).localeCompare(String(y.roomId)));
+}
+function lbPeriodChipsHTML() {
+  if (!["games", "winners", "chatrooms"].includes(lbTab)) return "";
+  return `<div class="lb-game-chips lb-period-chips" role="tablist" aria-label="Time period">` +
+    LB_PERIODS.map(([k, label]) =>
+      `<button type="button" class="lb-game-chip${lbPeriod === k ? " active" : ""}" data-lb-period="${k}" role="tab" aria-selected="${lbPeriod === k}">${label}</button>`).join("") +
+    `</div><p class="lb-period-note">Nepal time · Weekly = last 7 days · Monthly = last 30 days</p>`;
+}
 let lbTab = "level";
 let lbUsers = null;      // cached user list (null = not loaded)
 let lbLoading = false;
@@ -18546,8 +18717,22 @@ async function loadLeaderboard(force) {
   const token = ++lbToken;
   if (!lbUsers) renderLeaderboardBody();
   try {
-    const snap = await db.ref("users").limitToLast(500).once("value");
+    const [snap, actSnap] = await Promise.all([
+      db.ref("users").limitToLast(500).once("value"),
+      db.ref("contestActivity").once("value").catch(() => null)]);
     if (token !== lbToken) return;
+    if (actSnap) {
+      const raw = actSnap.exists() ? actSnap.val() : {};
+      lbActivity = [];
+      for (const roomId of Object.keys(raw || {}))
+        for (const e of Object.values(raw[roomId] || {}))
+          if (e && typeof e === "object")
+            lbActivity.push({ ...e, roomId });
+      // Scale guard: keep the newest 20,000 activity rows.
+      lbActivity.sort((x, y) => (Number(y.ts) || 0) -
+        (Number(x.ts) || 0));
+      lbActivity = lbActivity.slice(0, 20000);
+    } else if (!lbActivity) lbActivity = [];
     const map = snap.exists() ? snap.val() : {};
     // My live profile wins over the snapshot copy (fresh XP etc.).
     if (me && myUid) map[myUid] = { ...(map[myUid] || {}), ...me };
@@ -18575,6 +18760,8 @@ function lbRankedUsers() {
     .map(u => ({ ...u, lbScore: cat.score(u) }))
     .filter(u => u.lbScore > 0)
     .sort((a, b) => (b.lbScore - a.lbScore) ||
+      (lbTab === "games" ? lbWonOf(b) - lbWonOf(a)
+        : lbTab === "winners" ? lbPlayedOf(b) - lbPlayedOf(a) : 0) ||
       ((Number(b.xp) || 0) - (Number(a.xp) || 0)) ||
       String(a.username).localeCompare(String(b.username)));
 }
@@ -18603,10 +18790,52 @@ function renderLeaderboardBody() {
     myRank.classList.add("hidden");
     return;
   }
+  if (lbTab === "chatrooms") {
+    const rooms = lbRoomRankings(lbPeriod).slice(0, 50);
+    const roomOf = (id) => allRooms().find(r => r.id === id);
+    const roomName = (id) => { const r = roomOf(id);
+      return r ? r.name : String(id).replace(/[-_]/g, " "); };
+    const roomIcon = (id) => { const r = roomOf(id);
+      return r ? (r.icon || "🏠") : "🏠"; };
+    const score = (r) => "🪙 " + fmtCredits(r.coins) + " spent";
+    if (!rooms.length) {
+      body.innerHTML = lbPeriodChipsHTML() +
+        `<p class="empty-note">${cat.empty}</p>`;
+    } else {
+      const medals = ["🥇", "🥈", "🥉"];
+      const podiumOrder = [1, 0, 2].filter(i => rooms[i]);
+      const podium = `<div class="lb-podium">` + podiumOrder.map(i => {
+        const r = rooms[i];
+        return `<button type="button" class="lb-pod lb-pod-${i + 1}" data-lb-room="${esc(r.roomId)}">
+          ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
+          <span class="lb-room-icon${i === 0 ? " big" : ""}">${roomIcon(r.roomId)}</span>
+          <span class="lb-pod-name">${medals[i]} ${esc(roomName(r.roomId))}</span>
+          <span class="lb-pod-score">${score(r)}</span>
+        </button>`;
+      }).join("") + `</div>`;
+      const rows = rooms.slice(3).map((r, j) =>
+        `<button type="button" class="card-row lb-row" data-lb-room="${esc(r.roomId)}">
+          <span class="lb-rank">${j + 4}</span>
+          <span class="lb-room-icon">${roomIcon(r.roomId)}</span>
+          <span class="card-info">
+            <span class="card-name">${esc(roomName(r.roomId))}</span>
+            <span class="card-sub">🎁 ${fmtCredits(r.giftCoins)} gifts · 🎮 ${fmtCredits(r.gameCoins)} games · 👥 ${r.participants}</span>
+          </span>
+          <span class="lb-score">${score(r)}</span>
+        </button>`).join("");
+      body.innerHTML = lbPeriodChipsHTML() + podium + rows;
+    }
+    myRank.classList.remove("hidden");
+    myRank.innerHTML = rooms.length
+      ? `<span>🏠 Top chatroom <b>${esc(roomName(rooms[0].roomId))}</b> · 🪙 ${fmtCredits(rooms[0].coins)} spent</span><span>Tap a room to join</span>`
+      : `<span>🏠 Coins spent in a room = gifts + game bets there</span>`;
+    return;
+  }
   const ranked = lbRankedUsers();
   const myIndex = ranked.findIndex(u => u.uid === myUid);
   if (!ranked.length) {
-    body.innerHTML = `<p class="empty-note">${cat.empty}</p>`;
+    body.innerHTML = lbPeriodChipsHTML() + lbGameChipsHTML() +
+      `<p class="empty-note">${cat.empty}</p>`;
   } else {
     const medals = ["🥇", "🥈", "🥉"];
     const podiumOrder = [1, 0, 2].filter(i => ranked[i]);
@@ -18631,7 +18860,7 @@ function renderLeaderboardBody() {
         <span class="lb-score">${cat.scoreText(u)}</span>
       </button>`;
     }).join("");
-    body.innerHTML = podium + rows;
+    body.innerHTML = lbPeriodChipsHTML() + lbGameChipsHTML() + podium + rows;
   }
   myRank.classList.remove("hidden");
   myRank.innerHTML = isFounder()
@@ -18643,6 +18872,25 @@ function renderLeaderboardBody() {
     : `<span>${cat.hint}</span>`;
 }
 document.addEventListener("click", (e) => {
+  const periodChip = e.target.closest("[data-lb-period]");
+  if (periodChip) {
+    lbPeriod = periodChip.dataset.lbPeriod;
+    renderLeaderboardBody();
+    return;
+  }
+  const roomBtn = e.target.closest("[data-lb-room]");
+  if (roomBtn) {
+    const room = allRooms().find(r => r.id === roomBtn.dataset.lbRoom);
+    if (room) openRoom(room);
+    else toast("That room is not available now 🏠");
+    return;
+  }
+  const gameChip = e.target.closest("[data-lb-game]");
+  if (gameChip) {
+    lbGame = gameChip.dataset.lbGame;
+    renderLeaderboardBody();
+    return;
+  }
   const tab = e.target.closest("[data-lb-tab]");
   if (tab) {
     lbTab = tab.dataset.lbTab;
@@ -18659,7 +18907,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("#lb-my-rank")) {
-    openOwnProfile();
+    if (lbTab !== "chatrooms") openOwnProfile();
     return;
   }
   const userBtn = e.target.closest("[data-lb-user]");
@@ -20247,7 +20495,9 @@ async function playGameInner(game, animate, outcomeFn) {
     // known, so an interrupted refunded bet cannot farm them.
     awardCycleTask(soloUid, "gamesCount", 1);
     if (soloUid === myUid) {
-      recordGamePlayed();
+      recordGamePlayed(game);
+      if (outcome.payout > bet)
+        recordGameWonOnce(soloUid, game, soloAttempt);
       payTrailCommission(bet, "placed a game bet");
     }
     let soloPayoutDurable = !(outcome.payout > 0);
@@ -21907,7 +22157,7 @@ async function startBotGame(uiType, betOverride) {
     }
     awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) { // UI/current-account side effects
-      recordGamePlayed();
+      recordGamePlayed(type);
       recordGameLog({ game: type, roomId, name: botGameTitle(type),
         icon: botGameIcon(type), bet, result: "Started game" });
       payTrailCommission(bet, "placed a game bet");
@@ -21999,7 +22249,7 @@ async function joinBotGame(expectedBet) {
     }
     awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) {
-      recordGamePlayed();
+      recordGamePlayed(game.type);
       recordGameLog({ game: game.type, roomId, name: botGameTitle(game.type),
         icon: botGameIcon(game.type), bet, result: "Joined game" });
       payTrailCommission(bet, "placed a game bet");
@@ -22351,7 +22601,7 @@ async function placePattiBet(option, amountOverride) {
       pattiBetEntries(after).filter(b => b.uid === bettorUid).length <= 1;
     if (firstBet) awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) {
-      if (firstBet) recordGamePlayed();
+      if (firstBet) recordGamePlayed("patti");
       recordGameLog({ game: "patti", roomId, name: "Gurkha Patti", icon: "🗡️",
         bet: amount, contestPlayed: firstBet ? 1 : 0,
         result: "Bet " + PATTI_OPTIONS[option].label });
@@ -22724,6 +22974,7 @@ async function processBotGameQueues(roomId) {
               allUsers[payout.uid].country) || "",
             kind: "game", game: game.type, coins: 0,
             played: 0, won: 1, ts: payout.createdAt || now() });
+          recordGameWonOnce(payout.uid, game.type, payout.id);
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
         else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
