@@ -1,17 +1,17 @@
-/* HeyChum service worker v24s.
+/* HeyChum service worker v24z.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v24s";
-const CACHE = "heychum-v24s-" +
+const HC_SW_VERSION = "v24z";
+const CACHE = "heychum-v24z-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261225v24s",
-  "styles.css?v=20261225v24s",
+  "app.js?v=20261227v24z",
+  "styles.css?v=20261227v24z",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -56,7 +56,11 @@ self.addEventListener("install", (event) => {
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await Promise.all(CORE.map((u) => hcVerifiedAdd(cache, u)));
-    await Promise.allSettled(OPTIONAL.map((u) => cache.add(u)));
+    await Promise.allSettled(OPTIONAL.map(async (u) => {
+      // v24t: never precache stale manifest/icons/offline.
+      const res = await fetch(u, { cache: "no-cache" });
+      if (res && res.ok) await cache.put(u, res);
+    }));
   }));
 });
 self.addEventListener("activate", (event) => {
@@ -81,6 +85,16 @@ self.addEventListener("message", (event) => {
     event.ports[0].postMessage(
       { type: "HC_VERSION", version: HC_SW_VERSION });
 });
+/* v24x: during deploy propagation a navigation can return
+   the OLD shell; caching it under this version poisons the
+   offline shell. Cache only a shell carrying this version;
+   the fresh response is still returned either way. */
+async function hcShellCacheable(res) {
+  try {
+    const t = await res.clone().text();
+    return t.includes(HC_SW_VERSION);
+  } catch (e) { return false; }
+}
 async function networkFirst(request, fallbackUrl, event) {
   const cache = await caches.open(CACHE);
   const fetchPromise = fetch(request);
@@ -94,9 +108,10 @@ async function networkFirst(request, fallbackUrl, event) {
       const isAppShell = scopePath === "/chat/"
         ? /^\/chat\/(index\.html)?$/.test(path)
         : /^\/(index\.html)?$/.test(path);
-      if (isAppShell) await Promise.all([
-        cache.put("index.html", late.clone()),
-        cache.put("./", late.clone())]).catch(() => {});
+      if (isAppShell && await hcShellCacheable(late))
+        await Promise.all([
+          cache.put("index.html", late.clone()),
+          cache.put("./", late.clone())]).catch(() => {});
     }).catch(() => {}));
   try {
     const fresh = await Promise.race([fetchPromise,
@@ -115,9 +130,11 @@ async function networkFirst(request, fallbackUrl, event) {
         if (request.mode === "navigate") {
           // v24n: refresh BOTH shell keys ("./" precache used to
           // serve a stale shell offline) and await the writes.
-          await Promise.all([
-            cache.put("index.html", fresh.clone()),
-            cache.put("./", fresh.clone())]).catch(() => {});
+          // v24x: only if this shell carries HC_SW_VERSION.
+          if (await hcShellCacheable(fresh))
+            await Promise.all([
+              cache.put("index.html", fresh.clone()),
+              cache.put("./", fresh.clone())]).catch(() => {});
         } else {
           await cache.put(request, fresh.clone()).catch(() => {});
         }
@@ -202,7 +219,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirst(req, null, event));
     return;
   }
-  if (url.pathname.includes("/icons/") || url.pathname.endsWith("manifest.webmanifest")) {
+  if (url.pathname.includes("/icons/") || url.pathname.includes("/frames/") ||
+      url.pathname.endsWith("manifest.webmanifest")) {
     event.respondWith(cacheFirst(req));
   }
 });
