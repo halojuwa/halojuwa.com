@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25c";
+const HC_VERSION = "v25d";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -18808,7 +18808,7 @@ function renderLeaderboardBody() {
     } else {
       const medals = ["🥇", "🥈", "🥉"];
       const podiumOrder = [1, 0, 2].filter(i => rooms[i]);
-      const podium = `<div class="lb-podium">` + podiumOrder.map(i => {
+      const podium = `<div class="lb-podium lb-podium-count-${Math.min(rooms.length, 3)}">` + podiumOrder.map(i => {
         const r = rooms[i];
         return `<button type="button" class="lb-pod lb-pod-${i + 1}" data-lb-room="${esc(r.roomId)}">
           ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
@@ -18843,7 +18843,7 @@ function renderLeaderboardBody() {
   } else {
     const medals = ["🥇", "🥈", "🥉"];
     const podiumOrder = [1, 0, 2].filter(i => ranked[i]);
-    const podium = `<div class="lb-podium">` + podiumOrder.map(i => {
+    const podium = `<div class="lb-podium lb-podium-count-${Math.min(ranked.length, 3)}">` + podiumOrder.map(i => {
       const u = ranked[i];
       return `<button type="button" class="lb-pod lb-pod-${i + 1}${u.uid === myUid ? " lb-me" : ""}" data-lb-user="${esc(u.uid)}">
         ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
