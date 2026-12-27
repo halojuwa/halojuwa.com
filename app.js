@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v24s";
+const HC_VERSION = "v24z";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -179,6 +179,36 @@ function gamesBlockedMessage(room) {
    removing a default writes {removed:true} (tombstone), removing
    a custom item deletes its node. Premium gifts animate across
    the chat (GIF-style CSS) and count for seller renewal. */
+/* v24w gift pictures: Owner+Staff may upload a photo/GIF in
+   Manage Store. The picture is a data URL on the custom gift
+   (storeGifts/{id}/image, no Firebase Storage): photos are
+   compressed in the browser to <=90k chars, GIFs are kept
+   animated as-is up to 120KB file (~164k data-URL chars).
+   Only strict data:image base64 is ever rendered.
+   Emoji stays as fallback everywhere. */
+const GIFT_IMAGE_MAX_CHARS = 170000;
+const GIFT_GIF_MAX_BYTES = 120 * 1024;
+function validGiftImage(img) {
+  if (typeof img !== "string" || !img || img.length > GIFT_IMAGE_MAX_CHARS)
+    return "";
+  if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(img))
+    return img;
+  return "";
+}
+function giftImageOf(gift) {
+  if (!gift) return "";
+  const own = validGiftImage(gift.image);
+  if (own) return own;
+  // Chat snapshot may predate the picture; look it up live.
+  const live = gift.id && typeof giftById === "function"
+    ? giftById(gift.id) : null;
+  return live ? validGiftImage(live.image) : "";
+}
+function giftImgHTML(gift, cls) {
+  const img = giftImageOf(gift);
+  if (!img) return "";
+  return `<img class="${cls}" src="${esc(img)}" alt="${esc((gift && gift.name) || "Gift")}" loading="lazy">`;
+}
 const DEFAULT_GIFTS = [
   { id: "rose",    emoji: "🌹", name: "Rose",    price: 10, popular: true },
   { id: "coffee",  emoji: "☕", name: "Coffee",  price: 15 },
@@ -236,44 +266,93 @@ const FRAME_GRADIENTS = {
   official: "conic-gradient(#ff2e7e,#facc15,#fff7cc,#ff7a00,#ec4899,#fde68a,#ff2e7e)",
   vipSilver: "conic-gradient(#2563eb,#f8fafc,#dc2626,#16a34a,#facc15,#cbd5e1,#2563eb)",
   vipGold: "conic-gradient(#dc2626,#facc15,#fff7cc,#2563eb,#f59e0b,#16a34a,#dc2626)",
-  vipDiamond: "conic-gradient(#7c3aed,#38bdf8,#ffffff,#ec4899,#facc15,#2563eb,#7c3aed)"
+  vipDiamond: "conic-gradient(#7c3aed,#38bdf8,#ffffff,#ec4899,#facc15,#2563eb,#7c3aed)",
+  imperial: "conic-gradient(from 210deg,#6b3a00,#f6c453,#fff3b0,#b97a12,#ffe9a8,#8a5200,#f6c453,#6b3a00)",
+  platinum: "conic-gradient(from 210deg,#5b6b82,#eef4ff,#ffffff,#93a7c4,#f8fbff,#64748b,#e2e8f0,#5b6b82)",
+  lion: "conic-gradient(from 210deg,#5c2400,#d97706,#fde68a,#92400e,#fbbf24,#7c2d12,#f59e0b,#5c2400)",
+  midnight: "conic-gradient(from 210deg,#0b0620,#4c1d95,#f6c453,#1e1033,#7c3aed,#0b0620,#b97a12,#0b0620)",
+  violetflame: "conic-gradient(from 210deg,#1e1b4b,#7c3aed,#38bdf8,#ec4899,#4c1d95,#a855f7,#1e1b4b)",
+  bowpink: "conic-gradient(from 210deg,#9d174d,#f9a8d4,#fff1f7,#ec4899,#fbcfe8,#be185d,#f9a8d4,#9d174d)",
+  sakura: "conic-gradient(from 210deg,#9d4a6b,#fbcfe8,#fff7fb,#f472b6,#ffe4ef,#c26a8d,#fbcfe8,#9d4a6b)",
+  garden: "conic-gradient(from 210deg,#14532d,#86efac,#fef9c3,#22c55e,#f9a8d4,#166534,#bbf7d0,#14532d)",
+  moonstar: "conic-gradient(from 210deg,#111827,#f6c453,#fff7cc,#334155,#fde68a,#0f172a,#f6c453,#111827)",
+  neonheart: "conic-gradient(from 210deg,#500724,#ff2e93,#ffb3d9,#7c3aed,#ff5cab,#3b0764,#ff2e93,#500724)",
+  demon: "conic-gradient(from 210deg,#12030a,#991b1b,#ef4444,#450a0a,#dc2626,#1f2937,#991b1b,#12030a)",
+  rubyLaurel: "conic-gradient(from 210deg,#450a0a,#b91c1c,#f6c453,#7f1d1d,#fca5a5,#92400e,#b91c1c,#450a0a)",
+  icecrown: "conic-gradient(from 210deg,#0c4a6e,#bae6fd,#ffffff,#38bdf8,#e0f2fe,#075985,#a5f3fc,#0c4a6e)",
+  purplewing: "conic-gradient(from 210deg,#1e1033,#7c3aed,#e9d5ff,#4c1d95,#c084fc,#2a1450,#8b5cf6,#1e1033)",
+  champion: "conic-gradient(from 210deg,#713f12,#f6c453,#fff3b0,#a16207,#fde68a,#854d0e,#f6c453,#713f12)",
+  galaxy2: "conic-gradient(from 210deg,#0b1026,#2563eb,#f472b6,#38bdf8,#312e81,#facc15,#1d4ed8,#0b1026)",
+  roseGold: "conic-gradient(from 210deg,#7f1d3a,#fda4af,#ffe4e6,#d97706,#fecdd3,#9f1239,#fda4af,#7f1d3a)",
+  geometric: "conic-gradient(from 210deg,#3a2503,#f6c453,#fff3b0,#92400e,#fde68a,#451a03,#f6c453,#3a2503)",
+  angel: "conic-gradient(from 210deg,#7c6a2f,#fef9c3,#ffffff,#f6c453,#fff7cc,#a16207,#fef9c3,#7c6a2f)",
+  neonGamer: "conic-gradient(from 210deg,#020617,#00e5ff,#7c3aed,#ff2e93,#0ea5e9,#111827,#00e5ff,#020617)",
+  sunRoyal: "conic-gradient(from 210deg,#7c2d12,#f59e0b,#fff3b0,#dc2626,#fbbf24,#92400e,#f59e0b,#7c2d12)",
+  cyber: "conic-gradient(from 210deg,#020617,#0ea5e9,#e0f2fe,#1e3a8a,#38bdf8,#0f172a,#7dd3fc,#020617)",
+  vipSilver2: "conic-gradient(from 210deg,#334155,#eef4ff,#ffffff,#94a3b8,#f8fbff,#475569,#cbd5e1,#334155)",
+  vipGold2: "conic-gradient(from 210deg,#713f12,#fbbf24,#fff7cc,#d97706,#fde68a,#92400e,#f59e0b,#713f12)",
+  vipDiamond2: "conic-gradient(from 210deg,#164e63,#a5f3fc,#ffffff,#818cf8,#f0abfc,#155e75,#67e8f9,#164e63)"
 };
 /* Legacy frame ids are re-themed to the expanded catalogue so
    anyone who already bought Pink/Gold/Diamond keeps a frame. */
 const DEFAULT_FRAMES = [
-  { id: "frame-heychum-official", name: "HeyChum Official", gradient: "official", price: 250000, effect: "royal" },
-  { id: "frame-gold", name: "Chum Gold", gradient: "gold", price: 30000 },
-  { id: "frame-silver-halo", name: "Moon Silver", gradient: "silver", price: 30000, effect: "glow" },
-  { id: "frame-sapphire", name: "Himalaya Blue", gradient: "sapphire", price: 50000 },
-  { id: "frame-ruby", name: "Ruby Heart", gradient: "ruby", price: 50000 },
-  { id: "frame-neon-cyan", name: "Neon Sky", gradient: "cyan", price: 75000, effect: "glow" },
-  { id: "frame-pink", name: "Neon Rose", gradient: "pink", price: 75000, effect: "glow" },
-  { id: "frame-starlight", name: "Star Dust", gradient: "starlight", price: 120000, effect: "sparkle" },
-  { id: "frame-sparkle-gold", name: "Golden Spark", gradient: "sparkle", price: 120000, effect: "sparkle" },
-  { id: "frame-diamond", name: "Galaxy Dream", gradient: "galaxy", price: 120000, effect: "sparkle" },
-  { id: "frame-frost", name: "Frost Snow", gradient: "frost", price: 120000, effect: "sparkle" },
-  { id: "frame-kingmaker", name: "King Crown", gradient: "royal", price: 50000, effect: "royal" },
-  { id: "frame-royal", name: "Royal Wings", gradient: "royal", price: 200000, effect: "royal" },
-  { id: "frame-vip-silver", name: "Star VIP Silver", gradient: "vipSilver", price: 0, effect: "glow", vipTier: "silver" },
-  { id: "frame-vip-gold", name: "Star VIP Gold", gradient: "vipGold", price: 0, effect: "sparkle", vipTier: "gold" },
-  { id: "frame-vip-diamond", name: "Star VIP Diamond", gradient: "vipDiamond", price: 0, effect: "royal", vipTier: "diamond" },
-  { id: "frame-christmas-wreath", name: "Winter Wreath", gradient: "wreath",
+  { id: "frame-heychum-official", name: "HeyChum Imperial Official", gradient: "imperial", price: 300000, effect: "royal", category: "Royal" , image: "frames/imperial-official.webp" },
+  { id: "frame-midnight-flame", name: "Midnight Flame Crown", gradient: "violetflame", price: 250000, effect: "royal", category: "Flame", image: "frames/midnight-flame.webp" },
+  { id: "frame-phoenix-flame", name: "Phoenix Flame Crown", gradient: "sunRoyal", price: 200000, effect: "royal", category: "Flame", image: "frames/phoenix-flame.webp" },
+  { id: "frame-kingmaker", name: "Lion Throne Crown", gradient: "lion", price: 150000, effect: "royal", category: "Royal" , image: "frames/lion-throne.webp" },
+  { id: "frame-royal", name: "Midnight Wing Crown", gradient: "midnight", price: 200000, effect: "royal", category: "Wings" , image: "frames/purple-wing.webp" },
+  { id: "frame-gold", name: "Imperial Laurel Crown", gradient: "imperial", price: 75000, effect: "royal", category: "Royal" },
+  { id: "frame-silver-halo", name: "Platinum Wing Crown", gradient: "platinum", price: 75000, effect: "glow", category: "Wings" , image: "frames/platinum-wing.webp" },
+  { id: "frame-violet-flame", name: "Violet Flame Crown", gradient: "violetflame", price: 120000, effect: "glow", category: "Flame" },
+  { id: "frame-bow-heart", name: "Pink Bow Heart", gradient: "bowpink", price: 50000, effect: "glow", category: "Heart" },
+  { id: "frame-sakura", name: "Sakura Crown", gradient: "sakura", price: 50000, effect: "sparkle", category: "Sakura" , image: "frames/sakura-crown.webp" },
+  { id: "frame-garden", name: "Garden Butterfly", gradient: "garden", price: 50000, effect: "sparkle", category: "Garden" },
+  { id: "frame-starlight", name: "Moon Star Crown", gradient: "moonstar", price: 100000, effect: "sparkle", category: "Moon" },
+  { id: "frame-pink", name: "Neon Heart Bow", gradient: "neonheart", price: 75000, effect: "glow", category: "Heart" , image: "frames/neon-heart.webp" },
+  { id: "frame-demon", name: "Demon Dragon Crown", gradient: "demon", price: 150000, effect: "royal", category: "Demon" , image: "frames/demon-dragon.webp" },
+  { id: "frame-ruby", name: "Ruby Laurel Crown", gradient: "rubyLaurel", price: 100000, effect: "royal", category: "Royal" },
+  { id: "frame-sapphire", name: "Ice Crystal Crown", gradient: "icecrown", price: 100000, effect: "sparkle", category: "Ice" },
+  { id: "frame-purple-wing", name: "Purple Wing Gem", gradient: "purplewing", price: 150000, effect: "royal", category: "Wings" },
+  { id: "frame-champion", name: "Champion Laurel", gradient: "champion", price: 75000, effect: "royal", category: "Royal" },
+  { id: "frame-diamond", name: "Galaxy Astronaut", gradient: "galaxy2", price: 120000, effect: "sparkle", category: "Galaxy" , image: "frames/galaxy-astronaut.webp" },
+  { id: "frame-rose-gold", name: "Rose Gold Garden", gradient: "roseGold", price: 75000, effect: "glow", category: "Rose" , image: "frames/rose-garden.webp" },
+  { id: "frame-geometric", name: "Geometric Crown", gradient: "geometric", price: 100000, effect: "royal", category: "Royal" },
+  { id: "frame-angel", name: "Angel Halo Wings", gradient: "angel", price: 150000, effect: "glow", category: "Angel" , image: "frames/angel-halo.webp" },
+  { id: "frame-neon-gamer", name: "Neon Gamer Ring", gradient: "neonGamer", price: 75000, effect: "glow", category: "Neon" },
+  { id: "frame-sparkle-gold", name: "Royal Sun Crown", gradient: "sunRoyal", price: 150000, effect: "royal", category: "Flame" },
+  { id: "frame-neon-cyan", name: "Cyber Neon Ring", gradient: "cyber", price: 75000, effect: "glow", category: "Neon" , image: "frames/cyber-neon.webp" },
+  { id: "frame-frost", name: "Frost Crystal Crown", gradient: "icecrown", price: 120000, effect: "sparkle", category: "Ice" },
+  { id: "frame-vip-silver", name: "VIP Moon Platinum", gradient: "vipSilver2", price: 0, effect: "glow", vipTier: "silver", category: "VIP" , image: "frames/vip-silver.webp" },
+  { id: "frame-vip-gold", name: "VIP Sun Crown", gradient: "vipGold2", price: 0, effect: "royal", vipTier: "gold", category: "VIP" , image: "frames/vip-gold.webp" },
+  { id: "frame-vip-diamond", name: "VIP Ice Crystal", gradient: "vipDiamond2", price: 0, effect: "royal", vipTier: "diamond", category: "VIP" , image: "frames/vip-diamond.webp" },
+  { id: "frame-christmas-wreath", name: "Winter Garden Wreath", gradient: "wreath",
     price: 25000, effect: "sparkle", seasonal: true, days: 30,
-    saleUntil: "12-31" }
+    saleUntil: "12-31", category: "Seasonal" }
 ];
-const BUBBLE_STYLES = ["gradient","ocean","hearts","ice","sparkle","sakura","gold","party","vip-silver","vip-gold","vip-diamond"];
+const BUBBLE_STYLES = ["imperial","sapphire","neonheart","ice","sun","sakura","neon","lion","emerald","ruby","purple","angel","demon","rose","moon","cyber","vip-silver","vip-gold","vip-diamond",
+  "gradient","ocean","hearts","sparkle","party","gold","midnightflame","phoenix"];
 const DEFAULT_BUBBLES = [
-  { id: "bubble-gradient-pill", name: "Rainbow Entry", icon: "💫", style: "gradient", price: 15000 },
-  { id: "bubble-ocean-wave", name: "Ocean Entry", icon: "🌊", style: "ocean", price: 20000 },
-  { id: "bubble-hearts", name: "Heart Entry", icon: "💖", style: "hearts", price: 25000 },
-  { id: "bubble-ice", name: "Ice Entry", icon: "❄️", style: "ice", price: 25000 },
-  { id: "bubble-sparkle", name: "Sparkle Entry", icon: "✨", style: "sparkle", price: 30000 },
-  { id: "bubble-sakura", name: "Sakura Entry", icon: "🌸", style: "sakura", price: 30000 },
-  { id: "bubble-neon-party", name: "Party Neon", icon: "🎉", style: "party", price: 35000 },
-  { id: "bubble-royal-gold", name: "Royal Entry", icon: "👑", style: "gold", price: 40000 },
-  { id: "bubble-vip-silver", name: "Star Silver Entry", icon: "🥈", style: "vip-silver", price: 0, vipTier: "silver" },
-  { id: "bubble-vip-gold", name: "Star Gold Entry", icon: "🥇", style: "vip-gold", price: 0, vipTier: "gold" },
-  { id: "bubble-vip-diamond", name: "Star Diamond Entry", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond" }
+  { id: "bubble-gradient-pill", name: "Imperial Black Gold", icon: "👑", style: "imperial", price: 25000, category: "Royal" },
+  { id: "bubble-royal-gold", name: "Lion Throne Velvet", icon: "🦁", style: "lion", price: 75000, category: "Royal" },
+  { id: "bubble-emerald", name: "Emerald Velvet", icon: "💚", style: "emerald", price: 35000, category: "Royal" },
+  { id: "bubble-ruby", name: "Ruby Velvet", icon: "❤️", style: "ruby", price: 35000, category: "Royal" },
+  { id: "bubble-purple", name: "Purple Wing Velvet", icon: "💜", style: "purple", price: 50000, category: "Wings" },
+  { id: "bubble-sparkle", name: "Royal Sun Velvet", icon: "☀️", style: "sun", price: 50000, category: "Flame" },
+  { id: "bubble-ocean-wave", name: "Sapphire Velvet", icon: "💙", style: "sapphire", price: 25000, category: "Royal" },
+  { id: "bubble-ice", name: "Ice Crystal Velvet", icon: "❄️", style: "ice", price: 35000, category: "Ice" },
+  { id: "bubble-hearts", name: "Neon Heart Velvet", icon: "💖", style: "neonheart", price: 35000, category: "Heart" },
+  { id: "bubble-sakura", name: "Sakura Silk", icon: "🌸", style: "sakura", price: 35000, category: "Sakura" },
+  { id: "bubble-rose", name: "Rose Gold Silk", icon: "🌹", style: "rose", price: 35000, category: "Rose" },
+  { id: "bubble-moon", name: "Moon Star Velvet", icon: "🌙", style: "moon", price: 50000, category: "Moon" },
+  { id: "bubble-angel", name: "Angel Ivory Silk", icon: "🪽", style: "angel", price: 50000, category: "Angel" },
+  { id: "bubble-demon", name: "Demon Dragon Velvet", icon: "🐉", style: "demon", price: 75000, category: "Demon" },
+  { id: "bubble-midnight-flame", name: "Midnight Flame Velvet", icon: "🔥", style: "midnightflame", price: 75000, category: "Flame" },
+  { id: "bubble-phoenix", name: "Phoenix Flame Velvet", icon: "🦅", style: "phoenix", price: 75000, category: "Flame" },
+  { id: "bubble-neon-party", name: "Neon Galaxy", icon: "🌌", style: "neon", price: 50000, category: "Neon" },
+  { id: "bubble-cyber", name: "Cyber Neon", icon: "🎮", style: "cyber", price: 50000, category: "Neon" },
+  { id: "bubble-vip-silver", name: "VIP Moon Platinum", icon: "🌙", style: "vip-silver", price: 0, vipTier: "silver", category: "VIP" },
+  { id: "bubble-vip-gold", name: "VIP Sun Crown", icon: "☀️", style: "vip-gold", price: 0, vipTier: "gold", category: "VIP" },
+  { id: "bubble-vip-diamond", name: "VIP Ice Crystal", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond", category: "VIP" }
 ];
 const DEFAULT_EMOJI_PACKS = [
   { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
@@ -317,6 +396,7 @@ function mergedStoreItems(defaults, overrides, kind) {
     if (kind === "gift")
       out.push({ ...base,
         emoji: String(o.emoji || "🎁").slice(0, 8),
+        image: validGiftImage(o.image),
         label: String(o.label || "").slice(0, 18),
         premium: !!o.premium, popular: !!o.popular,
         special: !!o.special,
@@ -1081,13 +1161,13 @@ function sellerLimitMessage(check) {
    from the current expiry and keeps the higher tier, so an
    upgrade/renew never loses paid days (no prorate refund). */
 const VIP_TIERS = {
-  silver: { key: "silver", rank: 1, icon: "🥈", label: "Silver",
+  silver: { key: "silver", rank: 1, icon: "🌙", label: "Silver", look: "Moon Platinum", entrance: "Moon entrance",
     days: 7, priceKey: "vipSilverPrice", dailyKey: "vipSilverDaily",
     frameId: "frame-vip-silver", bubbleId: "bubble-vip-silver" },
-  gold: { key: "gold", rank: 2, icon: "🥇", label: "Gold",
+  gold: { key: "gold", rank: 2, icon: "☀️", label: "Gold", look: "Sun Crown", entrance: "Sun entrance",
     days: 30, priceKey: "vipGoldPrice", dailyKey: "vipGoldDaily",
     frameId: "frame-vip-gold", bubbleId: "bubble-vip-gold" },
-  diamond: { key: "diamond", rank: 3, icon: "💎", label: "Diamond",
+  diamond: { key: "diamond", rank: 3, icon: "💎", label: "Diamond", look: "Ice Crystal", entrance: "Crystal entrance",
     days: 30, priceKey: "vipDiamondPrice",
     dailyKey: "vipDiamondDaily", frameId: "frame-vip-diamond",
     bubbleId: "bubble-vip-diamond" }
@@ -2857,35 +2937,58 @@ function equippedFrameOf(user) {
   if (own && own.expired) return null;
   return frame;
 }
-/* Unique HeyChum frame art (v19z8; ONLY King Crown + Royal Wings
-   flaming in v19z9, other frames keep their v19z8 design): every default
-   frame gets its OWN animated SVG decoration around the avatar
-   (rays, moon, Himalaya peaks, flames, wings…) instead of a plain
-   gradient ring, so frames read as HeyChum designs, not copies of
-   another app. Keyed by frame id — ids, names, prices, seasonal
-   and ownership logic are untouched. Custom Owner/Staff frames
-   have no art key and keep the gradient ring + effect rendering.
-   The SVG box is 132% of the avatar (see .frame-deco), so the
-   avatar circle sits at centre 50,50 with radius ~38 in a
-   100x100 viewBox and decorations live in the 38–50 band. */
+
+/* v24y ornate bubbles: one purchase styles room entry AND
+   chat message body (room + PM), from live profile so old
+   messages pick up the current look. Ownership/VIP checked. */
+function chatBubbleClassOf(user) {
+  if (!user) return "";
+  let owner = user, id = user.equippedBubble || "";
+  if (user.uid && user.uid === myUid && me) { owner = me; if (!id) id = me.equippedBubble || ""; }
+  else if (user.uid && allUsers[user.uid]) { owner = allUsers[user.uid]; if (!id) id = owner.equippedBubble || ""; }
+  const bubble = id ? bubbleById(id) : null;
+  if (!bubble || !bubbleOwned(bubble, owner)) return "";
+  return BUBBLE_STYLES.includes(bubble.style)
+    ? " chat-bubble bubble-style-" + bubble.style : "";
+}
+/* v24y ornate 3D-style frame art: original HeyChum SVG designs
+   (crown / wings / lion / flame / sakura / moon / heart /
+   demon / ice / purple / rose / angel / neon categories),
+   layered metal gradients + gems + laurel + wings so frames
+   read detailed at store size and still clear at chat size.
+   Not copied from any reference image. Legacy ids keep
+   ownership; new ids are new catalogue items. */
 const FRAME_ART = {
   "frame-heychum-official": "official",
-  "frame-gold": "rays",
-  "frame-silver-halo": "moon",
-  "frame-sapphire": "himalaya",
-  "frame-ruby": "ruby",
-  "frame-neon-cyan": "neonsky",
-  "frame-pink": "rose",
-  "frame-starlight": "stardust",
-  "frame-sparkle-gold": "flames",
+  "frame-midnight-flame": "violetflame",
+  "frame-phoenix-flame": "sunroyal",
+  "frame-kingmaker": "lion",
+  "frame-royal": "midnightwing",
+  "frame-gold": "laurelcrown",
+  "frame-silver-halo": "platinumwing",
+  "frame-violet-flame": "violetflame",
+  "frame-bow-heart": "bowheart",
+  "frame-sakura": "sakura",
+  "frame-garden": "garden",
+  "frame-starlight": "moonstar",
+  "frame-pink": "neonheart",
+  "frame-demon": "demon",
+  "frame-ruby": "rubylaurel",
+  "frame-sapphire": "icecrown",
+  "frame-purple-wing": "purplewing",
+  "frame-champion": "champion",
   "frame-diamond": "galaxy",
-  "frame-frost": "frost",
-  "frame-kingmaker": "crown",
-  "frame-royal": "wings",
-  "frame-christmas-wreath": "wreath",
+  "frame-rose-gold": "rosegold",
+  "frame-geometric": "geometric",
+  "frame-angel": "angel",
+  "frame-neon-gamer": "neongamer",
+  "frame-sparkle-gold": "sunroyal",
+  "frame-neon-cyan": "cyber",
+  "frame-frost": "frostcrown",
   "frame-vip-silver": "vipsilver",
   "frame-vip-gold": "vipgold",
-  "frame-vip-diamond": "vipdiamond"
+  "frame-vip-diamond": "vipdiamond",
+  "frame-christmas-wreath": "wreath"
 };
 const frameArtOf = (frame) => (frame && FRAME_ART[frame.id]) || "";
 const fdP = (r, a) => {
@@ -2902,218 +3005,259 @@ function fdAround(n, fn, off) {
 const fdStar = (cx, cy, s, fill, delay) =>
   `<path class="fd-twinkle" style="animation-delay:${delay || 0}s" fill="${fill}" d="M${cx} ${cy - s} Q${cx + s * .18} ${cy - s * .18} ${cx + s} ${cy} Q${cx + s * .18} ${cy + s * .18} ${cx} ${cy + s} Q${cx - s * .18} ${cy + s * .18} ${cx - s} ${cy} Q${cx - s * .18} ${cy - s * .18} ${cx} ${cy - s}Z"/>`;
 const fdGem = (cx, cy, s, fill) =>
-  `<polygon points="${cx},${cy - s} ${cx + s * .72},${cy} ${cx},${cy + s} ${cx - s * .72},${cy}" fill="${fill}" stroke="rgba(255,255,255,.55)" stroke-width="1"/>`;
+  `<g><polygon points="${cx},${cy - s} ${cx + s * .72},${cy - s * .15} ${cx + s * .45},${cy + s} ${cx - s * .45},${cy + s} ${cx - s * .72},${cy - s * .15}" fill="${fill}" stroke="rgba(255,255,255,.75)" stroke-width=".9"/>` +
+  `<polygon points="${cx},${cy - s} ${cx + s * .72},${cy - s * .15} ${cx - s * .72},${cy - s * .15}" fill="rgba(255,255,255,.55)"/>` +
+  `<line x1="${cx}" y1="${cy - s}" x2="${cx}" y2="${cy + s}" stroke="rgba(255,255,255,.5)" stroke-width=".7"/></g>`;
 const fdHeart = (cx, cy, s, fill, cls) =>
-  `<g class="${cls || ""}"><path transform="translate(${cx - s} ${cy - s}) scale(${2 * s / 24})" fill="${fill}" stroke="rgba(0,0,0,.25)" stroke-width="1.4" d="M12 21s-8.2-5.6-10.1-10.2C.4 7.2 2.9 3.6 6.4 3.6c2 0 4 1.2 5.6 3.1 1.6-1.9 3.6-3.1 5.6-3.1 3.5 0 6 3.6 4.5 7.2C20.2 15.4 12 21 12 21Z"/></g>`;
-const fdCrown = (cx, cy, k) =>
+  `<g class="${cls || ""}"><path transform="translate(${cx - s} ${cy - s}) scale(${2 * s / 24})" fill="${fill}" stroke="rgba(0,0,0,.3)" stroke-width="1.3" d="M12 21s-8.2-5.6-10.1-10.2C.4 7.2 2.9 3.6 6.4 3.6c2 0 4 1.2 5.6 3.1 1.6-1.9 3.6-3.1 5.6-3.1 3.5 0 6 3.6 4.5 7.2C20.2 15.4 12 21 12 21Z"/>` +
+  `<ellipse cx="${cx - s * .38}" cy="${cy - s * .42}" rx="${s * .3}" ry="${s * .17}" fill="rgba(255,255,255,.75)" transform="rotate(-28 ${cx - s * .38} ${cy - s * .42})"/></g>`;
+/* Ornate crown: arches, points, jewel band, highlight sheen. */
+const fdCrown = (cx, cy, k, metal, gem, side) =>
   `<g transform="translate(${cx} ${cy}) scale(${k})">
-    <polygon points="-18,9 -14,-8 -6,2 0,-11 6,2 14,-8 18,9" fill="#fbbf24" stroke="#92400e" stroke-width="1.6" stroke-linejoin="round"/>
-    <rect x="-18" y="9" width="36" height="6" rx="2.5" fill="#f59e0b" stroke="#92400e" stroke-width="1.4"/>
-    <circle cx="-14" cy="-10" r="3" fill="#ffd54d"/><circle cx="0" cy="-13" r="3.4" fill="#ffd54d"/><circle cx="14" cy="-10" r="3" fill="#ffd54d"/>
-    <circle cx="-9" cy="12" r="2.4" fill="#dc2626"/><circle cx="0" cy="12" r="2.7" fill="#2563eb"/><circle cx="9" cy="12" r="2.4" fill="#059669"/>
+    <path d="M-21 11 L-25 -13 L-12 -2 L-6 -20 L0 -5 L6 -20 L12 -2 L25 -13 L21 11Z" fill="${metal}" stroke="rgba(60,32,0,.85)" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M-21 11 L-25 -13 L-12 -2 L-6 -20 L0 -5 L0 11Z" fill="rgba(255,255,255,.28)"/>
+    <path d="M-16 8 Q0 -14 16 8" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="1.6"/>
+    <rect x="-21" y="11" width="42" height="7.5" rx="3.2" fill="${metal}" stroke="rgba(60,32,0,.85)" stroke-width="1.5"/>
+    <rect x="-21" y="11" width="42" height="2.6" rx="1.3" fill="rgba(255,255,255,.45)"/>
+    <circle cx="-25" cy="-15" r="3.4" fill="${metal}" stroke="rgba(60,32,0,.7)"/><circle cx="-6" cy="-22" r="3.6" fill="${metal}" stroke="rgba(60,32,0,.7)"/>
+    <circle cx="6" cy="-22" r="3.6" fill="${metal}" stroke="rgba(60,32,0,.7)"/><circle cx="25" cy="-15" r="3.4" fill="${metal}" stroke="rgba(60,32,0,.7)"/>
+    ${fdGem(0, -3, 6, gem)}${fdGem(-13, 14.7, 3.4, side || gem)}${fdGem(13, 14.7, 3.4, side || gem)}
+    <circle cx="0" cy="14.7" r="3" fill="${gem}" stroke="rgba(255,255,255,.7)"/>
   </g>`;
-
-/* Flaming royal art helpers (v19z9): purple/red flame ring, dark
-   feather wings, gold chain + trident — original HeyChum SVG. */
-const fdFlameRing = (n, r, cols) => {
-  const flame = "M0 -11 C4.6 -5 6.4 -1 5 3.6 C3.8 8 -3.8 8 -5 3.6 C-6.4 -1 -4.6 -5 0 -11Z";
-  return fdAround(n, (a, i) => { const pt = fdP(r, a);
-    return `<g transform="translate(${pt[0]} ${pt[1]}) rotate(${a + 90})"><g class="fd-flicker" style="animation-delay:${-i * .14}s">` +
-      `<path d="${flame}" fill="${cols[i % cols.length]}" opacity=".95"/>` +
-      `<path d="${flame}" transform="scale(.52)" fill="#fde68a"/></g></g>`; });
-};
-const fdDarkWing = (side) => {
-  // Layered dark feathers fanning out, purple/red tips, gold edge.
-  const rows = [
-    { y: 30, len: 34, ang: -38, fill: "#1e1033" },
-    { y: 40, len: 38, ang: -18, fill: "#2a1450" },
-    { y: 50, len: 39, ang: 2,   fill: "#1a0b2e" },
-    { y: 60, len: 35, ang: 22,  fill: "#33135c" },
-    { y: 69, len: 28, ang: 42,  fill: "#20093d" }
-  ];
-  const bx = side < 0 ? 30 : 70;
-  const feathers = rows.map((r, i) => {
-    const a = side < 0 ? 180 - r.ang : r.ang;
-    const L = r.len;
-    const d = `M0 0 C${L * .35} ${-7 - i} ${L * .8} ${-6} ${L} 0 C${L * .78} ${5.5} ${L * .35} ${6.5} 0 0Z`;
-    const tip = `M${L * .72} ${-3.4} C${L * .88} ${-2.4} ${L * .96} ${-1} ${L} 0 C${L * .94} ${2.2} ${L * .84} ${3.6} ${L * .72} ${3.8} C${L * .8} ${1.4} ${L * .8} ${-1.2} ${L * .72} ${-3.4}Z`;
-    return `<g transform="translate(${bx} ${r.y}) rotate(${a})">` +
-      `<path d="${d}" fill="${r.fill}" stroke="#7c3aed" stroke-width="1.1" stroke-linejoin="round"/>` +
-      `<path d="${tip}" fill="${i % 2 ? "#dc2626" : "#a855f7"}" opacity=".9"/>` +
-      `<path d="M3 0 L${L * .92} 0" stroke="rgba(250,204,21,.55)" stroke-width="1"/></g>`;
-  }).join("");
-  return `<g class="${side < 0 ? "fd-flap-l" : "fd-flap-r"}">${feathers}` +
-    `<ellipse cx="${bx}" cy="50" rx="4.2" ry="13" fill="#241040" stroke="#f59e0b" stroke-width="1.1"/></g>`;
-};
-const fdChain = () => {
+const fdLaurel = (fill, edge) => {
   let s = "";
-  for (let i = 0; i <= 10; i++) {
-    const a = 28 + i * 12.4, pt = fdP(45.5, a);
-    s += `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="3.6" ry="2.3" fill="none" stroke="#fbbf24" stroke-width="1.7" transform="rotate(${a + 90} ${pt[0]} ${pt[1]})"/>`;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 7; i++) {
+      const a = side < 0 ? 168 - i * 17 : 12 + i * 17;
+      const p = fdP(43, a);
+      s += `<g transform="translate(${p[0]} ${p[1]}) rotate(${a + (side < 0 ? 118 : 62)})">` +
+        `<path d="M0 0 Q7 -6.5 15 -4.5 Q9 3.5 0 0Z" fill="${fill}" stroke="${edge}" stroke-width=".9"/>` +
+        `<path d="M1.5 -.6 Q8 -3.4 13.5 -4" fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".8"/></g>`;
+    }
   }
   return s;
 };
-const fdTrident = (x, y, rot) =>
-  `<g transform="translate(${x} ${y}) rotate(${rot})" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" fill="none">` +
-  `<line x1="0" y1="-2" x2="0" y2="22"/><path d="M-7 -12 L-7 -3 Q-7 2 0 2 Q7 2 7 -3 L7 -12"/>` +
-  `<path d="M0 -16 L0 2"/><polygon points="-7,-17 -4.6,-11 -9.4,-11" fill="#fbbf24" stroke="none"/>` +
-  `<polygon points="0,-21 2.6,-14 -2.6,-14" fill="#fde68a" stroke="none"/>` +
-  `<polygon points="7,-17 9.4,-11 4.6,-11" fill="#fbbf24" stroke="none"/></g>`;
-const fdBigCrown = (cx, cy, k) =>
-  `<g transform="translate(${cx} ${cy}) scale(${k})">` +
-  `<path d="M-20 10 L-23 -12 L-11 -2 L-6 -18 L0 -4 L6 -18 L11 -2 L23 -12 L20 10Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.8" stroke-linejoin="round"/>` +
-  `<path d="M-20 10 L-23 -12 L-11 -2 L-6 -18 L0 -4 L6 -18 L11 -2 L23 -12 L20 10Z" fill="url(#fdGoldSheen)" opacity=".35"/>` +
-  `<rect x="-20" y="10" width="40" height="7" rx="3" fill="#d97706" stroke="#92400e" stroke-width="1.5"/>` +
-  `<circle cx="-23" cy="-14" r="3.2" fill="#fde68a"/><circle cx="-6" cy="-20" r="3.4" fill="#fde68a"/>` +
-  `<circle cx="6" cy="-20" r="3.4" fill="#fde68a"/><circle cx="23" cy="-14" r="3.2" fill="#fde68a"/>` +
-  `<polygon points="0,-9 4.4,-3 0,3.4 -4.4,-3" fill="#dc2626" stroke="#fecaca"/>` +
-  `<circle cx="-12" cy="13.5" r="2.7" fill="#dc2626"/><circle cx="0" cy="13.5" r="3" fill="#a855f7"/><circle cx="12" cy="13.5" r="2.7" fill="#dc2626"/></g>`;
+const fdWing = (side, cols, edge) => {
+  const bx = side < 0 ? 27 : 73;
+  const rows = [
+    { y: 24, len: 36, ang: -46 }, { y: 34, len: 42, ang: -27 },
+    { y: 45, len: 45, ang: -8 }, { y: 56, len: 42, ang: 12 },
+    { y: 66, len: 36, ang: 31 }, { y: 74, len: 28, ang: 48 }
+  ];
+  const feathers = rows.map((r, i) => {
+    const a = side < 0 ? 180 - r.ang : r.ang, L = r.len;
+    const d = `M0 0 C${L * .3} ${-9 - i} ${L * .78} ${-8} ${L} -1 C${L * .8} ${6.5} ${L * .34} ${8} 0 0Z`;
+    return `<g transform="translate(${bx} ${r.y}) rotate(${a})">` +
+      `<path d="${d}" fill="${cols[i % cols.length]}" stroke="${edge}" stroke-width="1.1" stroke-linejoin="round"/>` +
+      `<path d="M4 -1 Q${L * .55} ${-4.5} ${L * .94} -1.4" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1"/>` +
+      `<path d="M5 2.4 Q${L * .5} 4.6 ${L * .86} 2.2" fill="none" stroke="rgba(0,0,0,.28)" stroke-width="1"/></g>`;
+  }).join("");
+  return `<g class="${side < 0 ? "fd-flap-l" : "fd-flap-r"}">${feathers}` +
+    `<ellipse cx="${bx}" cy="50" rx="5" ry="15" fill="${cols[1]}" stroke="${edge}" stroke-width="1.2"/>` +
+    `<ellipse cx="${bx - side * 1.4}" cy="44" rx="1.8" ry="9" fill="rgba(255,255,255,.4)"/></g>`;
+};
+const fdFlameRing = (n, r, cols) => {
+  const flame = "M0 -12 C5.2 -5.4 7 -1 5.5 4 C4.2 8.8 -4.2 8.8 -5.5 4 C-7 -1 -5.2 -5.4 0 -12Z";
+  return fdAround(n, (a, i) => { const pt = fdP(r, a);
+    return `<g transform="translate(${pt[0]} ${pt[1]}) rotate(${a + 90})"><g class="fd-flicker" style="animation-delay:${-i * .13}s">` +
+      `<path d="${flame}" fill="${cols[i % cols.length]}" opacity=".96"/>` +
+      `<path d="${flame}" transform="scale(.56)" fill="#fff3b0" opacity=".95"/></g></g>`; });
+};
+const fdBow = (cx, cy, k, main, dark) =>
+  `<g transform="translate(${cx} ${cy}) scale(${k})">
+    <path d="M0 0 C-13 -11 -24 -8 -23 1 C-22 10 -11 10 0 2Z" fill="${main}" stroke="${dark}" stroke-width="1.4"/>
+    <path d="M0 0 C13 -11 24 -8 23 1 C22 10 11 10 0 2Z" fill="${main}" stroke="${dark}" stroke-width="1.4"/>
+    <path d="M-3 3 L-9 15 L-3.5 13 L0 17 L3.5 13 L9 15 L3 3Z" fill="${main}" stroke="${dark}" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M-19 -3 Q-11 -6 -4 -1 M19 -3 Q11 -6 4 -1" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.6"/>
+    <circle r="4.6" fill="${dark}"/><circle cx="-1.4" cy="-1.4" r="1.7" fill="rgba(255,255,255,.8)"/>
+  </g>`;
+const fdFlower = (cx, cy, s, petal, center, rose) => {
+  if (rose) return `<g><circle cx="${cx}" cy="${cy}" r="${s}" fill="${petal}" stroke="rgba(80,0,20,.55)"/>` +
+    `<path d="M${cx - s * .65} ${cy} a${s * .65} ${s * .65} 0 1 1 ${s * 1.3} 0 a${s * .42} ${s * .42} 0 1 0 -${s * .84} 0 a${s * .2} ${s * .2} 0 1 1 ${s * .4} 0" fill="none" stroke="${center}" stroke-width="${Math.max(1.2, s * .18)}"/>` +
+    `<ellipse cx="${cx - s * .35}" cy="${cy - s * .45}" rx="${s * .32}" ry="${s * .16}" fill="rgba(255,255,255,.55)" transform="rotate(-30 ${cx - s * .35} ${cy - s * .45})"/></g>`;
+  return `<g>${fdAround(5, (a) => {
+      const p = [cx + s * .62 * Math.cos(a * Math.PI / 180),
+        cy + s * .62 * Math.sin(a * Math.PI / 180)];
+      return `<path d="M0 ${-s * .72} Q${s * .52} ${-s * .3} ${s * .34} ${s * .34} Q0 ${s * .62} ${-s * .34} ${s * .34} Q${-s * .52} ${-s * .3} 0 ${-s * .72}Z" fill="${petal}" stroke="rgba(120,40,80,.45)" transform="translate(${p[0].toFixed(1)} ${p[1].toFixed(1)}) rotate(${a + 90})"/>`;
+    })}<circle cx="${cx}" cy="${cy}" r="${s * .3}" fill="${center}"/>` +
+    fdAround(5, (a) => { const p = [cx + s * .3 * Math.cos(a * Math.PI / 180),
+      cy + s * .3 * Math.sin(a * Math.PI / 180)];
+      return `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${s * .09}" fill="#fff7cc"/>`; }) + `</g>`;
+};
+const fdLion = (side) => {
+  // Original geometric lion head facing the avatar.
+  const cx = side < 0 ? 13 : 87, dir = side < 0 ? 1 : -1;
+  let mane = "";
+  for (let i = 0; i < 12; i++) {
+    const a = i * 30, t = a * Math.PI / 180;
+    mane += `<polygon points="${cx + 13.5 * Math.cos(t)},${46 + 15 * Math.sin(t)} ${cx + 20 * Math.cos(t + .24)},${46 + 22 * Math.sin(t + .24)} ${cx + 12 * Math.cos(t + .52)},${46 + 13.5 * Math.sin(t + .52)}" fill="${i % 2 ? "#b45309" : "#d97706"}" stroke="#713f12" stroke-width=".8"/>`;
+  }
+  return `<g>${mane}
+    <ellipse cx="${cx}" cy="46" rx="12.5" ry="14" fill="url(#fdGold)" stroke="#713f12" stroke-width="1.4"/>
+    <circle cx="${cx - 8}" cy="34" r="4" fill="#d97706" stroke="#713f12"/><circle cx="${cx + 8}" cy="34" r="4" fill="#d97706" stroke="#713f12"/>
+    <ellipse cx="${cx + dir * 3}" cy="52" rx="7.5" ry="6" fill="#fde68a"/>
+    <circle cx="${cx + dir * 4.5}" cy="42" r="1.9" fill="#451a03"/>
+    <path d="M${cx + dir * 8} 49 L${cx + dir * 11} 52 L${cx + dir * 7.5} 55Z" fill="#7c2d12"/>
+    <path d="M${cx + dir * 7} 56 Q${cx + dir * 4} 59 ${cx} 57" fill="none" stroke="#713f12" stroke-width="1.5"/>
+    <path d="M${cx - 7} 38 Q${cx} 33 ${cx + 7} 38" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="1.6"/>
+  </g>`;
+};
+const fdMoon = (cx, cy, s, fill) =>
+  `<g class="fd-float"><path d="M${cx + s * .72} ${cy - s} A${s} ${s} 0 1 0 ${cx + s * .72} ${cy + s} A${s * .8} ${s * .8} 0 1 1 ${cx + s * .72} ${cy - s}Z" fill="${fill}" stroke="rgba(120,80,0,.55)" stroke-width="1.2"/></g>`;
+const fdButterfly = (cx, cy, k, cols) =>
+  `<g class="fd-float" transform="translate(${cx} ${cy}) scale(${k})">
+    <ellipse cx="-8" cy="-5" rx="9" ry="6" fill="${cols[0]}" transform="rotate(-32 -8 -5)"/>
+    <ellipse cx="8" cy="-5" rx="9" ry="6" fill="${cols[0]}" transform="rotate(32 8 -5)"/>
+    <ellipse cx="-7" cy="6" rx="7" ry="5" fill="${cols[1]}" transform="rotate(28 -7 6)"/>
+    <ellipse cx="7" cy="6" rx="7" ry="5" fill="${cols[1]}" transform="rotate(-28 7 6)"/>
+    <ellipse cx="0" cy="1" rx="2.4" ry="9" fill="#312e81"/>
+    <path d="M-1 -8 Q-7 -15 -11 -15 M1 -8 Q7 -15 11 -15" fill="none" stroke="#312e81" stroke-width="1.6"/>
+    <circle cx="-8" cy="-5" r="2" fill="#fff"/><circle cx="8" cy="-5" r="2" fill="#fff"/>
+  </g>`;
+const fdRingDots = (r, n, cols, rad) => fdAround(n, (a, i) => {
+  const p = fdP(r, a);
+  return `<circle cx="${p[0]}" cy="${p[1]}" r="${rad || 2.2}" fill="${cols[i % cols.length]}" stroke="rgba(255,255,255,.65)" stroke-width=".7"/>`;
+}, -90 + 180 / n);
 
 function frameDecoSVG(art) {
   if (!art) return "";
   let body = "";
-  if (art === "rays") {
-    // Chum Gold: rotating sun rays + coin dots
-    body = `<g class="fd-spin">${fdAround(12, (a, i) =>
-      `<polygon points="${fdPts([fdP(38.5, a - 6.5), fdP(50, a), fdP(38.5, a + 6.5)])}" fill="${i % 2 ? "#f59e0b" : "#ffd54d"}" stroke="#b45309" stroke-width=".8"/>`)}</g>` +
-      fdAround(12, (a) => { const p = fdP(44.5, a);
-        return `<circle cx="${p[0]}" cy="${p[1]}" r="2" fill="#fff3b0"/>`; }, -75);
-  } else if (art === "moon") {
-    // Moon Silver: crescent moon, stars, dotted orbit
-    body = `<circle class="fd-spin-rev" cx="50" cy="50" r="44" fill="none" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 9.5"/>` +
-      `<g class="fd-float"><path fill-rule="evenodd" d="M53.5 23 a14.5 14.5 0 1 0 29 0 a14.5 14.5 0 1 0 -29 0 M64 19.5 a11.5 11.5 0 1 0 23 0 a11.5 11.5 0 1 0 -23 0" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/></g>` +
-      fdStar(16, 19, 7, "#f8fafc") + fdStar(8, 47, 5, "#cbd5e1", -.7) +
-      fdStar(24, 83, 6, "#f8fafc", -1.2) + fdGem(77, 79, 6, "#94a3b8") +
-      fdGem(50, 93.5, 5, "#e2e8f0");
-  } else if (art === "himalaya") {
-    // Himalaya Blue: snow peaks in front, prayer flags on top
-    const flagCols = ["#2563eb", "#f8fafc", "#dc2626", "#16a34a", "#facc15"];
-    body = `<path d="M${fdP(45, -155).join(" ")} A45 45 0 0 1 ${fdP(45, -25).join(" ")}" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="1.4"/>` +
-      `<g class="fd-float">${[-140, -115, -90, -65, -40].map((a, i) => {
-        const p = fdP(45, a);
-        return `<rect x="-4.8" y="-3.6" width="9.6" height="7.2" rx="1.2" fill="${flagCols[i]}" stroke="rgba(0,0,0,.3)" transform="translate(${p[0]} ${p[1]}) rotate(${a + 90})"/>`;
-      }).join("")}</g>` +
-      `<polygon points="10,82 27,57 43,84" fill="#1e40af" stroke="rgba(255,255,255,.4)"/>` +
-      `<polygon points="57,84 73,57 90,82" fill="#1d4ed8" stroke="rgba(255,255,255,.4)"/>` +
-      `<polygon points="30,88 50,59 70,88" fill="#2563eb" stroke="rgba(255,255,255,.5)"/>` +
-      `<polygon points="43.5,68.5 50,59 56.5,68.5 52.5,66 50,69 47.5,66" fill="#ffffff"/>` +
-      `<polygon points="22.5,64 27,57 31.5,64 28.8,62 27,64.5 25.2,62" fill="#e0f2fe"/>` +
-      `<polygon points="68.5,64 73,57 77.5,64 74.8,62 73,64.5 70.2,62" fill="#e0f2fe"/>`;
-  } else if (art === "ruby") {
-    // Ruby Heart: pulsing heart on top, faceted ruby gems around
-    body = fdAround(8, (a, i) => {
-        if (i === 0) return "";
-        const p = fdP(43.5, a);
-        return fdGem(p[0], p[1], i % 2 ? 5 : 6.2, i % 2 ? "#fb7185" : "#e11d48");
-      }) + fdHeart(50, 11, 10.5, "#f43f5e", "fd-pulse");
-  } else if (art === "neonsky") {
-    // Neon Sky: segmented neon arcs spinning opposite + lightning bolt
-    body = `<circle class="fd-spin-fast" cx="50" cy="50" r="43.5" fill="none" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" stroke-dasharray="36 16"/>` +
-      `<circle class="fd-spin-rev" cx="50" cy="50" r="48" fill="none" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="3 22"/>` +
-      `<path class="fd-pulse" d="M54 1 L42 15 L49.5 15 L45 27 L60 11 L52 11Z" fill="#facc15" stroke="#a16207" stroke-width="1.2" stroke-linejoin="round"/>`;
-  } else if (art === "rose") {
-    // Neon Rose: a rose flower with leaves + pink neon arc segments
-    const petals = fdAround(6, (a, i) => {
-      const p = [20 + 5.4 * Math.cos(a * Math.PI / 180),
-        19 + 5.4 * Math.sin(a * Math.PI / 180)];
-      return `<ellipse cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" rx="6.4" ry="4.4" fill="${i % 2 ? "#f43f5e" : "#fb7185"}" stroke="#881337" stroke-width=".9" transform="rotate(${a} ${p[0].toFixed(1)} ${p[1].toFixed(1)})"/>`;
-    });
-    body = `<circle class="fd-spin-rev" cx="50" cy="50" r="44" fill="none" stroke="#f472b6" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="24 18"/>` +
-      `<ellipse cx="7" cy="31" rx="6.5" ry="3.2" fill="#22c55e" transform="rotate(-38 7 31)"/>` +
-      `<ellipse cx="33" cy="8" rx="6.5" ry="3.2" fill="#16a34a" transform="rotate(-18 33 8)"/>` +
-      `<g class="fd-pulse">${petals}<circle cx="20" cy="19" r="4.6" fill="#be123c"/><circle cx="20" cy="19" r="2.2" fill="#fda4af"/></g>` +
-      fdHeart(84, 66, 5.5, "#f472b6") + fdHeart(66, 88, 4.5, "#fb7185");
-  } else if (art === "stardust") {
-    // Star Dust: twinkling stars on a dotted orbit
-    body = `<circle class="fd-spin" cx="50" cy="50" r="43" fill="none" stroke="#facc15" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1 8"/>` +
+  const G = "url(#fdGold)", P = "url(#fdPlat)", R = "url(#fdRose)",
+    V = "url(#fdViolet)", I = "url(#fdIce)";
+  if (art === "official") {
+    body = fdLaurel("#8a5200", "#f6c453") + fdRingDots(44.5, 12, ["#ff2e93", "#f6c453"], 2.4) +
+      `<g class="fd-float">${fdCrown(50, 13, 1.12, G, "#ff2e93", "#38bdf8")}</g>` +
+      `<g class="fd-pulse"><circle cx="50" cy="93" r="10" fill="#160b2e" stroke="url(#fdGold)" stroke-width="3"/>` +
+      `<text x="50" y="97.5" text-anchor="middle" font-size="10.5" font-weight="900" fill="#fde68a" font-family="Georgia,serif">HC</text></g>` +
+      fdStar(8, 28, 4.6, "#f9a8d4") + fdStar(92, 28, 4.6, "#fde68a", -.8);
+  } else if (art === "lion") {
+    body = fdLion(-1) + fdLion(1) + fdLaurel("#713f12", "#f59e0b") +
+      `<g class="fd-float">${fdCrown(50, 12, 1.18, G, "#dc2626", "#2563eb")}</g>` +
+      `<path d="M34 91 L50 84 L66 91 L62 99 L38 99Z" fill="#7f1d1d" stroke="url(#fdGold)" stroke-width="2"/>` +
+      fdGem(50, 92.5, 5, "#dc2626");
+  } else if (art === "midnightwing" || art === "purplewing") {
+    const cols = art === "purplewing"
+      ? ["#2a1450", "#4c1d95", "#6d28d9", "#33135c", "#7c3aed", "#241040"]
+      : ["#120826", "#241040", "#33135c", "#1a0b2e", "#4c1d95", "#0b0620"];
+    body = fdWing(-1, cols, "#c084fc") + fdWing(1, cols, "#c084fc") +
+      fdRingDots(44.5, 10, ["#c084fc", "#f6c453"], 2.1) +
+      `<g class="fd-float">${fdCrown(50, 12, 1.05, G, "#a855f7", "#dc2626")}</g>` +
+      fdGem(50, 94, 6.5, "#a855f7") + fdStar(14, 82, 4, "#e9d5ff") + fdStar(86, 82, 4, "#fde68a", -.7);
+  } else if (art === "platinumwing") {
+    body = fdWing(-1, ["#cbd5e1", "#eef4ff", "#94a7c4", "#f8fbff", "#aebfd8", "#dbe7f7"], "#7d90ad") +
+      fdWing(1, ["#cbd5e1", "#eef4ff", "#94a7c4", "#f8fbff", "#aebfd8", "#dbe7f7"], "#7d90ad") +
+      `<g class="fd-float">${fdCrown(50, 12, 1.02, P, "#38bdf8", "#818cf8")}</g>` +
+      fdGem(50, 94, 6, "#bae6fd") + fdStar(50, 3, 3.6, "#ffffff");
+  } else if (art === "angel") {
+    body = fdWing(-1, ["#ffffff", "#fef9c3", "#fde68a", "#fff7cc", "#f6c453", "#ffffff"], "#c9a227") +
+      fdWing(1, ["#ffffff", "#fef9c3", "#fde68a", "#fff7cc", "#f6c453", "#ffffff"], "#c9a227") +
+      `<ellipse class="fd-float" cx="50" cy="7" rx="15" ry="4.6" fill="none" stroke="url(#fdGold)" stroke-width="3.4"/>` +
+      `<ellipse cx="50" cy="7" rx="15" ry="4.6" fill="none" stroke="rgba(255,255,255,.8)" stroke-width="1"/>` +
+      fdStar(18, 84, 4.4, "#fff7cc") + fdStar(82, 84, 4.4, "#fde68a", -.7) + fdGem(50, 94, 5.5, "#fef9c3");
+  } else if (art === "demon") {
+    body = fdWing(-1, ["#1f0a12", "#450a0a", "#7f1d1d", "#2a0a18", "#991b1b", "#12030a"], "#ef4444") +
+      fdWing(1, ["#1f0a12", "#450a0a", "#7f1d1d", "#2a0a18", "#991b1b", "#12030a"], "#ef4444") +
+      `<path d="M31 18 C22 4 28 -4 38 4 C31 7 30 13 35 20Z" fill="#1f2937" stroke="#ef4444" stroke-width="1.6"/>` +
+      `<path d="M69 18 C78 4 72 -4 62 4 C69 7 70 13 65 20Z" fill="#1f2937" stroke="#ef4444" stroke-width="1.6"/>` +
+      `<g class="fd-float">${fdCrown(50, 14, .92, "url(#fdDemon)", "#ef4444", "#7c3aed")}</g>` +
+      fdFlameRing(10, 44, ["#dc2626", "#7c2d12", "#ef4444"]) + fdGem(50, 94, 6.5, "#dc2626");
+  } else if (art === "laurelcrown" || art === "champion" || art === "rubylaurel") {
+    const gem = art === "rubylaurel" ? "#dc2626" : "#dc2626";
+    body = fdLaurel(art === "rubylaurel" ? "#7f1d1d" : "#8a5200", "#f6c453") +
+      fdRingDots(44.5, 12, ["#f6c453", "#fff3b0"], 2) +
+      `<g class="fd-float">${fdCrown(50, 12, 1.14, G, gem, "#2563eb")}</g>` +
+      (art === "champion"
+        ? `<path d="M30 90 L50 83 L70 90 L65 99 L35 99Z" fill="url(#fdGold)" stroke="#713f12" stroke-width="1.6"/><path d="M50 86.5 l2.2 4.4 4.8.7 -3.5 3.4.8 4.8 -4.3-2.3 -4.3 2.3.8-4.8 -3.5-3.4 4.8-.7Z" fill="#fff7cc"/>`
+        : fdGem(50, 94, 6, gem));
+  } else if (art === "violetflame") {
+    body = fdFlameRing(18, 43.5, ["#38bdf8", "#7c3aed", "#ec4899", "#2563eb", "#a855f7"]) +
+      `<g class="fd-float">${fdCrown(50, 12, .98, V, "#38bdf8", "#ec4899")}</g>` +
+      fdGem(50, 94, 6, "#38bdf8") + fdStar(10, 30, 4.4, "#bae6fd") + fdStar(90, 30, 4.4, "#f0abfc", -.8);
+  } else if (art === "sunroyal" || art === "vipgold") {
+    body = `<g class="fd-spin-slow">${fdAround(16, (a, i) =>
+        `<polygon points="${fdPts([fdP(39, a - 5.5), fdP(i % 2 ? 47 : 51, a), fdP(39, a + 5.5)])}" fill="${i % 2 ? "#f59e0b" : "#fbbf24"}" stroke="#92400e" stroke-width=".8"/>`)}</g>` +
+      fdFlameRing(12, 43, ["#dc2626", "#f97316", "#f59e0b"]) +
+      `<g class="fd-float">${fdCrown(50, 11, 1.12, G, "#f97316", "#dc2626")}</g>` +
+      fdGem(50, 94, 6.5, "#f59e0b");
+  } else if (art === "bowheart" || art === "neonheart") {
+    const neon = art === "neonheart";
+    body = (neon ? `<path d="M50 96 C22 76 8 58 8 40 C8 22 24 12 38 20 C45 24 48 29 50 34 C52 29 55 24 62 20 C76 12 92 22 92 40 C92 58 78 76 50 96Z" fill="none" stroke="#ff2e93" stroke-width="3.4" class="fd-pulse"/>` +
+        `<path d="M50 96 C22 76 8 58 8 40 C8 22 24 12 38 20 C45 24 48 29 50 34 C52 29 55 24 62 20 C76 12 92 22 92 40 C92 58 78 76 50 96Z" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1"/>`
+      : fdRingDots(44.5, 14, ["#f9a8d4", "#fff1f7", "#ec4899"], 2.5)) +
+      fdBow(16, 22, .92, neon ? "#ff5cab" : "#f9a8d4", "#be185d") +
+      fdBow(84, 22, .92, neon ? "#ff5cab" : "#f9a8d4", "#be185d") +
+      `<g class="fd-float">${fdCrown(50, 10, .82, G, "#ec4899", "#f9a8d4")}</g>` +
+      fdHeart(50, 93, 8.5, neon ? "#ff2e93" : "#ec4899", "fd-pulse") +
+      fdHeart(10, 62, 5, "#f472b6") + fdHeart(90, 62, 5, "#f472b6");
+  } else if (art === "sakura" || art === "garden" || art === "rosegold" || art === "wreath") {
+    const rose = art === "rosegold";
+    const cols = art === "garden" || art === "wreath"
+      ? ["#ffffff", "#f9a8d4", "#fef9c3"] : rose ? ["#e11d48", "#fb7185", "#be123c"] : ["#fbcfe8", "#fff1f7", "#f9a8d4"];
+    body = fdAround(14, (a, i) => { const p = fdP(43.5, a);
+        return `<ellipse cx="${p[0]}" cy="${p[1]}" rx="7.4" ry="3.6" fill="${art === "sakura" ? "#86c98f" : "#2f7d3b"}" stroke="#14532d" stroke-width=".8" transform="rotate(${a + 62} ${p[0]} ${p[1]})"/>`; }) +
       fdAround(8, (a, i) => { const p = fdP(44, a);
-        return fdStar(p[0], p[1], i % 2 ? 5 : 7.5,
-          ["#facc15", "#ffffff", "#a5b4fc"][i % 3], -i * .35); });
-  } else if (art === "flames") {
-    // Golden Spark: flickering flame tongues all around
-    const flame = "M0 -10 C3.8 -4.5 5.4 -1 4.3 3.2 C3.2 7 -3.2 7 -4.3 3.2 C-5.4 -1 -3.8 -4.5 0 -10Z";
-    body = fdAround(12, (a, i) => { const p = fdP(42.5, a);
-      return `<g transform="translate(${p[0]} ${p[1]}) rotate(${a + 90})"><g class="fd-flicker" style="animation-delay:${-i * .18}s">` +
-        `<path d="${flame}" fill="${["#dc2626", "#f97316", "#f59e0b"][i % 3]}"/>` +
-        `<path d="${flame}" transform="scale(.55)" fill="#fde68a"/></g></g>`; });
+        return fdFlower(p[0], p[1], i % 2 ? 6.4 : 7.8, cols[i % 3], rose ? "#881337" : "#f59e0b", rose); }, -67.5) +
+      (art === "garden" ? fdButterfly(82, 16, .9, ["#38bdf8", "#a78bfa"]) : "") +
+      (art === "sakura" ? `<g class="fd-float">${fdCrown(50, 10, .78, R, "#ec4899", "#f9a8d4")}</g>` : "") +
+      (art === "wreath" ? fdBow(50, 91, .95, "#dc2626", "#7f1d1d") : fdGem(50, 94, 5.5, rose ? "#e11d48" : "#f472b6"));
+  } else if (art === "moonstar" || art === "vipsilver") {
+    body = `<circle class="fd-spin-rev" cx="50" cy="50" r="44.5" fill="none" stroke="${art === "vipsilver" ? "#cbd5e1" : "#f6c453"}" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="0.1 9.8"/>` +
+      fdMoon(76, 16, 13, art === "vipsilver" ? P : G) +
+      `<g class="fd-float">${fdCrown(38, 11, .86, art === "vipsilver" ? P : G, "#38bdf8", "#818cf8")}</g>` +
+      fdAround(7, (a, i) => { const p = fdP(44, a);
+        return fdStar(p[0], p[1], i % 2 ? 5 : 7, ["#ffffff", "#fde68a", "#bae6fd"][i % 3], -i * .3); }, -38) +
+      `<path d="M18 84 Q50 98 82 84 L78 94 Q50 104 22 94Z" fill="rgba(15,23,42,.75)" stroke="${art === "vipsilver" ? "#cbd5e1" : "#f6c453"}"/>` +
+      fdGem(50, 92, 5.5, "#bae6fd");
+  } else if (art === "icecrown" || art === "frostcrown" || art === "vipdiamond") {
+    body = fdAround(16, (a, i) =>
+        `<polygon points="${fdPts([fdP(38, a - 5), fdP(i % 2 ? 46.5 : 51.5, a), fdP(38, a + 5)])}" fill="${i % 2 ? "#ffffff" : "#bae6fd"}" stroke="#38bdf8" stroke-width="1"/>`) +
+      fdAround(8, (a, i) => { const p = fdP(44.5, a);
+        return fdGem(p[0], p[1], i % 2 ? 4.6 : 6, ["#a5f3fc", "#818cf8", "#f0abfc"][i % 3]); }, -67.5) +
+      `<g class="fd-float">${fdCrown(50, 11, 1.02, I, "#38bdf8", "#818cf8")}</g>` +
+      fdGem(50, 94, 7, "#67e8f9") + fdStar(12, 26, 4.4, "#ffffff") + fdStar(88, 26, 4.4, "#a5f3fc", -.8);
   } else if (art === "galaxy") {
-    // Galaxy Dream: tilted orbit ring with a ringed planet + stars
-    body = `<circle cx="50" cy="50" r="42" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-dasharray="14 10" class="fd-spin-rev"/>` +
-      `<g class="fd-spin-slow"><ellipse cx="50" cy="50" rx="42" ry="15.5" fill="none" stroke="#a78bfa" stroke-width="3" transform="rotate(-18 50 50)"/>` +
-      `<g transform="translate(89.9 37)"><circle r="6.2" fill="#38bdf8" stroke="#1d4ed8" stroke-width="1.4"/><ellipse rx="9.5" ry="3" fill="none" stroke="#f0abfc" stroke-width="2.4" transform="rotate(-18)"/></g></g>` +
-      fdStar(14, 24, 5.5, "#e9d5ff") + fdStar(84, 78, 5, "#f0abfc", -.8) +
-      fdStar(20, 80, 4.5, "#93c5fd", -1.4);
-  } else if (art === "frost") {
-    // Frost Snow: ice crystal spikes + a snowflake on top
-    body = fdAround(12, (a, i) =>
-      `<polygon points="${fdPts([fdP(38, a - 5), fdP(i % 2 ? 46 : 50.5, a), fdP(38, a + 5)])}" fill="${i % 2 ? "#ffffff" : "#bae6fd"}" stroke="#38bdf8" stroke-width="1"/>`) +
-      `<g class="fd-spin-slow" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">` +
-      [0, 60, 120].map(r =>
-        `<line x1="50" y1="2" x2="50" y2="18" transform="rotate(${r} 50 10)"/>`).join("") +
-      `</g><circle cx="50" cy="10" r="2.6" fill="#e0f2fe"/>`;
-  } else if (art === "crown") {
-    // King Crown v19z9: flaming gold crown, red/purple flame ring,
-    // dark-gold laurel, chain + ruby drop. Original HeyChum art.
-    body = fdFlameRing(16, 43, ["#7c3aed", "#dc2626", "#f97316", "#a855f7"]) +
-      [18, 48, 78, 102, 132, 162].map((a) => { const pt = fdP(41, a);
-        return `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="9" ry="4.2" fill="#3b1d05" stroke="#f59e0b" stroke-width="1.1" transform="rotate(${a + 58} ${pt[0]} ${pt[1]})"/>`;
-      }).join("") +
-      fdChain() +
-      `<g class="fd-float">${fdBigCrown(50, 15, 1.12)}</g>` +
-      fdGem(50, 94, 6.5, "#dc2626") +
-      fdStar(9, 30, 4.5, "#fde68a") + fdStar(91, 30, 4.5, "#f0abfc", -.9);
-  } else if (art === "wings") {
-    // Royal Wings v19z9: big dark wings, animated purple/red flame
-    // ring, gold crown, trident, gold chain, ruby. Own design.
-    body = fdFlameRing(18, 42.5, ["#7c3aed", "#dc2626", "#a855f7", "#f97316"]) +
-      fdDarkWing(-1) + fdDarkWing(1) +
-      fdTrident(88, 26, 24) +
-      fdChain() +
-      `<g class="fd-float">${fdBigCrown(50, 13, 1.02)}</g>` +
-      fdGem(50, 94.5, 7, "#dc2626") +
-      fdStar(16, 84, 4.2, "#fde68a") + fdStar(84, 84, 4.2, "#f0abfc", -.8) +
-      fdStar(50, 2.5, 3.6, "#ffffff", -.4);
-  } else if (art === "official") {
-    // HeyChum Official: premium gold/pink crown + star badge,
-    // gold laurel, pink gems — official look, no flames.
-    body = fdAround(12, (a, i) => { const p = fdP(44, a);
-        return i % 2 ? fdGem(p[0], p[1], 4.6, "#ec4899")
-                     : fdStar(p[0], p[1], 5, "#facc15", -i * .3); }) +
-      [25, 55, 85, 95, 125, 155].map((a) => { const pt = fdP(40.5, a);
-        return `<ellipse cx="${pt[0]}" cy="${pt[1]}" rx="8.6" ry="3.8" fill="#92400e" stroke="#facc15" stroke-width="1.1" transform="rotate(${a + 58} ${pt[0]} ${pt[1]})"/>`;
-      }).join("") +
-      `<g class="fd-float">${fdBigCrown(50, 14, 1.08)}</g>` +
-      `<g class="fd-pulse"><circle cx="50" cy="92" r="9.5" fill="#ff2e7e" stroke="#facc15" stroke-width="2.6"/>` +
-      fdStar(50, 92, 6, "#ffffff") + `</g>` +
-      fdStar(10, 28, 4.6, "#f9a8d4") + fdStar(90, 28, 4.6, "#fde68a", -.8);
-  } else if (art.startsWith("vip")) {
-    // Star VIP: prayer-flag arc + gold star, tier gems. Own design.
-    const flagCols = ["#2563eb", "#f8fafc", "#dc2626", "#16a34a", "#facc15"];
-    const gem = art === "vipdiamond" ? "#38bdf8"
-      : art === "vipgold" ? "#f59e0b" : "#cbd5e1";
-    body = `<path d="M${fdP(45, -155).join(" ")} A45 45 0 0 1 ${fdP(45, -25).join(" ")}" fill="none" stroke="rgba(250,204,21,.8)" stroke-width="1.6"/>` +
-      `<g class="fd-float">${[-140, -115, -90, -65, -40].map((ang, i) => {
-        const p = fdP(45, ang);
-        return `<rect x="-5" y="-3.8" width="10" height="7.6" rx="1.2" fill="${flagCols[i]}" stroke="rgba(0,0,0,.35)" transform="translate(${p[0]} ${p[1]}) rotate(${ang + 90})"/>`;
-      }).join("")}</g>` +
-      fdAround(8, (ang, i) => { const p = fdP(43.5, ang);
-        return i % 2 ? fdGem(p[0], p[1], 5, gem)
-          : fdStar(p[0], p[1], 5.5, "#facc15", -i * .3); }, -67.5) +
-      `<g class="fd-pulse"><circle cx="50" cy="92" r="9.5" fill="#1e1b4b" stroke="#facc15" stroke-width="2.6"/>` +
-      fdStar(50, 92, 6, "#fde68a") + `</g>`;
-  } else if (art === "wreath") {
-    // Winter Wreath: green leaves, red berries, bow at the bottom
-    body = fdAround(16, (a, i) => { const p = fdP(43.5, a);
-        return `<ellipse cx="${p[0]}" cy="${p[1]}" rx="7" ry="3.4" fill="${["#16a34a", "#15803d", "#22c55e"][i % 3]}" stroke="#14532d" stroke-width=".8" transform="rotate(${a + 62} ${p[0]} ${p[1]})"/>`; }) +
-      fdAround(8, (a) => { const p = fdP(45, a);
-        return `<circle class="fd-pulse" cx="${p[0]}" cy="${p[1]}" r="3" fill="#dc2626" stroke="#7f1d1d"/>`; }, -67.5) +
-      `<g class="fd-float"><polygon points="50,90 37,82 39,96" fill="#dc2626" stroke="#7f1d1d" stroke-linejoin="round"/>` +
-      `<polygon points="50,90 63,82 61,96" fill="#ef4444" stroke="#7f1d1d" stroke-linejoin="round"/>` +
-      `<circle cx="50" cy="90" r="4" fill="#b91c1c" stroke="#7f1d1d"/></g>`;
+    body = `<circle cx="50" cy="50" r="43" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-dasharray="15 10" class="fd-spin-rev"/>` +
+      `<g class="fd-spin-slow"><ellipse cx="50" cy="50" rx="44" ry="16" fill="none" stroke="#a78bfa" stroke-width="3.2" transform="rotate(-18 50 50)"/>` +
+      `<g transform="translate(91 36)"><circle r="6.6" fill="#38bdf8" stroke="#1d4ed8" stroke-width="1.4"/><ellipse rx="10.5" ry="3.2" fill="none" stroke="#f0abfc" stroke-width="2.6" transform="rotate(-18)"/></g></g>` +
+      `<g transform="translate(15 78)"><circle r="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6"/><path d="M-7 -2 a7.5 7.5 0 0 1 14 0 l0 4 -14 0Z" fill="#0ea5e9"/><ellipse cx="-2.5" cy="-3.5" rx="3.4" ry="1.8" fill="rgba(255,255,255,.85)" transform="rotate(-24)"/><rect x="-8" y="7" width="16" height="9" rx="4" fill="#e2e8f0" stroke="#94a3b8"/><circle cx="0" cy="11.5" r="2.4" fill="#ff2e93"/></g>` +
+      fdStar(16, 20, 5.5, "#e9d5ff") + fdStar(84, 80, 5, "#f0abfc", -.8) + fdStar(24, 88, 4.4, "#93c5fd", -1.3) +
+      `<g class="fd-float">${fdCrown(50, 9, .8, V, "#f472b6", "#38bdf8")}</g>`;
+  } else if (art === "geometric") {
+    const poly = (r, rot, stroke, w) => `<polygon points="${fdPts(fdAround(8, (a) => fdP(r, a + rot)).split(" ").length ? [0,1,2,3,4,5,6,7].map(i => fdP(r, rot + i * 45)) : [])}" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linejoin="round"/>`;
+    body = poly(47, -90, "url(#fdGold)", 3) + poly(42.5, -67.5, "#f6c453", 1.8) +
+      fdAround(8, (a) => { const p = fdP(47, a); return fdGem(p[0], p[1], 3.6, "#f6c453"); }) +
+      `<g class="fd-float">${fdCrown(50, 10, .9, G, "#111827", "#dc2626")}</g>` +
+      `<polygon points="50,84 60,94 50,104 40,94" fill="url(#fdGold)" stroke="#713f12"/>`;
+  } else if (art === "neongamer" || art === "cyber") {
+    body = `<circle class="fd-spin-fast" cx="50" cy="50" r="44" fill="none" stroke="#00e5ff" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="42 18"/>` +
+      `<circle class="fd-spin-rev" cx="50" cy="50" r="48.5" fill="none" stroke="#ff2e93" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="4 24"/>` +
+      (art === "neongamer"
+        ? `<g transform="translate(50 90)"><rect x="-19" y="-8" width="38" height="17" rx="8.5" fill="#0b1026" stroke="#00e5ff" stroke-width="2.4"/><path d="M-11 -2 v7 M-14.5 1.5 h7" stroke="#ff2e93" stroke-width="2.6" stroke-linecap="round"/><circle cx="9" cy="-1.5" r="2.4" fill="#facc15"/><circle cx="14" cy="3.5" r="2.4" fill="#22c55e"/></g>` +
+          `<polygon points="14,14 24,22 10,26" fill="none" stroke="#00e5ff" stroke-width="2.4"/><rect x="78" y="12" width="11" height="11" fill="none" stroke="#ff2e93" stroke-width="2.4" transform="rotate(18 83 17)"/>`
+        : `<path d="M50 0 L50 12 M14 22 L24 30 M86 22 L76 30" stroke="#38bdf8" stroke-width="2.6"/><circle cx="50" cy="3" r="3.4" fill="#e0f2fe"/><circle cx="12" cy="20" r="3" fill="#38bdf8"/><circle cx="88" cy="20" r="3" fill="#38bdf8"/>` +
+          fdGem(50, 94, 6, "#38bdf8")) +
+      fdStar(50, 8, 4.4, "#ffffff");
   }
   return body
-    ? `<svg class="frame-deco" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="fdGoldSheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#fde68a"/><stop offset="1" stop-color="#b45309"/></linearGradient></defs>${body}</svg>`
+    ? `<svg class="frame-deco" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs>` +
+      `<linearGradient id="fdGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff7cc"/><stop offset=".35" stop-color="#f6c453"/><stop offset=".62" stop-color="#b97a12"/><stop offset="1" stop-color="#ffe9a8"/></linearGradient>` +
+      `<linearGradient id="fdPlat" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#cbd5e1"/><stop offset=".7" stop-color="#7d90ad"/><stop offset="1" stop-color="#f8fbff"/></linearGradient>` +
+      `<linearGradient id="fdRose" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff1f7"/><stop offset=".45" stop-color="#f9a8d4"/><stop offset="1" stop-color="#be185d"/></linearGradient>` +
+      `<linearGradient id="fdViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset=".45" stop-color="#8b5cf6"/><stop offset="1" stop-color="#4c1d95"/></linearGradient>` +
+      `<linearGradient id="fdIce" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#a5f3fc"/><stop offset="1" stop-color="#0284c7"/></linearGradient>` +
+      `<linearGradient id="fdDemon" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7280"/><stop offset=".5" stop-color="#1f2937"/><stop offset="1" stop-color="#450a0a"/></linearGradient>` +
+      `</defs>${body}</svg>`
     : "";
+}
+/* v24z real image frames: detailed generated art (side flames,
+   wings, crown, gems), black removed to transparent WebP in
+   frames/. Hole is normalized to 50% of the square asset, so
+   CSS overlays it at 200% and the photo shows through. Frames
+   without image keep the v24y SVG art. */
+function frameDecoHTML(frame) {
+  if (frame && frame.image)
+    return `<img class="frame-deco frame-img" src="${esc(frame.image)}" alt="" loading="lazy" decoding="async" draggable="false">`;
+  return frameDecoSVG(frameArtOf(frame));
 }
 function avatarHTML(user, cls) {
   const color = safeColor(user && user.color);
@@ -3127,10 +3271,11 @@ function avatarHTML(user, cls) {
   const art = frameArtOf(frame);
   const frameCls = frame ? " has-frame" +
     (frame.effect ? " frame-effect-" + frame.effect : "") +
+    (frame.image ? " frame-has-img" : "") +
     (art ? " frame-art-" + art : "") : "";
   const frameStyle = frame
     ? `;--frame-gradient:${frameGradientCSS(frame)}` : "";
-  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${color}44${frameStyle}">${inner}${frameDecoSVG(art)}${dot}</div>`;
+  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${color}44${frameStyle}">${inner}${frameDecoHTML(frame)}${dot}</div>`;
 }
 function setAvatarEl(el, user) {
   if (!el || !user) return;
@@ -3139,9 +3284,10 @@ function setAvatarEl(el, user) {
   const art = frameArtOf(frame);
   el.innerHTML = (photo
     ? `<img class="avatar-photo" decoding="async" src="${photo}" alt="">`
-    : esc(user.avatar || "😀")) + frameDecoSVG(art);
+    : esc(user.avatar || "😀")) + frameDecoHTML(frame);
   el.style.background = safeColor(user.color) + "55";
   el.classList.toggle("has-frame", !!frame);
+  el.classList.toggle("frame-has-img", !!(frame && frame.image));
   ["glow", "sparkle", "royal"].forEach(e =>
     el.classList.toggle("frame-effect-" + e,
       !!frame && frame.effect === e));
@@ -3959,8 +4105,9 @@ async function notifyOwner(icon, title, body, type, extra) {
    refresh, hourly sweep, or a second device. */
 async function notifySelfOnce(key, icon, title, body, type, extra) {
   if (!myUid || !key) return false;
+  let entry = null; // v24w: catch below queues entry
   try {
-    const entry = notifEntry(icon, title, body, type, extra);
+    entry = notifEntry(icon, title, body, type, extra);
     entry.fromUid = (extra && extra.fromUid) || "";
     entry.fromName = (extra && extra.fromName) || "HeyChum";
     if (!entry.fromUid) {
@@ -4160,8 +4307,11 @@ function recordContestActivity(roomId, entry) {
   ref.set(rec).catch(() => {});
 }
 function recordMyContestActivity(entry) {
-  if (!myUid || !me || !currentRoom) return;
-  recordContestActivity(currentRoom.id, { ...entry, uid: myUid,
+  // v24w: explicit roomId/ts captured at bet time; switching
+  // room tab mid-flow must not credit another room's contest.
+  const roomId = entry.roomId || (currentRoom && currentRoom.id);
+  if (!myUid || !me || !roomId) return;
+  recordContestActivity(roomId, { ...entry, uid: myUid,
     username: me.username, country: me.country || "" });
 }
 async function writeUserLogOnce(uid, node, id, rec) {
@@ -4183,6 +4333,7 @@ async function writeUserLogOnce(uid, node, id, rec) {
 function recordGameLog(entry) {
   if (!myUid || !entry) return;
   recordMyContestActivity({ kind: "game", game: entry.game || "",
+    roomId: entry.roomId || "", ts: entry.ts || now(),
     coins: entry.contestCoins != null ? entry.contestCoins
       : Number(entry.bet) || 0,
     played: entry.contestPlayed != null ? entry.contestPlayed : 1,
@@ -5151,18 +5302,41 @@ async function openNotification(id) {
   }
 }
 async function markAllNotificationsRead() {
-  // v22m audit: "Mark all read" means every category, not only
-  // the tab currently open (badge stayed, looked broken).
-  const unread = myNotifications.filter(n => !n.read);
-  if (!unread.length) return toast("No unread notifications 🔔");
-  const updates = {};
-  unread.forEach(n => { updates[n.id + "/read"] = true; n.read = true; });
-  updateNotificationBadges();
-  renderNotifications();
+  // v24t: listener loads latest 100 only; loop older batches
+  // until no unread remain, never toast done early.
+  if (!myUid) return;
+  const uid = myUid;
+  let marked = 0;
   try {
-    await db.ref("users/" + myUid + "/notifications").update(updates);
-    toast("🔔 All notifications marked read");
-  } catch (e) { /* live listener will re-sync the true state */ }
+    for (let batch = 0; batch < 20; batch++) {
+      const snap = await db.ref("users/" + uid + "/notifications")
+        .orderByChild("read").equalTo(false).limitToFirst(200)
+        .once("value");
+      if (uid !== myUid) return;
+      if (!snap.exists()) break;
+      const updates = {};
+      snap.forEach(ch => { updates[ch.key + "/read"] = true; });
+      if (!Object.keys(updates).length) break;
+      await db.ref("users/" + uid + "/notifications").update(updates);
+      marked += Object.keys(updates).length;
+      if (Object.keys(updates).length < 200) break;
+    }
+  } catch (e) {
+    // Fallback: at least loaded rows (old behaviour).
+    const unread = myNotifications.filter(n => !n.read);
+    if (unread.length) {
+      const updates = {};
+      unread.forEach(n => { updates[n.id + "/read"] = true; });
+      await db.ref("users/" + uid + "/notifications")
+        .update(updates).catch(() => {});
+      marked = unread.length;
+    }
+  }
+  if (uid !== myUid) return;
+  myNotifications.forEach(n => { n.read = true; });
+  updateNotificationBadges(); renderNotifications();
+  toast(marked ? "🔔 All notifications marked read"
+    : "No unread notifications 🔔");
 }
 /* Coins wallet categories (owner sample idea, HeyChum design):
    category selector maps to our coinHistory types. Contest /
@@ -5759,6 +5933,13 @@ async function submitProfileCompletion() {
   if (!user || !myUid || user.uid !== myUid)
     return authError("complete-error",
       "Please sign in again to finish signup.");
+  if (me && me.needsProfileCompletion === false && me.dob) {
+    try { await enterApp(user); } catch(e) {
+      enterAppFailedUid = myUid;
+      authError("complete-error","Signup saved. Tap Finish again to enter HeyChum.");
+    }
+    return;
+  }
   profileCompletionBusy = true;
   const btn = $("complete-btn");
   if (btn) btn.disabled = true;
@@ -5808,9 +5989,20 @@ async function submitProfileCompletion() {
       ? "✅ Signup finished. Welcome to HeyChum! 🪙 +" +
         fmtCredits(WELCOME_CREDITS) + " welcome coins"
       : "✅ Signup finished. Welcome coins are queued and will arrive shortly.");
-    await enterApp(user);
+    try { await enterApp(user); }
+    catch (e2) {
+      // v24t: DOB already saved; retry must only re-enter,
+      // re-saving is rules-denied once flag is cleared.
+      enterAppFailedUid = myUid;
+      authError("complete-error",
+        "Signup saved. Tap Finish again to enter HeyChum.");
+    }
   } catch (e) {
-    authError("complete-error",
+    if (me && me.needsProfileCompletion === false) {
+      enterAppFailedUid = myUid;
+      authError("complete-error",
+        "Signup saved. Tap Finish again to enter HeyChum.");
+    } else authError("complete-error",
       "Could not save. Check your connection and try again.");
   } finally {
     profileCompletionBusy = false;
@@ -6198,7 +6390,7 @@ async function enterApp(user) {
     // prefix used to fail the write and loop login forever),
     // never land on a reserved name, retry suffix on collision.
     let base = (user.email || "user").split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase().slice(0, 20) || "user";
-    if (base.length < 7) base = (base + "_chum" + myUid.slice(0, 4).toLowerCase()).slice(0, 20);
+    if (base.length < 7) base = (base + "_chum" + enterUid.slice(0, 4).toLowerCase()).slice(0, 20);
     const RESERVED_STUB = ["heychum","support","official","adminteam","moderator","founder"];
     // v24q: a username READ FAILURE is not "name is free".
     // Retry the same candidate; only a verified free/owned
@@ -6208,20 +6400,21 @@ async function enterApp(user) {
     for (let attempt = 0; attempt < 16 && !stubNameVerified; attempt++) {
       if (RESERVED_STUB.includes(base))
         base = (base.slice(0, 11) + "_" +
-          myUid.slice(0, 8).toLowerCase()).slice(0, 20);
+          enterUid.slice(0, 8).toLowerCase()).slice(0, 20);
       const baseSnap = await db.ref("usernames/" + base).once("value")
         .catch(() => null);
+      if (staleEnter()) return; // v24u: never write for next account
       if (!baseSnap) {
         if (++stubReadFails >= 5) break;
         await sleep(400);
         continue;
       }
       if (!baseSnap.exists() ||
-          (baseSnap.val() || {}).uid === myUid) {
+          (baseSnap.val() || {}).uid === enterUid) {
         stubNameVerified = true; break;
       }
       base = (base.slice(0, 10) + "_" +
-        myUid.slice(0, 6).toLowerCase() + attempt +
+        enterUid.slice(0, 6).toLowerCase() + attempt +
         Math.random().toString(36).slice(2, 5)).slice(0, 20);
     }
     if (!stubNameVerified) {
@@ -6243,23 +6436,26 @@ async function enterApp(user) {
       createdAt: serverNow(), lastSeen: now(), online: true,
       lastSpin: ""
     };
+    if (staleEnter()) return;
     const recUpdates = {};
-    recUpdates["users/" + myUid] = { ...me,
+    recUpdates["users/" + enterUid] = { ...me,
       createdAt: firebase.database.ServerValue.TIMESTAMP };
-    recUpdates["usernames/" + base] = { uid: myUid, email: user.email || "" };
+    recUpdates["usernames/" + base] = { uid: enterUid, email: user.email || "" };
     await db.ref().update(recUpdates);
+    if (staleEnter()) return;
   } else {
     me = snap.val();
     if (me.username) {
       const mapSnap = await db.ref("usernames/" + me.username)
         .once("value").catch(() => null);
+      if (staleEnter()) return;
       if (mapSnap && !mapSnap.exists())
         await db.ref("usernames/" + me.username)
-          .set({ uid: myUid, email: user.email || me.email || "" })
+          .set({ uid: enterUid, email: user.email || me.email || "" })
           .catch(() => {});
       else if (mapSnap && mapSnap.exists() &&
           (mapSnap.val() || {}).uid &&
-          (mapSnap.val() || {}).uid !== myUid &&
+          (mapSnap.val() || {}).uid !== enterUid &&
           typeof hcLogWriteFailure === "function")
         // v24q: mapping points at another account. Detect and
         // log only — never steal/overwrite the mapping here.
@@ -6274,27 +6470,30 @@ async function enterApp(user) {
   if (user.email && me.email &&
       user.email.toLowerCase() !== String(me.email).toLowerCase()) {
     const syncUpdates = {};
-    syncUpdates["users/" + myUid + "/email"] = user.email;
-    syncUpdates["users/" + myUid + "/emailChangedAt"] =
+    syncUpdates["users/" + enterUid + "/email"] = user.email;
+    syncUpdates["users/" + enterUid + "/emailChangedAt"] =
       firebase.database.ServerValue.TIMESTAMP;
-    syncUpdates["users/" + myUid + "/emailVerified"] = !!user.emailVerified;
-    syncUpdates["users/" + myUid + "/pendingEmail"] = null;
-    syncUpdates["users/" + myUid + "/pendingEmailSetAt"] = null;
-    syncUpdates["users/" + myUid + "/pendingEmailSetBy"] = null;
+    syncUpdates["users/" + enterUid + "/emailVerified"] = !!user.emailVerified;
+    syncUpdates["users/" + enterUid + "/pendingEmail"] = null;
+    syncUpdates["users/" + enterUid + "/pendingEmailSetAt"] = null;
+    syncUpdates["users/" + enterUid + "/pendingEmailSetBy"] = null;
     if (me.username) {
       // v24q: only touch mapping if it points at this account,
       // else whole multi-path update is denied and profile
       // email never syncs.
       const mapCheck = await db.ref("usernames/" + me.username + "/uid")
         .once("value").catch(() => null);
-      if (mapCheck && mapCheck.val() === myUid) {
+      if (staleEnter()) return;
+      if (mapCheck && mapCheck.val() === enterUid) {
         syncUpdates["usernames/" + me.username + "/email"] =
           user.email;
         syncUpdates["usernames/" + me.username + "/pendingEmail"] = null;
       }
     }
+    if (staleEnter()) return;
     try {
       await db.ref().update(syncUpdates);
+      if (staleEnter()) return;
       me.email = user.email;
       me.emailChangedAt = serverNow();
       me.emailVerified = !!user.emailVerified;
@@ -6307,7 +6506,7 @@ async function enterApp(user) {
       // needsEmailVerification gates an unverified new email
       // below; next login retries this sync.
       if (typeof hcLogWriteFailure === "function")
-        hcLogWriteFailure("email-sync", "users/" + myUid, e);
+        hcLogWriteFailure("email-sync", "users/" + enterUid, e);
     }
   }
   me.friends = me.friends || {};
@@ -6504,6 +6703,8 @@ async function enterApp(user) {
 
 function leaveApp() {
   hideThemeToast();
+  if (typeof clearAdManagerDom === "function") clearAdManagerDom(); // v24u
+  if (typeof clearAdBookingDom === "function") clearAdBookingDom(); // v24x
   // v24n: shared device — no composer drafts survive logout.
   Object.keys(chatDrafts).forEach(k => delete chatDrafts[k]);
   Object.keys(commentDrafts).forEach(k => delete commentDrafts[k]);
@@ -6536,6 +6737,8 @@ function leaveApp() {
     if (typeof pickedColor !== "undefined") pickedColor = null;
     if (typeof sellersFilter !== "undefined") sellersFilter.q = "";
     if (typeof storeGiftSearch !== "undefined") storeGiftSearch = "";
+    if (typeof clearStoreGiftImageDom === "function")
+      clearStoreGiftImageDom(); // v24w shared device
     if (typeof coinBizDetailQuery !== "undefined")
       coinBizDetailQuery = "";
     if (typeof pendingGiftCommand !== "undefined")
@@ -6548,6 +6751,12 @@ function leaveApp() {
   if (typeof streakCheckInFlight !== "undefined") streakCheckInFlight = false;
   if (typeof contestSweepInFlight !== "undefined") contestSweepInFlight = false;
   if (typeof dailyPollClaimInFlight !== "undefined") dailyPollClaimInFlight = false;
+  if (typeof spinBusy !== "undefined") spinBusy = false; // v24t
+  // v24u: next account must not inherit a stuck game/poll busy.
+  if (typeof gameBusy !== "undefined") gameBusy = false;
+  if (typeof botBusy !== "undefined") botBusy = false;
+  if (typeof dailyPollBusy !== "undefined") dailyPollBusy = false;
+  dailyPollPastClaimAt = 0;
   enterAppGen++; // stale enterApp for old account aborts
   if (typeof coinBizLiveStarted !== "undefined") coinBizLiveStarted = false;
   if (typeof coinBizLiveRefs !== "undefined") {
@@ -6564,7 +6773,7 @@ function leaveApp() {
     try { multiIpAccountsRef.off(); } catch(e){} multiIpAccountsRef = null;
   }
   if (typeof clearMpinSession === "function") clearMpinSession();
-  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-new","mpin-confirm","mpin-answer","mpin-entry","mpin-forgot-answer","pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-new","mpin-confirm","mpin-answer","mpin-entry","mpin-forgot-answer","pending-email-password","settings-pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
   { const eb = $("mpin-email-btn"); if (eb) eb.href = "#"; }
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
   document.body.classList.remove("app-open");
@@ -7226,7 +7435,12 @@ function saveViewState(panelOverride) {
       : view === "announcements" ? announcementsReturnView
       : view === "winner-wall" ? winnerWallReturnView
       : view === "settings" ? settingsReturnView
+      : view === "profile" ? profileReturnView
+      : view === "notifications" ? notificationsReturnView
       : null,
+    returnChatKey: view === "profile" ? profileReturnChatKey
+      : view === "notifications" ? notificationsReturnChatKey
+      : view === "contests" ? contestsReturnChatKey : "",
     playLane: view === "chatrooms" && railPlayLane,
     ts: now()
   };
@@ -7335,6 +7549,15 @@ async function restoreViewState() {
       sellersReturnView = s.returnView;
     if (s.view === "events" && tabs.includes(s.returnView))
       eventsReturnView = s.returnView;
+    if (s.view === "profile" && tabs.includes(s.returnView)) {
+      profileReturnView = s.returnView;
+      profileReturnChatKey = s.returnChatKey || "";
+    }
+    if (s.view === "notifications" && tabs.includes(s.returnView)) {
+      notificationsReturnView = s.returnView;
+      notificationsReturnChatKey = s.returnChatKey || "";
+    }
+    if (s.view === "contests") contestsReturnChatKey = s.returnChatKey || "";
     if (tabs.includes(s.returnView)) {
       if (s.view === "contests") contestsReturnView = s.returnView;
       if (s.view === "announcements") announcementsReturnView = s.returnView;
@@ -7658,15 +7881,52 @@ function renderDailyPoll() {
       voteDailyPoll(Number(btn.dataset.pollPick),
         btn.dataset.pollDate || "")));
 }
+let dailyPollPastClaimAt = 0, dailyPollPastClaimUid = "";
+async function claimPastDailyPollRewards(uid) {
+  // v24t: vote at 23:59 Nepal then close app = reward must
+  // not vanish at midnight. Idempotent ledger key per day.
+  // v24u: never burn the throttle on a failed/skewed check —
+  // wait for server time, throttle per uid only after every
+  // read verified, so a retry can still pay the 20,000.
+  if (!uid || uid !== myUid || !me || me.banned) return;
+  if (!hcServerOffsetReady) { watchServerOffsetEarly(); return; }
+  if (dailyPollPastClaimUid === uid &&
+      now() - dailyPollPastClaimAt < 3600000) return;
+  let allRead = true;
+  for (let back = 1; back <= 3; back++) {
+    const date = nepalDateStr(serverNow() - back * 86400000);
+    const snap = await db.ref("dailyPolls/" + date + "/votes/" + uid)
+      .once("value").catch(() => null);
+    if (uid !== myUid) return;
+    if (!snap) { allRead = false; continue; }
+    if (!snap.exists()) continue;
+    const v = snap.val();
+    const dayOk = !(v && typeof v === "object" && Number(v.at) > 0) ||
+      nepalDateStr(Number(v.at)) === date;
+    if (dayOk && pollPickOf(v) >= 0) {
+      const r = await claimDailyPollReward(date, uid)
+        .catch(() => "failed");
+      if (r === "failed") allRead = false;
+    }
+  }
+  if (allRead && uid === myUid) {
+    dailyPollPastClaimUid = uid;
+    dailyPollPastClaimAt = now();
+  }
+}
 function ensureDailyPollListener() {
   if (!me || !myUid) return;
   const date = nepalDateStr(serverNow());
   if (dailyPollRef && dailyPollUid === myUid && dailyPollDate === date) {
+    // v24u: same-date re-entry still retries a stranded
+    // past-day reward (throttle inside guards repeats).
+    claimPastDailyPollRewards(myUid).catch(() => {});
     renderDailyPoll(); scheduleDailyPollRollover(); return;
   }
   stopDailyPollListener();
   dailyPollUid = myUid; dailyPollDate = date;
   const uid = myUid;
+  claimPastDailyPollRewards(uid).catch(() => {});
   dailyPollRef = db.ref("dailyPolls/" + date + "/votes");
   const ref = dailyPollRef;
   ref.on("value", snap => {
@@ -8215,6 +8475,18 @@ let luckyReturnView = "menu";
 let sellersReturnView = "menu";
 let contestsReturnView = "menu", announcementsReturnView = "menu";
 let winnerWallReturnView = "menu", settingsReturnView = "menu";
+let profileReturnView = "menu", notificationsReturnView = "feed";
+let profileReturnChatKey = "", notificationsReturnChatKey = "";
+let contestsReturnChatKey = "";
+let suppressReturnCapture = false; // v24x: Back/return nav
+/* v24x: Back/return navigation must not recapture the view
+   being left as the destination's return target (Profile <->
+   Notifications loop). Flag is synchronous + finally-cleared. */
+function goBackView(name) {
+  const prev = suppressReturnCapture;
+  suppressReturnCapture = true;
+  try { showView(name); } finally { suppressReturnCapture = prev; }
+}
 /* Panels/modals sit BELOW the header (z160) and bottom tab bar
    (z170), so ☰ / HeyChum logo / 🔔 / coin pill / bottom tabs stay
    visible and tappable while a panel is open. Every navigation
@@ -8253,7 +8525,7 @@ function closeModalLayer(top) {
 /* v24k Android Back map for views without a menu-back button. */
 function backTargetForView(view) {
   return { pm: "friends", room: "chatrooms",
-    peoples: "friends" }[view] || "";
+    peoples: "menu" }[view] || "";
 }
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -8272,16 +8544,16 @@ document.addEventListener("keydown", (e) => {
     if (["INPUT","TEXTAREA","SELECT"].includes(tag)) {
       if (e.target && e.target.blur) e.target.blur();
       const mapped0 = backTargetForView(currentViewName);
-      if (mapped0) showView(mapped0);
+      if (mapped0) goBackView(mapped0);
       return;
     }
     const mapped = backTargetForView(currentViewName);
-    if (mapped) { showView(mapped); return; }
+    if (mapped) { goBackView(mapped); return; }
     const back = document.querySelector(
       "#view-" + currentViewName + " .menu-back");
     if (back && currentViewName !== "feed") { back.click(); return; }
     if (currentViewName && currentViewName !== "feed")
-      showView("feed");
+      goBackView("feed");
     return;
   }
   const top = open.slice().sort((a, b) =>
@@ -8318,12 +8590,12 @@ window.addEventListener("popstate", () => {
   if (currentViewName && currentViewName !== "feed") {
     // v24k: pm -> friends, room -> chatrooms, peoples -> friends
     const mapped = backTargetForView(currentViewName);
-    if (mapped) showView(mapped);
+    if (mapped) goBackView(mapped);
     else {
       const back = document.querySelector(
         "#view-" + currentViewName + " .menu-back");
       if (back) back.click();
-      else showView("feed");
+      else goBackView("feed");
     }
     armBackGuard(); return;
   }
@@ -8372,7 +8644,7 @@ function scrollViewTop(name) {
 function syncRailActive(name) {
   const meViews = ["menu","profile","user-profile",
     "coin-history","buy-coins","store","vip",
-    "lucky-draw","sellers","leaderboard","contests",
+    "lucky-draw","sellers","leaderboard","contests","notifications",
     "announcements","events","winner-wall","settings"];
   const activeId = name === "feed" ? "feed"
     : name === "chatrooms" ? (railPlayLane ? "play" : "chatrooms")
@@ -8396,22 +8668,49 @@ function openPlayLane() {
   scrollViewTop("chatrooms");
 }
 function showView(name) {
+  const fromView = currentViewName; // v24x: before overwrite
   hideThemeToast(); // navigation never shows/carries a theme toast
   if (name !== "settings" && document.activeElement &&
       document.activeElement.closest &&
       document.activeElement.closest("#settings-theme-picker"))
     document.activeElement.blur();
   // v24f: Back returns where user came from, not always Menu.
-  if (currentViewName && currentViewName !== name &&
-      !["room","pm"].includes(currentViewName)) {
-    if (name === "contests") contestsReturnView = currentViewName;
-    if (name === "announcements") announcementsReturnView = currentViewName;
-    if (name === "winner-wall") winnerWallReturnView = currentViewName;
-    if (name === "settings") settingsReturnView = currentViewName;
+  if (currentViewName && currentViewName !== name && !restoringView &&
+      !suppressReturnCapture) {
+    // v24u: capture return incl. chat tab for every entry path
+    // (menu card, notification tap, room contest popup, search),
+    // not only the dedicated openers.
+    const fromChat = ["room","pm"].includes(currentViewName)
+      ? activeChatTabKey : "";
+    if (name === "contests") {
+      contestsReturnView = currentViewName;
+      contestsReturnChatKey = fromChat;
+    }
+    if (name === "profile") {
+      profileReturnView = currentViewName;
+      profileReturnChatKey = fromChat;
+    }
+    if (name === "notifications") {
+      notificationsReturnView = currentViewName;
+      notificationsReturnChatKey = fromChat;
+    }
+    if (!fromChat) {
+      if (name === "announcements") announcementsReturnView = currentViewName;
+      if (name === "winner-wall") winnerWallReturnView = currentViewName;
+      if (name === "settings") settingsReturnView = currentViewName;
+    }
   }
   closeAllModals();
   currentViewName = name;
   VIEWS.forEach(v => $("view-" + v).classList.toggle("hidden", v !== name));
+  // v24x: Android/Escape Back from a room lands in its own
+  // lane: game room -> Play, normal room -> Rooms (and Play
+  // memory cleared, so it cannot resurrect for a normal room).
+  if (name === "chatrooms" && suppressReturnCapture &&
+      fromView === "room") {
+    railPlayLane = !!(currentRoom && currentRoom.kind === "game");
+    lastRoomsLanePlay = railPlayLane;
+  }
   if (name === "chatrooms" && !railPlayLane && lastRoomsLanePlay &&
       ["menu","notifications","profile","user-profile"].includes(
         showView._from || "")) railPlayLane = true;
@@ -8719,6 +9018,7 @@ function renderMe() {
     if (adEdit) adEdit.classList.add("hidden");
     const adManage = $("ad-banner-manage");
     if (adManage) adManage.classList.add("hidden");
+    if (typeof clearAdManagerDom === "function") clearAdManagerDom();
     const adContact = $("ad-banner-contact");
     if (adContact && !$("ad-banner-modal").classList.contains("hidden")) {
       adContact.classList.remove("hidden");
@@ -8824,10 +9124,21 @@ function closeMenu() {
   if (menuReturnChatKey && activateChatTab(menuReturnChatKey)) return;
   const back = VIEWS.includes(menuReturnView) && menuReturnView !== "menu"
     ? menuReturnView : "feed";
-  showView(back);
+  goBackView(back);
+}
+function closeReturnView(view, back, chatKey) {
+  if (currentViewName !== view) return;
+  if (chatKey && activateChatTab(chatKey)) return;
+  if (back === "room") return goBackView("chatrooms");
+  if (back === "pm") return goBackView("friends");
+  goBackView(VIEWS.includes(back) && back !== view ? back : "menu");
 }
 function openOwnProfile() {
   userNavSeq++;
+  if (currentViewName !== "profile") {
+    profileReturnChatKey = ["room","pm"].includes(currentViewName) ? activeChatTabKey : "";
+    profileReturnView = currentViewName || "menu";
+  }
   showView("profile");
   scrollViewTop();
 }
@@ -8839,6 +9150,10 @@ function openNotifications() {
   // login/hourly), then force-refresh from the database in
   // case the live listener missed/errored.
   notifTab = "everything";
+  if (currentViewName !== "notifications") {
+    notificationsReturnChatKey = ["room","pm"].includes(currentViewName) ? activeChatTabKey : "";
+    notificationsReturnView = currentViewName || "feed";
+  }
   showView("notifications");
   scrollViewTop();
   (async () => {
@@ -8862,7 +9177,16 @@ function menuAction(action) {
     "become-merchant","help","about"].includes(action);
   if (!modalOnly) closeMenu();
   if (["feed", "chatrooms", "friends", "notifications", "peoples", "profile"].includes(action)) {
-    showView(action);
+    // v24u: entered from Menu — Back returns to Menu, even
+    // though closeMenu() already moved the current view.
+    if (action === "profile") {
+      profileReturnView = "menu"; profileReturnChatKey = "";
+      showView("profile");
+    } else if (action === "notifications") {
+      notificationsReturnView = "menu";
+      notificationsReturnChatKey = "";
+      openNotifications();
+    } else showView(action);
   } else if (action === "create-room") {
     // v19x: no menu entry; rooms are created from the Rooms tab.
     if (isStaff()) openCreateRoom();
@@ -8989,7 +9313,7 @@ function filterMenuSearch() {
     [["friends","friend"], "🤝 Open Friends ›",
      () => showView("friends")],
     [["notifications","notification"], "🔔 Open Notifications ›",
-     () => showView("notifications")],
+     () => { notificationsReturnView = "menu"; notificationsReturnChatKey = ""; openNotifications(); }],
     [["rooms","room"], "💬 Open Rooms ›",
      () => showView("chatrooms")]
   ];
@@ -9230,6 +9554,35 @@ function stopContestListener() {
 let adBannersRef = null, adBannerRefs = [], adBannersUid = "", adBannerItems = [];
 let adEditingId = "", adPhotoData = "";
 const canManageAds = () => isFounder() || isStaffRole();
+// v24u: shared device — manager DOM (queue/report/form) must
+// not survive role loss or logout for Admin/normal to inspect.
+function clearAdManagerDom() {
+  ["ad-banner-list","ad-booking-queue","ad-report-summary",
+   "ad-report-list"].forEach(id => {
+     const el = $(id); if (el) el.innerHTML = ""; });
+  ["ad-title","ad-subtitle","ad-link","ad-contact","ad-advertiser"]
+    .forEach(id => { const el = $(id); if (el) el.value = ""; });
+  const prev = $("ad-banner-preview");
+  if (prev) { prev.removeAttribute("src"); prev.classList.add("hidden"); }
+  adEditingId = ""; adPhotoData = "";
+}
+/* v24x: ad booking draft/photo + my-bookings/team DOM are the
+   advertiser's own data: clear ONLY on logout/leaveApp, never
+   in clearAdManagerDom (that runs on profile paint and would
+   wipe a draft the user is still writing). */
+function clearAdBookingDom() {
+  ["ad-booking-advertiser","ad-booking-title",
+   "ad-booking-subtitle","ad-booking-link","ad-booking-note"]
+    .forEach(id => { const el = $(id); if (el) el.value = ""; });
+  const pkg = $("ad-booking-package"); if (pkg) pkg.value = "7";
+  const file = $("ad-booking-input"); if (file) file.value = "";
+  ["ad-my-bookings","ad-team-list"].forEach(id => {
+    const el = $(id); if (el) el.innerHTML = ""; });
+  if (typeof adBookingPhotoData !== "undefined")
+    adBookingPhotoData = "";
+  if (typeof paintAdBookingPhoto === "function")
+    paintAdBookingPhoto();
+}
 const AD_MAX_ROTATE = 5, AD_ROTATE_MS = 6000;
 let adRotateTimer = null, adDisplayedId = "";
 function adBannerList(items, t) {
@@ -9462,7 +9815,8 @@ async function saveAdBanner() {
 async function saveAdBannerInner() {
   if (!canManageAds()) { toast("Owner & Staff only 📣"); return; }
   const title = $("ad-title").value.trim().slice(0, 80);
-  const link = $("ad-link").value.trim().slice(0, 300);
+  const link = $("ad-link").value.trim().slice(0, 300)
+    .replace(/^https:\/\//i, "https://"); // v24x rules: lowercase scheme
   if (!title && !adPhotoData) { toast("Add a title or image 📣"); return; }
   if (link && !/^https:\/\//i.test(link)) {
     toast("Link must start with https://"); return;
@@ -9608,6 +9962,9 @@ function adReportText(items, at) {
 }
 function countAdStat(ad, kind) {
   // Best-effort counter; never blocks link/PM/menu paint.
+  // v24w: Admin has NO ad access; rules deny Admin stat
+  // writes, so do not attempt them on every paint/tap.
+  if (isAdmin()) return Promise.resolve(false);
   if (ad && ad.id && !ad.title && !ad.image)
     ad = adBannerItems.find(b => b.id === ad.id) || ad;
   if (!ad || !ad.id || !myUid || !me ||
@@ -9738,7 +10095,7 @@ function adBookingCardHTML(b, manage) {
     (st ? `<span class="ad-stat-chips"><span>👁️ ${st.views.toLocaleString()} views</span>` +
       `<span>👆 ${st.taps.toLocaleString()} taps</span>` +
       `<span>CTR ${st.ctr}%</span></span>` : "") +
-    (manage && b.status === "approved" && !b.bannerCreated
+    (manage && b.status === "approved" && (!b.bannerCreated || !banner)
       ? `<span class="ad-booking-actions">` +
         `<button type="button" class="btn primary" data-ad-booking-approve="${esc(b.id)}">🔁 Retry create banner</button></span>`
       : "") +
@@ -9859,7 +10216,8 @@ async function submitAdBooking() {
   const advertiser = $("ad-booking-advertiser").value.trim().slice(0, 60);
   const title = $("ad-booking-title").value.trim().slice(0, 80);
   const subtitle = $("ad-booking-subtitle").value.trim().slice(0, 140);
-  const link = $("ad-booking-link").value.trim().slice(0, 300);
+  const link = $("ad-booking-link").value.trim().slice(0, 300)
+    .replace(/^https:\/\//i, "https://"); // v24x rules: lowercase scheme
   const note = $("ad-booking-note").value.trim().slice(0, 300);
   const packageDays = [1, 7, 30].includes(
     Number($("ad-booking-package").value))
@@ -10048,7 +10406,8 @@ async function approveAdBooking(id) {
         endsAt: savedEnd || startsAt + packageDays * 86400000,
         approved: true, active: true,
         image: validPhoto(b.image, 600000) || null,
-        link: b.link && /^https:\/\//i.test(b.link) ? b.link : null,
+        link: b.link && /^https:\/\//i.test(b.link)
+          ? String(b.link).replace(/^https:\/\//i, "https://") : null,
         contactUid: myUid,
         contactUsername: String(me.username || "").slice(0, 30),
         bookingId: id,
@@ -10778,19 +11137,30 @@ async function createContest() {
   }[check.reason] || "Check the contest form.");
   err.classList.add("hidden");
   contestBusy = true;
+  const creatorUid = myUid, creatorName = me.username,
+    creatorRole = me.role || "user"; // v24t capture identity
   const btn = $("contest-create-btn");
   btn.disabled = true;
   let deducted = null, contestId = "", contestSaved = false;
+  const ref = db.ref("contests").push(); // v24u: id BEFORE debit
+  contestId = ref.key;
   try {
-    // Reserve the whole prize pool from the creator at submit.
-    deducted = await adjustUserCredits(myUid, -check.pool, true);
-    if (!deducted.committed)
+    // v24u: auto-approval from CAPTURED creator role, never
+    // current role after an await (promotion/switch race).
+    const auto = contestCanApproveRole(creatorRole);
+    // Reserve the whole prize pool idempotently: a retry with
+    // the same contest id can never debit a second pool.
+    const debitOk = creatorUid === myUid &&
+      await debitCreditsOnce(check.pool,
+        "contest_funding_" + contestId,
+        { type: "contest_funding",
+          label: "🎉 Contest prize pool reserved: " + check.title });
+    if (!debitOk)
       return fail("Not enough coins — you have 🪙 " +
-        fmtCredits(deducted.after) + ".");
-    me.credits = deducted.after;
-    const auto = contestApprover();
-    const ref = db.ref("contests").push();
-    contestId = ref.key;
+        fmtCredits(me && me.credits || 0) + ".");
+    deducted = { committed: true,
+      after: me && creatorUid === myUid ? me.credits : 0 };
+    if (check.endsAt <= now()) throw new Error("contest ended before save"); // v24t
     const contestRecord = {
       title: check.title, desc: check.desc,
       bannerPhoto: contestBannerPhoto || null,
@@ -10803,11 +11173,20 @@ async function createContest() {
       prizes: check.prizes, prizePool: check.pool,
       prize: check.pool, escrowCoins: check.pool,
       status: auto ? "approved" : "pending",
-      createdAt: now(), ts: now(), createdBy: myUid,
-      createdByName: me.username, createdByRole: me.role || "user",
-      approvedBy: auto ? myUid : "", approvedAt: auto ? now() : 0
+      createdAt: now(), ts: now(), createdBy: creatorUid,
+      createdByName: creatorName, createdByRole: creatorRole,
+      approvedBy: auto ? creatorUid : "", approvedAt: auto ? now() : 0
     };
-    await ref.set(contestRecord);
+    try {
+      await ref.set(contestRecord);
+    } catch (setErr) {
+      // v24x: set() ack lost but our own record landed =
+      // success, not failure (no refund, no retry double).
+      const landed = await db.ref("contests/" + contestId)
+        .once("value").catch(() => null);
+      const lv = landed && landed.exists() ? landed.val() : null;
+      if (!lv || lv.createdBy !== creatorUid) throw setErr;
+    }
     contestSaved = true;
     // Show the new contest instantly from cache while the fresh
     // list loads (create form already proved the write landed).
@@ -10815,18 +11194,15 @@ async function createContest() {
       { id: contestId, ...contestRecord },
       ...(contestListCache.items || []).filter(c => c.id !== contestId)
     ] };
-    recordCoinHistory(myUid, -check.pool, "contest_funding",
-      "🎉 Contest prize pool reserved: " + check.title,
-      { balanceAfter: deducted.after, key: "contest_funding_"+contestId });
     $("contest-title").value = ""; $("contest-desc").value = "";
     setContestBannerPhoto(""); $("contest-banner-input").value = "";
     contestBannerAt = 0;
     if (auto) announceContestLive({ id: contestId, title: check.title,
       roomId: check.roomId, roomName: room ? room.name : check.roomId,
-      prizePool: check.pool, prizes: check.prizes, createdBy: myUid,
-      createdByName: me.username, endsAt: check.endsAt }).catch(()=>{});
+      prizePool: check.pool, prizes: check.prizes, createdBy: creatorUid,
+      createdByName: creatorName, endsAt: check.endsAt }).catch(()=>{});
     if (!auto) notifyOwner("🎉", "Contest pending approval",
-      me.username + " created “" + check.title + "” (🪙 " +
+      creatorName + " created “" + check.title + "” (🪙 " +
       fmtCredits(check.pool) + ") — verify in Contests.",
       "contest_pending",
       { contestId, roomId: check.roomId || "",
@@ -10852,12 +11228,14 @@ async function createContest() {
       else if (!existing) refundNote = " Check Contests before retrying.";
     }
     if (deducted && deducted.committed && !contestSaved && !refundNote) {
-      const back = await adjustUserCredits(myUid, check.pool, false)
-        .catch(() => null);
-      if (back && back.committed) {
-        me.credits = back.after;
-        refundNote = " Prize pool refunded.";
-      } else refundNote = " Refund pending — contact Staff.";
+      // v24u: refund once under the contest key.
+      const back = await creditUserOnce(creatorUid, check.pool, 0,
+        "contest_funding_refund_" + contestId,
+        { type: "contest_refund",
+          label: "↩️ Contest prize pool refunded" })
+        .catch(() => false);
+      refundNote = back ? " Prize pool refunded."
+        : " Refund pending — contact Staff.";
     }
     fail("Could not submit contest." + refundNote + " Try again.");
   } finally {
@@ -11145,6 +11523,30 @@ async function sweepEndedContests(items, force) {
             await db.ref("contests/" + c.id).remove().catch(() => {});
         }
       }
+      if (contestStatus(c) === "pending" &&
+          Number(c.endsAt) > 0 && Number(c.endsAt) <= now()) {
+        // v24t: pending past end expires + refunds, escrow
+        // must not stay reserved forever.
+        const tx = await contestTransaction(c.id,
+          cur => contestStatus(cur) === "pending" &&
+            Number(cur.endsAt) > 0 && Number(cur.endsAt) <= now(),
+          cur => ({ ...cur, status: "rejected",
+            rejectedAt: now(), rejectedBy: "system_expired" }))
+          .catch(() => null);
+        if (tx && tx.committed && tx.current) {
+          const ok = await refundContestPool(tx.current, "expired")
+            .catch(() => false);
+          if (ok) await zeroContestEscrow(c.id);
+          notifyEither(tx.current.createdBy, "↩️",
+            "Contest expired",
+            "🎉 “" + tx.current.title + "” ended before approval — " +
+            (ok ? "prize pool refunded."
+              : "prize pool refund is pending, contact Staff."),
+            "contest_decision", { contestId: c.id,
+              action: "contests" }).catch(() => {});
+          continue;
+        }
+      }
       if ((contestPhase(c,now())==="ended"&&c.roomId) ||
           (c.status==="paid"&&!c.payoutDone))
         await settleContest(c.id).catch(()=>false);
@@ -11362,6 +11764,8 @@ async function buyVip(tierKey, btn) {
     const cur = snap.exists() ? snap.val() : null;
     if (!cur) return toast("⭐ VIP buy failed — try again.");
     const p = vipPurchasePlan(cur, tierKey, coinControl, ts);
+    if (p && p.blockedLower)
+      return toast("⭐ You already have higher Star VIP — renew that tier instead.");
     if (!p || (Number(cur.credits) || 0) < p.price)
       return toast("⭐ VIP buy failed — check your coin balance.");
     const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
@@ -13487,15 +13891,16 @@ async function enqueueHouseBank(amount, key, entry, reason) {
     const clean = JSON.parse(JSON.stringify(
       { amount, entry: entry || {}, reason: reason || "failed",
         ts: now(), attempts: 0 }));
-    await db.ref("houseBankQueue/" + key).transaction(cur => {
+    const tx = await db.ref("houseBankQueue/" + key).transaction(cur => {
       if (!cur || typeof cur !== "object") return clean;
       // Preserve the original amount/entry/ts (the money record);
       // refresh only retry metadata so a stale "unverified"
       // reason cannot hide the current failure forever.
       return { ...cur, reason: clean.reason,
         lastAttemptAt: clean.ts };
-    });
-    return true;
+    }, null, false);
+    if (tx && tx.committed) return true;
+    return houseBankQueueHas(key); // v24t verified queue
   } catch (e) { return false; }
 }
 async function houseBankQueueHas(key) {
@@ -13765,9 +14170,11 @@ async function transferOwnerToHouseBankInner(amountRaw) {
     type: "house_transfer_in", source: "house_transfer_in",
     pot: amount, ts: now(), uid: myUid, username: me.username,
     label: "🏦 Owner transfer to House Bank" });
+  const queuedT = !ok && await houseBankQueueHas(key + "_bank");
   toast(ok ? "🏦 Transferred 🪙 " + fmtCredits(amount) +
     " to House Bank. Balance 🪙 " + fmtCredits(houseBankBalance())
-    : "🏦 Transfer queued — will complete on retry.");
+    : queuedT ? "🏦 Transfer queued — will complete on retry."
+    : "⚠️ Transfer not queued — do not retry blindly, check Coin Business.", 6000);
   processHouseBankQueue().catch(() => {});
   renderCoinBusiness();
 }
@@ -13838,24 +14245,27 @@ async function rechargeHouseBankInner(amountRaw) {
     detail: "House Bank recharge +" + amount +
       " new coins created (unlimited, Owner only)",
     ts: now() }).catch(() => {});
+  const queuedR = !ok && await houseBankQueueHas(key);
   toast(ok ? "🏦 House Bank recharged +🪙 " + fmtCredits(amount) +
     ". Balance 🪙 " + fmtCredits(houseBankBalance())
-    : "🏦 Recharge queued — will complete on retry.");
+    : queuedR ? "🏦 Recharge queued — will complete on retry."
+    : "⚠️ Recharge not queued — do not retry blindly, check Coin Business.", 6000);
   processHouseBankQueue().catch(() => {});
   renderCoinBusiness();
 }
 /* Solo: net loss -> House Bank in; net profit -> House Bank out
    (queued pending top-up if balance is short; player already paid).
    Bet-back = no move. */
-async function settleSoloHouseBank(game, bet, payout, roomId) {
+async function settleSoloHouseBank(game, bet, payout, roomId, uid, username) {
   const delta = soloHouseBankDelta(bet, payout);
-  if (!delta || !me) return true;
+  const soloUid2 = uid || myUid;
+  if (!delta || !soloUid2) return true;
   const ts = now();
-  const key = "solo_" + myUid + "_" + ts + "_" +
+  const key = "solo_" + soloUid2 + "_" + ts + "_" +
     Math.random().toString(36).slice(2, 8);
   return moveHouseBank(delta, key, {
     gameId: key, type: "solo-" + game, pot: bet, payout, ts, roomId,
-    uid: myUid, username: me.username,
+    uid: soloUid2, username: username || (me && me.username) || "",
     label: delta > 0 ? "🏦 Solo loss to House Bank"
       : "🏦 Solo winnings paid by House Bank"
   }, { requireEnough: delta < 0 });
@@ -15116,10 +15526,10 @@ function renderRoomEntryBubble(u) {
     ? bubbleById(u.equippedBubble) : null;
   const div = document.createElement("div");
   if (vip && vip.grandEntrance) {
-    div.className = "system-msg vip-grand-entry";
+    div.className = "system-msg vip-grand-entry vip-grand-" + vip.tier;
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
       avatarHTML(u, "entry-avatar") +
-      `<span>⭐ ${vip.icon} Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `<span>${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
       `[${Number(u.level) || 1}] joined the room 🪔</span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
@@ -15148,6 +15558,9 @@ function renderRoomMessage(m, key, animate) {
       const rest = String(m.text || "").startsWith(prefix)
         ? String(m.text).slice(prefix.length) : " " + (m.text || "");
       div.innerHTML = `<b class="patti-bot-name">${prefix}</b>` + esc(rest);
+    } else if (m.gift && giftImageOf(m.premiumGift)) {
+      div.innerHTML = esc(m.text) +
+        `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>`;
     } else div.textContent = m.text;
     box.appendChild(div);
     return;
@@ -15157,7 +15570,7 @@ function renderRoomMessage(m, key, animate) {
   div.className = "msg" + (mine ? " mine" : "");
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
-    <div class="msg-body">
+    <div class="msg-body${chatBubbleClassOf(m)}">
       <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
         : `<div class="msg-text">${esc(m.text)}</div>`}
@@ -15196,7 +15609,7 @@ function renderRoomMessage(m, key, animate) {
 function roomRulesHTML() {
   const giftRows = storeGifts().map(g =>
     `<div class="room-cmd-row"><code>/gift all ${esc(g.name)}</code>` +
-    `<span>${esc(g.emoji)} 🪙 ${fmtCredits(g.price)} / person</span></div>`).join("");
+    `<span>${g.image ? giftImgHTML(g, "gift-cmd-thumb") : esc(g.emoji)} 🪙 ${fmtCredits(g.price)} / person</span></div>`).join("");
   return `<div class="room-rules-text">
     <p><b>Room rules:</b> 18+ only · be kind · no spam, scams,
     harassment or private info.
@@ -15562,7 +15975,8 @@ function showPremiumGift(gift, fromName, toName) {
   const overlay = $("premium-gift-overlay");
   if (!overlay || !gift) return;
   const emojiEl = $("premium-gift-emoji");
-  emojiEl.textContent = gift.emoji || "🎁";
+  if (giftImageOf(gift)) emojiEl.innerHTML = giftImgHTML(gift, "premium-gift-img");
+  else emojiEl.textContent = gift.emoji || "🎁";
   emojiEl.className = "premium-gift-emoji anim-" +
     (["fly", "drive", "sail", "bounce"].includes(gift.anim)
       ? gift.anim : "bounce");
@@ -15735,7 +16149,8 @@ function openGiftConfirm(plan) {
   $("gift-title").textContent = plan.kind === "shower"
     ? "🎁 Gift shower" : "🎁 Private gift";
   $("gift-confirm-body").innerHTML =
-    `<div class="gift-confirm-hero">${esc(gift.emoji)}</div>
+    `<div class="gift-confirm-hero">${gift.image
+      ? giftImgHTML(gift, "gift-confirm-img") : esc(gift.emoji)}</div>
      <p class="gift-confirm-main">${esc(gift.emoji)} <b>${esc(gift.name)}</b>
      ${plan.kind === "shower"
        ? "to <b>everyone in " + esc(plan.roomName) + "</b>"
@@ -15862,14 +16277,20 @@ async function notifyGiftOnce(uid, plan, reward) {
    double-pay, double-log, or double-notify. */
 async function queuePendingGiftReward(uid, plan, reward) {
   const entry = {
-    id: plan.id, kind: plan.kind, gift: plan.gift,
+    id: plan.id, kind: plan.kind,
+    gift: { id: plan.gift.id, name: plan.gift.name,
+      emoji: plan.gift.emoji, price: plan.gift.price,
+      premium: !!plan.gift.premium },
     coins: reward.coins, receiverXP: reward.receiverXP,
     fromUid: myUid, fromName: me.username,
     fromAvatar: me.avatar || "😀", fromColor: me.color || "#2a3460",
     fromRole: me.role || "", ts: now()
   };
-  return db.ref("users/" + uid + "/pendingGiftRewards/" + plan.id)
-    .set(entry).then(() => true).catch(() => false);
+  const ref = db.ref("users/" + uid + "/pendingGiftRewards/" + plan.id);
+  return ref.set(entry).then(() => true).catch(async () => {
+    const again = await ref.once("value").catch(() => null);
+    return !!(again && again.exists()); // v24t verified queue
+  });
 }
 let pendingGiftRewardsInFlight = false;
 async function processPendingGiftRewards() {
@@ -16036,8 +16457,9 @@ async function executeGiftCommandInner(plan) {
     // v24r: durable intent for EVERY recipient immediately
     // after debit. If this phone dies mid-shower, each
     // receiver's own app completes their reward idempotently.
-    await Promise.all(recipients.map(r =>
+    const giftQueued = await Promise.all(recipients.map(r =>
       queuePendingGiftReward(r.uid, plan, reward)));
+    let giftQueueFailed = giftQueued.filter(q => !q).length;
     if (reward.houseCoins > 0)
       await moveHouseBank(reward.houseCoins * n, plan.id + "_house", {
         type: "gift_house", source: "gift_house", pot: total,
@@ -16061,8 +16483,8 @@ async function executeGiftCommandInner(plan) {
           label: "🎁 Gift reward: " + gift.emoji + " " + gift.name +
             " from " + me.username });
       if (!credited) {
-        await queuePendingGiftReward(r.uid, plan, reward);
-        pendingRewards++;
+        const q = await queuePendingGiftReward(r.uid, plan, reward);
+        if (q) pendingRewards++; else giftQueueFailed++;
         continue;
       }
       const fx = await claimLedgerKey(r.uid, plan.id + "_fx",
@@ -16085,8 +16507,8 @@ async function executeGiftCommandInner(plan) {
           ts: now() });
       const notified = await notifyGiftOnce(r.uid, plan, reward);
       if (!logged || !notified) {
-        await queuePendingGiftReward(r.uid, plan, reward);
-        pendingRewards++;
+        const q = await queuePendingGiftReward(r.uid, plan, reward);
+        if (q) pendingRewards++; else giftQueueFailed++;
       } else {
         // v24r: direct completion done — clear durable intent.
         await db.ref("users/" + r.uid + "/pendingGiftRewards/" +
@@ -16127,7 +16549,8 @@ async function executeGiftCommandInner(plan) {
     if (me) me.xp = (Number(me.xp) || 0); // listener refreshes XP
     const anim = { id: gift.id, emoji: gift.emoji, name: gift.name,
       price: gift.price, premium: !!gift.premium,
-      anim: gift.anim || "bounce" };
+      anim: gift.anim || "bounce",
+      ...(gift.image ? { image: gift.image } : {}) };
     const senderLevel = levelFromXP(me.xp);
     if (plan.kind === "shower") {
       const recipientNames = recipients.map(r => r.username);
@@ -16175,9 +16598,11 @@ async function executeGiftCommandInner(plan) {
       ? Number(plan.balanceBefore) : (Number(me.credits) || 0) + total;
     toast(giftCongratsText(total,
       Math.max(0, balanceBefore - total), plan.kind) +
-      (plan.pendingRewards
-        ? " Receiver reward is queued and will complete when they open HeyChum."
-        : ""), 6000);
+      (giftQueueFailed
+        ? " ⚠️ Receiver reward could not be queued — please tell Owner/Staff."
+        : plan.pendingRewards
+          ? " Receiver reward is queued and will complete when they open HeyChum."
+          : ""), 6000);
     if (!$("view-store").classList.contains("hidden")) renderStore();
     return true;
   } catch (e) {
@@ -16622,9 +17047,9 @@ function renderPMMessage(m, key, animate) {
     (m.type === "premiumGift" ? " premium-gift-msg" : "");
   div.innerHTML = `
     ${avatarHTML(m)}
-    <div class="msg-body">
+    <div class="msg-body${chatBubbleClassOf(m)}">
       <div class="msg-name" style="color:${safeColor(m.color, "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
-      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}</div>`}
+      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}${m.type === "giftPrivate" && giftImageOf(m.premiumGift) ? `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>` : ""}</div>`}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-pm-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
@@ -18155,8 +18580,11 @@ function lbRankedUsers() {
 }
 let lbLoadedAt = 0;
 function renderLeaderboard() {
-  document.querySelectorAll("[data-lb-tab]").forEach(t =>
-    t.classList.toggle("active", t.dataset.lbTab === lbTab));
+  document.querySelectorAll("[data-lb-tab]").forEach(t => {
+    const on = t.dataset.lbTab === lbTab;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
+  });
   // v24n: refresh stale rankings (>60s), old list stays visible.
   if ((!lbUsers || now() - lbLoadedAt > 60000) && !lbLoading)
     loadLeaderboard(!!lbUsers);
@@ -18425,18 +18853,25 @@ function renderGiftWall(prefix, gifts) {
   const byEmoji = {};
   gifts.forEach(g => {
     const e = g.emoji || "🎁";
-    byEmoji[e] = byEmoji[e] || { count: 0, value: 0 };
-    byEmoji[e].count++;
-    byEmoji[e].value += Number(g.price) || 0;
+    const key = (g.name || "") + "|" + e;
+    byEmoji[key] = byEmoji[key] || { emoji: e, name: g.name || "",
+      count: 0, value: 0 };
+    byEmoji[key].count++;
+    byEmoji[key].value += Number(g.price) || 0;
   });
-  const top = Object.entries(byEmoji)
-    .sort((a, b) => b[1].value - a[1].value).slice(0, 8);
+  const top = Object.values(byEmoji)
+    .sort((a, b) => b.value - a.value).slice(0, 8);
   const total = gifts.reduce((sum, g) => sum + (Number(g.price) || 0), 0);
   wall.innerHTML = `<div class="gift-wall">
     <div class="gift-wall-head"><b>🎁 Gift wall</b>
       <span>Received 🪙 ${fmtCredits(total)} in gifts</span></div>
-    <div class="gift-wall-row">${top.map(([emoji, v]) =>
-      `<span class="gift-wall-item" title="🪙 ${fmtCredits(v.value)}">${esc(emoji)}${v.count > 1 ? `<small>×${v.count}</small>` : ""}</span>`).join("")}</div>
+    <div class="gift-wall-row">${top.map(v => {
+      const cat = storeGifts().find(g =>
+        normalizeGiftName(g.name) === normalizeGiftName(v.name));
+      const art = cat && cat.image
+        ? giftImgHTML(cat, "gift-wall-img") : esc(v.emoji);
+      return `<span class="gift-wall-item" title="${esc(v.name)} 🪙 ${fmtCredits(v.value)}">${art}${v.count > 1 ? `<small>×${v.count}</small>` : ""}</span>`;
+    }).join("")}</div>
   </div>`;
 }
 /* Compress a picked photo in the browser: cover cropped 16:9
@@ -18815,7 +19250,9 @@ function storeGiftCardHTML(g) {
       <button type="button" class="store-gift-tap" data-store-send="${esc(g.id)}"
         aria-label="Gift command for ${esc(g.name)}">
         <span class="store-gift-tile">
-          <span class="store-card-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</span>
+          ${g.image
+            ? giftImgHTML(g, "store-gift-img" + (g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""))
+            : `<span class="store-card-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</span>`}
           ${g.label ? `<span class="store-gift-label">${esc(g.label)}</span>` : ""}
         </span>
         <span class="store-card-name">${esc(g.name)}</span>
@@ -18870,7 +19307,7 @@ function storeFrameCardHTML(f) {
         <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, ownedFrames: { [f.id]: true } }, "big")}</div>
       </div>
       <div class="store-card-name">${esc(f.name)}</div>
-      <div class="store-card-sub">${esc(priceLine)}</div>
+      <div class="store-card-sub">${f.category ? esc(f.category) + " · " : ""}${esc(priceLine)}</div>
       ${btn}
       ${f.vipTier ? "" : storeRemoveBtnHTML("frame", f.id)}
     </div>`;
@@ -18885,7 +19322,7 @@ function storeBubbleCardHTML(b) {
   if (b.vipTier && !owned) {
     const tier = VIP_TIERS[b.vipTier];
     return `<div class="store-bubble-card vip-store-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}<span class="bubble-chat-sample bubble-style-${esc(b.style)}">Hello bro ✨</span></div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
       <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
@@ -18898,11 +19335,11 @@ function storeBubbleCardHTML(b) {
       ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
       : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(b.price)}</button>`;
   return `<div class="store-bubble-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}<span class="bubble-chat-sample bubble-style-${esc(b.style)}">Hello bro ✨</span></div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${b.vipTier && owned ? "⭐ VIP · while active"
         : owned ? "Owned · Forever"
-        : "🪙 " + fmtShortCredits(b.price) + " · Forever"}</div>
+        : "🪙 " + fmtShortCredits(b.price) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Entry + chat</div>
       ${btn}
       ${b.vipTier ? "" : storeRemoveBtnHTML("bubble", b.id)}
     </div>`;
@@ -18928,8 +19365,11 @@ function renderStore() {
   if (bal) bal.textContent = myCreditsLabel();
   if (!["gifts", "frames", "bubbles", "emoji"].includes(storeTab))
     storeTab = "gifts";
-  document.querySelectorAll("[data-store-tab]").forEach(t =>
-    t.classList.toggle("active", t.dataset.storeTab === storeTab));
+  document.querySelectorAll("[data-store-tab]").forEach(t => {
+    const on = t.dataset.storeTab === storeTab;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
+  });
   ["gifts", "frames", "bubbles", "emoji"].forEach(tab =>
     $("store-panel-" + tab).classList.toggle("hidden", tab !== storeTab));
   // Gifts
@@ -19125,7 +19565,7 @@ async function buyFrameInner(frameId) {
     hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
   });
   if (!ownOk)
-    return toast("🖼️ Coins paid — tap Buy again to finish equipping.");
+    return toast("🖼️ Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
   await applyStoreToHouseBank(frame.price, "Frame: " + frame.name,
     "store_income_frame_" + myUid + "_" + frameId + "_" +
     (record && record.boughtAt ? record.boughtAt : "once"));
@@ -19183,7 +19623,7 @@ async function buyBubbleInner(bubbleId) {
     hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
   });
   if (!ownOk)
-    return toast("💬 Coins paid — tap Buy again to finish equipping.");
+    return toast("💬 Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
   await applyStoreToHouseBank(bubble.price, "Bubble: " + bubble.name,
     "store_income_bubble_" + myUid + "_" + bubbleId);
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
@@ -19234,7 +19674,7 @@ async function buyEmojiPackInner(packId) {
       hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
     });
   if (!ownOk)
-    return toast("😀 Coins paid — tap Buy again to finish unlocking.");
+    return toast("😀 Coins paid — wait 2 minutes, then tap Buy again to finish unlocking.");
   await applyStoreToHouseBank(pack.price, "Emoji pack: " + pack.name,
     "store_income_pack_" + myUid + "_" + packId);
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
@@ -19262,6 +19702,93 @@ function validStoreNamePrice(name, price) {
 const newStoreId = (kind) => "custom-" + kind + "-" +
   now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
 let storeAddBusy = false;
+/* v24w: picture picked in Manage Store > Add gift. Cleared on
+   add, on Remove picture, and on logout (shared device). */
+let storeGiftImageData = "";
+function setStoreGiftImage(data) {
+  storeGiftImageData = validGiftImage(data);
+  const img = $("store-new-gift-img-preview");
+  const remove = $("store-new-gift-img-remove");
+  const add = $("store-new-gift-img-btn");
+  if (img) {
+    img.src = storeGiftImageData;
+    img.classList.toggle("hidden", !storeGiftImageData);
+  }
+  if (remove) remove.classList.toggle("hidden", !storeGiftImageData);
+  if (add) add.textContent = storeGiftImageData
+    ? "🖼️ Change gift photo / GIF" : "🖼️ Add gift photo / GIF";
+}
+function clearStoreGiftImageDom() { setStoreGiftImage(""); }
+/* Photo -> JPEG max 512px, aspect kept (gift art is not
+   cropped), quality/size stepped down to <=90k data-URL
+   chars. Small PNG/WebP keep transparency/animation as-is.
+   GIF is never canvas-compressed (that kills animation):
+   kept animated, file must be <=120KB. */
+async function compressGiftImage(file) {
+  const type = String(file.type || "");
+  if (type === "image/gif") {
+    if (file.size > GIFT_GIF_MAX_BYTES)
+      throw new Error("gif-too-big");
+    const data = await readFileDataURL(file);
+    if (!validGiftImage(data)) throw new Error("bad-gif");
+    return data;
+  }
+  if ((type === "image/png" || type === "image/webp") &&
+      file.size <= 65000) {
+    const data = await readFileDataURL(file);
+    if (validGiftImage(data)) return data;
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    let scale = Math.min(1, 512 / Math.max(img.naturalWidth,
+      img.naturalHeight));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff"; // transparent PNG -> white, not black
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      for (const q of [0.82, 0.72, 0.6, 0.5, 0.4]) {
+        const data = canvas.toDataURL("image/jpeg", q);
+        if (data.length <= 90000) return data;
+      }
+      scale *= 0.8;
+    }
+    throw new Error("too-big");
+  } finally { URL.revokeObjectURL(url); }
+}
+function readFileDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+async function handleStoreGiftImage(file) {
+  if (!file) return;
+  if (!storeManageGuard()) return;
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type || ""))
+    return toast("Choose a JPG, PNG, WebP or GIF picture 🖼️");
+  toast("Adding gift picture… 🖼️");
+  try {
+    setStoreGiftImage(await compressGiftImage(file));
+    toast("Gift picture added ✓ Now name + price, then Add gift.");
+  } catch (e) {
+    toast(e && e.message === "gif-too-big"
+      ? "GIF is too big — max 120KB. Use a smaller GIF."
+      : "Could not add picture. Try another image.");
+  }
+}
 async function addStoreGift() {
   if (storeAddBusy) return;
   storeAddBusy = true;
@@ -19276,8 +19803,10 @@ async function addStoreGiftInner() {
   const popular = $("store-new-gift-popular").checked;
   const special = $("store-new-gift-special").checked;
   if (!validStoreNamePrice(name, price)) return;
-  if (!emoji || emoji.length > 8)
-    return toast("Add an emoji / icon text (max 8 characters).");
+  if (emoji.length > 8)
+    return toast("Emoji / icon text max 8 characters.");
+  if (!emoji && !storeGiftImageData)
+    return toast("Add a gift photo / GIF, or an emoji / icon text.");
   const normGift = name.toLowerCase().replace(/\s+/g, " ");
   if (storeGifts().some(g =>
       String(g.name || "").toLowerCase().replace(/\s+/g, " ") === normGift ||
@@ -19285,7 +19814,8 @@ async function addStoreGiftInner() {
     return toast("🎁 A gift named \"" + name + "\" already exists.");
   try {
   await db.ref("storeGifts/" + newStoreId("gift")).set({
-    name, emoji, price, premium, popular, special,
+    name, emoji: emoji || "🎁", price, premium, popular, special,
+    ...(storeGiftImageData ? { image: storeGiftImageData } : {}),
     createdBy: myUid, createdByName: me.username, ts: now()
   });
   } catch (e) { return toast("Could not add gift. Try again."); }
@@ -19293,10 +19823,12 @@ async function addStoreGiftInner() {
     "store-new-gift-price"].forEach(id => { $(id).value = ""; });
   ["store-new-gift-premium", "store-new-gift-popular",
     "store-new-gift-special"].forEach(id => { $(id).checked = false; });
+  clearStoreGiftImageDom();
   storeTab = "gifts";
   storeGiftFilter = premium ? "premium" : special ? "special"
     : popular ? "popular" : "all";
-  toast("🎁 Gift added: " + emoji + " " + name);
+  toast("🎁 Gift added: " + (emoji || "🖼️") + " " + name +
+    " — in chat type /gift all " + name);
   renderStore();
 }
 async function addStoreFrame() {
@@ -19410,8 +19942,11 @@ function closeWalletPage(name) {
   const back = VIEWS.includes(walletReturnView) &&
       walletReturnView !== name ? walletReturnView : "menu";
   if (back === "coin-history") openCoinHistory("menu");
-  else if ((back === "room" || back === "pm") && activeChatTab())
+  else if ((back === "room" || back === "pm") && activeChatTab() &&
+      activeChatTab().kind === back)
     activateChatTab(activeChatTabKey);
+  else if (back === "room") showView("chatrooms"); // v24t: no blank room
+  else if (back === "pm") showView("friends");
   else showView(back);
 }
 
@@ -19590,51 +20125,63 @@ async function announceGame(roomId, text) {
    credited -> just clear. Never debited -> just clear. */
 async function recoverPendingSolo() {
   if (!myUid || !me) return;
-  const snap = await db.ref("users/" + myUid + "/pendingSolo")
+  const uid = myUid; // v24t capture: never touch next account
+  const snap = await db.ref("users/" + uid + "/pendingSolo")
     .once("value").catch(() => null);
-  if (!snap || !snap.exists()) return;
-  const p = snap.val() || {};
+  if (!snap || !snap.exists() || uid !== myUid) return;
+  const raw = snap.val() || {};
+  // v24t per-attempt records; legacy single record still works.
+  const records = raw.id ? [{ key: "", ...raw }]
+    : Object.entries(raw).map(([key, v]) => ({ key, ...(v || {}) }));
+  for (const p of records) {
+  const soloRef = p.key
+    ? db.ref("users/" + uid + "/pendingSolo/" + p.key)
+    : db.ref("users/" + uid + "/pendingSolo");
   if (!p.id || !(Number(p.bet) > 0)) {
-    await db.ref("users/" + myUid + "/pendingSolo")
-      .remove().catch(() => {});
-    return;
+    await soloRef.remove().catch(() => {});
+    continue;
   }
-  if (now() - (Number(p.ts) || 0) < 120000) return; // may be live
+  if (now() - (Number(p.ts) || 0) < 120000) continue; // may be live
   const [debitSnap, payoutSnap] = await Promise.all([
-    db.ref("users/" + myUid + "/botGameLedger/" + p.id + "_debit")
+    db.ref("users/" + uid + "/botGameLedger/" + p.id + "_debit")
       .once("value").catch(() => null),
-    db.ref("users/" + myUid + "/botGameLedger/" + p.id + "_payout")
+    db.ref("users/" + uid + "/botGameLedger/" + p.id + "_payout")
       .once("value").catch(() => null)]);
-  if (!debitSnap || !payoutSnap) return; // cannot prove: retry later
+  if (!debitSnap || !payoutSnap) continue; // cannot prove: retry later
   if (debitSnap.exists() && !payoutSnap.exists()) {
     // v24q: if the outcome was recorded, pay the WINNINGS
     // (idempotent ledger key), never refund the bet instead.
     if (Number(p.payout) > 0) {
-      const ok = await creditUserOnce(myUid, Number(p.payout), 0,
+      const ok = await creditUserOnce(uid, Number(p.payout), 0,
         p.id + "_payout", { type: "game_solo",
           label: (p.label || "🎮 Game") + " winnings" });
-      if (!ok) return; // keep pendingSolo for next retry
+      if (!ok) continue; // keep pendingSolo for next retry
       toast("🎮 Solo winnings 🪙 " + fmtCredits(p.payout) +
         " completed.", 5000);
     } else if (p.outcomeKnown) {
       // Outcome known, payout 0: bet was lost, nothing owed.
     } else {
-      const ok = await creditUserOnce(myUid, Number(p.bet), 0,
+      const ok = await creditUserOnce(uid, Number(p.bet), 0,
         p.id + "_refund", { type: "refund",
           label: "🎮 Solo game interrupted — bet refunded" });
-      if (!ok) return;
+      if (!ok) continue;
       toast("🎮 Interrupted solo game — bet 🪙 " +
         fmtCredits(p.bet) + " refunded.", 5000);
     }
   }
-  await db.ref("users/" + myUid + "/pendingSolo")
-    .remove().catch(() => {});
+  if (uid === myUid) await soloRef.remove().catch(() => {});
+  }
 }
 async function playGame(game, animate, outcomeFn) {
   if (gameBusy) return;
+  const ownerUid = myUid; // v24u
   setGameBusy(true);
   try { return await playGameInner(game, animate, outcomeFn); }
-  finally { setGameBusy(false); renderGameSelections(); renderBotGames(); }
+  finally {
+    if (ownerUid === myUid) {
+      setGameBusy(false); renderGameSelections(); renderBotGames();
+    }
+  }
 }
 async function playGameInner(game, animate, outcomeFn) {
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
@@ -19662,17 +20209,18 @@ async function playGameInner(game, animate, outcomeFn) {
       ". Lower your bet and try again.");
   }
   const roomId = currentRoom.id;
-  const soloUid = myUid;
+  const soloUid = myUid, soloName = me.username; // v24u capture
   gameError("");
   $("games-result").textContent = "";
   try {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
+    const soloBetTs = now(); // v24w contest ts = bet time
     const soloAttempt = "solo_" + soloUid + "_" + now() + "_" + Math.random().toString(36).slice(2,8);
     // v24n: durable pending record BEFORE debit. If the app
     // dies mid-animation, next login refunds the bet once
     // (recoverPendingSolo) instead of coins vanishing.
-    const pendingOk = await db.ref("users/" + soloUid + "/pendingSolo")
+    const pendingOk = await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
       .set({ id: soloAttempt, game, bet, roomId, ts: now() })
       .then(() => true).catch(() => false);
     if (!pendingOk)
@@ -19681,23 +20229,27 @@ async function playGameInner(game, animate, outcomeFn) {
       soloAttempt + "_debit",
       { type: "game_solo", label: soloLabel + " bet" });
     if (!debited) {
-      await db.ref("users/" + soloUid + "/pendingSolo")
+      await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
         .remove().catch(() => {});
       return gameError("Not enough credits — balance changed. Try again.");
     }
-    awardCycleTask(soloUid, "gamesCount", 1);
-    recordGamePlayed();
-    payTrailCommission(bet, "placed a game bet");
     updateBalanceDisplays();
     await animate();
     const outcome = outcomeFn(bet);
     // v24q: record the outcome in the durable pending record
     // BEFORE paying, so recovery pays winnings (not a bet
     // refund) if the app dies during credit/queue.
-    await db.ref("users/" + soloUid + "/pendingSolo")
+    await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
       .update({ payout: outcome.payout || 0,
         outcomeKnown: true, label: soloLabel })
       .catch(() => {});
+    // v24w: cycle/trail/games-played only after outcome is
+    // known, so an interrupted refunded bet cannot farm them.
+    awardCycleTask(soloUid, "gamesCount", 1);
+    if (soloUid === myUid) {
+      recordGamePlayed();
+      payTrailCommission(bet, "placed a game bet");
+    }
     let soloPayoutDurable = !(outcome.payout > 0);
     if (outcome.payout > 0) {
       const paid = await creditUserOnce(soloUid, outcome.payout, 0,
@@ -19720,21 +20272,23 @@ async function playGameInner(game, animate, outcomeFn) {
     }
     // Real house bank: net loss in, net profit out (queued
     // pending top-up if short), bet-back no move.
-    await settleSoloHouseBank(game, bet, outcome.payout, roomId);
+    await settleSoloHouseBank(game, bet, outcome.payout, roomId, soloUid, soloName);
     updateBalanceDisplays();
-    recordGameLog({ game, name: soloLabel.replace(/^\S+\s/, ""),
+    if (soloUid === myUid) recordGameLog({ game, roomId, ts: soloBetTs, name: soloLabel.replace(/^\S+\s/, ""),
       icon: soloLabel.split(" ")[0], bet, won: outcome.payout > bet,
       result: outcome.payout > bet ? "Won 🪙 " + fmtCredits(outcome.payout)
         : outcome.payout === bet ? "Bet back 🪙 " + fmtCredits(outcome.payout)
         : outcome.payout > 0 ? "Won 🪙 " + fmtCredits(outcome.payout)
         : "Lost 🪙 " + fmtCredits(bet) });
-    await announceGame(roomId, outcome.announce).catch(() => {});
+    if (soloUid === myUid) await announceGame(roomId, outcome.announce).catch(() => {});
     if (soloPayoutDurable)
-      await db.ref("users/" + soloUid + "/pendingSolo")
+      await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
         .remove().catch(() => {});
-    $("games-result").textContent = outcome.result;
-    toast(outcome.result);
-    addXP(5, roomId);
+    if (soloUid === myUid) {
+      $("games-result").textContent = outcome.result;
+      toast(outcome.result);
+      addXP(5, roomId);
+    }
   } catch (e) {
     gameError("Something went wrong with the game. Please try again.");
   }
@@ -20420,7 +20974,7 @@ function attackBotGameState(input, uid, ts, rng) {
   if (!player || !player.alive) return null;
   return applyGurkhaAttack(botClone(input), uid, ts, rng, false);
 }
-function beginBotDrawingRound(state, ts) {
+function beginBotDrawingRound(state, ts, rng) {
   if (state.type === "gurkha") {
     const order = botPlayerEntries(state);
     order.forEach(p => {
@@ -20432,13 +20986,18 @@ function beginBotDrawingRound(state, ts) {
     state.round = 1;
     state.attacks = 0;
     state.battleLog = [];
-    state.turnUid = order.length ? order[0].uid : null;
+    // v24w: random first attacker. Host-first won ~63% in
+    // simulation, making House-funded Bot Warrior farmable.
+    const firstG = order.length
+      ? order[Math.floor((rng || Math.random)() * order.length)]
+      : null;
+    state.turnUid = firstG ? firstG.uid : null;
     state.phaseEndsAt = ts + BOT_GURKHA_TURN_MS;
     state.lastActionAt = ts;
     const text = "🏔️🇳🇵 Gurkha Battle started! " + order.length +
       " warriors, HP " + BOT_GURKHA_HP + " each. Tap ⚔️ ATTACK or type " +
       "!attack on your turn — last warrior wins the pot! " +
-      (order.length ? order[0].name + " attacks first…" : "");
+      (firstG ? firstG.name + " attacks first…" : "");
     gurkhaLog(state, text);
     addBotEvent(state, text, ts, "round");
     return state;
@@ -20447,7 +21006,10 @@ function beginBotDrawingRound(state, ts) {
     const order = botPlayerEntries(state);
     order.forEach(p => { state.players[p.uid].pos = 0; });
     state.phase = "playing";
-    state.turnUid = order.length ? order[0].uid : null;
+    const firstL = order.length
+      ? order[Math.floor((rng || Math.random)() * order.length)]
+      : null;
+    state.turnUid = firstL ? firstL.uid : null;
     state.rolls = 0;
     state.lastRoll = null;
     state.phaseEndsAt = ts + BOT_LUDO_ROLL_MS;
@@ -20456,7 +21018,7 @@ function beginBotDrawingRound(state, ts) {
       "🏁 Ludo race started! First token to " + BOT_LUDO_TRACK +
       " wins the pot. Rolling a 6 gives an extra turn, landing on a " +
       "rival captures them. " +
-      (order.length ? order[0].name + " rolls first…" : ""),
+      (firstL ? firstL.name + " rolls first…" : ""),
       ts, "round");
     return state;
   }
@@ -20519,7 +21081,7 @@ function advanceBotGameState(input, ts, rng) {
     addBotEvent(state,
       "🤖 Joining closed: " + players.length + " players, pot " + state.pot + " credits. Good luck!",
       ts, "round");
-    return beginBotDrawingRound(state, ts);
+    return beginBotDrawingRound(state, ts, rng);
   }
 
   if (state.phase === "drawing") {
@@ -20570,7 +21132,7 @@ function advanceBotGameState(input, ts, rng) {
     if (alive.length === 1) return finishBotGameState(state, [alive[0].uid], ts);
     if (alive.length === 0) return cancelBotGameState(state, ts, "No players remained");
     state.round = (state.round || 1) + 1;
-    return beginBotDrawingRound(state, ts);
+    return beginBotDrawingRound(state, ts, rng);
   }
   return null;
 }
@@ -21028,9 +21590,12 @@ function normalizePendingCoinCredit(entry) {
 async function queuePendingCoinCredit(uid, entry) {
   const normalized = normalizePendingCoinCredit(entry);
   if (!normalized) return false;
-  return db.ref("users/" + uid + "/pendingCoinCredits/" +
-    normalized.id)
-    .set(normalized).then(() => true).catch(() => false);
+  const ref = db.ref("users/" + uid + "/pendingCoinCredits/" +
+    normalized.id);
+  return ref.set(normalized).then(() => true).catch(async () => {
+    const again = await ref.once("value").catch(() => null);
+    return !!(again && again.exists()); // v24t verified queue
+  });
 }
 let pendingCoinCreditsInFlight = false;
 async function processPendingCoinCredits() {
@@ -21303,6 +21868,9 @@ async function startBotGame(uiType, betOverride) {
       fmtCredits(bet) + " but have 🪙 " + fmtCredits(me.credits) + ".");
 
   const roomId = currentRoom.id;
+  // v24x: capture bettor before debit; an account switch
+  // during the debit must not insert/refund another account.
+  const bettorUid = myUid, bettorPlayer = botPlayerSnapshot();
   const gameId = type + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   let debited = false;
   let committed = false;
@@ -21310,22 +21878,25 @@ async function startBotGame(uiType, betOverride) {
   botError("");
   renderBotGames();
   try {
+    if (myUid !== bettorUid) return; // switched: debit nobody
     debited = await debitCreditsOnce(bet, "debit_" + gameId,
       { type: "game_bot",
         label: botGameIcon(type) + " " + botGameTitle(type) + " bet" });
     if (!debited)
-      return botError("Not enough credits to start this game.");
+      return bettorUid === myUid
+        ? botError("Not enough credits to start this game.") : undefined;
     const result = await botGameRef(roomId).transaction((current) => {
       if (current && current.phase !== "finished") return;
-      return createBotGameState(type, bet, myUid, botPlayerSnapshot(), now(), gameId, current, coinControl.houseFeePercent);
+      return createBotGameState(type, bet, bettorUid, bettorPlayer, now(), gameId, current, coinControl.houseFeePercent);
     });
     committed = result.committed;
     if (!committed) {
       const refundState = debited
         ? await refundBotBetIfAbsent(roomId,
-            { gameId, uid: myUid }, bet, "refund_" + gameId,
+            { gameId, uid: bettorUid }, bet, "refund_" + gameId,
             "↩️ Refund: " + botGameTitle(type) + " bet")
         : "";
+      if (bettorUid !== myUid) return; // switched: no UI for new account
       if (refundState === "present")
         return toast(botGameIcon(type) + " " + botGameTitle(type) +
           " started! Waiting for players…");
@@ -21334,21 +21905,24 @@ async function startBotGame(uiType, betOverride) {
           : debited ? " Refund check pending — do not bet again yet."
           : ""));
     }
-    awardCycleTask(myUid, "gamesCount", 1);
-    recordGamePlayed();
-    recordGameLog({ game: type, name: botGameTitle(type),
-      icon: botGameIcon(type), bet, result: "Started game" });
-    payTrailCommission(bet, "placed a game bet");
-    selectGameTab(uiType);
-    toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
+    awardCycleTask(bettorUid, "gamesCount", 1);
+    if (bettorUid === myUid) { // UI/current-account side effects
+      recordGamePlayed();
+      recordGameLog({ game: type, roomId, name: botGameTitle(type),
+        icon: botGameIcon(type), bet, result: "Started game" });
+      payTrailCommission(bet, "placed a game bet");
+      selectGameTab(uiType);
+      toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
+    }
     await processBotGameQueues(roomId);
   } catch (e) {
     if (debited && !committed)
-      await refundBotBetIfAbsent(roomId, { gameId, uid: myUid },
+      await refundBotBetIfAbsent(roomId, { gameId, uid: bettorUid },
         bet, "refund_" + gameId,
         "↩️ Refund: " + botGameTitle(type) + " bet")
         .catch(() => "unknown");
-    botError("Could not start the game. Please try again.");
+    if (bettorUid === myUid)
+      botError("Could not start the game. Please try again.");
   } finally {
     botBusy = false;
     renderGameSelections();
@@ -21364,6 +21938,7 @@ async function joinBotGame(expectedBet) {
   if (botBusy || gameBusy) return;
   if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
   const roomId = currentRoom.id;
+  const bettorUid = myUid, bettorPlayer = botPlayerSnapshot(); // v24x
   botBusy = true;
   botError("");
   renderBotGames();
@@ -21374,13 +21949,14 @@ async function joinBotGame(expectedBet) {
   let joinGameId = "";
   try {
     const snap = await botGameRef(roomId).once("value");
+    if (myUid !== bettorUid) return; // switched: debit nobody
     const game = snap.exists() ? snap.val() : null;
     if (game) joinGameId = game.gameId || "";
     if (!game || game.phase !== "joining")
       return botError("No bot game is open for joining right now.");
     if (!isGameEnabledInRoom(currentRoom, botUiType(game.type)))
       return botError(gamesBlockedMessage(currentRoom));
-    if (game.players && game.players[myUid])
+    if (game.players && game.players[bettorUid])
       return botError("You already joined this game.");
     if (game.type === "gurkha" &&
         Object.keys(game.players || {}).length >= BOT_GURKHA_MAX_PLAYERS)
@@ -21393,23 +21969,26 @@ async function joinBotGame(expectedBet) {
         ", not 🪙 " + fmtCredits(expectedBet) + ". Type !bid " + bet + " to join.");
     if ((me.credits || 0) < bet)
       return botError("Not enough credits — joining needs 🪙 " + bet + ".");
-    attemptId = game.gameId + "_join_" + myUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    attemptId = game.gameId + "_join_" + bettorUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    if (myUid !== bettorUid) return;
     debited = await debitCreditsOnce(bet, "debit_" + attemptId,
       { type: "game_bot",
         label: botGameIcon(game.type) + " " + botGameTitle(game.type) + " bet" });
     if (!debited)
-      return botError("Not enough credits to join this game.");
+      return bettorUid === myUid
+        ? botError("Not enough credits to join this game.") : undefined;
     const result = await botGameRef(roomId).transaction((current) =>
-      joinBotGameState(current, myUid, botPlayerSnapshot(), now(), { gameId: joinGameId, bet }) ||
+      joinBotGameState(current, bettorUid, bettorPlayer, now(), { gameId: joinGameId, bet }) ||
       undefined); // null would DELETE the game node
     committed = result.committed;
     if (!committed) {
       const refundState = debited
         ? await refundBotBetIfAbsent(roomId,
-            { gameId: joinGameId, uid: myUid }, bet,
+            { gameId: joinGameId, uid: bettorUid }, bet,
             "refund_" + attemptId,
             "↩️ Refund: " + botGameTitle(game.type) + " bet")
         : "";
+      if (bettorUid !== myUid) return;
       if (refundState === "present")
         return toast("🎮 You joined " + botGameTitle(game.type) +
           "! Good luck!");
@@ -21418,21 +21997,24 @@ async function joinBotGame(expectedBet) {
           : debited ? " Refund check pending — do not join again yet."
           : ""));
     }
-    awardCycleTask(myUid, "gamesCount", 1);
-    recordGamePlayed();
-    recordGameLog({ game: game.type, name: botGameTitle(game.type),
-      icon: botGameIcon(game.type), bet, result: "Joined game" });
-    payTrailCommission(bet, "placed a game bet");
-    selectGameTab(botUiType(game.type));
-    toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
+    awardCycleTask(bettorUid, "gamesCount", 1);
+    if (bettorUid === myUid) {
+      recordGamePlayed();
+      recordGameLog({ game: game.type, roomId, name: botGameTitle(game.type),
+        icon: botGameIcon(game.type), bet, result: "Joined game" });
+      payTrailCommission(bet, "placed a game bet");
+      selectGameTab(botUiType(game.type));
+      toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
+    }
     await processBotGameQueues(roomId);
   } catch (e) {
     if (debited && !committed && attemptId)
       await refundBotBetIfAbsent(roomId,
-        { gameId: joinGameId, uid: myUid }, bet,
+        { gameId: joinGameId, uid: bettorUid }, bet,
         "refund_" + attemptId, "↩️ Refund: bot game bet")
         .catch(() => "unknown");
-    botError("Could not join the game. Please try again.");
+    if (bettorUid === myUid)
+      botError("Could not join the game. Please try again.");
   } finally {
     botBusy = false;
     renderGameSelections();
@@ -21709,6 +22291,7 @@ async function placePattiBet(option, amountOverride) {
   if (!PATTI_OPTIONS[option])
     return botError("Pick a bet tile first — Red, Blue or a hand (J/C/R/D/T).");
   const roomId = currentRoom.id;
+  const bettorUid = myUid, bettorPlayer = botPlayerSnapshot(); // v24x
   botBusy = true;
   botError("");
   renderBotGames();
@@ -21716,6 +22299,7 @@ async function placePattiBet(option, amountOverride) {
   let stage = "checking the round";
   try {
     const snap = await botGameRef(roomId).once("value");
+    if (myUid !== bettorUid) return; // switched: debit nobody
     const game = snap.exists() ? snap.val() : null;
     // Start first (v21n): a bet never opens a round and nothing is
     // deducted before a betting round exists.
@@ -21725,20 +22309,22 @@ async function placePattiBet(option, amountOverride) {
       return botError("A " + botGameTitle(game.type) +
         " game is already running in this room.");
     betGameId = game.gameId;
-    betId = game.gameId + "_bet_" + myUid + "_" + now().toString(36) +
+    betId = game.gameId + "_bet_" + bettorUid + "_" + now().toString(36) +
       "_" + Math.random().toString(36).slice(2, 7);
+    if (myUid !== bettorUid) return;
     stage = "deducting your coins";
     debited = await debitCreditsOnce(amount, "debit_" + betId,
       { type: "game_bot",
         label: "🗡️ Gurkha Patti bet · " + PATTI_OPTIONS[option].label });
-    if (!debited) return botError("Not enough credits for this bet.");
+    if (!debited) return bettorUid === myUid
+      ? botError("Not enough credits for this bet.") : undefined;
     let rejectReason = "";
     stage = "saving your bet";
     const result = await botGameRef(roomId).transaction((current) => {
       if (current && current.type === "patti" && current.gameId === game.gameId &&
           current.phase === "betting") {
-        const placed = placePattiBetState(current, myUid,
-          botPlayerSnapshot(), option, amount, now(), betId, coinControl.betMax);
+        const placed = placePattiBetState(current, bettorUid,
+          bettorPlayer, option, amount, now(), betId, coinControl.betMax);
         if (placed.error) { rejectReason = placed.error; return; }
         return placed.state;
       }
@@ -21750,8 +22336,9 @@ async function placePattiBet(option, amountOverride) {
     committed = result.committed;
     if (!committed) {
       const refundState = await refundBotBetIfAbsent(roomId,
-        { betId, gameId: game.gameId, uid: myUid }, amount,
+        { betId, gameId: game.gameId, uid: bettorUid }, amount,
         "refund_" + betId, "↩️ Refund: Gurkha Patti bet");
+      if (bettorUid !== myUid) return;
       if (refundState === "present")
         return toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
           " on " + PATTI_OPTIONS[option].label + "!");
@@ -21761,20 +22348,20 @@ async function placePattiBet(option, amountOverride) {
     }
     const after = result.snapshot.exists() ? result.snapshot.val() : null;
     const firstBet = !after ||
-      pattiBetEntries(after).filter(b => b.uid === myUid).length <= 1;
-    if (firstBet) {
-      awardCycleTask(myUid, "gamesCount", 1);
-      recordGamePlayed();
+      pattiBetEntries(after).filter(b => b.uid === bettorUid).length <= 1;
+    if (firstBet) awardCycleTask(bettorUid, "gamesCount", 1);
+    if (bettorUid === myUid) {
+      if (firstBet) recordGamePlayed();
+      recordGameLog({ game: "patti", roomId, name: "Gurkha Patti", icon: "🗡️",
+        bet: amount, contestPlayed: firstBet ? 1 : 0,
+        result: "Bet " + PATTI_OPTIONS[option].label });
+      payTrailCommission(amount, "placed a game bet");
+      gameState.patti.option = option;
+      selectGameTab("patti");
+      toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
+        PATTI_OPTIONS[option].label + " (" +
+        PATTI_OPTIONS[option].mult + "×)!");
     }
-    recordGameLog({ game: "patti", name: "Gurkha Patti", icon: "🗡️",
-      bet: amount, contestPlayed: firstBet ? 1 : 0,
-      result: "Bet " + PATTI_OPTIONS[option].label });
-    payTrailCommission(amount, "placed a game bet");
-    gameState.patti.option = option;
-    selectGameTab("patti");
-    toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
-      PATTI_OPTIONS[option].label + " (" +
-      PATTI_OPTIONS[option].mult + "×)!");
     await processBotGameQueues(roomId);
   } catch (e) {
     // Clear reason, never a bare "try again": name the stage and
@@ -21786,23 +22373,26 @@ async function placePattiBet(option, amountOverride) {
     if (committed) {
       // Bet is saved; only a side-effect failed. Do not refund
       // or claim the bet failed.
-      toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
-        PATTI_OPTIONS[option].label + "!");
+      if (bettorUid === myUid)
+        toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
+          PATTI_OPTIONS[option].label + "!");
       return;
     }
     let refunded = false;
     if (debited && betId) {
       const refundState = await refundBotBetIfAbsent(roomId,
-        { betId, gameId: betGameId, uid: myUid }, amount,
+        { betId, gameId: betGameId, uid: bettorUid }, amount,
         "refund_" + betId,
         "↩️ Refund: Gurkha Patti bet").catch(() => "unknown");
       if (refundState === "present") {
-        toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
-          " on " + PATTI_OPTIONS[option].label + "!");
+        if (bettorUid === myUid)
+          toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
+            " on " + PATTI_OPTIONS[option].label + "!");
         return;
       }
       refunded = refundState === "refunded";
     }
+    if (bettorUid !== myUid) return;
     botError("Bet not placed — failed while " + stage + ": " + why +
       "." + (debited
         ? refunded ? " Your coins were refunded."
@@ -24848,6 +25438,24 @@ async function openStaffEditUser(uid) {
   if (isFounder()) await loadAdminData();
   else await loadStaffEditData();
 }
+/* v24w: recent 50 alone hides older live pending role
+   applications at holiday volume. Merge a pending-status
+   query (rules v25 indexes status) with recent decisions. */
+async function loadRoleApplicationsMerged() {
+  const [recentSnap, pendingSnap] = await Promise.all([
+    db.ref("merchantApplications").orderByChild("ts")
+      .limitToLast(50).once("value").catch(() => null),
+    db.ref("merchantApplications").orderByChild("status")
+      .equalTo("pending").limitToLast(200).once("value")
+      .catch(() => null)]);
+  const byId = {};
+  [recentSnap, pendingSnap].forEach(snap => {
+    if (snap) snap.forEach(child => {
+      byId[child.key] = { id: child.key, ...child.val() };
+    });
+  });
+  return Object.values(byId).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
 async function loadAdminData() {
   if (!requireFounder() || adminBusy) return;
   setAdminBusy(true);
@@ -24859,7 +25467,7 @@ async function loadAdminData() {
         db.ref("houseFees").once("value"),
         db.ref("adminLogs").orderByChild("ts").limitToLast(20).once("value"),
         db.ref("stockRequests").orderByChild("ts").limitToLast(50).once("value"),
-        db.ref("merchantApplications").orderByChild("ts").limitToLast(50).once("value"),
+        loadRoleApplicationsMerged(),
         loadOpenReports()
       ]);
     if (!requireFounder()) return;
@@ -24905,9 +25513,7 @@ async function loadAdminData() {
     const allStockRequests = [];
     reqSnap.forEach(child =>
       allStockRequests.push({ id: child.key, ...child.val() }));
-    const allApplications = [];
-    appSnap.forEach(child =>
-      allApplications.push({ id: child.key, ...child.val() }));
+    const allApplications = appSnap; // v24w merged array
     adminMerchantApplications = allApplications
       .filter(a => isLivePending(a))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
@@ -25746,7 +26352,7 @@ function maybeShowContestPopup(){
     return;
   }
   let seen=[];try{seen=JSON.parse(localStorage.getItem("heychum_contest_popup_seen")||"[]");}catch(e){}
-  const item=broadcastItems.filter(n=>n.contestPopup&&n.createdAt>=contestPopupSessionAt-5000&&!seen.includes(n.id)&&n.createdBy!==myUid)
+  const item=broadcastItems.filter(n=>n.contestPopup&&n.createdAt>=contestPopupSessionAt-5000&&!seen.includes(n.id)&&n.createdBy!==myUid&&(!n.expiresAt||n.expiresAt>now()))
     .sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
   if(!item||$("contest-popup")&&!$("contest-popup").classList.contains("hidden"))return;
   const box=$("contest-popup");if(!box)return;
@@ -26168,6 +26774,19 @@ async function submitRoleApplication(type, message, target) {
   // cannot slip in.
   const apps = await loadMyMerchantApplications();
   if (apps.some(a => isLivePending(a))) return false;
+  // v24u: fresh-read the chosen approver — a demoted/banned
+  // target cannot decide and would strand the application.
+  if (target && target.uid) {
+    const tSnap = await db.ref("users/" + target.uid).once("value")
+      .catch(() => null);
+    if (!tSnap || !tSnap.exists())
+      throw new Error("chosen approver not found — refresh and pick again");
+    const fresh = tSnap.val() || {};
+    if (fresh.banned || !canApproveRoleFor(type, fresh.role || null))
+      throw new Error("chosen approver can no longer decide — pick another");
+    target = { ...target, username: fresh.username || target.username,
+      role: fresh.role || target.role };
+  }
   await db.ref("merchantApplications").push({
     uid: myUid, username: me.username, type,
     fromRole: me.role || null,
@@ -26785,6 +27404,28 @@ async function decideRoleApplicationCore(app, approve) {
             ". It has been removed from the list." };
     claimed = true;
     if (approve) {
+      // v24w: applicant may have been banned/promoted while
+      // approver typed MPIN. Re-read before any coin moves.
+      const freshSnap = await db.ref("users/" + app.uid)
+        .once("value").catch(() => null);
+      const fresh = freshSnap && freshSnap.exists()
+        ? freshSnap.val() : null;
+      if (!fresh || fresh.banned ||
+          !canApplyForRole(type, fresh.role || null)) {
+        const roleChanged = fresh && !fresh.banned;
+        await db.ref("merchantApplications/" + app.id + "/status")
+          .set(roleChanged ? "rejected" : "pending")
+          .catch(() => {});
+        claimed = false;
+        return { removed: !!roleChanged, error: !fresh
+          ? "Could not reload the applicant. No coins moved — try again."
+          : fresh.banned
+            ? "🚫 " + applicantName + " is now banned — no coins " +
+              "moved. Unban first, then approve."
+            : applicantName + " role changed — no coins moved. " +
+              "This application no longer applies." };
+      }
+      applicant = fresh;
       // Coins only: merge any legacy stock first, then deduct
       // the amount from the approver's single coin balance.
       await mergeStockIntoCoins(myUid, me).catch(() => {});
@@ -27926,8 +28567,7 @@ async function loadMerchantData() {
         db.ref("users").once("value"),
         db.ref("stockRequests").orderByChild("ts").limitToLast(50)
           .once("value"),
-        db.ref("merchantApplications").orderByChild("ts")
-          .limitToLast(50).once("value")
+        loadRoleApplicationsMerged()
       ]);
       const users = usersSnap.exists() ? usersSnap.val() : {};
       const merchants = Object.keys(users)
@@ -27936,16 +28576,14 @@ async function loadMerchantData() {
         .sort((a, b) => (Number(b.credits) || 0) -
           (Number(a.credits) || 0));
       let pendingApps = 0;
-      appSnap.forEach(child => {
-        if (isLivePending(child.val())) pendingApps++;
+      appSnap.forEach(a => {
+        if (isLivePending(a)) pendingApps++;
       });
       $("merchant-founder-note").textContent = pendingApps
         ? "⏳ " + pendingApps +
           " role application(s) waiting — approve them in the Owner Panel."
         : "Approve role applications in the Owner Panel.";
-      const founderApps = [], founderReqs = [];
-      appSnap.forEach(child =>
-        founderApps.push({ id: child.key, ...child.val() }));
+      const founderApps = appSnap, founderReqs = [];
       reqSnap.forEach(child =>
         founderReqs.push({ id: child.key, ...child.val() }));
       renderRecentDecisions("merchant-recent-decisions",
@@ -27978,8 +28616,7 @@ async function loadMerchantData() {
             .once("value")
         : Promise.resolve(null),
       (isMentor() || isHeadMentor())
-        ? db.ref("merchantApplications").orderByChild("ts")
-            .limitToLast(50).once("value")
+        ? loadRoleApplicationsMerged()
         : Promise.resolve(null),
       db.ref("tags").orderByChild("sellerUid").equalTo(myUid)
         .once("value").catch(() => null),
@@ -27993,8 +28630,7 @@ async function loadMerchantData() {
     });
     merchantRoleApplications = [];
     const allRoleApps = [];
-    if (roleAppSnap) roleAppSnap.forEach(child => {
-      const a = { id: child.key, ...child.val() };
+    if (roleAppSnap) roleAppSnap.forEach(a => {
       allRoleApps.push(a);
       if (isLivePending(a) && a.uid !== myUid &&
           canDecideRoleApplication(a))
@@ -28195,32 +28831,38 @@ async function merchantSell() {
         " coins to " + buyer.username))) return;
     sellerReserve = await reserveSellerTransfer(amount);
     if (!sellerReserve.ok) return merchantError(sellerReserve.error);
-    // Coins only: merge legacy stock, deduct seller credits
-    // first (abort if not enough), then credit buyer.
-    await mergeStockIntoCoins(myUid, me).catch(() => {});
-    const deducted = await adjustUserCredits(myUid, -amount, true);
-    if (!deducted.committed) {
+    // v24u: sale id BEFORE debit + idempotent debit key, so an
+    // ambiguous debit can never double-debit on retry.
+    const sellerUid = myUid, sellerName = me.username;
+    const saleId = "merchant_sale_" + sellerUid + "_" + now() + "_" +
+      Math.random().toString(36).slice(2, 8);
+    saleIdOuter = saleId; buyerUidOuter = buyerUid;
+    await mergeStockIntoCoins(sellerUid, me).catch(() => {});
+    const debitOk = sellerUid === myUid &&
+      await debitCreditsOnce(amount, saleId + "_debit",
+        { type: "merchant_sale",
+          label: "🏪 Sold coins to " + buyer.username });
+    if (!debitOk) {
       if (sellerReserve && sellerReserve.rollback)
         await sellerReserve.rollback();
       return merchantError("Not enough coins. You have 🪙 " +
-        fmtCredits(deducted.after) + " coins.");
+        fmtCredits(me && me.credits || 0) + " coins.");
     }
-    saleDebited = true; buyerUidOuter = buyerUid;
-    const coinsAfter = deducted.after;
-    const saleId = "merchant_sale_" + myUid + "_" + now() + "_" +
-      Math.random().toString(36).slice(2, 8);
-    saleIdOuter = saleId;
+    saleDebited = true;
+    const coinsAfter = me && sellerUid === myUid ? me.credits : 0;
     const buyerCredited = await creditUserOnce(buyerUid, amount, 0,
       saleId + "_credit", { type: "merchant_buy",
         label: "🏪 Bought coins from merchant " + me.username });
     let buyerAfter = (Number(buyer.credits) || 0) + amount;
     if (!buyerCredited) {
-      await queuePendingCoinCredit(buyerUid, {
+      const queuedSale = await queuePendingCoinCredit(buyerUid, {
         id: saleId + "_credit", ledgerKey: saleId + "_credit",
         amount, history: { type: "merchant_buy",
           label: "🏪 Bought coins from merchant " + me.username },
         ts: now() });
-      toast("⚠️ Sale coins queued for buyer — they complete when buyer opens HeyChum.");
+      toast(queuedSale
+        ? "⚠️ Sale coins queued for buyer — they complete when buyer opens HeyChum."
+        : "⚠️ Sale coins could not be queued — do not sell again, tell Owner/Staff.");
     } else {
       const freshBuyer = await db.ref("users/" + buyerUid + "/credits")
         .once("value").catch(() => null);
@@ -28235,9 +28877,6 @@ async function merchantSell() {
       sellerUid: myUid, sellerName: me.username, sellerRole: me.role || "",
       buyerUid, buyerName: buyer.username, amount, ts: now()
     }).catch((e) => hcLogWriteFailure("sales-record", "sales", e));
-    recordCoinHistory(myUid, -amount, "merchant_sale",
-      "🏪 Sold coins to " + buyer.username,
-      { balanceAfter: coinsAfter });
     const tagged = await tagBuyerUnderSeller(buyerUid,
       buyer.username, myUid, me.username, buyer.role || "",
       me.role || "");
@@ -28275,14 +28914,17 @@ async function merchantSell() {
       // Coins already left seller: queue buyer credit with the
       // same deterministic key, keep limit reserve, never say
       // "failed, try again" (retry would double-sell).
+      let queuedSale = false;
       if (saleIdOuter && buyerUidOuter)
-        await queuePendingCoinCredit(buyerUidOuter, {
+        queuedSale = await queuePendingCoinCredit(buyerUidOuter, {
           id: saleIdOuter + "_credit",
           ledgerKey: saleIdOuter + "_credit", amount,
           history: { type: "merchant_buy",
             label: "🏪 Bought coins from merchant " + me.username },
           ts: now() }).catch(() => false);
-      merchantError("⚠️ Sale coins queued for buyer — do not sell again.");
+      merchantError(queuedSale
+        ? "⚠️ Sale coins queued for buyer — do not sell again."
+        : "⚠️ Sale coins could not be queued — do not sell again, tell Owner/Staff.");
     } else {
       if (sellerReserve && sellerReserve.rollback)
         await sellerReserve.rollback();
@@ -28446,7 +29088,10 @@ function coinOrderActionsHTML(o) {
   if (o.status === "settling" && o.settleFrom && o.settleAction &&
       (Number(o.settlingAt) || 0) < now() - 120000 &&
       coinOrderTransition({ ...o, status: o.settleFrom },
-        o.settleAction, myUid, me && me.role, now()).ok)
+        o.settleAction, myUid, me && me.role,
+        // v24u: accept attempt started before expiry may resume
+        o.settleAction === "accept" ? Number(o.settlingAt) || now()
+          : now()).ok)
     btns.push(act(o.settleAction,
       "↻ Resume: " + o.settleAction.replace(/_/g, " "), "btn-primary"));
   if (check("rate"))
@@ -28913,7 +29558,8 @@ async function escrowReleaseToBuyer(order, resolverName) {
     buyerName: order.buyerName, amount: order.totalCoins,
     orderId: order.id, ts: now() }).catch(() => {});
   recordCoinHistory(order.sellerUid, -order.totalCoins, "merchant_sale",
-    "🏪 Sold coins to " + order.buyerName + " (escrow order)");
+    "🏪 Sold coins to " + order.buyerName + " (escrow order)",
+    { key: "escrow_release_" + order.id + "_seller" }); // v24w retry-safe
   await tagBuyerUnderSeller(order.buyerUid, order.buyerName,
     order.sellerUid, order.sellerName, order.buyerRole || "",
     order.sellerRole || "");
@@ -28985,7 +29631,9 @@ async function settleCoinOrder(orderId, action, note) {
   const checkOrder = staleSettling
     ? { ...order, status: order.settleFrom } : order;
   const check = coinOrderTransition(checkOrder, action, myUid,
-    me && me.role, now());
+    me && me.role,
+    staleSettling && action === "accept"
+      ? Number(order.settlingAt) || now() : now()); // v24u
   if (!check.ok) return false;
   const claimed = await claimCoinOrder(orderId,
     [checkOrder.status], action);
@@ -29040,7 +29688,9 @@ async function transitionCoinOrder(orderId, action, btn, note) {
       (Number(order.settlingAt) || 0) < now() - 120000;
     const check = coinOrderTransition(
       staleSettling ? { ...order, status: order.settleFrom } : order,
-      action, myUid, me.role, now());
+      action, myUid, me.role,
+      staleSettling && action === "accept"
+        ? Number(order.settlingAt) || now() : now()); // v24u
     if (!check.ok)
       return toast("🧾 This order cannot do that now (" +
         coinOrderStatusLabel(order) + ").");
@@ -30213,15 +30863,16 @@ function openSpin() {
        me.lastSpinPrizeClaimedDate !== me.lastSpin
        ? me.lastSpin : "");
   if (recoverDay) {
-    const spinDay0 = recoverDay;
+    const spinDay0 = recoverDay, spinUid0 = myUid; // v24u capture
     const prize0 = spinClaim0 && spinClaim0.day === recoverDay
       ? Number(spinClaim0.prize) : Number(me.lastSpinPrize);
-    creditUserOnce(myUid, prize0, 10,
-      "spin_" + spinDay0 + "_" + myUid,
+    creditUserOnce(spinUid0, prize0, 10,
+      "spin_" + spinDay0 + "_" + spinUid0,
       { type: "spin", label: "🎡 Daily Spin prize" })
       .then(ok => { if (ok) {
-        me.lastSpinPrizeClaimedDate = spinDay0;
-        db.ref("users/" + myUid + "/lastSpinPrizeClaimedDate")
+        if (spinUid0 === myUid && me)
+          me.lastSpinPrizeClaimedDate = spinDay0;
+        db.ref("users/" + spinUid0 + "/lastSpinPrizeClaimedDate")
           .set(spinDay0).catch(() => {});
       } }).catch(() => {});
   }
@@ -30329,7 +30980,8 @@ async function doSpin() {
         .transaction(cur => (cur && cur.day === day)
           ? undefined : { day, prize, ts: now() }, null, false);
       if (!claimTx.committed) {
-        $("spin-result").textContent = "✓ Daily Spin already used today.";
+        if (uid === myUid)
+          $("spin-result").textContent = "✓ Daily Spin already used today.";
         return;
       }
       await db.ref("users/" + uid).update({
@@ -30362,6 +31014,7 @@ async function doSpin() {
         me.lastSpinPrizeClaimedDate = day;
         db.ref("users/" + uid + "/lastSpinPrizeClaimedDate").set(day).catch(() => {});
       }
+      if (uid !== myUid) return; // v24t: no cross-account modal paint
       if (typeof renderMe === "function") renderMe();
       const result = $("spin-result");
       if (SPIN_SEGMENTS[idx].amount === 100000) {
@@ -30372,11 +31025,14 @@ async function doSpin() {
         result.textContent = "🎉 You won 🪙 " + fmtCredits(prize) + " credits!";
       }
     } catch (e) {
-      $("spin-result").textContent = "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
+      if (spinUid === myUid)
+        $("spin-result").textContent = "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
     } finally {
       spinBusy = false;
-      $("spin-btn").disabled = true;
-      $("spin-btn").textContent = "Come back tomorrow";
+      if (spinUid === myUid) {
+        $("spin-btn").disabled = true;
+        $("spin-btn").textContent = "Come back tomorrow";
+      }
     }
   }, 4100);
 }
@@ -30652,6 +31308,9 @@ function init() {
   $("notifications-btn").addEventListener("click", openNotifications);
   $("me-card").addEventListener("click", openOwnProfile);
   $("menu-back-btn").addEventListener("click", closeMenu);
+  { const b=$("profile-back-btn"); if(b) b.addEventListener("click",()=>closeReturnView("profile",profileReturnView,profileReturnChatKey)); }
+  { const b=$("notifications-back-btn"); if(b) b.addEventListener("click",()=>closeReturnView("notifications",notificationsReturnView,notificationsReturnChatKey)); }
+  { const b=$("peoples-back-btn"); if(b) b.addEventListener("click",()=>showView("menu")); } // v24u
   $("menu-close-btn").addEventListener("click", closeMenu);
   window.__hcAppReady = true;
   fillDobSelects();
@@ -30701,11 +31360,16 @@ function init() {
     renderOwnerErrorLog(); toast("🗑️ Error log cleared");
   });
   const childBack = (name) => {
+    if (name === "contests") {
+      closeReturnView("contests", contestsReturnView,
+        contestsReturnChatKey);
+      scrollViewTop(); return;
+    }
     const back = { contests: contestsReturnView,
       announcements: announcementsReturnView,
       "winner-wall": winnerWallReturnView,
       settings: settingsReturnView }[name] || "menu";
-    showView(VIEWS.includes(back) && back !== name ? back : "menu");
+    goBackView(VIEWS.includes(back) && back !== name ? back : "menu");
     scrollViewTop();
   };
   ["contests", "announcements", "winner-wall", "settings"].forEach(name => {
@@ -30714,7 +31378,7 @@ function init() {
     if (closeBtn) closeBtn.addEventListener("click", () => childBack(name));
   });
   const backEvents = () => {
-    showView(eventsReturnView || "menu"); scrollViewTop(); };
+    goBackView(eventsReturnView || "menu"); scrollViewTop(); };
   $("events-back-btn").addEventListener("click", backEvents);
   const evClose = $("events-close-btn");
   if (evClose) evClose.addEventListener("click", backEvents);
@@ -30939,7 +31603,7 @@ function init() {
     }));
   initSwipeNavigation(); // v21m lightweight swipe + tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
-    btn.addEventListener("click", () => showView(btn.dataset.back)));
+    btn.addEventListener("click", () => goBackView(btn.dataset.back)));
   document.querySelectorAll("[data-close]").forEach(btn =>
     btn.addEventListener("click", () => {
       closeModalLayer($(btn.dataset.close));
@@ -31071,6 +31735,14 @@ function init() {
       renderStore();
     }));
   $("store-add-gift-btn").addEventListener("click", addStoreGift);
+  $("store-new-gift-img-btn").addEventListener("click", () =>
+    $("store-new-gift-img-input").click());
+  $("store-new-gift-img-input").addEventListener("change", (e) => {
+    handleStoreGiftImage(e.target.files && e.target.files[0]);
+    e.target.value = ""; // same file can be picked again
+  });
+  $("store-new-gift-img-remove").addEventListener("click", () =>
+    clearStoreGiftImageDom());
   $("store-add-frame-btn").addEventListener("click", addStoreFrame);
   $("store-add-bubble-btn").addEventListener("click", addStoreBubble);
   $("store-add-pack-btn").addEventListener("click", addStoreEmojiPack);
@@ -31232,7 +31904,6 @@ function init() {
   $("pm-send-btn").addEventListener("click", sendPM);
   $("pm-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendPM(); });
   const _peb=$("pm-emoji-btn"); if(_peb) _peb.addEventListener("click", () => toggleEmojiPanel("pm-emoji-bar", "pm-messages"));
-  $("pm-profile-btn").addEventListener("click", () => { if (currentPM) openUserModal(currentPM.uid); });
 
   document.querySelectorAll("[data-room-action]").forEach(btn =>
     btn.addEventListener("click", () => roomChatAction(btn.dataset.roomAction, btn)));
@@ -31638,11 +32309,16 @@ document.addEventListener("DOMContentLoaded", init);
   const nowBtn = $id("install-now-btn");
   if (nowBtn) nowBtn.addEventListener("click", async () => {
     if (!deferredInstallPrompt) return openInstallModal();
-    deferredInstallPrompt.prompt();
-    try { await deferredInstallPrompt.userChoice; } catch (e) {}
-    deferredInstallPrompt = null;
-    $id("install-modal").classList.add("hidden");
-    refreshInstallUI();
+    const promptEvent = deferredInstallPrompt;
+    try {
+      promptEvent.prompt(); // v24u: stale prompt must not stick
+      await promptEvent.userChoice;
+    } catch (e) {} finally {
+      if (deferredInstallPrompt === promptEvent)
+        deferredInstallPrompt = null;
+      $id("install-modal").classList.add("hidden");
+      refreshInstallUI();
+    }
   });
   refreshInstallUI();
 
