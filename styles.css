@@ -1,4 +1,4 @@
-/* HeyChum styles v25c */
+/* HeyChum styles v25l */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -4454,3 +4454,320 @@ html[data-theme="light-cream"] .lb-period-note{color:#7a5c2e}
 .lb-podium-count-2 .lb-pod{flex:0 1 42%;max-width:150px}
 .lb-podium-count-2 .lb-pod-1{order:-1}
 @media(max-width:340px){.lb-period-chips .lb-game-chip{font-size:11.5px;padding-left:2px;padding-right:2px}.lb-podium-count-2{gap:8px}}
+
+/* v25f same-pattern audit: Back/title stays on every long view
+   (not only leaderboard), and modal close stays on long panels.
+   Chip rows already wrap or scroll by design; bottom rank bars
+   already have content/spacer after them, so no change there. */
+.view>.menu-page-head{position:sticky;top:0;z-index:30;margin:-12px -2px 16px;padding:14px 2px 10px;background:color-mix(in srgb,var(--bg) 96%,transparent);backdrop-filter:blur(8px)}
+.modal-card>.modal-close{position:sticky;top:14px;float:right;z-index:6;margin:-14px 0 -44px 8px;background:var(--field);border-radius:12px}
+.admin-modal .modal-close{top:88px}
+#games-modal.patti-compact .modal-close{top:6px;margin-right:-2px}
+
+/* v25f digging batch: sticky-head side effects + safe areas. */
+.view{scroll-padding-top:76px}
+.modal-card{scroll-padding-top:66px}
+.view>.menu-page-head,#view-leaderboard .menu-page-head{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px;background:var(--bg);border-bottom:1px solid var(--border)}
+@media(max-width:340px){.view>.menu-page-head,#view-leaderboard .menu-page-head{margin-left:-8px;margin-right:-8px;padding-left:8px;padding-right:8px}}
+.modal-card>.modal-close{color:var(--text)}
+/* v25g: direct children only — nested .auth-sub notes in
+   Coin Business etc. must not inherit the close-button gutter. */
+.modal-card>h2,.modal-card>h3,.admin-card>h3,.admin-card>.auth-sub{padding-left:52px;padding-right:52px}
+#games-modal.patti-compact .game-tabs{padding-right:52px}
+.admin-modal .modal-close{top:calc(88px + env(safe-area-inset-top))}
+.admin-card{padding-top:calc(96px + env(safe-area-inset-top))}
+.coin-biz-detail-head{position:sticky;top:0;z-index:6;background:var(--card)}
+
+/* ===== v25g digging batch: UI/CSS ===== */
+/* --border was used in many places but never defined, so
+   those borders fell back per-rule or vanished. Define it
+   once per theme family. */
+:root{--border:rgba(255,255,255,.14)}
+html[data-theme="light-cream"]{--border:rgba(120,90,40,.28)}
+
+/* Light Cream: pale contest/Patti/money text on cream cards.
+   Dark hero/overlay surfaces keep their pale text (not listed). */
+html[data-theme="light-cream"] .contest-pool-total,
+html[data-theme="light-cream"] .contest-ranking h4,
+html[data-theme="light-cream"] .contest-podium-place small,
+html[data-theme="light-cream"] .contest-funding-note,
+html[data-theme="light-cream"] .contest-list-countdown,
+html[data-theme="light-cream"] .lucky-how summary,
+html[data-theme="light-cream"] .seller-promo,
+html[data-theme="light-cream"] .coin-order-status,
+html[data-theme="light-cream"] .coin-biz-card b,
+html[data-theme="light-cream"] .coin-biz-rank,
+html[data-theme="light-cream"] .coin-biz-card span i,
+html[data-theme="light-cream"] .coin-biz-heading-btn span,
+html[data-theme="light-cream"] .coin-biz-detail-total b,
+html[data-theme="light-cream"] .coin-biz-detail-summary b,
+html[data-theme="light-cream"] .coin-flow-total b,
+html[data-theme="light-cream"] .coin-flow-plus,
+html[data-theme="light-cream"] .coin-flow-diagram i,
+html[data-theme="light-cream"] .coin-flow-help summary,
+html[data-theme="light-cream"] .multi-account-head b,
+html[data-theme="light-cream"] .patti-pool,
+html[data-theme="light-cream"] .patti-side-hand,
+html[data-theme="light-cream"] .patti-seal code,
+html[data-theme="light-cream"] .patti-tile-odds{color:#8a5a00!important}
+html[data-theme="light-cream"] .contest-room-chip,
+html[data-theme="light-cream"] .contest-list-more,
+html[data-theme="light-cream"] .trail-kind,
+html[data-theme="light-cream"] .trail-tap-hint,
+html[data-theme="light-cream"] .patti-side-name-red,
+html[data-theme="light-cream"] .patti-net-neg{color:#b3261e!important}
+html[data-theme="light-cream"] .trail-spend-grid .trail-spend-trail b,
+html[data-theme="light-cream"] .patti-result-row b,
+html[data-theme="light-cream"] .patti-bot-name,
+html[data-theme="light-cream"] .patti-net-pos,
+html[data-theme="light-cream"] .game-winner-amt{color:#137333!important}
+html[data-theme="light-cream"] .patti-timer b{color:#075985!important}
+html[data-theme="light-cream"] .patti-side-name-blue{color:#1d4ed8!important}
+html[data-theme="light-cream"] .contest-meta span{color:#5b4a2f}
+html[data-theme="light-cream"] .contest-stat-grid div,
+html[data-theme="light-cream"] .contest-ranking,
+html[data-theme="light-cream"] .contest-desc{background:rgba(120,90,40,.08)}
+
+/* Frame clipping clearance: image frames overlay at 200%
+   and wing/crown art at ~170-212%, so overflow:hidden cards
+   cut them at the edge. Give the avatar room inside these
+   contexts and scale the art down a step there (same
+   approach already used for chat messages). */
+.home-hero .avatar.has-frame{margin:16px 20px 16px 12px}
+.home-hero .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.menu-user-card .avatar.has-frame{margin:12px 16px 12px 8px}
+.menu-user-card .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.seller-card-head .avatar.has-frame{margin:12px 14px 12px 6px}
+.seller-card-head .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.lb-pod .avatar.has-frame{margin:14px 16px}
+.lb-pod .avatar.frame-has-img .frame-img{transform:scale(.8)}
+.contest-podium-place .avatar.has-frame{margin:12px 14px}
+.contest-podium-place .avatar.frame-has-img .frame-img{transform:scale(.8)}
+.lb-podium,.contest-podium{overflow:visible}
+.rail-nav .chat-tab .avatar.has-frame{margin:8px 4px}
+.rail-nav .chat-tab .avatar.frame-has-img .frame-img{transform:scale(.62)}
+.rail-nav .chat-tab .avatar .frame-deco{transform:scale(.72)}
+
+/* Room header must clear the notch/status bar. */
+.room-entry-head{padding-top:calc(10px + env(safe-area-inset-top))}
+
+/* Coin Business detail sticky head: full-bleed opaque bar
+   (card padding is 22px, 16px/13px on small phones), so
+   rows cannot peek past its sides while scrolling. */
+.coin-biz-detail-head{margin:-14px -22px 8px;padding:14px 22px 10px;border-bottom:1px solid var(--border)}
+@media(max-width:430px){.coin-biz-detail-head{margin-left:-16px;margin-right:-16px;padding-left:16px;padding-right:16px}}
+@media(max-width:340px){.coin-biz-detail-head{margin-left:-13px;margin-right:-13px;padding-left:13px;padding-right:13px}}
+
+/* Patti compact close: sticky-close margin from v25f pulled
+   it over the board; keep it in its corner with clearance. */
+#games-modal.patti-compact .modal-close{margin:0 0 -34px 8px}
+
+/* Scroll chaining: inner scrollers must not drag the page
+   behind them at their ends. */
+.view,.modal-card,.messages,.chat-tab-list,.rail-nav .chat-tab-list,
+.gift-recipient-list,.contest-countries,.emoji-bar,
+.patti-compact-pane .patti-my-bets,.practice-my-bets,
+.broadcast-banner,.lb-tabs,.lb-game-chips,.busy-now-list,
+.store-tabs,.store-filter-row{overscroll-behavior:contain}
+
+/* Tap targets: room bar buttons and rail close hit area.
+   Visible circles stay compact; hit area reaches 44px. */
+.room-bar-btn{min-width:44px;min-height:44px}
+.room-online-bar:has(.red-pin-btn:not(.hidden)) .room-bar-btn{min-width:44px}
+.rail-nav .chat-tab-close::after{inset:-13px -7px -13px -13px}
+@media(max-width:380px){.room-bar-btn{width:44px;height:44px}}
+
+/* v25h Announcements fit: the long word must stay on ONE
+   line on every phone (owner screenshot broke it as
+   "Announcemen / ts"). Fluid size + no anywhere-breaking. */
+.menu-card-announcements b{
+  font-size:clamp(11px,3.6vw,15px);letter-spacing:-.4px;
+  white-space:nowrap;overflow-wrap:normal;word-break:normal;
+}
+/* v25h Rewards card: full-width hero in EARN & PLAY. */
+.menu-card-wide{grid-column:1/-1;min-height:0}
+.menu-card-rewards{
+  background:radial-gradient(circle at 85% 0,rgba(255,179,71,.35),transparent 55%),
+    linear-gradient(120deg,rgba(255,46,126,.22),rgba(123,47,247,.16)),var(--card);
+  border-color:rgba(255,213,77,.4);
+}
+/* v25h Rewards page (Night Bazaar lantern style). */
+#view-rewards{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+.reward-hero{
+  background:radial-gradient(circle at 50% -20%,rgba(255,179,71,.45),transparent 60%),
+    linear-gradient(140deg,rgba(255,46,126,.28),rgba(123,47,247,.2)),var(--card);
+  border:1px solid rgba(255,213,77,.4);border-radius:24px;
+  padding:16px;margin-bottom:14px;
+}
+.reward-hero-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.reward-hero-top small{display:block;color:var(--muted);font-weight:800;font-size:12px}
+.reward-hero-points{display:block;font-size:40px;font-weight:900;line-height:1.05;color:#ffd54d}
+.reward-reset{
+  flex:none;background:rgba(0,0,0,.28);border:1px solid rgba(255,213,77,.35);
+  color:#ffe9a8;border-radius:999px;padding:6px 10px;
+  font-size:12px;font-weight:900;white-space:nowrap;
+}
+.reward-hero-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.reward-hero-grid>span{
+  background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.1);
+  border-radius:16px;padding:10px 12px;min-width:0;
+}
+.reward-hero-grid small{display:block;color:var(--muted);font-weight:800;font-size:11.5px}
+.reward-hero-grid b{display:block;font-size:18px;font-weight:900;margin:2px 0}
+.reward-paused{
+  background:rgba(255,179,71,.16);border:1px solid rgba(255,179,71,.5);
+  border-radius:16px;padding:12px 14px;font-weight:800;margin:0 0 14px;
+}
+.reward-heading{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  font-size:17px;font-weight:900;margin:18px 2px 8px;
+}
+.reward-heading small{color:var(--muted);font-size:12px;font-weight:800;white-space:nowrap}
+.reward-sub{color:var(--muted);font-size:12.5px;font-weight:700;margin:0 2px 10px;line-height:1.45}
+.reward-card{
+  background:var(--card);border:1px solid rgba(255,255,255,.07);
+  border-radius:20px;padding:4px 14px;
+}
+.reward-mission,.reward-activity-row{
+  display:flex;align-items:center;gap:11px;padding:12px 0;
+  border-bottom:1px solid rgba(255,255,255,.06);min-width:0;
+}
+.reward-mission:last-child,.reward-activity-row:last-child{border-bottom:none}
+.reward-mission-icon{font-size:24px;flex:none;width:32px;text-align:center}
+.reward-mission-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.reward-mission-main b{font-size:14.5px;font-weight:900;overflow-wrap:anywhere}
+.reward-mission-main small{color:var(--muted);font-size:12px;font-weight:700;line-height:1.35}
+.reward-coin{color:#ffd54d;white-space:nowrap}
+.reward-bar{
+  display:block;height:8px;border-radius:999px;overflow:hidden;
+  background:rgba(127,127,160,.28);margin-top:5px;
+}
+.reward-bar i{
+  display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,#ffb347,#ff2e7e);
+}
+.reward-progress-label{font-weight:900!important}
+.reward-claim-btn{
+  flex:none;min-width:74px;min-height:44px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.16);background:var(--card2);
+  color:var(--muted);font-weight:900;font-size:13.5px;cursor:pointer;
+  padding:8px 12px;touch-action:manipulation;
+}
+.reward-claim-btn.ready{
+  background:linear-gradient(120deg,#ffb347,#ff2e7e);color:#fff;
+  border-color:transparent;box-shadow:0 4px 16px rgba(255,46,126,.4);
+}
+.reward-claim-btn.claimed{color:#4ade80;border-color:rgba(74,222,128,.45)}
+.reward-claim-btn:disabled{opacity:.75;cursor:default}
+.reward-pts{flex:none;font-size:13px;font-weight:900;color:#ffd54d;white-space:nowrap}
+.reward-prize{display:block;color:#ffd54d;font-size:12px;font-weight:900;margin-top:2px}
+.reward-my-rank{
+  text-align:center;font-weight:800;color:var(--muted);
+  margin:12px 4px 4px;font-size:13.5px;
+}
+.reward-my-rank b{color:var(--text)}
+.reward-how{
+  background:var(--card);border:1px solid rgba(255,255,255,.07);
+  border-radius:20px;padding:14px 16px;margin-top:16px;
+}
+.reward-how summary{font-weight:900;cursor:pointer;min-height:24px}
+.reward-how p{color:var(--muted);font-weight:700;font-size:13px;line-height:1.55;margin:10px 0 0}
+@media(max-width:360px){
+  .reward-hero-points{font-size:34px}
+  .reward-claim-btn{min-width:64px;padding:8px 8px;font-size:12.5px}
+  .reward-mission-icon{width:27px;font-size:21px}
+  .reward-mission,.reward-activity-row{gap:8px}
+  .reward-reset{font-size:11px;padding:5px 8px}
+}
+html[data-theme="light-cream"] .reward-hero-points,
+html[data-theme="light-cream"] .reward-coin,
+html[data-theme="light-cream"] .reward-pts,
+html[data-theme="light-cream"] .reward-prize{color:#9a6a00}
+html[data-theme="light-cream"] .reward-reset{
+  background:rgba(255,255,255,.75);color:#7a5c2e;border-color:rgba(154,106,0,.4);
+}
+html[data-theme="light-cream"] .reward-hero-grid>span{
+  background:rgba(255,255,255,.65);border-color:rgba(154,106,0,.25);
+}
+html[data-theme="light-cream"] .reward-card,
+html[data-theme="light-cream"] .reward-how{border-color:rgba(154,106,0,.22)}
+html[data-theme="light-cream"] .reward-mission,
+html[data-theme="light-cream"] .reward-activity-row{
+  border-bottom-color:rgba(154,106,0,.16);
+}
+
+/* v25i Rewards chip rows fill the full width: 3 period
+   chips and 2 offset chips (the shared leaderboard grid is
+   4 columns, which left Rewards rows short). */
+.lb-period-chips.reward-period-chips{grid-template-columns:repeat(3,minmax(0,1fr))}
+.lb-period-chips.reward-offset-chips{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* v25i hero fit at 320px: smaller points/reset pill so the
+   top row never squeezes or wraps awkwardly. */
+@media(max-width:340px){
+  .reward-hero{padding:12px}
+  .reward-hero-top{gap:6px}
+  .reward-hero-points{font-size:30px}
+  .reward-reset{font-size:10.5px;padding:4px 7px}
+  .reward-hero-grid{gap:8px}
+  .reward-hero-grid>span{padding:8px 9px}
+  .reward-hero-grid b{font-size:16px}
+}
+
+/* v25j sticky head side gaps: negative margins must match
+   .view side padding at every breakpoint (16px desktop,
+   10px <=430px, 8px <=340px) or content peeks past the
+   sticky bar sides while scrolling. */
+.view>.menu-page-head,#view-leaderboard .menu-page-head{margin-left:-16px;margin-right:-16px;padding-left:16px;padding-right:16px}
+@media(max-width:430px){.view>.menu-page-head,#view-leaderboard .menu-page-head{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px}}
+@media(max-width:340px){.view>.menu-page-head,#view-leaderboard .menu-page-head{margin-left:-8px;margin-right:-8px;padding-left:8px;padding-right:8px}}
+/* v25j Light Cream reward claim contrast: white on the
+   orange end of the ready gradient and pale green Claimed
+   were hard to read on cream. */
+html[data-theme="light-cream"] .reward-claim-btn.ready{background:linear-gradient(120deg,#b45309,#c2183f);color:#fff}
+html[data-theme="light-cream"] .reward-claim-btn.claimed{color:#137333;border-color:rgba(19,115,51,.55);background:rgba(19,115,51,.08)}
+html[data-theme="light-cream"] .reward-claim-btn:not(.ready):not(.claimed){color:#6b4a12;border-color:rgba(120,80,10,.4);background:rgba(255,255,255,.7)}
+
+/* ===== v25l audit fixes: UI/CSS ===== */
+/* Light Cream: pale gold/green/red text on cream cards was
+   unreadable. Darker members of the same colour families,
+   Light Cream only — dark themes keep their pale text. */
+html[data-theme="light-cream"] .system-msg.bot,
+html[data-theme="light-cream"] .bot-countdown,
+html[data-theme="light-cream"] .room-admin-bar .admin-bar-title,
+html[data-theme="light-cream"] .game-winners-title,
+html[data-theme="light-cream"] .red-active-state,
+html[data-theme="light-cream"] .post-pin-btn{color:#8a5a00!important}
+html[data-theme="light-cream"] .contest-about .contest-when-lines{color:#5b4a2f!important}
+html[data-theme="light-cream"] .patti-bot-msg,
+html[data-theme="light-cream"] .practice-bet-row.won b,
+html[data-theme="light-cream"] .store-count,
+html[data-theme="light-cream"] .coin-biz-amt,
+html[data-theme="light-cream"] .coin-biz-detail-amt.in{color:#137333!important}
+html[data-theme="light-cream"] .room-section-count,
+html[data-theme="light-cream"] .store-remove-btn,
+html[data-theme="light-cream"] .store-remove-btn.armed,
+html[data-theme="light-cream"] .coin-biz-detail-amt.out,
+html[data-theme="light-cream"] .banned-tag,
+html[data-theme="light-cream"] .report-category{color:#b3261e!important}
+
+/* Leaderboard rows (Games/Winners/Chatrooms/Rewards): at
+   small widths the score squeezed the name. Stack the score
+   under the name instead of beside it. */
+@media(max-width:380px){
+  .lb-row{flex-wrap:wrap;row-gap:2px}
+  .lb-row .card-info{flex:1 1 120px;min-width:0}
+  .lb-row .lb-score{flex:0 1 calc(100% - 92px);max-width:none;
+    margin-left:92px;text-align:left;white-space:normal}
+}
+
+/* Royal/image frame clearance in card rows and the trail
+   sheet head (same approach as the v25g contexts): room
+   inside the card + art scaled down a step, so wing/flame
+   frames do not overlap the name or get clipped. */
+.card-row .avatar.has-frame{margin:10px 14px 10px 8px}
+.card-row .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.card-row .avatar .frame-deco{transform:scale(.86)}
+.trail-sheet-head{padding-right:52px}
+.trail-sheet-head .avatar.has-frame{margin:12px 16px 12px 8px}
+.trail-sheet-head .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.trail-sheet-head .avatar .frame-deco{transform:scale(.86)}
