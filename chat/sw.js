@@ -1,17 +1,17 @@
-/* HeyChum service worker v25q.
+/* HeyChum service worker v25s.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v25q";
-const CACHE = "heychum-v25q-" +
+const HC_SW_VERSION = "v25s";
+const CACHE = "heychum-v25s-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261228v25q",
-  "styles.css?v=20261228v25q",
+  "app.js?v=20261228v25s",
+  "styles.css?v=20261228v25s",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -56,7 +56,7 @@ self.addEventListener("install", (event) => {
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await Promise.all(CORE.map((u) => hcVerifiedAdd(cache, u)));
-    // v25q: OPTIONAL (icons/terms/Firebase) runtime-caches on
+    // v25r: OPTIONAL (icons/terms/Firebase) runtime-caches on
     // first use via the fetch handler — install/update is faster
     // and first open downloads nothing twice.
   }));
@@ -112,7 +112,7 @@ async function networkFirst(request, fallbackUrl, event) {
           cache.put("./", late.clone())]).catch(() => {});
     }).catch(() => {}));
   try {
-    // v25q: repeat opens serve the cached shell after ~1.2s on
+    // v25r: repeat opens serve the cached shell after ~1.2s on
     // slow data (update banner handles new versions); first
     // opens with no cache still wait up to 8s.
     const hasShell = !!(await cache.match("index.html",
@@ -222,7 +222,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirst(req, null, event));
     return;
   }
-  if (url.pathname.includes("/icons/") || url.pathname.includes("/frames/") ||
+  if (url.pathname.includes("/icons/") || url.pathname.includes("/frames/") || url.pathname.includes("/videos/") ||
       url.pathname.endsWith("manifest.webmanifest")) {
     event.respondWith(cacheFirst(req));
   }
