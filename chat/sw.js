@@ -1,17 +1,17 @@
-/* HeyChum service worker v25l.
+/* HeyChum service worker v25q.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v25l";
-const CACHE = "heychum-v25l-" +
+const HC_SW_VERSION = "v25q";
+const CACHE = "heychum-v25q-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261227v25l",
-  "styles.css?v=20261227v25l",
+  "app.js?v=20261228v25q",
+  "styles.css?v=20261228v25q",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -52,15 +52,13 @@ async function hcVerifiedAdd(cache, u) {
 self.addEventListener("install", (event) => {
   const CORE = STATIC.filter((u) =>
     u === "./" || u === "index.html" || u.startsWith("app.js") ||
-    u.startsWith("styles.css"));
+    u.startsWith("styles.css") || u === "offline.html");
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await Promise.all(CORE.map((u) => hcVerifiedAdd(cache, u)));
-    await Promise.allSettled(OPTIONAL.map(async (u) => {
-      // v24t: never precache stale manifest/icons/offline.
-      const res = await fetch(u, { cache: "no-cache" });
-      if (res && res.ok) await cache.put(u, res);
-    }));
+    // v25q: OPTIONAL (icons/terms/Firebase) runtime-caches on
+    // first use via the fetch handler — install/update is faster
+    // and first open downloads nothing twice.
   }));
 });
 self.addEventListener("activate", (event) => {
@@ -114,9 +112,14 @@ async function networkFirst(request, fallbackUrl, event) {
           cache.put("./", late.clone())]).catch(() => {});
     }).catch(() => {}));
   try {
+    // v25q: repeat opens serve the cached shell after ~1.2s on
+    // slow data (update banner handles new versions); first
+    // opens with no cache still wait up to 8s.
+    const hasShell = !!(await cache.match("index.html",
+      { ignoreSearch: true }).catch(() => null));
     const fresh = await Promise.race([fetchPromise,
       new Promise((_, reject) => setTimeout(
-        () => reject(new Error("timeout")), 8000))]);
+        () => reject(new Error("timeout")), hasShell ? 1200 : 8000))]);
     if (fresh && fresh.ok) {
       // v24m: only the APP shell gets the canonical key.
       // Terms/Privacy navigations used to overwrite it, so
