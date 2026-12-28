@@ -20,7 +20,11 @@
 <link rel="preconnect" href="https://heychum-5cc41-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
 <link rel="dns-prefetch" href="https://heychum-5cc41.firebaseapp.com">
 <script>(function(){try{var p=JSON.parse(localStorage.getItem("heychum_prefs_v1")||"{}");var c=p.theme;if(c==="dark")c="night-bazaar";if(c==="light")c="light-cream";var ids=["auto","night-bazaar","winter-lantern","spring-bazaar","monsoon-lane","light-cream"];if(ids.indexOf(c)<0)c="auto";var m=new Date().getMonth();var r=c==="auto"?(m===11||m<=1?"winter-lantern":m>=2&&m<=4?"spring-bazaar":m>=5&&m<=7?"monsoon-lane":"night-bazaar"):c;document.documentElement.dataset.theme=r;document.documentElement.dataset.themeChoice=c;var tc=document.querySelector('meta[name="theme-color"]');if(tc)tc.content=r==="light-cream"?"#fff7e8":"#06231d";}catch(e){}})();</script>
-<link rel="stylesheet" href="styles.css?v=20261227v25l">
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script defer src="app.js?v=20261228v25q"></script>
+<link rel="stylesheet" href="styles.css?v=20261228v25q">
 </head>
 <body>
 <!-- v25g frame gradient sprite: defined once, referenced by
@@ -30,15 +34,17 @@
 
 <!-- Splash until Firebase auth state resolves (no login flash on refresh) -->
 <div id="splash-screen" class="splash-screen">
-  <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
+  <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
   <p class="catchphrase">Chat, play and make friends</p>
   <div class="spinner splash-spinner"></div>
+  <div id="splash-slow" class="splash-slow hidden"><p>Slow connection — check your internet.</p><button type="button" class="btn-soft" onclick="location.reload()">↻ Refresh</button></div>
+  <script>setTimeout(function(){if(!window.__hcAppReady){var e=document.getElementById("splash-slow");if(e)e.classList.remove("hidden");}},12000);</script>
 </div>
 
 <!-- ===================== AUTH ===================== -->
 <div id="auth-screen" class="hidden">
   <header class="auth-header">
-    <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
+    <div class="logo-badge"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="logo-dot">●</span></div>
     <p class="catchphrase">Chat, play and make friends</p>
   </header>
 
@@ -58,7 +64,7 @@
         <label class="check-row"><input id="login-remember" type="checkbox" checked> Remember me</label>
         <a href="#" id="forgot-password-link" class="forgot-link">Forgot password?</a>
       </div>
-      <p id="login-error" class="form-error hidden"></p>
+      <p id="login-error" class="form-error hidden" role="alert"></p>
       <button id="login-btn" class="btn-primary">Sign in</button>
       <p class="auth-switch">No account? <a href="#" id="show-signup">Create one</a></p>
     </section>
@@ -96,7 +102,7 @@
       <input id="su-referral" class="field" type="text" placeholder="Friend's username — you both get +20,000" maxlength="20">
       <div class="check-row signup-agree-row"><input id="su-agree" type="checkbox"><label for="su-agree">I am 18 or older and I agree to the Terms &amp; Community Rules</label></div>
       <p class="policy-links">Read: <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a></p>
-      <p id="signup-error" class="form-error hidden"></p>
+      <p id="signup-error" class="form-error hidden" role="alert"></p>
       <button id="signup-btn" class="btn-primary">Create account</button>
       <p class="auth-switch">Already have an account? <a href="#" id="show-login">Sign in</a></p>
     </section>
@@ -107,7 +113,7 @@
       <p id="verify-username-text" class="auth-sub"></p>
       <p class="auth-sub" id="verify-email-text">We sent a verification link to your email. Open it, then tap below.</p>
       <p class="auth-sub">Check your inbox (and spam folder). The link confirms this is your real email.</p>
-      <p id="verify-error" class="form-error hidden"></p>
+      <p id="verify-error" class="form-error hidden" role="alert"></p>
       <button id="verify-check-btn" class="btn-primary">✅ I've verified — check again</button>
       <button id="verify-resend-btn" class="btn-soft verify-btn">🔁 Resend email</button>
       <button id="verify-logout-btn" class="btn-danger verify-btn">Log out</button>
@@ -127,7 +133,7 @@
       </div>
       <div class="check-row signup-agree-row"><input id="pc-agree" type="checkbox"><label for="pc-agree">I am 18 or older and I agree to the Terms &amp; Community Rules</label></div>
       <p class="policy-links">Read: <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a></p>
-      <p id="complete-error" class="form-error hidden"></p>
+      <p id="complete-error" class="form-error hidden" role="alert"></p>
       <button id="complete-btn" class="btn-primary">✅ Confirm and enter HeyChum</button>
       <button id="complete-logout-btn" class="btn-danger verify-btn">Log out</button>
     </section>
@@ -161,7 +167,7 @@
 
   <!-- App header with main menu -->
   <header id="app-header">
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v25l</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v25q</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -200,7 +206,7 @@
       <span class="create-room-title" id="create-room-title">➕ Create your own chatroom</span>
       <span class="create-room-sub" id="create-room-sub">Free · up to 5 rooms</span>
     </button>
-    <input id="room-search" class="field room-search" type="text" placeholder="🔍 Search rooms by name…">
+    <input id="room-search" class="field room-search" type="text" placeholder="🔍 Search rooms by name…" aria-label="Search rooms by name">
     <div id="room-list"></div>
   </section>
 
@@ -312,7 +318,7 @@
   <!-- PEOPLES -->
   <section id="view-peoples" class="view hidden">
     <div class="menu-page-head"><button type="button" id="peoples-back-btn" class="menu-back">‹ Back</button><h2 class="menu-page-title">Find people</h2></div>
-    <input id="peoples-search" class="field" type="text" placeholder="🔍 Search username…">
+    <input id="peoples-search" class="field" type="text" placeholder="🔍 Search username…" aria-label="Search username">
     <label class="check-row"><input id="peoples-online-only" type="checkbox"> Online only</label>
     <p class="auth-sub peoples-note">Tap a group to expand it. Search username to find anyone.</p>
     <div id="peoples-list" class="card-list"></div>
@@ -320,8 +326,7 @@
 
   <!-- FEED (home content merged on top) -->
   <section id="view-feed" class="view">
-    <div class="home-hero">
-      <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
+    <div class="home-hero home-hero-compact">
       <button type="button" id="me-card" class="me-card" aria-label="Open my profile">
         <div id="me-avatar" class="avatar big">😀</div>
         <span class="me-info">
@@ -330,10 +335,6 @@
           <div class="xp-bar"><div id="me-xp-fill"></div></div>
         </span>
       </button>
-      <div class="home-actions">
-        <button id="spin-open-btn" class="btn-soft">🎡 Daily Spin Rewards</button>
-        <button id="refer-open-btn" class="btn-soft">🎁 Invite Friends</button>
-      </div>
     </div>
     <section id="busy-now" class="busy-now" aria-label="Busy now">
       <div class="busy-now-head"><b>🔥 Busy Now</b><button type="button" id="busy-events-btn" class="busy-events-btn">📅 Events ›</button></div>
@@ -345,17 +346,17 @@
     </section>
     <h2 class="section-title">📰 Feed</h2>
     <div class="composer-card">
-      <textarea id="feed-input" rows="2" maxlength="500" placeholder="Share something with everyone…"></textarea>
+      <textarea id="feed-input" rows="2" maxlength="500" placeholder="Share something with everyone…" aria-label="Share something with everyone"></textarea>
       <p class="composer-rules-note">Be kind. No spam, scams, harassment or private information. <a href="terms.html#community-rules" target="_blank" rel="noopener">Post rules</a></p>
       <button id="feed-post-btn" class="btn-primary small">Post</button>
     </div>
-    <div id="feed-list"></div>
+    <div id="feed-list"><p class="empty-note">Loading feed…</p></div>
   </section>
 
   <!-- FRIENDS -->
   <section id="view-friends" class="view hidden">
     <h2 class="page-title">People</h2>
-    <input id="friends-search" class="field" type="text" placeholder="🔍 Search username to add new friends…">
+    <input id="friends-search" class="field" type="text" placeholder="🔍 Search username to add new friends…" aria-label="Search username to add new friends">
     <div id="friends-search-results" class="card-list"></div>
     <h3 class="section-title">Friend requests</h3>
     <div id="requests-list" class="card-list"></div>
@@ -507,7 +508,7 @@
   <section id="view-menu" class="view hidden">
   <div class="menu-page-head">
     <button type="button" id="menu-back-btn" class="menu-back" aria-label="Back">‹ Back</button>
-    <span class="menu-page-title menu-brand"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span><span class="sr-only"> Menu</span></span>
+    <span class="menu-page-title menu-brand"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span><span class="sr-only"> Menu</span></span>
     <button type="button" id="menu-close-btn" class="menu-close" aria-label="Close menu">✕</button>
   </div>
   <button id="menu-user-card" class="menu-user-card">
@@ -569,7 +570,7 @@
       <button class="menu-card menu-contests-card" data-menu="contests" data-search="contests contest win coins prizes events live"><span class="menu-card-icon">🎉</span><b>Contests</b><small id="menu-contests-sub">Win coins</small><span id="menu-contest-live-badge" class="menu-contest-live-badge hidden">● 0 live</span></button>
       <button class="menu-card" data-menu="events" data-search="events calendar schedule contest lucky party"><span class="menu-card-icon">📅</span><b>Events</b><small>What is on</small></button>
       <button class="menu-card" data-menu="winner-wall" data-search="winner wall winners contest lucky prize champions"><span class="menu-card-icon">🏅</span><b>Winner Wall</b><small>Recent champions</small></button>
-      <button class="menu-card menu-card-announcements" data-menu="announcements" data-search="announcements announcement news updates events"><span class="menu-card-icon">📣</span><b>Announcements</b><small>News &amp; events</small></button>
+      <button class="menu-card menu-card-announcements" data-menu="announcements" data-search="announcements announcement news updates events"><span class="menu-card-icon">📣</span><b>Announcements</b><small>News only</small></button>
     </div>
   </div>
   <div class="menu-section" data-menu-section>
@@ -647,7 +648,7 @@
       <button type="button" class="history-chip" data-history-filter="week">📅 This week</button>
       <button type="button" class="history-chip" data-history-filter="30d">📅 30 days</button>
     </div>
-    <p id="coin-history-error" class="form-error hidden"></p>
+    <p id="coin-history-error" class="form-error hidden" role="alert"></p>
     <div id="history-list" class="history-list"></div>
   </section>
 
@@ -658,11 +659,20 @@
       <span class="menu-page-title">🪙 Buy Coins</span>
       <button type="button" id="buy-coins-close-btn" class="menu-close" aria-label="Close buy coins">✕</button>
     </div>
-    <p class="auth-sub">Coin packages will be sold through the <b>Apple App Store</b> and <b>Google Play</b> in the HeyChum app. Store buying is not available on the web yet.</p>
     <p class="auth-sub">Your balance: <span id="buy-coins-balance">🪙 0</span></p>
+    <div class="buy-steps">
+      <b>🏪 Buy from a seller — safe escrow order</b>
+      <ol>
+        <li>Choose a seller and coin amount.</li>
+        <li>Seller accepts — coins are reserved in escrow.</li>
+        <li>Pay the seller outside the app, tap <b>I paid</b>.</li>
+        <li>Seller confirms — coins release to you.</li>
+      </ol>
+      <button type="button" id="buy-coins-peoples-btn" class="btn-primary buy-coins-peoples-btn">🏪 Choose a seller</button>
+    </div>
+    <h3 class="section-title">Store packages</h3>
+    <p class="empty-note">Store packages are not available on the web yet.</p>
     <div id="buy-coins-packages" class="coin-package-list"></div>
-    <p class="empty-note">🏪 Or buy from a HeyChum seller with a safe escrow order — pay outside the app, coins release on confirm.</p>
-    <button type="button" id="buy-coins-peoples-btn" class="btn-soft buy-coins-peoples-btn">🏪 Buy from a seller</button>
   </section>
 
   <!-- STORE (gifts / frames / bubbles / emoji packs; Owner+Staff manage) -->
@@ -686,7 +696,7 @@
       <button type="button" class="store-tab" data-store-tab="lucky" role="tab" aria-selected="false">🎟️ Lucky Draw</button>
     </div>
     <div id="store-panel-gifts" class="store-panel">
-      <input id="store-gift-search" class="field store-search" type="search" placeholder="🔍 Search gifts">
+      <input id="store-gift-search" class="field store-search" type="search" placeholder="🔍 Search gifts" aria-label="Search gifts">
       <div class="store-filter-row" role="tablist" aria-label="Gift filters">
         <button type="button" class="store-filter-chip active" data-gift-filter="all">All</button>
         <button type="button" class="store-filter-chip" data-gift-filter="premium">💎 Premium</button>
@@ -719,14 +729,14 @@
       <h3>🛠️ Manage Store <small>Owner + Staff only</small></h3>
       <div class="store-manage-box">
         <h4>➕ Add gift</h4>
-        <input id="store-new-gift-name" class="field" maxlength="30" placeholder="Gift name e.g. God">
+        <input id="store-new-gift-name" class="field" maxlength="30" placeholder="Gift name e.g. God" aria-label="Gift name e.g. God">
         <button type="button" id="store-new-gift-img-btn" class="btn-soft store-gift-img-btn">🖼️ Add gift photo / GIF</button>
         <input id="store-new-gift-img-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" aria-label="Choose gift photo or GIF">
         <img id="store-new-gift-img-preview" class="store-gift-img-preview hidden" alt="Gift picture preview">
         <button type="button" id="store-new-gift-img-remove" class="btn-soft hidden">✕ Remove picture</button>
         <p class="store-note">Photo is auto-compressed. GIF stays moving, max 120KB. Picture shows in Store + chat when sent.</p>
-        <input id="store-new-gift-emoji" class="field" maxlength="8" placeholder="Emoji e.g. 🙏 (optional if photo added)">
-        <input id="store-new-gift-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins">
+        <input id="store-new-gift-emoji" class="field" maxlength="8" placeholder="Emoji e.g. 🙏 (optional if photo added)" aria-label="Emoji e.g.  optional if photo added">
+        <input id="store-new-gift-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins" aria-label="Price in coins">
         <label class="store-check"><input id="store-new-gift-premium" type="checkbox"> 💎 Premium animated gift</label>
         <label class="store-check"><input id="store-new-gift-popular" type="checkbox"> 🔥 Popular</label>
         <label class="store-check"><input id="store-new-gift-special" type="checkbox"> ⭐ Special</label>
@@ -734,7 +744,7 @@
       </div>
       <div class="store-manage-box">
         <h4>➕ Add frame</h4>
-        <input id="store-new-frame-name" class="field" maxlength="30" placeholder="Frame name">
+        <input id="store-new-frame-name" class="field" maxlength="30" placeholder="Frame name" aria-label="Frame name">
         <select id="store-new-frame-gradient" class="field">
           <option value="imperial">👑 Imperial Gold style</option>
           <option value="platinum">🪽 Platinum Wing style</option>
@@ -756,13 +766,13 @@
           <option value="sunRoyal">☀️ Royal Sun style</option>
           <option value="cyber">💠 Cyber Neon style</option>
         </select>
-        <input id="store-new-frame-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins">
+        <input id="store-new-frame-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins" aria-label="Price in coins">
         <button type="button" id="store-add-frame-btn" class="btn-primary">Add frame</button>
       </div>
       <div class="store-manage-box">
         <h4>➕ Add bubble</h4>
-        <input id="store-new-bubble-name" class="field" maxlength="30" placeholder="Bubble name">
-        <input id="store-new-bubble-icon" class="field" maxlength="8" placeholder="Icon e.g. 🌈">
+        <input id="store-new-bubble-name" class="field" maxlength="30" placeholder="Bubble name" aria-label="Bubble name">
+        <input id="store-new-bubble-icon" class="field" maxlength="8" placeholder="Icon e.g. 🌈" aria-label="Icon e.g.">
         <select id="store-new-bubble-style" class="field">
           <option value="imperial">👑 Imperial Black Gold style</option>
           <option value="lion">🦁 Lion Throne Velvet style</option>
@@ -781,15 +791,15 @@
           <option value="neon">🌌 Neon Galaxy style</option>
           <option value="cyber">🎮 Cyber Neon style</option>
         </select>
-        <input id="store-new-bubble-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins">
+        <input id="store-new-bubble-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins" aria-label="Price in coins">
         <button type="button" id="store-add-bubble-btn" class="btn-primary">Add bubble</button>
       </div>
       <div class="store-manage-box">
         <h4>➕ Add emoji pack</h4>
-        <input id="store-new-pack-name" class="field" maxlength="30" placeholder="Pack name">
-        <input id="store-new-pack-icon" class="field" maxlength="8" placeholder="Pack icon e.g. 🐶">
-        <input id="store-new-pack-emojis" class="field" maxlength="120" placeholder="Emojis e.g. 🐶 🐱 🐰 🦊">
-        <input id="store-new-pack-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins">
+        <input id="store-new-pack-name" class="field" maxlength="30" placeholder="Pack name" aria-label="Pack name">
+        <input id="store-new-pack-icon" class="field" maxlength="8" placeholder="Pack icon e.g. 🐶" aria-label="Pack icon e.g.">
+        <input id="store-new-pack-emojis" class="field" maxlength="120" placeholder="Emojis e.g. 🐶 🐱 🐰 🦊" aria-label="Emojis e.g.">
+        <input id="store-new-pack-price" class="field" type="number" min="1" max="10000000" placeholder="Price in coins" aria-label="Price in coins">
         <button type="button" id="store-add-pack-btn" class="btn-primary">Add emoji pack</button>
       </div>
       <p class="store-note">Remove buttons are on each gift / frame / bubble / pack card above.</p>
@@ -898,7 +908,7 @@
         <label>🪙 Prize pool reserved<div id="contest-pool-total" class="contest-pool-total">🪙 0</div></label>
       </div>
       <div id="contest-prizes" class="contest-prizes"></div>
-      <p id="contest-error" class="form-error hidden"></p>
+      <p id="contest-error" class="form-error hidden" role="alert"></p>
       <button type="button" id="contest-create-btn" class="btn-primary">🎉 Submit contest</button>
     </div>
     <div id="contests-list" class="card-list"></div>
@@ -917,7 +927,7 @@
       <input id="announcement-title" class="field" type="text" maxlength="80" placeholder="Announcement title">
       <label class="field-label" for="announcement-body">Message</label>
       <textarea id="announcement-body" class="field" rows="4" maxlength="1000" placeholder="Write the announcement…"></textarea>
-      <p id="announcement-error" class="form-error hidden"></p>
+      <p id="announcement-error" class="form-error hidden" role="alert"></p>
       <button type="button" id="announcement-create-btn" class="btn-primary">📣 Publish announcement</button>
     </div>
     <div id="announcements-list" class="card-list"></div>
@@ -1005,13 +1015,13 @@
         <p id="settings-pending-email-text" class="settings-note"></p>
         <label class="field-label" for="settings-pending-email-password">Enter your current password to finish</label>
         <input id="settings-pending-email-password" class="field" type="password" autocomplete="current-password" placeholder="Current password">
-        <p id="settings-pending-email-error" class="form-error hidden"></p>
+        <p id="settings-pending-email-error" class="form-error hidden" role="alert"></p>
         <button type="button" id="settings-pending-email-btn" class="btn-primary">✅ Confirm new email</button>
         <p class="settings-note">Your login email changes only after this confirmation, then a verification link is sent to the new email. Until then, your old email still works.</p>
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.27v25l</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.28v25q</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -1044,11 +1054,11 @@
         <button type="button" id="ad-banner-photo-remove" class="btn ghost hidden">Remove image</button>
       </div>
       <input id="ad-banner-input" type="file" accept="image/*" class="hidden">
-      <label class="field-label">Title<input id="ad-title" class="field" maxlength="80" placeholder="e.g. Merry Christmas Gift Contest"></label>
-      <label class="field-label">Subtitle<input id="ad-subtitle" class="field" maxlength="140" placeholder="e.g. Win 50,000,000 coins"></label>
-      <label class="field-label">Link (optional, https://…)<input id="ad-link" class="field" maxlength="300" placeholder="https://…"></label>
-      <label class="field-label">Contact username (optional, Owner/Staff)<input id="ad-contact" class="field" maxlength="30" placeholder="username to PM on tap"></label>
-      <label class="field-label">Advertiser name<input id="ad-advertiser" class="field" maxlength="60" placeholder="Who is advertising?"></label>
+      <label class="field-label">Title<input id="ad-title" class="field" maxlength="80" placeholder="e.g. Merry Christmas Gift Contest" aria-label="e.g. Merry Christmas Gift Contest"></label>
+      <label class="field-label">Subtitle<input id="ad-subtitle" class="field" maxlength="140" placeholder="e.g. Win 50,000,000 coins" aria-label="e.g. Win 50000000 coins"></label>
+      <label class="field-label">Link (optional, https://…)<input id="ad-link" class="field" maxlength="300" placeholder="https://…" aria-label="https//"></label>
+      <label class="field-label">Contact username (optional, Owner/Staff)<input id="ad-contact" class="field" maxlength="30" placeholder="username to PM on tap" aria-label="username to PM on tap"></label>
+      <label class="field-label">Advertiser name<input id="ad-advertiser" class="field" maxlength="60" placeholder="Who is advertising?" aria-label="Who is advertising"></label>
       <label class="field-label">Package<select id="ad-package" class="field"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
       <label class="check-row"><input id="ad-approved" type="checkbox" checked> ✅ Approved ad (checked — no scam / fake prize)</label>
       <label class="check-row"><input id="ad-active" type="checkbox" checked> Show this banner</label>
@@ -1085,12 +1095,12 @@
           <button type="button" id="ad-booking-photo-remove" class="btn ghost hidden">Remove image</button>
         </div>
         <input id="ad-booking-input" type="file" accept="image/*" class="hidden">
-        <label class="field-label">Business / advertiser name<input id="ad-booking-advertiser" class="field" maxlength="60" placeholder="e.g. ABC Shop"></label>
-        <label class="field-label">Banner title<input id="ad-booking-title" class="field" maxlength="80" placeholder="e.g. ABC Shop Sale"></label>
-        <label class="field-label">Subtitle<input id="ad-booking-subtitle" class="field" maxlength="140" placeholder="e.g. New stock every week"></label>
-        <label class="field-label">Link (optional, https://…)<input id="ad-booking-link" class="field" maxlength="300" placeholder="https://…"></label>
+        <label class="field-label">Business / advertiser name<input id="ad-booking-advertiser" class="field" maxlength="60" placeholder="e.g. ABC Shop" aria-label="e.g. ABC Shop"></label>
+        <label class="field-label">Banner title<input id="ad-booking-title" class="field" maxlength="80" placeholder="e.g. ABC Shop Sale" aria-label="e.g. ABC Shop Sale"></label>
+        <label class="field-label">Subtitle<input id="ad-booking-subtitle" class="field" maxlength="140" placeholder="e.g. New stock every week" aria-label="e.g. New stock every week"></label>
+        <label class="field-label">Link (optional, https://…)<input id="ad-booking-link" class="field" maxlength="300" placeholder="https://…" aria-label="https//"></label>
         <label class="field-label">Package<select id="ad-booking-package" class="field"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
-        <label class="field-label">Note for Owner/Staff (optional)<textarea id="ad-booking-note" class="field" maxlength="300" rows="3" placeholder="e.g. I will pay by coins / cash outside app"></textarea></label>
+        <label class="field-label">Note for Owner/Staff (optional)<textarea id="ad-booking-note" class="field" maxlength="300" rows="3" placeholder="e.g. I will pay by coins / cash outside app" aria-label="e.g. I will pay by coins / cash outside app"></textarea></label>
         <div class="contest-banner-actions">
           <button type="button" id="ad-booking-submit-btn" class="btn primary">📨 Send booking</button>
         </div>
@@ -1169,7 +1179,7 @@
     <label class="field-label" for="red-note">Blessing message</label>
     <input id="red-note" class="field" maxlength="80" placeholder="Good luck everyone! 🍀">
     <p class="auth-sub" id="red-envelope-fee-note"></p>
-    <p id="red-envelope-error" class="form-error hidden"></p>
+    <p id="red-envelope-error" class="form-error hidden" role="alert"></p>
     <button type="button" id="red-envelope-send-btn" class="btn-primary">🧧 Send envelope</button>
     <h4 class="section-title">My envelope history</h4>
     <div id="red-envelope-history"><p class="empty-note">No envelopes yet 🧧</p></div>
@@ -1243,7 +1253,7 @@
     <h3>Comments</h3>
     <div id="comments-list" class="comments-list"></div>
     <div class="composer inline">
-      <input id="comment-input" type="text" placeholder="Write a comment…" maxlength="300">
+      <input id="comment-input" type="text" placeholder="Write a comment…" maxlength="300" aria-label="Write a comment">
       <button id="comment-send-btn" class="send-btn" aria-label="Send message">➤</button>
     </div>
   </div>
@@ -1263,6 +1273,11 @@
       <button type="button" class="game-tab" data-game-tab="ludo">🏁 Ludo</button>
       <button type="button" class="game-tab" data-game-tab="gurkha">⚔️ Gurkha Battle</button>
       <button type="button" class="game-tab" data-game-tab="patti">🗡️ Gurkha Patti</button>
+      <button type="button" class="game-tab" data-game-tab="lantern">🃏 Chum Chase</button>
+      <button type="button" class="game-tab" data-game-tab="nine">🔢 Chum Nine</button>
+      <button type="button" class="game-tab" data-game-tab="relay">🤝 Chum Relay</button>
+      <button type="button" class="game-tab" data-game-tab="moon">🌙 Chum Moon Market</button>
+      <button type="button" class="game-tab" data-game-tab="crown">👑 Chum Crown Clash</button>
       <button type="button" class="game-tab" data-game-tab="dice">🎲 Dice</button>
       <button type="button" class="game-tab" data-game-tab="cricket">🏏 Cricket Solo</button>
       <button type="button" class="game-tab" data-game-tab="lucky">🍀 Lucky</button>
@@ -1275,7 +1290,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot game: everyone pays the same bet, draws a card each round, and the <b>lowest card is eliminated</b>. Last player standing wins the prize coins.</p>
       <label class="field-label">Start a LowCard game — bet per player</label>
       <div class="bet-row" id="lowcard-bets"><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lowcard" data-amount="250">🪙 250</button></div>
-      <div class="custom-bet-row"><label for="lowcard-custom-bet">Custom bet 🪙</label><input id="lowcard-custom-bet" class="field custom-bet-input" data-custom-bet="lowcard" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="lowcard-custom-bet">Custom bet 🪙</label><input id="lowcard-custom-bet" class="field custom-bet-input" data-custom-bet="lowcard" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
       <button id="lowcard-start-btn" class="btn-primary game-play-btn">🃏 Start LowCard</button>
       <div id="lowcard-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -1291,7 +1306,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot game: draw RUN cards to score, avoid <b>OUT</b>, and hope for a <b>3rd UMPIRE</b> save. Last player standing — or highest runs if everyone is out — wins the prize coins.</p>
       <label class="field-label">Start a Cricket Bot game — bet per player</label>
       <div class="bet-row" id="cricketbot-bets"><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="cricketbot" data-amount="250">🪙 250</button></div>
-      <div class="custom-bet-row"><label for="cricketbot-custom-bet">Custom bet 🪙</label><input id="cricketbot-custom-bet" class="field custom-bet-input" data-custom-bet="cricketbot" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="cricketbot-custom-bet">Custom bet 🪙</label><input id="cricketbot-custom-bet" class="field custom-bet-input" data-custom-bet="cricketbot" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
       <button id="cricketbot-start-btn" class="btn-primary game-play-btn">🏏 Start Cricket Bot</button>
       <div id="cricketbot-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -1307,7 +1322,7 @@
       <p class="game-payouts bot-howto">Multiplayer pot race: everyone pays the same bet, the bot auto-rolls in turns, and the first token to reach <b>52</b> wins the prize coins. Rolling a <b>6</b> gives an extra turn, landing on a rival <b>captures</b> them back to start, and the finish needs an exact roll (overshoot bounces back).</p>
       <label class="field-label">Start a Ludo game — bet per player</label>
       <div class="bet-row" id="ludo-bets"><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="ludo" data-amount="250">🪙 250</button></div>
-      <div class="custom-bet-row"><label for="ludo-custom-bet">Custom bet 🪙</label><input id="ludo-custom-bet" class="field custom-bet-input" data-custom-bet="ludo" type="number" inputmode="numeric" min="10" step="1" value="50" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="ludo-custom-bet">Custom bet 🪙</label><input id="ludo-custom-bet" class="field custom-bet-input" data-custom-bet="ludo" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
       <button id="ludo-start-btn" class="btn-primary game-play-btn">🏁 Start Ludo</button>
       <div id="ludo-status" class="bot-status"></div>
       <div class="bot-actions">
@@ -1322,7 +1337,7 @@
       <div class="gurkha-hero"><div class="prayer-flags" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div><div class="gurkha-hero-title">🏔️🇳🇵 Gurkha Battle ⚔️</div><p>Khukuri warriors, HP 100 each. Attack a random rival — critical hits, shields and heal cards. Last warrior standing gets the prize coins.</p></div>
       <label class="field-label">Start Gurkha Battle — bet per warrior (2–20 players)</label>
       <div class="bet-row" id="gurkha-bets"><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="500">🪙 500</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="1000">🪙 1k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="5000">🪙 5k</button><button type="button" class="bet-chip" data-game-bet="gurkha" data-amount="10000">🪙 10k</button></div>
-      <div class="custom-bet-row"><label for="gurkha-custom-bet">Custom bet 🪙</label><input id="gurkha-custom-bet" class="field custom-bet-input" data-custom-bet="gurkha" type="number" inputmode="numeric" min="10" step="1" value="1000" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="gurkha-custom-bet">Custom bet 🪙</label><input id="gurkha-custom-bet" class="field custom-bet-input" data-custom-bet="gurkha" type="number" inputmode="numeric" min="10" step="1" value="1000"></div>
       <button id="gurkha-start-btn" class="btn-primary game-play-btn">⚔️ Start Gurkha Battle</button>
       <div id="gurkha-status" class="bot-status"></div>
       <div id="gurkha-hint" class="gurkha-hint"></div>
@@ -1381,13 +1396,85 @@
       <p class="game-payouts patti-full-only">Chat commands: <b>!start</b> opens the round first · then <b>!bet red 500</b> · <b>!bet blue 500</b> · hands: <b>!bet j</b> Jutt · <b>!bet c</b> Color · <b>!bet r</b> Run · <b>!bet d</b> Double Run · <b>!bet t</b> Tirel · double-tap a tile to bid instantly</p>
     </section>
 
+
+    <section id="game-lantern" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="lantern" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="lantern-winners" class="game-winners"></div>
+      <p class="game-payouts bot-howto">Original HeyChum card race: match the centre <b>symbol or number</b>, light the <b>12-lamp path</b>, surprise lamps and special cards. Best score after 3 rounds wins the prize coins.</p>
+      <label class="field-label">Start Chum Chase — bet per player (2–10 players)</label>
+      <div class="bet-row" id="lantern-bets"><button type="button" class="bet-chip" data-game-bet="lantern" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lantern" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lantern" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lantern" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="lantern" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="lantern-custom-bet">Custom bet 🪙</label><input id="lantern-custom-bet" class="field custom-bet-input" data-custom-bet="lantern" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
+      <button id="lantern-start-btn" class="btn-primary game-play-btn">🃏 Start Chum Chase</button>
+      <div id="lantern-status" class="bot-status"></div>
+      <div class="bot-actions"><button id="lantern-join-btn" class="btn-soft">➕ Join Game</button></div>
+      <p class="game-payouts">Chat commands: <b>!start chase 50</b> · <b>!j</b> join</p>
+    </section>
+
+    <section id="game-nine" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="nine" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="nine-winners" class="game-winners"></div>
+      <p class="game-payouts bot-howto">Original HeyChum memory game: flip, peek or swap cards in your hidden <b>3×3 Chum Nine grid</b>. Light a full line of one symbol for +15. Highest score wins.</p>
+      <label class="field-label">Start Chum Nine — bet per player (2–8 players)</label>
+      <div class="bet-row" id="nine-bets"><button type="button" class="bet-chip" data-game-bet="nine" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="nine" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="nine" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="nine" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="nine" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="nine-custom-bet">Custom bet 🪙</label><input id="nine-custom-bet" class="field custom-bet-input" data-custom-bet="nine" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
+      <button id="nine-start-btn" class="btn-primary game-play-btn">🔢 Start Chum Nine</button>
+      <div id="nine-status" class="bot-status"></div>
+      <div class="bot-actions"><button id="nine-join-btn" class="btn-soft">➕ Join Game</button></div>
+      <p class="game-payouts">Chat commands: <b>!start nine 50</b> · <b>!j</b> join</p>
+    </section>
+
+    <section id="game-relay" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="relay" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="relay-winners" class="game-winners"></div>
+      <p class="game-payouts bot-howto">Original HeyChum team game: build your team's <b>symbol chain</b> together, emoji hints only from teammates. First team to 8 wins and shares the prize.</p>
+      <label class="field-label">Start Chum Relay — bet per player (4 or 6 players)</label>
+      <div class="bet-row" id="relay-bets"><button type="button" class="bet-chip" data-game-bet="relay" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="relay" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="relay" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="relay" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="relay" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="relay-custom-bet">Custom bet 🪙</label><input id="relay-custom-bet" class="field custom-bet-input" data-custom-bet="relay" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
+      <button id="relay-start-btn" class="btn-primary game-play-btn">🤝 Start Chum Relay</button>
+      <div id="relay-status" class="bot-status"></div>
+      <div class="bot-actions"><button id="relay-join-btn" class="btn-soft">➕ Join Game</button></div>
+      <p class="game-payouts">Chat commands: <b>!start relay 50</b> · <b>!j</b> join</p>
+    </section>
+
+    <section id="game-moon" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="moon" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="moon-winners" class="game-winners"></div>
+      <p class="game-payouts bot-howto">Original HeyChum bluff bidding: win 3 treasures at or under the secret <b>Moon Price</b>. Overbid and lose points; one bluff card moves the price.</p>
+      <label class="field-label">Start Chum Moon Market — bet per player (2–8 players)</label>
+      <div class="bet-row" id="moon-bets"><button type="button" class="bet-chip" data-game-bet="moon" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="moon" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="moon" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="moon" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="moon" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="moon-custom-bet">Custom bet 🪙</label><input id="moon-custom-bet" class="field custom-bet-input" data-custom-bet="moon" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
+      <button id="moon-start-btn" class="btn-primary game-play-btn">🌙 Start Chum Moon Market</button>
+      <div id="moon-status" class="bot-status"></div>
+      <div class="bot-actions"><button id="moon-join-btn" class="btn-soft">➕ Join Game</button></div>
+      <p class="game-payouts">Chat commands: <b>!start moon 50</b> · <b>!j</b> join</p>
+    </section>
+
+    <section id="game-crown" class="game-pane hidden">
+      <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="crown" aria-label="How to play this game">ⓘ How to play</button></div>
+      <div id="crown-winners" class="game-winners"></div>
+      <p class="game-payouts bot-howto">Original HeyChum team battle: <b>🟠 Amber vs 🩵 Teal</b>. Secret tactic every round — <b>🔥 Flame beats 🍃 Leaf, 🍃 Leaf beats 🌊 Wave, 🌊 Wave beats 🔥 Flame</b>, plus Guard, Heal and Crown ultimate. Alone? Play solo vs bots!</p>
+      <label class="field-label">Chum Crown Clash — bet per fighter (solo 2v2, or 1v1–4v4)</label>
+      <div class="bet-row" id="crown-bets"><button type="button" class="bet-chip" data-game-bet="crown" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="crown" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="crown" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="crown" data-amount="100">🪙 100</button><button type="button" class="bet-chip" data-game-bet="crown" data-amount="250">🪙 250</button></div>
+      <div class="custom-bet-row"><label for="crown-custom-bet">Custom bet 🪙</label><input id="crown-custom-bet" class="field custom-bet-input" data-custom-bet="crown" type="number" inputmode="numeric" min="10" step="1" value="50"></div>
+      <button id="crown-solo-btn" class="btn-primary game-play-btn">🤖 Play Solo vs Bots</button>
+      <button id="crown-start-btn" class="btn-soft game-play-btn">👑 Start Chum Crown Clash</button>
+      <div id="crown-status" class="bot-status"></div>
+      <div id="crown-hint" class="gurkha-hint"></div>
+      <div class="bot-actions">
+        <button id="crown-join-btn" class="btn-soft">➕ Join Clash</button>
+        <button id="crown-fill-btn" class="btn-soft">🤖 Fill Bots &amp; Start</button>
+        <button id="crown-start-now-btn" class="btn-soft">▶️ Start Clash Now</button>
+      </div>
+      <p class="game-payouts">Chat commands: <b>!start crown 50</b> · <b>!j</b> join · Alone? <b>🤖 Play Solo vs Bots</b> starts you + bot vs 2 bots!</p>
+    </section>
+
     <section id="game-dice" class="game-pane hidden">
       <div class="game-help-row"><button type="button" class="game-help-btn" data-game-help="dice" aria-label="How to play this game">ⓘ How to play</button></div>
       <div id="dice-winners" class="game-winners"></div>
       <div id="dice-stage" class="game-stage">🎲</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="dice-bets"><button type="button" class="bet-chip" data-game-bet="dice" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="dice" data-amount="100">🪙 100</button></div>
-      <div class="custom-bet-row"><label for="dice-custom-bet">Custom bet 🪙</label><input id="dice-custom-bet" class="field custom-bet-input" data-custom-bet="dice" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="dice-custom-bet">Custom bet 🪙</label><input id="dice-custom-bet" class="field custom-bet-input" data-custom-bet="dice" type="number" inputmode="numeric" min="10" step="1" value="25"></div>
       <label class="field-label">Your guess</label>
       <div class="bet-row" id="dice-guess-row">
         <button type="button" class="bet-chip choice-chip" data-dice-guess="low">Low (1–3)</button>
@@ -1403,7 +1490,7 @@
       <div id="cricket-stage" class="game-stage">🏏</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="cricket-bets"><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="cricket" data-amount="100">🪙 100</button></div>
-      <div class="custom-bet-row"><label for="cricket-custom-bet">Custom bet 🪙</label><input id="cricket-custom-bet" class="field custom-bet-input" data-custom-bet="cricket" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="cricket-custom-bet">Custom bet 🪙</label><input id="cricket-custom-bet" class="field custom-bet-input" data-custom-bet="cricket" type="number" inputmode="numeric" min="10" step="1" value="25"></div>
       <p class="game-payouts">SIX = <b>3×</b> · FOUR = <b>2×</b> · 2–3 runs = <b>1.5×</b> · 1 run = bet back · 0 / OUT = lose</p>
       <button id="cricket-play-btn" class="btn-primary game-play-btn">🏏 Bat!</button>
     </section>
@@ -1414,7 +1501,7 @@
       <div id="lucky-stage" class="game-stage">🍀</div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="lucky-bets"><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="lucky" data-amount="100">🪙 100</button></div>
-      <div class="custom-bet-row"><label for="lucky-custom-bet">Custom bet 🪙</label><input id="lucky-custom-bet" class="field custom-bet-input" data-custom-bet="lucky" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="lucky-custom-bet">Custom bet 🪙</label><input id="lucky-custom-bet" class="field custom-bet-input" data-custom-bet="lucky" type="number" inputmode="numeric" min="10" step="1" value="25"></div>
       <label class="field-label">Pick your lucky number</label>
       <div class="bet-row lucky-numbers" id="lucky-numbers"></div>
       <p class="game-payouts">Exact number = <b>8×</b> · Off by one = bet back</p>
@@ -1431,13 +1518,13 @@
       </div>
       <label class="field-label">Your bet</label>
       <div class="bet-row" id="slot-bets"><button type="button" class="bet-chip" data-game-bet="slot" data-amount="10">🪙 10</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="25">🪙 25</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="50">🪙 50</button><button type="button" class="bet-chip" data-game-bet="slot" data-amount="100">🪙 100</button></div>
-      <div class="custom-bet-row"><label for="slot-custom-bet">Custom bet 🪙</label><input id="slot-custom-bet" class="field custom-bet-input" data-custom-bet="slot" type="number" inputmode="numeric" min="10" step="1" value="25" aria-label="Custom bet amount"></div>
+      <div class="custom-bet-row"><label for="slot-custom-bet">Custom bet 🪙</label><input id="slot-custom-bet" class="field custom-bet-input" data-custom-bet="slot" type="number" inputmode="numeric" min="10" step="1" value="25"></div>
       <p class="game-payouts">7️⃣7️⃣7️⃣ = <b>50× JACKPOT</b> · 💎💎💎 = <b>25×</b> · ⭐⭐⭐ = <b>15×</b> · Three of a kind = <b>10×</b> · Pair of ⭐/💎/7️⃣ = <b>2×</b> · Other pair = <b>bet back</b></p>
       <button id="slot-play-btn" class="btn-primary game-play-btn">🎰 Spin Slot</button>
     </section>
 
     <p id="games-result" class="game-result"></p>
-    <p id="games-error" class="form-error hidden"></p>
+    <p id="games-error" class="form-error hidden" role="alert"></p>
   </div>
 </div>
 
@@ -1472,7 +1559,7 @@
       <button type="button" class="coin-biz-tab" data-coinbiz-detail-period="all">All time</button>
     </div>
     <div class="coin-biz-detail-tools">
-      <input id="coin-biz-detail-search" class="field" type="search" placeholder="🔍 Search user, game, gift, note…">
+      <input id="coin-biz-detail-search" class="field" type="search" placeholder="🔍 Search user, game, gift, note…" aria-label="Search user game gift note">
       <select id="coin-biz-detail-filter" class="field" aria-label="Filter coin details"><option value="">All groups</option></select>
     </div>
     <div id="coin-biz-detail-body"></div>
@@ -1537,7 +1624,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-cr-game="slot"> 🎰 Slot</label>
     </div>
     <p id="cr-note" class="cr-note hidden">⚠️ Once created, you cannot rename or remove your room. Contact Staff or Owner for changes.</p>
-    <p id="cr-error" class="form-error hidden"></p>
+    <p id="cr-error" class="form-error hidden" role="alert"></p>
     <button id="cr-create-btn" class="btn-primary">Create Room</button>
   </div>
 </div>
@@ -1559,7 +1646,7 @@
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="lucky"> 🍀 Lucky Number</label>
         <label class="check-row room-game-check"><input type="checkbox" data-room-game="slot"> 🎰 Slot</label>
     </div>
-    <p id="room-games-error" class="form-error hidden"></p>
+    <p id="room-games-error" class="form-error hidden" role="alert"></p>
     <button id="room-games-save-btn" class="btn-primary">Save Room Games</button>
   </div>
 </div>
@@ -1570,7 +1657,7 @@
     <button class="modal-close" data-close="admin-modal" aria-label="Close">✕</button>
     <h3 id="admin-modal-title">👑 Owner Panel</h3>
     <p id="admin-modal-sub" class="auth-sub">All powers: members, coins, roles, rooms, reports and announcements.</p>
-    <p id="admin-error" class="form-error hidden"></p>
+    <p id="admin-error" class="form-error hidden" role="alert"></p>
 
     <div class="admin-stats owner-only">
       <div class="admin-stat"><b id="admin-stat-users">—</b><span>Total users</span></div>
@@ -1588,7 +1675,7 @@
         <button type="button" class="coin-biz-tab" data-coinbiz-period="30d">30 days</button>
         <button type="button" class="coin-biz-tab" data-coinbiz-period="all">All time</button>
       </div>
-      <input id="coin-biz-search" class="field" type="text" placeholder="🔍 Search a user…">
+      <input id="coin-biz-search" class="field" type="text" placeholder="🔍 Search a user…" aria-label="Search a user">
       <div id="coin-biz-body"><p class="empty-note">Loading coin business…</p></div>
       <p class="auth-sub coin-biz-tap-hint">👆 Tap any card, role, House Bank source, Top 10 heading or user for full details.</p>
       <p class="auth-sub">Periods use Nepal date (Asia/Kathmandu). Totals come from each user's coin history + gift/game logs + the House Bank ledger. Note: coin history keeps the latest entries per user (older entries may be pruned), so very old period totals can be lower than reality.</p>
@@ -1690,12 +1777,12 @@
       </div>
       <div id="owner-revenue-summary"></div>
       <div class="coin-control-grid">
-        <label>💵 Cash received (NPR)<input id="rev-amount" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 2500"></label>
-        <label>👤 From seller / user<input id="rev-from" class="field" type="text" maxlength="60" placeholder="username / name"></label>
-        <label>🪙 Coins given<input id="rev-coins" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 500000"></label>
+        <label>💵 Cash received (NPR)<input id="rev-amount" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 2500" aria-label="e.g. 2500"></label>
+        <label>👤 From seller / user<input id="rev-from" class="field" type="text" maxlength="60" placeholder="username / name" aria-label="username / name"></label>
+        <label>🪙 Coins given<input id="rev-coins" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 500000" aria-label="e.g. 500000"></label>
         <label>📅 Date<input id="rev-date" class="field" type="date"></label>
-        <label>🧾 Coin cost (NPR, optional for profit)<input id="rev-cost" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="0 if no cost"></label>
-        <label>📝 Note<input id="rev-note" class="field" type="text" maxlength="160" placeholder="Merchant role / cash / bank…"></label>
+        <label>🧾 Coin cost (NPR, optional for profit)<input id="rev-cost" class="field" type="number" min="0" step="1" inputmode="numeric" placeholder="0 if no cost" aria-label="0 if no cost"></label>
+        <label>📝 Note<input id="rev-note" class="field" type="text" maxlength="160" placeholder="Merchant role / cash / bank…" aria-label="Merchant role / cash / bank"></label>
       </div>
       <button type="button" id="owner-revenue-add" class="btn-primary coin-control-save-wide">➕ Add cash entry</button>
       <p id="owner-revenue-msg" class="auth-sub"></p>
@@ -1706,7 +1793,7 @@
 
     <h4 class="admin-heading" id="admin-users-heading">🛡️ Staff, ⭐ Admin &amp; 🎓 Head Mentor</h4>
     <p class="auth-sub" id="admin-users-sub">Showing Staff, Admin &amp; Head Mentor only. Search to find any user.</p>
-    <input id="admin-search" class="field" type="text" placeholder="🔍 Search all users by username…">
+    <input id="admin-search" class="field" type="text" placeholder="🔍 Search all users by username…" aria-label="Search all users by username">
     <div id="admin-users-list" class="admin-list"></div>
 
     <section id="admin-selected" class="admin-selected hidden">
@@ -1812,7 +1899,7 @@
 
     <h4 class="admin-heading owner-only" id="admin-rooms-heading">🏠 Official Rooms</h4>
     <p class="auth-sub owner-only" id="admin-rooms-sub">Showing official rooms only. Search to find any room to rename/delete.</p>
-    <input id="admin-rooms-search" class="field owner-only" type="text" placeholder="🔍 Search rooms by name or owner…">
+    <input id="admin-rooms-search" class="field owner-only" type="text" placeholder="🔍 Search rooms by name or owner…" aria-label="Search rooms by name or owner">
     <div id="admin-rooms-list" class="admin-list owner-only"></div>
 
     <h4 class="admin-heading owner-only">🎖️ Role applications — Merchant / Mentor / Head Mentor</h4>
@@ -1826,7 +1913,7 @@
     <div id="owner-reports-list" class="admin-list owner-only"></div>
 
     <h4 class="admin-heading owner-only">Broadcast announcement</h4>
-    <textarea id="admin-broadcast-input" class="field owner-only" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
+    <textarea id="admin-broadcast-input" class="field owner-only" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…" aria-label="Write an announcement for all chat rooms"></textarea>
     <button id="admin-broadcast-btn" class="btn-primary owner-only">📢 Send to all rooms</button>
 
     <h4 class="admin-heading owner-only">Recent House Bank moves</h4>
@@ -1843,7 +1930,7 @@
     <button class="modal-close" data-close="admin-panel-modal" aria-label="Close">✕</button>
     <h3>⭐ Admin Panel</h3>
     <p class="auth-sub">Look after Official Rooms and manage chatrooms, silence/kick abuse users and send announcements. Coins, roles and user ID/level/country/email edits are Owner/Staff only.</p>
-    <p id="admin-panel-error" class="form-error hidden"></p>
+    <p id="admin-panel-error" class="form-error hidden" role="alert"></p>
     <div class="admin-stats">
       <div class="admin-stat"><b id="admin-panel-stat-rooms">—</b><span>Total rooms</span></div>
       <div class="admin-stat"><b id="admin-panel-stat-online">—</b><span>In rooms now</span></div>
@@ -1853,16 +1940,16 @@
 
     <h4 class="admin-heading" id="admin-panel-rooms-heading">🏠 Official Rooms</h4>
     <p class="auth-sub" id="admin-panel-rooms-sub">Showing official rooms only. Search to find any room to rename/delete.</p>
-    <input id="admin-panel-rooms-search" class="field" type="text" placeholder="🔍 Search rooms by name or owner…">
+    <input id="admin-panel-rooms-search" class="field" type="text" placeholder="🔍 Search rooms by name or owner…" aria-label="Search rooms by name or owner">
     <div id="admin-panel-rooms-list" class="admin-list"></div>
 
     <h4 class="admin-heading" id="admin-panel-broadcast-heading">📢 Broadcast announcement <small>(Owner + Staff only)</small></h4>
-    <textarea id="admin-panel-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…"></textarea>
+    <textarea id="admin-panel-broadcast-input" class="field" rows="3" maxlength="500" placeholder="Write an announcement for all chat rooms…" aria-label="Write an announcement for all chat rooms"></textarea>
     <button id="admin-panel-broadcast-btn" class="btn-primary">📢 Send to all rooms</button>
 
     <h4 class="admin-heading">👥 Users</h4>
     <p class="auth-sub">Ban/unban follows hierarchy Owner &gt; Staff &gt; Admin: Admin cannot ban Owner, Staff or another Admin; Staff cannot ban Owner or Staff.</p>
-    <input id="admin-panel-search" class="field" type="text" placeholder="🔍 Search username…">
+    <input id="admin-panel-search" class="field" type="text" placeholder="🔍 Search username…" aria-label="Search username">
     <div id="admin-panel-users-list" class="admin-list"></div>
 
     <h4 class="admin-heading">Recent room actions</h4>
@@ -1877,7 +1964,7 @@
     <h3>🛡️ Staff Panel</h3>
     <p class="auth-sub">🛡️ Official Staff — Owner &amp; Staff (S, orange ID). Solve user problems, edit user ID/level/country/email and help by PM. Coin changes and role assignment go through the Owner. Head Mentor / Mentor / Merchant are seller users, not staff.</p>
     <p id="staff-role-line" class="auth-sub"></p>
-    <p id="staff-error" class="form-error hidden"></p>
+    <p id="staff-error" class="form-error hidden" role="alert"></p>
     <div class="admin-stats">
       <div class="admin-stat"><b id="staff-stat-online">—</b><span>Online now</span></div>
       <div class="admin-stat"><b id="staff-stat-rooms">—</b><span>In rooms now</span></div>
@@ -1891,7 +1978,7 @@
     <h4 class="admin-heading">🎖️ Staff team</h4>
     <div id="staff-list" class="admin-list"></div>
     <h4 class="admin-heading">👥 Users — edit profile or help by PM</h4>
-    <input id="staff-search" class="field" type="text" placeholder="🔍 Search username…">
+    <input id="staff-search" class="field" type="text" placeholder="🔍 Search username…" aria-label="Search username">
     <div id="staff-users-list" class="admin-list"></div>
     <h4 class="admin-heading">👀 Supervision — recent Owner/Staff/Admin actions</h4>
     <div id="staff-logs-list" class="admin-list compact"></div>
@@ -1904,7 +1991,7 @@
     <button class="modal-close" data-close="merchant-modal" aria-label="Close">✕</button>
     <h3>🏪 Merchant Panel</h3>
     <p class="auth-sub">Sell coins to users from your coin balance and keep the profit. One balance for everything — no stock.</p>
-    <p id="merchant-error" class="form-error hidden"></p>
+    <p id="merchant-error" class="form-error hidden" role="alert"></p>
     <button id="merchant-refresh-btn" class="btn-soft admin-refresh">↻ Refresh data</button>
 
     <div id="merchant-founder" class="hidden">
@@ -2064,7 +2151,7 @@
       ✅ Help buyers who have coin problems<br>
       ✅ Follow your upline's guidance<br>
       🔄 <b>Monthly renewal:</b> earn at least <b>300 points</b> every 30 days (gifts, games, invites, trail) to keep your seller role — role colour tiers 🟣 Purple 300 · 🩷 Pink 600 · 🔴 Red 1,000</p>
-    <p id="become-merchant-error" class="form-error hidden"></p>
+    <p id="become-merchant-error" class="form-error hidden" role="alert"></p>
     <h4 class="admin-heading upline-heading">🏪 Become a Merchant — Choose a Mentor</h4>
     <p class="auth-sub upline-sub">Apply to a Mentor to be promoted to Merchant. If they accept, you receive 🪙 500,000 credits from them and you are tagged under that Mentor.</p>
     <div id="become-merchant-uplines" class="admin-list compact upline-list"></div>
@@ -2092,7 +2179,7 @@
     </select>
     <label class="field-label" for="help-message">Your problem</label>
     <textarea id="help-message" class="field" rows="5" maxlength="500" placeholder="Explain the problem clearly…"></textarea>
-    <p id="help-error" class="form-error hidden"></p>
+    <p id="help-error" class="form-error hidden" role="alert"></p>
     <button id="help-submit-btn" class="btn-primary">🆘 Send to Staff</button>
     <p class="policy-links help-policy-links"><a href="terms.html#community-rules" target="_blank" rel="noopener">Community Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="mailto:support@halojuwa.com">support@halojuwa.com</a></p>
   </div>
@@ -2117,7 +2204,7 @@
     </select>
     <label class="field-label" for="safety-report-details">Details for Staff</label>
     <textarea id="safety-report-details" class="field" rows="4" maxlength="500" placeholder="Explain what happened…"></textarea>
-    <p id="safety-report-error" class="form-error hidden"></p>
+    <p id="safety-report-error" class="form-error hidden" role="alert"></p>
     <button type="button" id="safety-report-submit-btn" class="btn-primary">🚩 Send report to Staff</button>
     <p class="policy-links help-policy-links"><a href="terms.html#community-rules" target="_blank" rel="noopener">Community Rules</a> · <a href="mailto:support@halojuwa.com">support@halojuwa.com</a></p>
   </div>
@@ -2212,10 +2299,10 @@
 <div id="about-modal" class="modal hidden" role="dialog" aria-modal="false">
   <div class="modal-card">
     <button class="modal-close" data-close="about-modal" aria-label="Close">✕</button>
-    <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
+    <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.27v25l</b></p>
+    <p class="about-line">Version <b>2026.12.28v25q</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2228,7 +2315,7 @@
     <button class="modal-close" id="mpin-close-btn" aria-label="Close">✕</button>
     <h3 id="mpin-title">🔐 MPIN</h3>
     <p id="mpin-sub" class="auth-sub"></p>
-    <p id="mpin-error" class="form-error hidden"></p>
+    <p id="mpin-error" class="form-error hidden" role="alert"></p>
 
     <div id="mpin-create-fields" class="hidden">
       <label class="field-label" for="mpin-new">New MPIN (4–6 digits)</label>
@@ -2270,7 +2357,7 @@
 </div>
 
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<div id="loading" class="loading hidden"><div class="spinner"></div></div>
+<div id="loading" role="status" aria-label="Loading" class="loading hidden"><div class="spinner"></div></div>
 
 <script>
 /* ☰ Menu PAGE fallback, bound before Firebase/app.js load.
@@ -2352,10 +2439,6 @@
   window.__hcMenu = { open: open, close: back, back: back, home: home };
 })();
 </script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script defer src="app.js?v=20261227v25l"></script>
 <div id="contest-popup" class="modal hidden" role="dialog" aria-label="New contest">
   <div class="modal-card contest-popup-card"><div class="contest-popup-icon">🏆</div><h3>🎉 New HeyChum contest!</h3><p id="contest-popup-body"></p><div class="contest-popup-actions"><button type="button" id="contest-popup-open" class="btn-primary">View contest</button><button type="button" id="contest-popup-close" class="btn-soft">Later</button></div></div>
 </div>
