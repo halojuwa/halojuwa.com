@@ -1,4 +1,4 @@
-/* HeyChum styles v25l */
+/* HeyChum styles v25q */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -4771,3 +4771,150 @@ html[data-theme="light-cream"] .report-category{color:#b3261e!important}
 .trail-sheet-head .avatar.has-frame{margin:12px 16px 12px 8px}
 .trail-sheet-head .avatar.frame-has-img .frame-img{transform:scale(.82)}
 .trail-sheet-head .avatar .frame-deco{transform:scale(.86)}
+
+/* v25m digging fixes */
+body{max-width:560px;margin-left:auto;margin-right:auto}
+.store-gift-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.lb-game-chip.active,html[data-theme="light-cream"] .lb-game-chip.active{background:linear-gradient(90deg,#0f766e,#15803d);color:#fff}
+html[data-theme="light-cream"] .vip-rainbow-name{background-image:linear-gradient(90deg,#b91c1c,#b45309,#15803d,#0369a1,#7e22ce)}
+.form-error{overflow-wrap:anywhere}
+@media(max-width:430px){.rail-label{font-size:10.5px!important}}
+
+/* ===== v25o audit fixes: UI ===== */
+/* Royal/image frame clearance in the remaining contexts:
+   post + shared post heads, comments, contest rows and
+   your-rank, VIP preview, Winner Wall, feed composer,
+   bot-game rows and profile. Same approach as chat/card
+   rows: margin inside the card + frame art scaled a step,
+   so wing/flame frames never overlap names or clip. */
+.post-head .avatar.has-frame{margin:10px 14px 10px 8px;flex:none}
+.post-head .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.post-head .avatar .frame-deco{transform:scale(.86)}
+.post-card:has(.avatar.has-frame){overflow:visible}
+.comment .avatar.has-frame{margin:10px 12px 10px 8px;flex:none}
+.comment .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.comment .avatar .frame-deco{transform:scale(.86)}
+.comments-list:has(.avatar.has-frame){padding:10px 4px}
+.contest-rank-row .avatar.has-frame,
+.contest-prize-row .avatar.has-frame{margin:10px 14px 10px 6px;flex:none}
+.contest-rank-row .avatar.frame-has-img .frame-img,
+.contest-prize-row .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.contest-rank-row .avatar .frame-deco,
+.contest-prize-row .avatar .frame-deco{transform:scale(.86)}
+.contest-rank-list,.contest-ranking{overflow:visible}
+.contest-your-rank .avatar.has-frame{margin:10px 14px 10px 8px;flex:none}
+.contest-your-rank .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.contest-your-rank .avatar .frame-deco{transform:scale(.86)}
+.contest-your-rank{overflow:visible}
+.lb-my-rank{overflow:visible}
+.vip-tier-preview .avatar.has-frame{margin:14px 18px 14px 12px;flex:none}
+.vip-tier-preview .avatar.frame-has-img .frame-img{transform:scale(.8)}
+.vip-tier-preview .avatar .frame-deco{transform:scale(.84)}
+.vip-tier{overflow:visible}
+.winner-card{overflow:visible}
+.winner-card .avatar.has-frame{margin:10px 14px 10px 8px;flex:none}
+.winner-card .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.winner-card .avatar .frame-deco{transform:scale(.86)}
+.winner-medal{margin:6px 8px 6px 4px}
+.fb-composer{overflow:visible}
+.fb-composer-row .avatar.has-frame{margin:10px 14px 10px 8px;flex:none}
+.fb-composer-row .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.fb-composer-row .avatar .frame-deco{transform:scale(.86)}
+.bot-player .avatar.has-frame{margin:10px 14px 10px 8px;flex:none}
+.bot-player .avatar.frame-has-img .frame-img{transform:scale(.82)}
+.bot-player .avatar .frame-deco{transform:scale(.86)}
+.bot-players{overflow:visible}
+.profile-hero{overflow:visible}
+.profile-glass:has(.has-frame){margin-top:-30px}
+.profile-avatar-wrap:has(.has-frame){width:132px;padding:10px 0 4px}
+.profile-hero .avatar-ring:has(.has-frame){margin-top:-46px}
+.profile-glass:has(.has-frame) .profile-name{margin-top:30px}
+.profile-hero .avatar.frame-has-img .frame-img{transform:scale(.86)}
+.profile-hero .avatar .frame-deco{transform:scale(.9)}
+/* Splash catchphrase readable: dark lantern-gate ground
+   (was mint text on the pink/amber gradient). */
+.splash-screen{background:linear-gradient(160deg,#0a4a3e,#06231d 72%)}
+.splash-screen .catchphrase{color:#fff8e7;font-weight:800;
+  text-shadow:0 2px 10px rgba(0,0,0,.55)}
+.auth-header .catchphrase{color:#d9ffe9;font-weight:800}
+/* White text on bright pink/orange/amber gradients failed
+   contrast; dark text on those surfaces (dark gradients
+   keep white text). */
+.lb-tab.active,.coin-biz-tab.active,.contest-filter-chip.active,
+.contest-scope-toggle button.active,.room-game-filter-btn.active,
+.room-new-msg-pill,.menu-contest-banner,.share-main-btn,
+.upline-apply-btn:not(.confirm-armed),.more-actions button,
+.more-chips button.active,.pinned-badge,.vip-boost-badge,
+.vip-get-btn,.lucky-status,.streak-day.done,.streak-day.done small,
+.trail-pending-banner,.avatar-camera,.stat-grid-count,
+.room-pill,.verified-badge{color:#2a1503!important}
+html:not([data-theme="light-cream"]) .reward-claim-btn.ready{color:#2a1503}
+.lb-my-rank{background:linear-gradient(90deg,#c2185b,#5b21b6);color:#fff}
+/* Checkboxes never shrink in flex rows; 22px tap size. */
+input[type="checkbox"]:not(.settings-toggle){
+  flex:none;width:22px;height:22px;min-width:22px}
+.check-row input,.store-check input{flex:none;width:22px;height:22px}
+/* Light Cream: settings toggle track/knob and Store sort
+   chip readable on cream. */
+html[data-theme="light-cream"] .settings-toggle{
+  background:#d8c9a8;border:2px solid #8a6d3b}
+html[data-theme="light-cream"] .settings-toggle::after{
+  background:#fffdf7;border:2px solid #8a6d3b;
+  box-shadow:0 1px 4px rgba(90,60,20,.45);top:1px;left:1px}
+html[data-theme="light-cream"] .settings-toggle:checked{
+  background:#0f766e;border-color:#0f766e}
+html[data-theme="light-cream"] .settings-toggle:checked::after{
+  left:21px;border-color:#0f766e}
+html[data-theme="light-cream"] .store-filter-chip.sort{
+  color:#8e0e3b!important;background:#fde7ef!important;
+  border:1.5px solid #c2185b!important;font-weight:1000}
+
+/* v25o 10/10 launch polish */
+.home-hero-compact{padding:14px}
+.splash-slow{margin-top:14px;text-align:center}
+.buy-steps{border:1px solid rgba(245,185,66,.45);border-radius:18px;padding:14px;margin:12px 0;background:rgba(255,255,255,.05)}
+.buy-steps ol{margin:10px 0 12px;padding-left:20px;line-height:1.55}
+.order-next-step{font-weight:800;margin:8px 0}
+@media(max-width:430px){.store-gift-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
+@media(min-width:700px){.modal{padding-right:calc(max(0px,50% - 280px))}}
+
+/* ===== v25p original card games ===== */
+.cg-note{color:var(--muted);font-size:13px;line-height:1.45;margin:8px 0}
+.cg-centre{text-align:center;font-size:16px;margin:10px 0}
+.cg-lamps{display:flex;justify-content:center;gap:2px;flex-wrap:wrap;margin:6px 0}
+.cg-lamp{opacity:.25;filter:grayscale(1);font-size:18px}
+.cg-lamp.lit{opacity:1;filter:none}
+.cg-hand{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:10px 0}
+.cg-card{min-width:64px;min-height:84px;border-radius:14px;padding:8px 6px;
+  background:linear-gradient(160deg,#fff7e6,#ffd9a0);color:#3a2403;
+  font-weight:800;font-size:15px;box-shadow:0 4px 14px rgba(0,0,0,.35);
+  display:flex;align-items:center;justify-content:center;text-align:center}
+.cg-card.playable{outline:3px solid #ffb020;transform:translateY(-3px)}
+.cg-card:disabled{opacity:.75}
+.cg-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0}
+.cg-action-btn{min-height:44px}
+.cg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;margin:10px auto}
+.cg-cell{min-height:72px;border-radius:14px;background:#2a1e4f;color:#ffe9b8;
+  font-size:20px;font-weight:800;border:2px solid #6d5bd0}
+.cg-cell.open{background:linear-gradient(160deg,#fff7e6,#ffd9a0);color:#3a2403}
+.cg-cell.selected{outline:3px solid #ffb020}
+.cg-chain{display:flex;justify-content:center;gap:6px;font-size:24px;margin:8px 0;flex-wrap:wrap}
+html[data-theme="light"] .cg-note{color:#5b4a2f}
+@media (max-width:340px){.cg-card{min-width:54px;min-height:72px;font-size:13px}}
+
+/* ===== v25q Chum Crown Clash ===== */
+.crown-teams{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.crown-team{border-radius:14px;padding:10px;border:2px solid var(--border,#334)}
+.crown-team-a{background:linear-gradient(160deg,rgba(245,158,11,.22),rgba(124,45,18,.25))}
+.crown-team-b{background:linear-gradient(160deg,rgba(45,212,191,.20),rgba(19,78,74,.28))}
+.crown-team-head{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px}
+.crown-hpbar{height:10px;border-radius:999px;background:rgba(0,0,0,.35);overflow:hidden;margin:6px 0}
+.crown-hpbar>div{height:100%;background:linear-gradient(90deg,#22c55e,#a3e635);border-radius:999px}
+.crown-fighter{display:flex;justify-content:space-between;gap:6px;font-size:13px;padding:3px 0}
+.crown-fighter.out{opacity:.45}
+.crown-reveal{border:1px dashed var(--border,#445);border-radius:12px;padding:8px 10px;font-size:13px;line-height:1.5;margin:8px 0}
+.crown-tactics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.crown-tactic{min-height:56px;font-size:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.crown-tactic small{font-size:12px;font-weight:800}
+.crown-tactic.selected{outline:3px solid #ffb020;transform:translateY(-2px)}
+@media (max-width:340px){.crown-teams{grid-template-columns:1fr}.crown-tactic{min-height:50px;font-size:19px}}
