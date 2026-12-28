@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25s";
+const HC_VERSION = "v25z";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -2754,9 +2754,17 @@ const pmKey = (a, b) => [a, b].sort().join("__");
 
 let toastTimer = null;
 let toastUntil = 0;
+let toastQueue = []; // v25w errors never overwritten unseen
 function toast(msg, ms, kind) {
   const t = $("toast");
   if (!t) return;
+  const dur = Math.max(ms || 2600,
+    Math.min(8000, String(msg).length * 55));
+  if (toastUntil > Date.now() && t.textContent !== msg) {
+    if (toastQueue.length < 4) toastQueue.push([msg, dur, kind]);
+    return;
+  }
+  ms = dur;
   t.textContent = msg;
   t.dataset.kind = kind || "";
   t.classList.remove("hidden");
@@ -2766,6 +2774,8 @@ function toast(msg, ms, kind) {
     t.classList.add("hidden");
     t.dataset.kind = "";
     toastUntil = 0;
+    const next = toastQueue.shift(); // v25w
+    if (next) toast(next[0], next[1], next[2]);
   }, ms || 2600);
 }
 /* v24j: a theme toast is only for the manual Settings pick that
@@ -4488,6 +4498,7 @@ function recordContestActivity(roomId, entry) {
     country: entry.country || "", kind: entry.kind || "",
     giftId: entry.giftId || "", giftName: entry.giftName || "",
     game: entry.game || "",
+    gameId: String(entry.gameId || "").slice(0, 128),
     coins: Math.max(0, Number(entry.coins) || 0),
     gifts: Math.max(0, Number(entry.gifts) || 0),
     played: Math.max(0, Number(entry.played) || 0),
@@ -4524,7 +4535,14 @@ async function writeUserLogOnce(uid, node, id, rec) {
 }
 function recordGameLog(entry) {
   if (!myUid || !entry) return;
+  // v25y: bot/Patti bets pass contestSkip — contest score is
+  // recorded only on non-cancelled finish
+  // (maybeCountRewardFinishedGame), so a refunded start-alone
+  // game can never farm contest coins/played. Solo games
+  // already record after the outcome is known.
+  if (!entry.contestSkip)
   recordMyContestActivity({ kind: "game", game: entry.game || "",
+    key: entry.key || "", gameId: entry.gameId || entry.key || "",
     roomId: entry.roomId || "", ts: entry.ts || now(),
     coins: entry.contestCoins != null ? entry.contestCoins
       : Number(entry.bet) || 0,
@@ -5113,8 +5131,12 @@ async function checkSellerRenewal(uid, knownProfile) {
         now() - profile.roleSince < CYCLE_MS
         ? profile.roleSince : now();
       const updates = { cycle: freshCycle(start) };
-      if (!profile.roleSince) updates.roleSince = start;
+      // v25z: cycle alone first; roleSince best-effort separate
+      // (rules deny roleSince for Admin/normal sweepers, which
+      // used to deny the whole bundled update).
       await db.ref("users/" + uid).update(updates).catch(() => {});
+      if (!profile.roleSince)
+        await db.ref("users/" + uid + "/roleSince").set(start).catch(() => {});
       if (uid === myUid && me) {
         me.cycle = updates.cycle;
         if (!me.roleSince) me.roleSince = start;
@@ -5229,6 +5251,8 @@ function updateNotificationBadges() {
     badge.textContent = unread > 99 ? "99+" : unread;
     badge.classList.toggle("hidden", unread === 0 || !hcPrefs.notifications);
   });
+  if (typeof renderAwayCard === "function" &&
+      currentViewName === "feed") renderAwayCard(); // v25w
 }
 function applyNotificationSnap(uid, snap) {
   if (uid !== myUid) return; // stale listener after account switch
@@ -5282,7 +5306,7 @@ function notifCategory(n) {
   const type = String((n && n.type) || "info");
   if (["mention", "bump", "follow", "friend_request", "comment",
        "friend_accepted", "profile_view", "reaction", "share",
-       "pm", "room_invite", "friend_online"].includes(type))
+       "pm", "room_invite", "friend_online", "party_bot"].includes(type))
     return "people";
   if (["gift", "credits", "merchant_buy", "coin_order", "referral",
        "streak", "contest_prize", "contest_live", "contest_refund", "lucky_win", "lucky_cancel",
@@ -5542,7 +5566,7 @@ async function openNotification(id) {
     else showView("chatrooms");
   } else if (type === "friend_online") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
-  } else if (type === "level_up") {
+  } else if (type === "level_up" || type === "party_bot") {
     showView("profile");
   } else if (type === "spin_ready") {
     openSpin();
@@ -6940,6 +6964,8 @@ async function enterApp(user) {
     const badge = $("friends-badge");
     badge.textContent = n > 99 ? "99+" : n;
     badge.classList.toggle("hidden", n === 0);
+    incomingFriendRequestCount = n; // v25w Away card
+    if (currentViewName === "feed") renderAwayCard();
   });
   // Room online counts deferred (v21s): attach on Chatrooms/idle.
   if (customRoomsRef) customRoomsRef.off();
@@ -6972,7 +6998,7 @@ async function enterApp(user) {
       renderRoomEntryCard();
     }
     renderChatTabs();
-    if (currentViewName === "feed") renderBusyNow();
+    if (currentViewName === "feed") { renderBusyNow(); renderAwayCard(); }
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     if (isFounder() && !$("admin-modal").classList.contains("hidden"))
       renderAdminRooms();
@@ -7020,6 +7046,10 @@ async function enterApp(user) {
   processHouseBankQueue().catch(() => {});
   processPendingGiftRewards().catch(() => {});
   processPendingCoinCredits().catch(() => {});
+  sweepMoneyIntents().catch(() => {}); // v25u crash recovery
+  resumeFirstGift().catch(() => {}); // v25w
+  claimWordChainStamps().catch(() => {}); // v25w
+  checkWordChainEnd().catch(() => {}); // v25w
   recoverPendingSolo().catch(() => {});
   recoverSpinClaim().catch(() => {}); // v25o recorded prize
   sweepEndedContests().catch(() => {});
@@ -7036,6 +7066,7 @@ async function enterApp(user) {
     processHouseBankQueue().catch(() => {});
     processPendingGiftRewards().catch(() => {});
     processPendingCoinCredits().catch(() => {});
+    sweepMoneyIntents().catch(() => {}); // v25u crash recovery
     recoverPendingSolo().catch(() => {});
     recoverSpinClaim().catch(() => {});
     sweepEndedContests().catch(() => {});
@@ -7048,6 +7079,17 @@ async function enterApp(user) {
 
 function leaveApp() {
   modalUser = null; // v25o shared device
+  // v25w shared device: owner/staff data out of memory+DOM
+  if (typeof coinBizFees !== "undefined") coinBizFees = [];
+  if (typeof ownerRevenueEntries !== "undefined") ownerRevenueEntries = [];
+  if (typeof multiDeviceAccounts !== "undefined") multiDeviceAccounts = {};
+  if (typeof multiIpAccounts !== "undefined") multiIpAccounts = {};
+  if (typeof houseBankState !== "undefined")
+    houseBankState = { balance: 0, totalIn: 0, totalOut: 0 };
+  adminUsers = {};
+  toastQueue = [];
+  detachListenerEntries(typeof peoplesListenerEntry !== "undefined" && peoplesListenerEntry ? [peoplesListenerEntry] : []);
+  if (typeof peoplesListenerEntry !== "undefined") peoplesListenerEntry = null;
   hideThemeToast();
   stopRewardHeartbeat(); // v25h: no active minutes after logout
   rewardsUsers = null; rewardsLoadedAt = 0; rewardsToken++;
@@ -7176,6 +7218,8 @@ function leaveApp() {
   if (customRoomsRef) { customRoomsRef.off(); customRoomsRef = null; }
   practiceState = null; battlePracticeState = null;
   ownerErrorRows = []; winnerWallItems = [];
+  incomingFriendRequestCount = 0; awayFriendsOnline = null;
+  awayWinner = null; awaySig = ""; firstGiftSig = ""; // v25w
   if (roomSettingsRef) { roomSettingsRef.off(); roomSettingsRef = null; }
   storeGiftOverrides = {}; storeFrameOverrides = {};
   storeBubbleOverrides = {}; storeEmojiPackOverrides = {};
@@ -8034,6 +8078,579 @@ function renderBusyNow() {
   if (rb) rb.addEventListener("click", () => showView("chatrooms"));
   list.scrollLeft = keepScroll;
 }
+
+/* ---------------- v25w fresh ideas ----------------
+   1) While You Were Away (Home card, counts only)
+   2) First Gift on the House (one free Crown for new users)
+   3) Party Bot Word Chain Hour (daily 19:00-20:00 Nepal,
+      Nepal room, cosmetic stamp, House cost 0) */
+// FRESH_PURE_START
+const FIRST_GIFT_COINS = 5; // receiver share of 100-coin Crown
+const FIRST_GIFT_MAX_AGE_MS = 14 * 86400000;
+const WORD_CHAIN_ROOM = "nepal";
+const WORD_CHAIN_START_HOUR_NEPAL = 19; // 19:00-20:00 Nepal
+// NEPAL_OFFSET_MS already defined with nepalDateStr above.
+function firstGiftEligible(profile, atTs) {
+  if (!profile || profile.banned) return false;
+  const created = Number(profile.createdAt) || 0;
+  if (!created) return false;
+  const at = atTs || Date.now();
+  return at - created >= 0 && at - created <= FIRST_GIFT_MAX_AGE_MS &&
+    !profile.firstGiftSentAt;
+}
+function wordChainWindow(atTs) {
+  const at = atTs || Date.now();
+  const nepal = new Date(at + NEPAL_OFFSET_MS);
+  const y = nepal.getUTCFullYear(), m = nepal.getUTCMonth(),
+    d = nepal.getUTCDate();
+  const startToday = Date.UTC(y, m, d, WORD_CHAIN_START_HOUR_NEPAL) -
+    NEPAL_OFFSET_MS;
+  const endToday = startToday + 3600000;
+  const live = at >= startToday && at < endToday;
+  const nextStart = at < startToday ? startToday
+    : startToday + 86400000;
+  const dateOf = ts => {
+    const n = new Date(ts + NEPAL_OFFSET_MS);
+    return n.getUTCFullYear() + "-" +
+      String(n.getUTCMonth() + 1).padStart(2, "0") + "-" +
+      String(n.getUTCDate()).padStart(2, "0");
+  };
+  return { live, start: live ? startToday : nextStart,
+    end: live ? endToday : nextStart + 3600000,
+    date: dateOf(live ? startToday : nextStart),
+    todayDate: dateOf(at), startToday, endToday };
+}
+const WORD_CHAIN_SEEDS = ["lantern", "chum", "nepal", "friend",
+  "music", "happy", "river", "mountain", "tea", "smile",
+  "dance", "star", "moon", "party", "welcome"];
+function wordChainSeed(dateStr) {
+  let h = 0;
+  for (const c of String(dateStr || "")) h = (h * 31 +
+    c.charCodeAt(0)) >>> 0;
+  return WORD_CHAIN_SEEDS[h % WORD_CHAIN_SEEDS.length];
+}
+function wordChainCheck(state, rawWord, uid) {
+  const word = String(rawWord || "").trim().toLowerCase();
+  if (!/^[a-z]{3,20}$/.test(word))
+    return { ok: false, reason: "word" };
+  if (!state || !state.lastWord)
+    return { ok: false, reason: "nostart" };
+  if (state.lastUid && state.lastUid === uid)
+    return { ok: false, reason: "turn" };
+  const need = String(state.lastWord).slice(-1).toLowerCase();
+  if (word[0] !== need) return { ok: false, reason: "letter",
+    need };
+  if (state.used && state.used[word])
+    return { ok: false, reason: "used" };
+  return { ok: true, word, need: word.slice(-1) };
+}
+function wordChainWinner(scores) {
+  let best = null;
+  for (const uid of Object.keys(scores || {})) {
+    const s = scores[uid] || {};
+    const score = Number(s.score) || 0;
+    if (score <= 0) continue;
+    if (!best || score > best.score ||
+        (score === best.score &&
+          String(s.name || "") < String(best.name || "")))
+      best = { uid, name: s.name || "user", score };
+  }
+  return best;
+}
+function awayCounts(notifications, isBlocked) {
+  let notif = 0, pm = 0;
+  for (const n of notifications || []) {
+    if (!n || n.read) continue;
+    if (isBlocked && n.fromUid && isBlocked(n.fromUid)) continue;
+    if (n.type === "pm") pm++;
+    else if (n.type !== "friend_request") notif++;
+  }
+  return { notif, pm };
+}
+// FRESH_PURE_END
+
+let incomingFriendRequestCount = 0;
+let awayFriendsOnline = null, awayFriendsAt = 0, awayFriendsUid = "";
+let awayWinner = null, awayWinnerAt = 0, awayWinnerUid = "";
+let awaySig = "", firstGiftBusy = false, firstGiftSig = "";
+let wordChainToastWord = "";
+function awayBusiestRoom() {
+  const allRooms = ROOMS.concat(Object.keys(customRooms || {})
+    .map(id => normalizeCustomRoom(id, customRooms[id]))
+    .filter(r => r.official || r.ownerUid === myUid ||
+      isFavRoom(r.id)));
+  const items = busyNowItems(allRooms, roomCounts,
+    (typeof contestListCache !== "undefined" &&
+      contestListCache.items) || []);
+  const top = items.find(x => x.kind === "room");
+  if (!top) return null;
+  const room = allRooms.find(r => r.id === top.id);
+  return room ? { room, count: top.count } : null;
+}
+async function refreshAwayFriends() {
+  if (!myUid || !me) return;
+  if (awayFriendsUid === myUid &&
+      now() - awayFriendsAt < 60000) return;
+  const uid = myUid;
+  awayFriendsAt = now(); awayFriendsUid = uid;
+  const friendIds = Object.keys(me.friends || {})
+    .filter(id => !blockedByMe(id)).slice(0, 100);
+  if (!friendIds.length) {
+    awayFriendsOnline = 0; renderAwayCard(); return;
+  }
+  try {
+    const rows = await Promise.all(friendIds.map(async id => {
+      const [on, st] = await Promise.all([
+        db.ref("users/" + id + "/online").once("value")
+          .catch(() => null),
+        db.ref("users/" + id + "/presenceStatus").once("value")
+          .catch(() => null)]);
+      return presenceOf({ online: !!(on && on.val()),
+        presenceStatus: st ? st.val() : "" }) !== "offline";
+    }));
+    if (uid !== myUid) return;
+    awayFriendsOnline = rows.filter(Boolean).length;
+  } catch (e) { /* keep last count */ }
+  renderAwayCard();
+}
+async function refreshAwayWinner() {
+  if (!myUid) return;
+  if (awayWinnerUid === myUid &&
+      now() - awayWinnerAt < 300000) return;
+  const uid = myUid;
+  awayWinnerAt = now(); awayWinnerUid = uid;
+  try {
+    const [contestSnap, luckySnap] = await Promise.all([
+      db.ref("contests").limitToLast(100).once("value")
+        .catch(() => null),
+      db.ref("luckyDraws").limitToLast(50).once("value")
+        .catch(() => null)]);
+    if (uid !== myUid) return;
+    const vals = snap => snap && snap.exists()
+      ? Object.entries(snap.val() || {})
+          .map(([id, v]) => ({ id, ...(v || {}) })) : [];
+    const byId = new Map(vals(contestSnap).map(c => [c.id, c]));
+    ((typeof contestListCache !== "undefined" &&
+      contestListCache.items) || []).forEach(c => {
+      if (c && c.id && !byId.has(c.id)) byId.set(c.id, c);
+    });
+    awayWinner = buildWinnerWallItems(
+      [...byId.values()], vals(luckySnap))[0] || null;
+  } catch (e) { /* keep last winner */ }
+  renderAwayCard();
+}
+function partyBotTimeText(atTs) {
+  const w = wordChainWindow(atTs || serverNow());
+  const nepal = new Intl.DateTimeFormat("en-GB",
+    { timeZone: "Asia/Kathmandu", hour: "numeric",
+      minute: "2-digit" }).format(w.start);
+  const local = new Intl.DateTimeFormat("en-GB",
+    { hour: "numeric", minute: "2-digit" }).format(w.start);
+  return w.live
+    ? "🔴 Live now in Nepal room — type a word!"
+    : "🎉 Party Bot Word Chain · " + nepal + " Nepal · " +
+      local + " your time";
+}
+function renderAwayCard() {
+  const card = $("away-card"), body = $("away-card-body");
+  if (!card || !body || !myUid || !me) return;
+  const counts = awayCounts(myNotifications, blockedByMe);
+  const busy = awayBusiestRoom();
+  const rows = [];
+  if (awayFriendsOnline != null)
+    rows.push({ act: "friends", text: awayFriendsOnline > 0
+      ? "👥 " + awayFriendsOnline + " friend" +
+        (awayFriendsOnline === 1 ? "" : "s") + " online now"
+      : "👥 No friends online yet — rooms are open" });
+  if (counts.notif > 0)
+    rows.push({ act: "notif", text: "🔔 " + counts.notif +
+      " notification" + (counts.notif === 1 ? "" : "s") +
+      " waiting" });
+  if (counts.pm > 0)
+    rows.push({ act: "friends", text: "💬 " + counts.pm +
+      " PM alert" + (counts.pm === 1 ? "" : "s") + " waiting" });
+  if (incomingFriendRequestCount > 0)
+    rows.push({ act: "friends", text: "🤝 " +
+      incomingFriendRequestCount + " friend request" +
+      (incomingFriendRequestCount === 1 ? "" : "s") + " waiting" });
+  if (awayWinner)
+    rows.push({ act: "winner", text: "🏆 Last winner: " +
+      awayWinner.name + " won 🪙 " +
+      fmtCredits(awayWinner.prize) });
+  rows.push({ act: "party", text: partyBotTimeText() });
+  const joinText = busy
+    ? "Join busiest room: " + (busy.room.icon || "💬") + " " +
+      busy.room.name + " · " + busy.count + " online"
+    : "Open Nepal room — be first in 🇳🇵";
+  const sig = rows.map(r => r.text).join("|") + "#" + joinText;
+  card.classList.remove("hidden");
+  if (sig === awaySig && body.children.length) return;
+  awaySig = sig;
+  body.innerHTML = rows.map(r =>
+    `<button type="button" class="away-row" data-away="${r.act}"><span>${esc(r.text)}</span><span aria-hidden="true">›</span></button>`
+  ).join("") +
+    `<button type="button" class="away-join" id="away-join-btn">${esc(joinText)}</button>`;
+  body.querySelectorAll("[data-away]").forEach(b =>
+    b.addEventListener("click", () => {
+      if (b.dataset.away === "notif") openNotifications();
+      else if (b.dataset.away === "winner")
+        showView("winner-wall");
+      else if (b.dataset.away === "party") {
+        const room = ROOMS.find(r => r.id === WORD_CHAIN_ROOM);
+        if (room) openRoom(room);
+      } else showView("friends");
+    }));
+  const join = $("away-join-btn");
+  if (join) join.addEventListener("click", () => {
+    const top = awayBusiestRoom();
+    const room = top ? top.room
+      : ROOMS.find(r => r.id === WORD_CHAIN_ROOM);
+    if (room) openRoom(room); else showView("chatrooms");
+  });
+}
+function renderFirstGift() {
+  const card = $("first-gift"), body = $("first-gift-body");
+  if (!card || !body || !myUid || !me) return;
+  if (!firstGiftEligible(me, serverNow())) {
+    card.classList.add("hidden"); firstGiftSig = ""; return;
+  }
+  const unlocked = !!me.firstGiftUnlockedAt;
+  const sig = unlocked ? "unlocked" : "locked";
+  card.classList.remove("hidden");
+  if (sig === firstGiftSig && body.children.length) return;
+  firstGiftSig = sig;
+  if (!unlocked) {
+    body.innerHTML = `<div class="first-gift-main"><span class="first-gift-icon">👑</span><span><b>First Gift on the House</b><small>Join any room once to unlock one free 👑 Crown gift to send to a friend. Free — no coins from you.</small></span></div>`;
+    return;
+  }
+  body.innerHTML = `<div class="first-gift-main"><span class="first-gift-icon">👑</span><span><b>Your free First Gift is ready!</b><small>Send one 👑 Crown to a friend, free on the House. Type their username:</small></span></div>
+    <div class="first-gift-form"><input id="first-gift-to" type="text" placeholder="@username" aria-label="Friend username" autocomplete="off"><button type="button" id="first-gift-send">Send free 👑</button></div>`;
+  const btn = $("first-gift-send"), input = $("first-gift-to");
+  if (btn) btn.addEventListener("click", () =>
+    sendFirstGift(input ? input.value : ""));
+  if (input) input.addEventListener("keydown", e => {
+    if (e.key === "Enter") sendFirstGift(input.value);
+  });
+}
+async function maybeUnlockFirstGift() {
+  if (!myUid || !me || me.firstGiftUnlockedAt ||
+      !firstGiftEligible(me, serverNow())) return;
+  const uid = myUid;
+  try {
+    await db.ref("users/" + uid + "/firstGiftUnlockedAt")
+      .set(serverNow());
+    if (uid !== myUid) return;
+    me.firstGiftUnlockedAt = serverNow();
+    toast("👑 First Gift unlocked! Go Home to send one free " +
+      "Crown gift to a friend 🎁", 6000);
+    renderFirstGift();
+  } catch (e) { /* next room join retries */ }
+}
+async function completeFirstGift(uid, claim) {
+  // House pays the receiver share; sender pays nothing.
+  // Deterministic keys: crash/retry can never pay twice.
+  const debited = await debitHouseBank(FIRST_GIFT_COINS,
+    "firstgift_" + uid,
+    { type: "first_gift", source: "first_gift", ts: now(),
+      uid, username: claim.fromName || "",
+      label: "👑 First Gift on the House to " +
+        (claim.toName || "friend") }, { noQueue: true });
+  if (!debited) return false;
+  const credited = await creditUserOnce(claim.toUid,
+    FIRST_GIFT_COINS, 0, "firstgift_" + uid + "_credit",
+    { type: "first_gift_received",
+      label: "👑 First Gift from " + (claim.fromName || "friend") +
+        " (on the House)" });
+  if (!credited) return false;
+  const gift = { id: "crown", emoji: "👑", name: "Crown",
+    price: 100, premium: false };
+  // Logs at price 0: gift wall shows the Crown, but ranks,
+  // Rewards, contest, trail and stats never count it.
+  await writeUserLogOnce(claim.toUid, "giftLog",
+    "firstgift_" + uid, { fromUid: uid,
+      fromName: String(claim.fromName || "friend").slice(0, 32),
+      emoji: "👑", name: "Crown", price: 0, premium: false,
+      shower: false, freeGift: true, ts: now() });
+  if (uid === myUid)
+    await writeUserLogOnce(uid, "giftSentLog",
+      "firstgift_" + uid, { toUid: claim.toUid,
+        toName: String(claim.toName || "").slice(0, 128),
+        emoji: "👑", name: "Crown", price: 0, premium: false,
+        count: 1, freeGift: true, ts: now() });
+  await notifyUser(claim.toUid, "👑", "First Gift received",
+    (claim.fromName || "A friend") +
+      " sent you a 👑 Crown — their free First Gift on the " +
+      "House! You got 🪙 " + FIRST_GIFT_COINS + " 🎉",
+    "gift", { key: "firstgift_" + uid, fromUid: uid,
+      fromName: claim.fromName || "",
+      amount: FIRST_GIFT_COINS });
+  const text = giftPrivateText(claim.fromName || "friend",
+    claim.fromLevel || 1, gift,
+    { username: claim.toName, level: claim.toLevel || 1 });
+  await db.ref("pm/" + pmKey(uid, claim.toUid) +
+    "/messages/firstgift_" + uid).set({
+    uid, username: claim.fromName, avatar: claim.fromAvatar,
+    color: claim.fromColor, role: claim.fromRole || "",
+    type: "giftPrivate",
+    premiumGift: { id: "crown", emoji: "👑", name: "Crown",
+      price: 100, premium: false, anim: "bounce" },
+    fromUid: uid, fromName: claim.fromName,
+    senderLevel: claim.fromLevel || 1, toUid: claim.toUid,
+    toName: claim.toName, toLevel: claim.toLevel || 1,
+    text, ts: now() }).catch(() => {});
+  await db.ref("firstGiftClaims/" + uid).update({
+    status: "sent", sentAt: now() }).catch(() => {});
+  await db.ref("users/" + uid + "/firstGiftSentAt")
+    .set(now()).catch(() => {});
+  if (uid === myUid && me) {
+    me.firstGiftSentAt = now(); renderFirstGift();
+  }
+  return true;
+}
+async function sendFirstGift(rawUsername) {
+  if (firstGiftBusy || !myUid || !me) return;
+  if (!ensureNotBanned()) return;
+  if (!firstGiftEligible(me, serverNow()) ||
+      !me.firstGiftUnlockedAt) {
+    toast("👑 Join any room first to unlock your free First Gift.");
+    return;
+  }
+  const uid = myUid;
+  firstGiftBusy = true;
+  const btn = $("first-gift-send");
+  if (btn) btn.disabled = true;
+  try {
+    const target = await resolveCommandTarget(
+      String(rawUsername || "").trim());
+    if (!target) { toast("👤 User not found — check the username."); return; }
+    if (target.uid === uid) {
+      toast("👑 Send your First Gift to a friend, not yourself.");
+      return;
+    }
+    if (target.banned) { toast("🚫 That user is banned."); return; }
+    if (!(await ensureNotBlockedWith(target, "send a gift to")))
+      return;
+    if (uid !== myUid) { toast("Account changed — gift not sent."); return; }
+    await ensureHouseBankVerified().catch(() => false);
+    if (houseBankVerifiedBalance() != null &&
+        houseBankVerifiedBalance() < FIRST_GIFT_COINS) {
+      toast("👑 First Gift is resting — try again a little later.");
+      return;
+    }
+    const claim = { status: "sending", toUid: target.uid,
+      toName: target.username, toLevel:
+        Number(target.level) || levelFromXP(target.xp),
+      fromName: me.username, fromAvatar: me.avatar || "😀",
+      fromColor: me.color || "#2a3460", fromRole: me.role || "",
+      fromLevel: levelFromXP(me.xp), giftId: "crown",
+      coins: FIRST_GIFT_COINS, at: now() };
+    let existing = null;
+    const tx = await db.ref("firstGiftClaims/" + uid)
+      .transaction(cur => {
+        existing = cur;
+        return cur ? undefined : claim;
+      }).catch(() => null);
+    if (!tx || (!tx.committed && !existing)) {
+      toast("👑 Could not save safely — check connection. " +
+        "No gift sent."); return;
+    }
+    if (!tx.committed) {
+      if (existing && existing.status === "sending" &&
+          existing.toUid === target.uid) {
+        // Crash retry for the same friend: finish it.
+        if (await completeFirstGift(uid, existing))
+          toast("👑 First Gift sent to @" + target.username +
+            " — free on the House 🎉", 6000);
+        else toast("👑 First Gift is pending — it will finish " +
+          "when you reopen HeyChum.");
+      } else toast("👑 First Gift already used — one per new user.");
+      return;
+    }
+    if (await completeFirstGift(uid, claim))
+      toast("👑 First Gift sent to @" + target.username +
+        " — free on the House 🎉", 6000);
+    else toast("👑 First Gift is pending — it will finish " +
+      "when you reopen HeyChum.");
+  } finally {
+    firstGiftBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+async function resumeFirstGift() {
+  if (!myUid || !me || me.firstGiftSentAt) return;
+  const uid = myUid;
+  try {
+    const snap = await db.ref("firstGiftClaims/" + uid)
+      .once("value");
+    if (!snap.exists() || uid !== myUid) return;
+    const claim = snap.val();
+    if (claim && claim.status === "sending" && claim.toUid)
+      await completeFirstGift(uid, claim);
+    else if (claim && claim.status === "sent" &&
+        !me.firstGiftSentAt) {
+      await db.ref("users/" + uid + "/firstGiftSentAt")
+        .set(claim.sentAt || now()).catch(() => {});
+      me.firstGiftSentAt = claim.sentAt || now();
+      renderFirstGift();
+    }
+  } catch (e) { /* next login retries */ }
+}
+/* Party Bot Word Chain Hour */
+async function wordChainAnnounce(key, text) {
+  let claimed = false;
+  const tx = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/wordChainAnnounce/" + key).transaction(cur => {
+      claimed = !cur;
+      return cur ? undefined : { by: myUid, at: now() };
+    }).catch(() => null);
+  if (!tx || !tx.committed || !claimed) return false;
+  await db.ref("rooms/" + WORD_CHAIN_ROOM + "/messages")
+    .push({ system: true, partyBot: true, text, ts: now() })
+    .catch(() => {});
+  return true;
+}
+async function ensureWordChainSession() {
+  if (!myUid) return;
+  const w = wordChainWindow(serverNow());
+  if (!w.live) { checkWordChainEnd().catch(() => {}); return; }
+  const seed = wordChainSeed(w.date);
+  let created = false;
+  const tx = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/wordChain").transaction(cur => {
+      if (cur && cur.date === w.date) { created = false; return undefined; }
+      created = true;
+      return { date: w.date, lastWord: seed, lastUid: "",
+        lastName: "Party Bot", scores: {},
+        used: { [seed]: true }, startedAt: now() };
+    }).catch(() => null);
+  if (tx && !created) {
+    // Late joiner: old bot messages are not loaded, so
+    // tell them the current chain letter directly.
+    const snap = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+      "/wordChain").once("value").catch(() => null);
+    const st = snap && snap.exists() ? snap.val() : null;
+    if (st && st.date === w.date && !st.endedAt &&
+        st.lastWord && wordChainToastWord !== st.lastWord) {
+      wordChainToastWord = st.lastWord;
+      toast("🎉 Party Bot LIVE: last word " +
+        String(st.lastWord).toUpperCase() +
+        " — type a word starting with " +
+        String(st.lastWord).slice(-1).toUpperCase() + "!", 6000);
+    }
+  }
+  if (tx && tx.committed && created)
+    await wordChainAnnounce("start_" + w.date,
+      "🎉 Party Bot Word Chain Hour is LIVE! First word: " +
+      seed.toUpperCase() + " — type a word starting with " +
+      seed.slice(-1).toUpperCase() +
+      ". One word at a time, no repeats. Top score wins a " +
+      "🏅 stamp!");
+}
+async function checkWordChainEnd() {
+  if (!myUid) return;
+  const snap = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/wordChain").once("value").catch(() => null);
+  if (!snap || !snap.exists()) return;
+  const state = snap.val();
+  const w = wordChainWindow(serverNow());
+  const over = state.date < w.todayDate ||
+    (state.date === w.todayDate && serverNow() >= w.endToday);
+  if (!over || state.endedAt) return;
+  const winner = wordChainWinner(state.scores);
+  let ended = false;
+  const tx = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/wordChain").transaction(cur => {
+      if (!cur || cur.date !== state.date || cur.endedAt) {
+        ended = false; return undefined;
+      }
+      ended = true;
+      return { ...cur, endedAt: now(),
+        winnerUid: winner ? winner.uid : "",
+        winnerName: winner ? winner.name : "",
+        winnerScore: winner ? winner.score : 0 };
+    }).catch(() => null);
+  if (!tx || !tx.committed || !ended) return;
+  if (winner) {
+    await db.ref("wordChainStamps/" + winner.uid + "/" +
+      state.date).transaction(cur => cur ? undefined : {
+        name: winner.name, score: winner.score, at: now() })
+      .catch(() => {});
+    if (winner.uid !== myUid)
+      notifyUser(winner.uid, "🏅", "Party Bot stamp won!",
+        "You won Word Chain Hour with " + winner.score +
+          " word(s)! Your 🏅 stamp is on your profile.",
+        "party_bot", { key: "wordchain_" + state.date });
+  }
+  await wordChainAnnounce("end_" + state.date,
+    winner
+      ? "🎉 Party Bot: Word Chain Hour finished! 🏆 " +
+        winner.name + " wins with " + winner.score +
+        " word(s) and earns a 🏅 stamp. See you tomorrow " +
+        "19:00 Nepal!"
+      : "🎉 Party Bot: Word Chain Hour finished — no words " +
+        "today. See you tomorrow 19:00 Nepal!");
+}
+async function maybeWordChainWord(roomId, text) {
+  if (roomId !== WORD_CHAIN_ROOM || !myUid || !me) return;
+  const w = wordChainWindow(serverNow());
+  if (!w.live) return;
+  const word = String(text || "").trim().toLowerCase();
+  if (!/^[a-z]{3,20}$/.test(word)) return;
+  await ensureWordChainSession();
+  const uid = myUid, name = me.username;
+  let accepted = false, myScore = 0;
+  const tx = await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/wordChain").transaction(cur => {
+      accepted = false;
+      if (!cur || cur.date !== w.date || cur.endedAt)
+        return undefined;
+      const check = wordChainCheck(cur, word, uid);
+      if (!check.ok) return undefined;
+      const scores = { ...(cur.scores || {}) };
+      const mine = { ...(scores[uid] || { name, score: 0 }) };
+      mine.name = name;
+      mine.score = (Number(mine.score) || 0) + 1;
+      scores[uid] = mine; myScore = mine.score;
+      accepted = true;
+      return { ...cur, lastWord: word, lastUid: uid,
+        lastName: name, scores,
+        used: { ...(cur.used || {}), [word]: true } };
+    }).catch(() => null);
+  if (!tx || !tx.committed || !accepted) return;
+  await db.ref("rooms/" + WORD_CHAIN_ROOM +
+    "/messages/wc_" + w.date + "_" + word).set({
+    system: true, partyBot: true,
+    text: "🎉 Party Bot: ✅ " + name + " played " +
+      word.toUpperCase() + " (" + myScore +
+      ") — next word starts with " +
+      word.slice(-1).toUpperCase() + "!",
+    ts: now() }).catch(() => {});
+}
+async function claimWordChainStamps() {
+  if (!myUid || !me) return;
+  const uid = myUid;
+  try {
+    const snap = await db.ref("wordChainStamps/" + uid)
+      .once("value");
+    if (!snap.exists() || uid !== myUid) return;
+    const stamps = snap.val() || {};
+    const mine = { ...(me.stamps || {}) };
+    let added = 0;
+    for (const date of Object.keys(stamps)) {
+      if (!mine[date]) { mine[date] = stamps[date]; added++; }
+    }
+    if (added) {
+      await db.ref("users/" + uid + "/stamps").set(mine);
+      if (uid === myUid && me) me.stamps = mine;
+      toast("🏅 Party Bot stamp added to your profile!", 6000);
+    }
+  } catch (e) { /* next login retries */ }
+}
+function stampCountOf(u) {
+  return u && u.stamps && typeof u.stamps === "object"
+    ? Object.keys(u.stamps).length : 0;
+}
+
 function normalizeEventTs(v) {
   if (v && typeof v === "object")
     v = v.seconds != null ? Number(v.seconds) * 1000 : v.ts || v.at || 0;
@@ -8094,6 +8711,13 @@ function buildEventItems(contests, lucky, announcements, atTs) {
       live: false, // past announcements group as Recent, not Live
       title: x.title, ts, sub: x.body ? String(x.body).slice(0, 80) : "Announcement" });
   });
+  // v25w Party Bot Word Chain Hour (daily 19:00 Nepal).
+  const wc = wordChainWindow(at);
+  items.push({ kind: "party", id: WORD_CHAIN_ROOM, icon: "🎉",
+    live: wc.live, title: "Party Bot Word Chain Hour",
+    ts: wc.live ? wc.end : wc.start,
+    sub: (wc.live ? "Live now · ends " : "Starts ") +
+      "in 🇳🇵 Nepal room · type a word, win a 🏅 stamp" });
   const rank = x => x.live && x.kind !== "announcement" ? 0
     : x.live ? 1 : 2;
   // v24m: single sort key per item (transitive); announcements
@@ -8158,6 +8782,10 @@ async function renderEvents() {
     b.addEventListener("click", () => {
       if (b.dataset.eventKind === "contest")
         openContestById(b.dataset.eventId || "");
+      else if (b.dataset.eventKind === "party") {
+        const room = ROOMS.find(r => r.id === WORD_CHAIN_ROOM);
+        if (room) openRoom(room);
+      }
       else if (b.dataset.eventKind === "lucky") openLuckyDraw("events");
       else { pendingAnnouncementId = b.dataset.eventId || "";
         showView("announcements"); }
@@ -10154,9 +10782,7 @@ document.addEventListener("keydown", (e) => {
     const tag = e.target && e.target.tagName;
     if (["INPUT","TEXTAREA","SELECT"].includes(tag)) {
       if (e.target && e.target.blur) e.target.blur();
-      const mapped0 = backTargetForView(currentViewName);
-      if (mapped0) goBackView(mapped0);
-      return;
+      return; // v25w first Escape only closes keyboard
     }
     const mapped = backTargetForView(currentViewName);
     if (mapped) { goBackView(mapped); return; }
@@ -10198,6 +10824,10 @@ window.addEventListener("popstate", () => {
       { key: "Escape" }));
     armBackGuard(); return;
   }
+  const ae = document.activeElement; // v25w Back closes kb first
+  if (ae && ["INPUT","TEXTAREA","SELECT"].includes(ae.tagName)) {
+    ae.blur(); armBackGuard(); return;
+  }
   if (currentViewName && currentViewName !== "feed") {
     // v24k: pm -> friends, room -> chatrooms, peoples -> friends
     const mapped = backTargetForView(currentViewName);
@@ -10212,7 +10842,12 @@ window.addEventListener("popstate", () => {
   }
   // At Home with nothing open: let Back exit normally.
 });
+function pauseGameHelpVideo() {
+  const v = document.getElementById("game-help-video");
+  if (v && !v.paused) { try { v.pause(); } catch (e) {} }
+}
 function closeAllModals() {
+  pauseGameHelpVideo(); // v25t: no hidden video/audio after navigation
   // v24q: blur any focused field inside a closing modal.
   if (document.activeElement && document.activeElement.closest &&
       document.activeElement.closest(".modal, .share-sheet-backdrop") &&
@@ -10368,7 +11003,7 @@ function showView(name) {
     if (name === "events") renderEvents();
     if (name === "winner-wall") renderWinnerWall();
     if (name === "rewards") renderRewards();
-    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); ensureDailyPollListener(); }
+    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); renderAwayCard(); renderFirstGift(); refreshAwayFriends(); refreshAwayWinner(); ensureDailyPollListener(); }
     if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
@@ -10770,6 +11405,7 @@ function openNotifications() {
   (async () => {
     await processPendingGiftRewards().catch(() => {});
     await processPendingCoinCredits().catch(() => {});
+    await sweepMoneyIntents().catch(() => {}); // v25u
     await refreshNotificationsOnce();
     if (!$("view-notifications").classList.contains("hidden"))
       renderNotifications();
@@ -11048,16 +11684,18 @@ function repairContestStatuses(items) {
     // creator's CURRENT role (promotion would auto-approve).
     if (c._roleFromCurrent && !c.approvedBy &&
         !(Number(c.approvedAt) > 0)) return;
-    if (!(contestApprover() || c.createdBy === myUid)) return;
+    // v25y: approver only — creator stamping own approval
+    // evidence is exactly what rules v38 deny.
+    if (!contestApprover()) return;
     const key = c.id + "|" + contestRawStatus(c);
     if (contestRepairAttempted.has(key)) return;
     contestRepairAttempted.add(key);
+    // v25y: do NOT rewrite createdByRole — rules v38 keep
+    // creator evidence core-unchanged on every transition.
     db.ref("contests/" + c.id).update({
       status: "approved",
       approvedBy: c.approvedBy || myUid,
-      approvedAt: Number(c.approvedAt) > 0 ? c.approvedAt : now(),
-      createdByRole: contestRoleKey(c.createdByRole) ||
-        c.createdByRole || ""
+      approvedAt: Number(c.approvedAt) > 0 ? c.approvedAt : now()
     }).catch(() => contestRepairAttempted.delete(key));
   });
 }
@@ -12914,6 +13552,13 @@ async function createContest() {
     // v24u: auto-approval from CAPTURED creator role, never
     // current role after an await (promotion/switch race).
     const auto = contestCanApproveRole(creatorRole);
+    // v25u intent BEFORE debit: crash after debit = sweep
+    // refunds the pool if the contest never saved.
+    if (!await writeMoneyIntent(creatorUid, {
+        id: contestId, kind: "contest", amount: check.pool,
+        debitKey: "contest_funding_" + contestId }))
+      return fail("Could not save contest safely — check " +
+        "connection and try again. No coins taken.");
     // Reserve the whole prize pool idempotently: a retry with
     // the same contest id can never debit a second pool.
     const debitOk = creatorUid === myUid &&
@@ -12954,6 +13599,7 @@ async function createContest() {
       if (!lv || lv.createdBy !== creatorUid) throw setErr;
     }
     contestSaved = true;
+    clearMoneyIntent(creatorUid, contestId); // v25u settled
     // Show the new contest instantly from cache while the fresh
     // list loads (create form already proved the write landed).
     contestListCache = { at: now(), items: [
@@ -13000,8 +13646,9 @@ async function createContest() {
         { type: "contest_refund",
           label: "↩️ Contest prize pool refunded" })
         .catch(() => false);
+      if (back) clearMoneyIntent(creatorUid, contestId);
       refundNote = back ? " Prize pool refunded."
-        : " Refund pending — contact Staff.";
+        : " Refund pending — reopen HeyChum to complete it.";
     }
     fail("Could not submit contest." + refundNote + " Try again.");
   } finally {
@@ -13194,6 +13841,19 @@ async function settleContestInner(id) {
   if (contestStatus(c) !== "approved" && contestStatus(c) !== "paid")
     return false;
   if (contestStatus(c) !== "paid" && c.endsAt && c.endsAt > now())
+    return false;
+  // v25y: settlement claim only by creator or team (rules
+  // enforce the same) — any-user settlement let a modified
+  // client name itself winner. Creator/team sweep still
+  // auto-pays; refund/expiry retries stay any-user.
+  if (contestStatus(c) !== "paid" &&
+      c.createdBy !== myUid && !contestApprover())
+    return false;
+  // v25y grace: games started before endsAt record contest
+  // score at finish; wait 10 min past end before settling
+  // so a crossing game is not cut out of the ranking.
+  if (contestStatus(c) !== "paid" && c.endsAt &&
+      now() < Number(c.endsAt) + 600000)
     return false;
   let plan;
   if (contestStatus(c) === "paid") {
@@ -14255,11 +14915,14 @@ async function buyLuckyTickets(drawId, qtyRaw) {
     const ok = await creditUserOnce(buyerUid, check.cost, 0, key,
       { type: "lucky_refund", label: "↩️ Lucky Draw ticket refund" })
       .catch(() => false);
-    if (!ok) await queuePendingCoinCredit(buyerUid, {
+    const queuedRefund = ok ? false
+      : await queuePendingCoinCredit(buyerUid, {
       id: key, ledgerKey: key, amount: check.cost,
       history: { type: "lucky_refund",
         label: "↩️ Lucky Draw ticket refund" }, ts: now() })
       .catch(() => false);
+    if (ok || queuedRefund)
+      clearMoneyIntent(buyerUid, purchaseId); // v25u settled
     const fresh = await db.ref("users/" + buyerUid + "/credits")
       .once("value").catch(() => null);
     if (fresh && fresh.exists() && buyerUid === myUid && me)
@@ -14276,14 +14939,27 @@ async function buyLuckyTickets(drawId, qtyRaw) {
         ", you have 🪙 " + fmtCredits(buyerCredits));
     if (buyerUid !== myUid)
       return toast("🎟️ Account changed — tickets not bought.");
-    deducted = await adjustUserCredits(buyerUid, -check.cost, true);
-    if (!deducted.committed)
-      return toast("Not enough coins — you have 🪙 " +
-        fmtCredits(deducted.after));
     const ts = now();
     ticketIds = Array.from({ length: check.qty }, (_, i) =>
       "t" + ts.toString(36) + "_" + buyerUid.slice(0, 6) + "_" + i + "_" +
       Math.random().toString(36).slice(2, 9));
+    // v25u intent BEFORE debit + ledger debit (was a bare
+    // balance transaction with no recovery record at all).
+    if (!await writeMoneyIntent(buyerUid, {
+        id: purchaseId, kind: "lucky", amount: check.cost,
+        debitKey: purchaseId + "_debit", drawId, ticketIds }))
+      return toast("🎟️ Could not save safely — check " +
+        "connection. No coins taken.");
+    const luckyDebited = await debitCreditsOnce(check.cost,
+      purchaseId + "_debit", null, buyerUid);
+    deducted = { committed: !!luckyDebited,
+      after: buyerUid === myUid && me
+        ? Number(me.credits) || 0 : buyerCredits - check.cost };
+    if (!deducted.committed) {
+      clearMoneyIntent(buyerUid, purchaseId);
+      return toast("Not enough coins — you have 🪙 " +
+        fmtCredits(buyerCredits));
+    }
     let abortReason = "";
     let abortCheck = null;
     const tx = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
@@ -14306,6 +14982,7 @@ async function buyLuckyTickets(drawId, qtyRaw) {
       return toast(luckyBuyFailToast(abortCheck || check, abortReason) +
         (abortReason ? " Coins refunded." : ""));
     }
+    clearMoneyIntent(buyerUid, purchaseId); // v25u settled
     if (buyerUid === myUid && me) me.credits = deducted.after;
     const incomeOk = await creditLuckyTicketIncome(
       tx.snapshot.exists() ? tx.snapshot.val() : draw,
@@ -14774,14 +15451,16 @@ function openRedEnvelopeActiveList() {
    window starts at entry time; envelopes sent before the user
    joined are included (that is the point for late joiners),
    and new ones arrive live. Listener detaches with the view. */
+let redPinListenerEntry = null; // v25w no stacking
 function watchRedEnvelopePins(context) {
+  detachListenerEntries(redPinListenerEntry ? [redPinListenerEntry] : []);
   redPinContext = context;
   redPinEnvelopes = {};
   renderRedEnvelopePins();
   const key = redPinContextKey(context);
   const ref = db.ref("redEnvelopes").orderByChild("expiresAt")
     .startAt(now());
-  listen(ref, "value", (snap) => {
+  redPinListenerEntry = listen(ref, "value", (snap) => {
     if (redPinContextKey(redPinContext) !== key) return;
     redPinEnvelopes = snap.exists() &&
       typeof snap.val() === "object" ? snap.val() : {};
@@ -14789,6 +15468,8 @@ function watchRedEnvelopePins(context) {
   });
 }
 function clearRedEnvelopePins() {
+  detachListenerEntries(redPinListenerEntry ? [redPinListenerEntry] : []);
+  redPinListenerEntry = null;
   redPinContext = null;
   redPinEnvelopes = {};
   if (redPinTimer) { clearTimeout(redPinTimer); redPinTimer = null; }
@@ -14913,6 +15594,12 @@ async function sendRedEnvelope() {
     }
     if (sender.uid !== myUid)
       return fail("Account changed — envelope not sent.");
+    // v25u intent BEFORE debit.
+    if (!await writeMoneyIntent(sender.uid, {
+        id: attemptId, kind: "red_envelope", amount: plan.total,
+        debitKey: attemptId + "_debit" }))
+      return fail("Could not save envelope safely — check " +
+        "connection. No coins taken.");
     const debitOk = await debitCreditsOnce(plan.total,
       attemptId + "_debit", null, sender.uid);
     if (!debitOk) {
@@ -14949,6 +15636,7 @@ async function sendRedEnvelope() {
         throw new Error("envelope create failed");
     }
     envSaved = true;
+    clearMoneyIntent(sender.uid, attemptId); // v25u settled
     redEnvelopeSavedAttemptId = attemptId;
     if (sender.uid === myUid && me) me.credits = deducted.after;
     recordCoinHistory(sender.uid, -plan.total, "red_envelope_sent",
@@ -15028,6 +15716,7 @@ async function sendRedEnvelope() {
           amount: plan.total, history: refundHistory,
           ts: now() }).catch(() => false);
       if (refunded || queued) {
+        clearMoneyIntent(sender.uid, attemptId); // v25u settled
         // This attempt is settled by refund; a retry is a
         // fresh attempt with a fresh debit, never a free env.
         redEnvelopeAttemptId = "red_" + now() + "_" +
@@ -16157,8 +16846,10 @@ async function transferOwnerToHouseBankInner(amountRaw) {
       fmtCredits(me.credits || 0));
   const key = "hb_transfer_" + now() + "_" +
     Math.random().toString(36).slice(2, 8);
-  const debited = await creditUserOnce(myUid, -amount, 0, key + "_owner",
-    { type: "house_fee", label: "🏦 Transfer to House Bank" });
+  // v25z: debitCreditsOnce has a balance floor (two tabs
+  // cannot both transfer the full balance / go negative).
+  const debited = await debitCreditsOnce(amount, key + "_owner",
+    { type: "house_fee", label: "🏦 Transfer to House Bank" }, myUid);
   if (!debited) return toast("Transfer failed. Try again.");
   me.credits = (me.credits || 0) - amount; renderMe();
   const ok = await moveHouseBank(amount, key + "_bank", {
@@ -16389,7 +17080,7 @@ async function maybeClaimReferralReward(user) {
     { amount });
   if (actorUid === myUid)
     toast("🎁 Referral bonus! +🪙 " + fmtCredits(amount) +
-      " credits — you and " + referrerName + " both earned.", 4500);
+      " coins — you and " + referrerName + " both earned.", 4500);
 }
 function openReferral() {
   if (!me) return;
@@ -16445,7 +17136,7 @@ async function shareReferralLink() {
   const text = "Join me on HeyChum! 🎁 Sign up with my code " +
     (me ? me.username : "") + " — you get 🪙 " +
     fmtCredits(WELCOME_CREDITS + coinControl.referralBonus) +
-    " credits free:";
+    " coins free:";
   if (navigator.share) {
     try { await navigator.share({ title: "HeyChum", text, url: link }); }
     catch (e) { /* user cancelled the share sheet */ }
@@ -16493,7 +17184,7 @@ function watchRoomCount(roomId) {
       .forEach(el => { el.textContent = roomCounts[roomId] + " online"; });
     if (currentRoom && currentRoom.id === roomId)
       $("room-online").textContent = roomCounts[roomId] + " online";
-    if (currentViewName === "feed") renderBusyNow();
+    if (currentViewName === "feed") { renderBusyNow(); renderAwayCard(); }
   });
 }
 /* Favorite rooms: users/{uid}/favRooms/{roomId} = true, kept
@@ -17372,7 +18063,11 @@ async function openRoom(room) {
   const existing = findChatTab(chatTabKeyOf("room", room.id));
   if (existing) {
     existing.room = room; // fresh name/icon/games
-    return activateChatTab(existing.key);
+    activateChatTab(existing.key);
+    maybeUnlockFirstGift(); // v25w
+    if (room.id === WORD_CHAIN_ROOM)
+      ensureWordChainSession().catch(() => {});
+    return;
   }
   if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
   openingRoom = true;
@@ -17410,6 +18105,9 @@ async function openRoom(room) {
   if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
   const tab = createRoomTab(room);
   activateChatTab(tab.key);
+  maybeUnlockFirstGift(); // v25w first room join unlocks
+  if (room.id === WORD_CHAIN_ROOM)
+    ensureWordChainSession().catch(() => {});
 }
 
 function renderRoomUsers() {
@@ -17509,7 +18207,7 @@ function entryBubbleHTML(u, bubble) {
   const vip = vipOf(u);
   return `<span class="entry-bubble bubble-style-${style}">` +
     avatarHTML(u, "entry-avatar") +
-    `<span>${esc(icon)} ${vip ? vip.icon + " " : ""}` +
+    `<span class="entry-text">${esc(icon)} ${vip ? vip.icon + " " : ""}` +
     `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
     `joined the room 🪔</span></span>`;
 }
@@ -17522,7 +18220,7 @@ function renderRoomExitBubble(u) {
   div.className = "system-msg entry-bubble-wrap";
   div.innerHTML = `<span class="entry-bubble exit-bubble">` +
     avatarHTML(u, "entry-avatar") +
-    `<span>👋 ${vip ? vip.icon + " " : ""}${esc(u.username)} ` +
+    `<span class="entry-text">👋 ${vip ? vip.icon + " " : ""}${esc(u.username)} ` +
     `[${Number(u.level) || 1}] left the room.</span></span>`;
   box.appendChild(div);
 }
@@ -17539,7 +18237,7 @@ function renderRoomEntryBubble(u) {
     div.className = "system-msg vip-grand-entry vip-grand-" + vip.tier;
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
       avatarHTML(u, "entry-avatar") +
-      `<span>${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `<span class="entry-text">${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
       `[${Number(u.level) || 1}] joined the room 🪔</span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
@@ -17972,6 +18670,7 @@ async function sendRoomMessage() {
     toast("Could not send — check connection and try again 💬");
     return;
   }
+  maybeWordChainWord(roomTarget.id, text).catch(() => {}); // v25w
   notifyMentions(text, { roomId: roomTarget.id,
     roomName: roomTarget.name }).catch(() => {});
   if (text.length >= 2)
@@ -18495,6 +19194,22 @@ async function executeGiftCommandInner(plan) {
     // Atomic-ish: one idempotent debit of the FULL total first.
     // Insufficient balance = no debit, no partial shower.
     if (giftActorUid !== myUid) { toast("Account changed — gift not sent."); return false; }
+    // v25u intent BEFORE debit (recipients + reward recorded,
+    // so a crash before the reward queue still pays everyone).
+    if (!await writeMoneyIntent(giftActorUid, {
+        id: plan.id, kind: "gift", giftKind: plan.kind,
+        amount: total, debitKey: plan.id + "_debit",
+        gift: { id: gift.id, name: gift.name,
+          emoji: gift.emoji, price: gift.price,
+          premium: !!gift.premium },
+        recipients: recipients.map(r => ({ uid: r.uid,
+          username: r.username })),
+        rewardCoins: reward.coins, receiverXP: reward.receiverXP,
+        houseCoins: reward.houseCoins,
+        fromName: giftActorName, fromAvatar: giftActor.avatar,
+        fromColor: giftActor.color, fromRole: giftActor.role }))
+      { toast("🎁 Could not save gift safely — check " +
+          "connection. No coins taken."); return false; }
     const debited = await debitCreditsOnce(total,
       plan.id + "_debit", { type: "gift_sent",
         label: "🎁 Gift: " + gift.emoji + " " + gift.name +
@@ -18523,7 +19238,10 @@ async function executeGiftCommandInner(plan) {
           gift.name + (plan.kind === "shower"
             ? " shower × " + n : " to " + recipients[0].username) });
       if (!houseMoved) {
-        await enqueueHouseBank(reward.houseCoins * n, plan.id + "_house", { type: "gift_house", source: "gift_house", pot: total, ts: now(), uid: giftActorUid, username: giftActorName, label: "Gift House share pending" }, "failed").catch(() => false);
+        const houseQueued = await enqueueHouseBank(reward.houseCoins * n, plan.id + "_house", { type: "gift_house", source: "gift_house", pot: total, ts: now(), uid: giftActorUid, username: giftActorName, label: "Gift House share pending" }, "failed").catch(() => false);
+        // v25z: move AND queue failed = keep money intent for sweep.
+        if (!houseQueued && !(await houseBankQueueHas(plan.id + "_house", reward.houseCoins * n).catch(() => false)))
+          giftQueueFailed++;
         hcLogWriteFailure("gift-house-bank", "houseBankQueue/" + plan.id + "_house", new Error("gift House share not moved"));
       }
     }
@@ -18575,6 +19293,10 @@ async function executeGiftCommandInner(plan) {
       }
     }
     plan.pendingRewards = pendingRewards;
+    // v25u settled only when every reward is credited/queued;
+    // otherwise the intent stays for the recovery sweep.
+    if (!giftQueueFailed)
+      clearMoneyIntent(giftActorUid, plan.id);
     // Sender side-effects once (stats / cycle / trail / contest).
     // v25g: these read live me/myUid (trail, contest, cycle),
     // so on an account switch they abort entirely rather than
@@ -18702,11 +19424,12 @@ function bindUserRows(container) {
   });
 }
 
+let peoplesListenerEntry = null; // v25w no stacking
 function renderPeoples() {
-  // v21s: draw instantly from the cached directory, live update follows.
   if (Object.keys(allUsers || {}).length) drawPeoples();
+  detachListenerEntries(peoplesListenerEntry ? [peoplesListenerEntry] : []);
   const ref = db.ref("users").limitToLast(500);
-  listen(ref, "value", (snap) => {
+  peoplesListenerEntry = listen(ref, "value", (snap) => {
     allUsers = snap.exists() ? snap.val() : {};
     drawPeoples();
   });
@@ -18741,7 +19464,9 @@ function drawPeoples() {
   const q = $("peoples-search").value.trim().toLowerCase();
   const onlineOnly = $("peoples-online-only").checked;
   const byOnlineXP = (a, b) =>
-    ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+    // v25z: respect Appear Offline (presenceOf), not raw online.
+    ((presenceOf(b) !== "offline" ? 1 : 0) -
+     (presenceOf(a) !== "offline" ? 1 : 0)) ||
     ((b.xp || 0) - (a.xp || 0)) ||
     a.username.localeCompare(b.username);
   const byLevelXP = (a, b) =>
@@ -18751,7 +19476,7 @@ function drawPeoples() {
   const everyone = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username)
-    .filter(u => !onlineOnly || u.online);
+    .filter(u => !onlineOnly || presenceOf(u) !== "offline");
   const list = $("peoples-list");
   if (q) {
     // Search mode: flat results, ANY user, sections replaced.
@@ -18963,7 +19688,8 @@ async function drawFriendSearch() {
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username && u.uid !== myUid &&
       u.username.toLowerCase().includes(q))
-    .sort((a, b) => ((b.online ? 1 : 0) - (a.online ? 1 : 0)) ||
+    .sort((a, b) => ((presenceOf(b) !== "offline" ? 1 : 0) -
+      (presenceOf(a) !== "offline" ? 1 : 0)) ||
       ((b.xp || 0) - (a.xp || 0)) || a.username.localeCompare(b.username))
     .slice(0, 20);
   // Outgoing-request state for matches not sent this session.
@@ -19938,6 +20664,7 @@ function profileHeroHTML(u, isOwn) {
       ${u.status ? `<div class="profile-status-line">${esc(u.status)}</div>` : ""}
       <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
       <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
+      ${stampCountOf(u) ? `<div class="profile-presence">🏅 Party Bot stamp${stampCountOf(u) === 1 ? "" : "s"} × ${stampCountOf(u)}</div>` : ""}
       ${vipOf(u) ? `<div class="profile-vip-status">⭐ Star ${vipOf(u).label} VIP · ${vipOf(u).daysLeft} day(s) left · until ${fmtDate(vipOf(u).expiresAt)}${isOwn ? ` · <button type="button" class="vip-profile-link" data-vip-open>Manage VIP ›</button>` : ""}</div>` : isOwn ? `<div class="profile-vip-status"><button type="button" class="vip-profile-link" data-vip-open>⭐ Get Star VIP ›</button></div>` : ""}
       ${profileAchievementsHTML(u)}
       <button type="button" class="profile-xp-wrap" data-level-guide="${esc(u.uid || "")}" title="How levels and XP work">
@@ -21119,13 +21846,17 @@ function renderProfilePosts(prefix) {
   if (removeBtn) removeBtn.addEventListener("click", () => {
     st.photoData = ""; renderProfilePosts(prefix);
   });
-  el.querySelector("[data-fb-post]").addEventListener("click", async () => {
+  el.querySelector("[data-fb-post]").addEventListener("click", async (ev) => {
+    // v25z: double-tap must not double-post.
+    const postBtn = ev.currentTarget;
+    if (postBtn.disabled) return;
     if (!ensureNotBanned()) return;
     const authorUid = myUid; // v25j Rewards actor capture
     const text = (input.value || "").trim();
     const hasPhoto = !!st.photoData;
     if (!text && !st.photoData)
       return toast("Write something or add a photo first ✍️");
+    postBtn.disabled = true;
     try {
       await db.ref("posts").push({
         uid: myUid, username: me.username, avatar: me.avatar,
@@ -21146,6 +21877,7 @@ function renderProfilePosts(prefix) {
         : "Posted! 📰 Friends & followers can see it");
       loadProfileSections(prefix, st.uid);
     } catch (e) { toast("Could not post. Try again."); }
+    finally { postBtn.disabled = false; }
   });
 }
 async function loadProfileSections(prefix, uid) {
@@ -21803,10 +22535,17 @@ async function applyStoreToHouseBank(price, label, fixedKey) {
     // 100% of store/VIP spend -> House Bank wallet (no burn).
     const key = fixedKey || ("store_income_" + myUid + "_" + now() + "_" +
       Math.random().toString(36).slice(2, 8));
-    await moveHouseBank(split.houseBank, key, {
+    const houseEntry = {
       type: "store_income", source: "store_income", pot: price,
       ts: now(), uid: myUid, username: me ? me.username : "",
-      label: "🏪 Store income to House Bank: " + label });
+      label: "🏪 Store income to House Bank: " + label };
+    // v25z: queue FIRST (durable), then move. Crash between
+    // grant and move no longer burns House income; queue
+    // drain replays same key, appliedKeys prevents double.
+    await enqueueHouseBank(split.houseBank, key, houseEntry,
+      "failed").catch(() => false);
+    const moved = await moveHouseBank(split.houseBank, key, houseEntry);
+    if (moved) await db.ref("houseBankQueue/" + key).remove().catch(() => {});
   } catch (e) { /* purchase already stands; queue retries */ }
   return split;
 }
@@ -22499,8 +23238,13 @@ async function recoverPendingSolo() {
   if (!debitSnap || !payoutSnap) continue; // cannot prove: retry later
   const debitRow = debitSnap.exists() ? debitSnap.val() : null;
   const payoutRow = payoutSnap.exists() ? payoutSnap.val() : null;
-  if ((debitRow && debitRow.pending) || (payoutRow && payoutRow.pending))
-    continue; // v25f claim exists but money may not have moved yet
+  // v25w: pending + applied marker = landed; old pending
+  // resolves via idempotent takeover, never skip forever.
+  const debitStuck = debitRow && debitRow.pending &&
+    !debitRow.debitApplied && now() - (Number(p.ts) || 0) < 600000;
+  const payoutStuck = payoutRow && payoutRow.pending &&
+    !payoutRow.creditApplied && now() - (Number(p.ts) || 0) < 600000;
+  if (debitStuck || payoutStuck) continue;
   if (debitSnap.exists() && !payoutSnap.exists()) {
     // v24q: if the outcome was recorded, pay the WINNINGS
     // (idempotent ledger key), never refund the bet instead.
@@ -22650,9 +23394,18 @@ async function playGameInner(game, animate, outcomeFn) {
     }
     // Real house bank: net loss in, net profit out (queued
     // pending top-up if short), bet-back no move.
-    await settleSoloHouseBank(game, bet, outcome.payout, roomId, soloUid, soloName, soloAttempt);
+    const soloHouseSettled = await settleSoloHouseBank(game, bet, outcome.payout, roomId, soloUid, soloName, soloAttempt).catch(() => false);
+    // v25z: House leg failed + not queued = keep pendingSolo
+    // so recovery retries it (deterministic key, no double).
+    if (!soloHouseSettled) {
+      const soloDelta = soloHouseBankDelta(bet, outcome.payout);
+      const soloQueued = soloDelta && await houseBankQueueHas(
+        soloAttempt + "_house", soloDelta).catch(() => false);
+      if (soloDelta && !soloQueued) soloPayoutDurable = false;
+    }
     updateBalanceDisplays();
     if (soloUid === myUid) recordGameLog({ game, roomId, solo: true,
+      key: soloAttempt, gameId: soloAttempt,
       uid: soloUid, ts: soloBetTs, name: soloLabel.replace(/^\S+\s/, ""),
       icon: soloLabel.split(" ")[0], bet, won: outcome.payout > bet,
       result: outcome.payout > bet ? "Won 🪙 " + fmtCredits(outcome.payout)
@@ -23092,7 +23845,17 @@ function finishBotGameState(state, winnerUids, ts) {
   state.winners = winners;
   state.winner = winners.length === 1 ? winners[0] : null;
   if (!winners.length) {
-    addBotEvent(state, "🤖 " + botGameTitle(state.type) + " finished with no winner.", ts, "finish");
+    // v25t: never drop the pot — refund every entry instead.
+    botPlayerEntries(state).forEach(p => {
+      const bet = Number(p.bet) || Number(state.bet) || 0;
+      if (bet > 0 && !isHouseBotPlayer(p))
+        addBotPayout(state, p.uid, bet, 0, "refund", ts);
+      else if (bet > 0)
+        addBotPayout(state, "", bet, 0, "housefee", ts,
+          { pot: state.pot || 0, gameType: state.type });
+    });
+    addBotEvent(state, "🤖 " + botGameTitle(state.type) +
+      " finished with no winner — bets refunded.", ts, "finish");
     return state;
   }
   const pot = state.pot || 0;
@@ -24090,6 +24853,7 @@ function lanternNormalize(state) {
   cg.roundInGame = typeof cg.roundInGame === "number" && cg.roundInGame >= 1 ? Math.floor(cg.roundInGame) : 1;
   cg.totalRounds = typeof cg.totalRounds === "number" && cg.totalRounds >= 1 ? Math.floor(cg.totalRounds) : 3;
   cg.surpriseIndex = typeof cg.surpriseIndex === "number" && cg.surpriseIndex >= 0 ? Math.floor(cg.surpriseIndex) : 0;
+  cg.turnsInRound = typeof cg.turnsInRound === "number" && cg.turnsInRound >= 0 ? Math.floor(cg.turnsInRound) : 0;
   if (typeof cg.lastPlay !== "string") cg.lastPlay = "";
   if (!cg.centreMatch || typeof cg.centreMatch !== "object") {
     // Older/partial state: fall back to the centre card itself. If the
@@ -24128,6 +24892,7 @@ function lanternDealRound(state, ts, rng, startUid) {
   cg.path = 0;
   cg.direction = 1;
   cg.surpriseIndex = 0;
+  cg.turnsInRound = 0; // v25t ending cap
   cg.shields = {};
   for (i = 0; i < entries.length; i++) cg.shields[entries[i].uid] = false;
   cg.lastPlay = "";
@@ -24247,28 +25012,40 @@ function lanternLampSurprise(state, uid, ts, rng) {
 // The player who just emptied their hand wins the round. Either redeal the
 // next round (winner starts) or finish the game on total score.
 function lanternEndRound(state, winnerUid, ts, rng) {
+  return lanternEndRoundWinners(state, [winnerUid], ts, rng, "");
+}
+// v25t: round can also end at the turn cap with tied winners
+// (fewest cards, then lowest hand value). Tied winners each
+// score the round points; first tied winner starts next round.
+function lanternEndRoundWinners(state, winnerUids, ts, rng, reason) {
   var cg = state.cg;
   var entries = botPlayerEntries(state);
   var points = 10;
   for (var i = 0; i < entries.length; i++) {
     var uid = entries[i].uid;
-    if (uid === winnerUid) continue;
+    if (winnerUids.indexOf(uid) >= 0) continue;
     var hand = cg.hands[uid] || [];
     for (var j = 0; j < hand.length; j++) {
       points += hand[j].kind === "normal" ? (hand[j].num || 0) : 5;
     }
   }
-  cg.scores[winnerUid] = (cg.scores[winnerUid] || 0) + points;
-  var winnerName = lanternPlayerName(state, winnerUid);
+  var names = winnerUids.map(function (u) {
+    return lanternPlayerName(state, u);
+  });
+  winnerUids.forEach(function (u) {
+    cg.scores[u] = (cg.scores[u] || 0) + points;
+  });
+  var how = reason || (names.join(", ") + " emptied their hand");
   if (cg.roundInGame < cg.totalRounds) {
     addBotEvent(state,
-      "🎉 " + winnerName + " emptied their hand and wins round " + cg.roundInGame +
-      " (+" + points + " points, total " + cg.scores[winnerUid] + ").",
+      "🎉 " + how + " and wins round " + cg.roundInGame +
+      " (+" + points + " points each).",
       ts, "round");
     cg.roundInGame += 1;
-    lanternDealRound(state, ts, rng, winnerUid);
+    lanternDealRound(state, ts, rng, winnerUids[0]);
     addBotEvent(state,
-      "🏮 Round " + cg.roundInGame + " of " + cg.totalRounds + ". " + winnerName + " plays first.",
+      "🏮 Round " + cg.roundInGame + " of " + cg.totalRounds + ". " +
+      names[0] + " plays first.",
       ts, "round");
     return state;
   }
@@ -24279,16 +25056,47 @@ function lanternEndRound(state, winnerUid, ts, rng) {
     if (best === null || score > best) { best = score; winners = [entries[k].uid]; }
     else if (score === best) { winners.push(entries[k].uid); }
   }
-  var names = [];
-  for (var m = 0; m < winners.length; m++) names.push(lanternPlayerName(state, winners[m]));
-  cg.lastPlay = winnerName + " won the final round (+" + points + " points).";
+  var winNames = winners.map(function (u) {
+    return lanternPlayerName(state, u);
+  });
+  cg.lastPlay = how + " in the final round (+" + points + " points).";
   addBotEvent(state,
-    "🎉 " + winnerName + " emptied their hand and wins the final round (+" + points +
+    "🎉 " + how + " in the final round (+" + points +
     " points). 🏆 Chum Chase winner" + (winners.length > 1 ? "s" : "") + ": " +
-    names.join(", ") + " with " + best + " points.",
+    winNames.join(", ") + " with " + best + " points.",
     ts, "finish");
   finishBotGameState(state, winners, ts);
   return state;
+}
+function lanternCapWinners(state) {
+  var cg = state.cg;
+  var entries = botPlayerEntries(state);
+  var bestCount = null, bestValue = null, winners = [];
+  entries.forEach(function (e) {
+    var hand = cg.hands[e.uid] || [];
+    var value = hand.reduce(function (s, c) {
+      return s + (c.kind === "normal" ? (c.num || 0) : 5);
+    }, 0);
+    if (bestCount === null || hand.length < bestCount ||
+        (hand.length === bestCount && value < bestValue)) {
+      bestCount = hand.length; bestValue = value; winners = [e.uid];
+    } else if (hand.length === bestCount && value === bestValue) {
+      winners.push(e.uid);
+    }
+  });
+  return winners;
+}
+// Returns end-round state if the turn cap is hit, else null.
+function lanternMaybeCapEnd(state, ts, rng) {
+  var cg = state.cg;
+  var cap = Math.max(24, botPlayerEntries(state).length * 12);
+  if ((cg.turnsInRound || 0) < cap) return null;
+  var winners = lanternCapWinners(state);
+  var names = winners.map(function (u) {
+    return lanternPlayerName(state, u);
+  });
+  return lanternEndRoundWinners(state, winners, ts, rng,
+    "⏰ Round time finished — fewest cards wins: " + names.join(", "));
 }
 
 // action: "play" with payload {index}, or "draw".
@@ -24311,6 +25119,9 @@ function actionLantern(state, uid, action, payload, ts, rng) {
     var drawn = lanternDrawOne(state, uid, rng);
     cg.lastPlay = drawn ? name + " drew a card." : name + " could not draw - no cards left.";
     addBotEvent(state, "🃏 " + cg.lastPlay, ts, "draw");
+    cg.turnsInRound = (cg.turnsInRound || 0) + 1;
+    var cappedDraw = lanternMaybeCapEnd(state, ts, rng);
+    if (cappedDraw) return cappedDraw;
     cgNextTurn(state, ts);
     return state;
   }
@@ -24359,13 +25170,25 @@ function actionLantern(state, uid, action, payload, ts, rng) {
     lanternLampSurprise(state, uid, ts, rng);
   }
 
+  cg.turnsInRound = (cg.turnsInRound || 0) + 1;
+  var cappedPlay = lanternMaybeCapEnd(state, ts, rng);
+  if (cappedPlay) return cappedPlay;
   cgNextTurn(state, ts);
   return state;
 }
 
-// Timeout: the current player auto-draws.
+// Timeout: auto-play a legal card if possible, else auto-draw.
 function autoLantern(state, ts, rng) {
   if (!state || !state.cg || !state.turnUid) return state;
+  var hand = (state.cg.hands && state.cg.hands[state.turnUid]) || [];
+  for (var i = 0; i < hand.length; i++) {
+    if (lanternCardPlayable(state, hand[i])) {
+      var played = actionLantern(state, state.turnUid, "play",
+        { index: i }, ts, rng);
+      if (played) return played;
+      break;
+    }
+  }
   var next = actionLantern(state, state.turnUid, "draw", {}, ts, rng);
   return next || state;
 }
@@ -25336,6 +26159,14 @@ function crownBotPick(state, uid, rng) {
 }
 function crownFinish(state, team, ts, why) {
   const cg = crownNormalize(state);
+  if (!team) { // v25t: exact tie = draw, prize split by all fighters
+    cg.lastPlay = "🤝 Draw! " + why;
+    addBotEvent(state, "👑 Chum Crown Clash is a draw! " + why +
+      " Final HP — Amber " + crownTeamHp(state, "A") +
+      " · Teal " + crownTeamHp(state, "B") + ".", ts, "round");
+    return finishBotGameState(state,
+      botPlayerEntries(state).map(p => p.uid), ts);
+  }
   const winners = crownTeamUids(state, team);
   cg.lastPlay = crownTeamName(team) + " wins the Crown! " + why;
   addBotEvent(state,
@@ -25424,10 +26255,13 @@ function crownResolveRound(input, ts, rng) {
     ts, "round");
   state.lastActionAt = ts;
   if (hpA <= 0 || hpB <= 0) {
-    if (hpA <= 0 && hpB <= 0)
-      return crownFinish(state,
-        (cg.damage.A || 0) >= (cg.damage.B || 0) ? "A" : "B",
-        ts, "Both teams fell — more damage dealt takes the Crown.");
+    if (hpA <= 0 && hpB <= 0) {
+      const dA = cg.damage.A || 0, dB = cg.damage.B || 0;
+      if (dA === dB) return crownFinish(state, null, ts,
+        "Both teams fell with equal damage — prize split.");
+      return crownFinish(state, dA > dB ? "A" : "B", ts,
+        "Both teams fell — more damage dealt takes the Crown.");
+    }
     return crownFinish(state, hpB <= 0 ? "A" : "B", ts,
       "Enemy team wiped out!");
   }
@@ -25442,8 +26276,10 @@ function crownResolveRound(input, ts, rng) {
     if (crownA !== crownB)
       return crownFinish(state, crownA > crownB ? "A" : "B", ts,
         "Equal HP — more Crown charges wins.");
-    return crownFinish(state,
-      (cg.damage.A || 0) >= (cg.damage.B || 0) ? "A" : "B", ts,
+    const dmgA = cg.damage.A || 0, dmgB = cg.damage.B || 0;
+    if (dmgA === dmgB) return crownFinish(state, null, ts,
+      "Equal HP, Crown charges and damage — prize split.");
+    return crownFinish(state, dmgA > dmgB ? "A" : "B", ts,
       "Equal HP — more damage dealt wins.");
   }
   cg.roundInGame = round + 1;
@@ -25508,6 +26344,10 @@ async function claimLedgerKey(uid, ledgerKey, entry) {
     // board keys 7 days (their retry/scan window), so a
     // crashed completer cannot be taken over and double-pay
     // while honest retries are still expected.
+    if (cur.debitApplied || cur.creditApplied) {
+      state = "done"; // v25u balance move already landed
+      return cur;
+    }
     const keyStr = String(ledgerKey);
     const guardMs = keyStr.startsWith("reward_mission_") ||
         keyStr.startsWith("reward_board_") ? 604800000
@@ -25724,6 +26564,290 @@ async function processPendingCoinCredits() {
   } finally { pendingCoinCreditsInFlight = false; }
   return done;
 }
+/* v25u MONEY INTENT crash safety.
+   Problem: transfer / merchant sale / gift / Red Envelope /
+   Lucky tickets / contest funding / bot join / Patti bet all
+   debit first and write the destination second. Kill the app
+   between those two writes and the coins vanish: the debit
+   ledger entry only knew {amount}, not where coins were going.
+   Fix (same pattern as pendingSolo v24n): a durable intent
+   record under users/{actor}/moneyIntents/{id} is written and
+   VERIFIED before any debit; if the intent cannot be saved,
+   the flow stops before debiting (fail closed). The flow
+   clears its intent when it finishes normally. A sweep on
+   login / hourly / notifications open then completes or
+   refunds any leftover intent exactly once, using the same
+   idempotent ledger keys as the live flow:
+   - transfer / merchant sale: queue the receiver credit
+     (receiver app pays it once) — coins reach the receiver.
+   - gift: queue every recipient reward that is not already
+     queued/credited + the House share queue.
+   - contest / Red Envelope / Lucky: destination was never
+     created, so refund the actor once (they can redo it).
+   - bot start/join / Patti: refund ONLY when the room state
+     proves the bet/player is absent in that same game
+     (refundBotBetIfAbsent rules); unknown = keep intent.
+   Debit proof: the debit ledger entry. No entry = debit was
+   never claimed or failed and released itself => abort the
+   intent, move nothing. Entry done or debitApplied = debit
+   landed. Entry still pending after the age guard = crash in
+   the tiny claim->finish window; we complete/refund as if it
+   landed, because losing a user's coins is worse than the
+   rare opposite (client-trust limits already bound minting).
+   Example: transfer 1,000, app killed after debit, before
+   receiver credit. Next login sweep queues the 1,000 credit
+   to the receiver; sender is NOT debited again. */
+// MONEY_INTENT_PURE_START
+const MONEY_INTENT_COMPLETE_KINDS = ["transfer", "merchant_sale",
+  "gift"];
+const MONEY_INTENT_REFUND_KINDS = ["contest", "red_envelope",
+  "lucky"];
+const MONEY_INTENT_GAME_KINDS = ["bot_start", "bot_join",
+  "patti_bet"];
+function moneyIntentKindGroup(kind) {
+  if (MONEY_INTENT_COMPLETE_KINDS.includes(kind)) return "complete";
+  if (MONEY_INTENT_REFUND_KINDS.includes(kind)) return "refund";
+  if (MONEY_INTENT_GAME_KINDS.includes(kind)) return "game";
+  return "";
+}
+function moneyIntentAgeGuardMs(kind) {
+  // Refund kinds must outwait a slow-but-alive flow in another
+  // tab (contest/envelope save follows the debit by seconds);
+  // completing a credit/reward queue is idempotent, so it can
+  // safely run sooner.
+  return moneyIntentKindGroup(kind) === "complete" ? 30000
+    : 180000;
+}
+function moneyIntentDebitState(ledger) {
+  if (!ledger || typeof ledger !== "object") return "none";
+  if (ledger.debitApplied || !ledger.pending) return "applied";
+  return "pending";
+}
+function moneyIntentDecision(intent, ledger, atTs) {
+  if (!intent || !intent.id || !intent.kind ||
+      !(Number(intent.amount) > 0) || !intent.debitKey)
+    return "drop";
+  const group = moneyIntentKindGroup(intent.kind);
+  if (!group) return "drop";
+  const age = atTs - (Number(intent.ts) || 0);
+  if (age < moneyIntentAgeGuardMs(intent.kind)) return "wait";
+  const debit = moneyIntentDebitState(ledger);
+  if (debit === "none") return "abort";
+  return group; // complete | refund | game
+}
+// MONEY_INTENT_PURE_END
+async function writeMoneyIntent(uid, intent) {
+  if (!uid || !intent || !intent.id) return false;
+  const clean = JSON.parse(JSON.stringify(
+    { ...intent, ts: intent.ts || now() }));
+  const ref = db.ref("users/" + uid + "/moneyIntents/" + clean.id);
+  await ref.once("value").catch(() => null);
+  let ok = false;
+  const tx = await ref.transaction(cur => {
+    if (cur && typeof cur === "object") {
+      ok = cur.debitKey === clean.debitKey;
+      return cur; // create-once: never overwrite an intent
+    }
+    ok = true;
+    return clean;
+  }, null, false).catch(() => null);
+  if (tx && tx.committed && ok) return true;
+  const again = await ref.once("value").catch(() => null);
+  return !!(again && again.exists() &&
+    (again.val() || {}).debitKey === clean.debitKey);
+}
+async function clearMoneyIntent(uid, id) {
+  if (!uid || !id) return;
+  await db.ref("users/" + uid + "/moneyIntents/" + id)
+    .remove().catch(() => {});
+}
+async function moneyIntentLedger(uid, debitKey) {
+  const snap = await db.ref("users/" + uid + "/botGameLedger/" +
+    debitKey).once("value").catch(() => null);
+  if (!snap) return undefined; // read failed: unknown, retry
+  return snap.exists() ? snap.val() : null;
+}
+async function moneyIntentRefundOnce(uid, intent, refundKey,
+    history) {
+  const ok = await creditUserOnce(uid, intent.amount, 0,
+    refundKey, history).catch(() => false);
+  if (ok) return true;
+  return queuePendingCoinCredit(uid, {
+    id: refundKey, ledgerKey: refundKey,
+    amount: intent.amount, history, ts: now()
+  }).catch(() => false);
+}
+let moneyIntentSweepInFlight = false;
+async function sweepMoneyIntents() {
+  if (!myUid || !me || moneyIntentSweepInFlight) return 0;
+  const uid = myUid; // account-switch safe
+  moneyIntentSweepInFlight = true;
+  let done = 0;
+  try {
+    const snap = await db.ref("users/" + uid + "/moneyIntents")
+      .once("value").catch(() => null);
+    if (!snap || !snap.exists()) return 0;
+    const intents = Object.values(snap.val() || {});
+    for (const intent of intents) {
+      if (uid !== myUid) return done;
+      if (!intent || !intent.id) continue;
+      const ledger = await moneyIntentLedger(uid,
+        intent.debitKey);
+      if (ledger === undefined) continue; // unknown: next sweep
+      const decision = moneyIntentDecision(intent, ledger, now());
+      if (decision === "wait") continue;
+      if (decision === "drop" || decision === "abort") {
+        await clearMoneyIntent(uid, intent.id);
+        done++;
+        continue;
+      }
+      let settled = false;
+      if (decision === "complete" &&
+          (intent.kind === "transfer" ||
+           intent.kind === "merchant_sale")) {
+        // v25z: a refunded transfer (old client) must never
+        // also complete — that paid both sides (mint).
+        if (intent.kind === "transfer") {
+          const refundLedger = await moneyIntentLedger(
+            uid, intent.id + "_refund");
+          if (refundLedger === undefined) continue;
+          if (refundLedger) {
+            await clearMoneyIntent(uid, intent.id);
+            done++; continue;
+          }
+        }
+        // Already credited? Receiver ledger proves it.
+        const creditLedger = await moneyIntentLedger(
+          intent.toUid, intent.creditKey);
+        if (creditLedger === undefined) continue;
+        if (creditLedger) settled = true;
+        else settled = await queuePendingCoinCredit(intent.toUid, {
+          id: intent.queueId || intent.id,
+          ledgerKey: intent.creditKey,
+          amount: intent.amount,
+          history: intent.history || null,
+          notification: intent.notification || null,
+          pm: intent.pm || null, ts: now()
+        }).catch(() => false);
+        if (settled) toast("✅ Recovered: 🪙 " +
+          fmtCredits(intent.amount) + " sent to " +
+          (intent.toName || "receiver") + ".", 5000);
+      } else if (decision === "complete" &&
+          intent.kind === "gift") {
+        const plan = {
+          id: intent.id, kind: intent.giftKind || "private",
+          gift: intent.gift, fromUid: uid,
+          fromName: intent.fromName || "",
+          fromAvatar: intent.fromAvatar || "😀",
+          fromColor: intent.fromColor || "#2a3460",
+          fromRole: intent.fromRole || "" };
+        const reward = { coins: Number(intent.rewardCoins) || 0,
+          receiverXP: Number(intent.receiverXP) || 0,
+          houseCoins: Number(intent.houseCoins) || 0 };
+        const recipients = Array.isArray(intent.recipients)
+          ? intent.recipients
+          : Object.values(intent.recipients || {});
+        let allQueued = recipients.length > 0;
+        for (const r of recipients) {
+          if (!r || !r.uid) continue;
+          const queuedSnap = await db.ref("users/" + r.uid +
+            "/pendingGiftRewards/" + intent.id)
+            .once("value").catch(() => null);
+          if (!queuedSnap) { allQueued = false; continue; }
+          if (queuedSnap.exists()) continue;
+          const creditLedger = await moneyIntentLedger(r.uid,
+            intent.id + "_" + r.uid);
+          if (creditLedger === undefined) {
+            allQueued = false; continue;
+          }
+          if (creditLedger) continue; // already rewarded
+          const q = await queuePendingGiftReward(r.uid, plan,
+            reward).catch(() => false);
+          if (!q) allQueued = false;
+        }
+        if (reward.houseCoins > 0 && recipients.length) {
+          const houseOk = await enqueueHouseBank(
+            reward.houseCoins * recipients.length,
+            intent.id + "_house",
+            { type: "gift_house", source: "gift_house",
+              pot: intent.amount, ts: now(), uid,
+              username: intent.fromName || "",
+              label: "Gift House share recovered" },
+            "ledger").catch(() => false);
+          if (!houseOk) allQueued = false;
+        }
+        settled = allQueued;
+        if (settled) toast("🎁 Recovered gift rewards sent.",
+          5000);
+      } else if (decision === "refund" &&
+          intent.kind === "contest") {
+        const existing = await db.ref("contests/" + intent.id)
+          .once("value").catch(() => null);
+        if (!existing) continue;
+        settled = existing.exists() ? true
+          : await moneyIntentRefundOnce(uid, intent,
+              "contest_funding_refund_" + intent.id,
+              { type: "contest_refund",
+                label: "↩️ Contest prize pool refunded" });
+        if (settled && !existing.exists())
+          toast("↩️ Recovered: contest prize pool 🪙 " +
+            fmtCredits(intent.amount) + " refunded.", 5000);
+      } else if (decision === "refund" &&
+          intent.kind === "red_envelope") {
+        const existing = await db.ref("redEnvelopes/" + intent.id)
+          .once("value").catch(() => null);
+        if (!existing) continue;
+        settled = existing.exists() ? true
+          : await moneyIntentRefundOnce(uid, intent,
+              "red_refund_" + intent.id,
+              { type: "red_envelope_refund",
+                label: "🧧 Red Envelope send failed — refund" });
+        if (settled && !existing.exists())
+          toast("↩️ Recovered: Red Envelope 🪙 " +
+            fmtCredits(intent.amount) + " refunded.", 5000);
+      } else if (decision === "refund" &&
+          intent.kind === "lucky") {
+        const drawSnap = await db.ref("luckyDraws/" +
+          intent.drawId).once("value").catch(() => null);
+        if (!drawSnap) continue;
+        const tickets = drawSnap.exists()
+          ? (drawSnap.val().tickets || {}) : {};
+        const ticketIds = Array.isArray(intent.ticketIds)
+          ? intent.ticketIds
+          : Object.values(intent.ticketIds || {});
+        const allIn = ticketIds.length > 0 &&
+          ticketIds.every(id => tickets[id]);
+        settled = allIn ? true
+          : await moneyIntentRefundOnce(uid, intent,
+              intent.id + "_refund",
+              { type: "lucky_refund",
+                label: "↩️ Lucky Draw ticket refund" });
+        if (settled && !allIn)
+          toast("↩️ Recovered: Lucky Draw 🪙 " +
+            fmtCredits(intent.amount) + " refunded.", 5000);
+      } else if (decision === "game") {
+        const state = await refundBotBetIfAbsent(intent.roomId,
+          { betId: intent.betId || "", gameId: intent.gameId,
+            uid }, intent.amount, intent.refundKey,
+          intent.refundLabel || "↩️ Refund: game bet")
+          .catch(() => "unknown");
+        // present/refunded = settled; unknown = keep intent
+        // (game may have settled and been pruned — never
+        // refund on a guess), drop only after 30 days.
+        settled = state === "present" || state === "refunded" ||
+          now() - (Number(intent.ts) || 0) > 2592000000;
+        if (state === "refunded")
+          toast("↩️ Recovered: game bet 🪙 " +
+            fmtCredits(intent.amount) + " refunded.", 5000);
+      }
+      if (settled) {
+        await clearMoneyIntent(uid, intent.id);
+        done++;
+      }
+    }
+  } finally { moneyIntentSweepInFlight = false; }
+  return done;
+}
 async function debitCreditsOnce(amount, ledgerKey, history, expectedUid) {
   const uid = expectedUid || myUid; // v25f actor capture
   if (!uid || uid !== myUid) return false; // switched before debit: never debit new account
@@ -25749,6 +26873,11 @@ async function debitCreditsOnce(amount, ledgerKey, history, expectedUid) {
     return false;
   }
   const after = Number(result.snapshot.val()) || 0;
+  // v25u: mark the debit landed BEFORE history/finish, so a
+  // crash + takeover can never debit a second time.
+  await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+    .update({ debitApplied: true, balanceAfter: after })
+    .catch(() => {});
   const historyOk = await writeLedgerHistory(uid, ledgerKey,
     -amount, after, history);
   if (!historyOk && history)
@@ -25811,6 +26940,10 @@ async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
     .catch(() => null);
   if (!result || !result.committed) return false; // pending: retry
   const after = Number(result.snapshot.val()) || 0;
+  // v25u: mark the credit landed before XP/history/finish.
+  await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+    .update({ creditApplied: true, balanceAfter: after })
+    .catch(() => {});
   if (xp) {
     const xpTx = await db.ref("users/" + uid + "/xp")
       .transaction(cur => (Number(cur) || 0) + xp, null, false)
@@ -25860,7 +26993,10 @@ function botPendingPayoutFor(state, check) {
     ? Object.values(state.pendingPayouts) : [];
   return payouts.find(pay => pay &&
     (!check.gameId || pay.gameId === check.gameId) &&
-    (!check.uid || pay.uid === check.uid)) || null;
+    (!check.uid || pay.uid === check.uid) &&
+    // v25w: a payout for an earlier bet never proves THIS
+    // bet landed; exact betId only when checking one bet.
+    (!check.betId || pay.betId === check.betId)) || null;
 }
 async function refundBotBetIfAbsent(roomId, check, amount,
     refundKey, label) {
@@ -25917,9 +27053,18 @@ async function startBotGame(uiType, betOverride) {
   renderBotGames();
   try {
     if (myUid !== bettorUid) return; // switched: debit nobody
+    // v25u intent BEFORE debit.
+    if (!await writeMoneyIntent(bettorUid, {
+        id: gameId, kind: "bot_start", amount: bet,
+        debitKey: "debit_" + gameId, roomId, gameId,
+        refundKey: "refund_" + gameId,
+        refundLabel: "↩️ Refund: " + botGameTitle(type) + " bet" }))
+      return botError("Could not save safely — check " +
+        "connection. No coins taken.");
     debited = await debitCreditsOnce(bet, "debit_" + gameId,
       { type: "game_bot",
-        label: botGameIcon(type) + " " + botGameTitle(type) + " bet" });
+        label: botGameIcon(type) + " " + botGameTitle(type) + " bet" },
+      bettorUid); // v25w never debit switched account
     if (!debited)
       return bettorUid === myUid
         ? botError("Not enough credits to start this game.") : undefined;
@@ -25928,6 +27073,7 @@ async function startBotGame(uiType, betOverride) {
       return createBotGameState(type, bet, bettorUid, bettorPlayer, now(), gameId, current, coinControl.houseFeePercent);
     });
     committed = result.committed;
+    if (committed) clearMoneyIntent(bettorUid, gameId); // v25u
     if (!committed) {
       const refundState = debited
         ? await refundBotBetIfAbsent(roomId,
@@ -25943,16 +27089,14 @@ async function startBotGame(uiType, betOverride) {
           : debited ? " Refund check pending — do not bet again yet."
           : ""));
     }
-    awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) { // UI/current-account side effects
-      recordGamePlayed(botUiType(type));
+      // v25y: cycle/trail/played/contest move to finish (fx
+      // claim in maybeCountRewardFinishedGame) — a cancelled
+      // refunded game farms none of them.
       recordGameLog({ game: botUiType(type), roomId, uid: bettorUid,
-        rewardGame: false, name: botGameTitle(type),
+        rewardGame: false, contestSkip: true,
+        name: botGameTitle(type),
         icon: botGameIcon(type), bet, result: "Started game" });
-      payTrailCommission(bet, "placed a game bet",
-        { uid: bettorUid, username: bettorPlayer.name,
-          role: bettorPlayer.role || "",
-          uplineUid: (me && bettorUid === myUid && me.uplineUid) || "" });
       selectGameTab(uiType);
       toast(botGameIcon(type) + " " + botGameTitle(type) + " started! Waiting for players…");
     }
@@ -26019,9 +27163,19 @@ async function joinBotGame(expectedBet) {
       return botError("Not enough credits — joining needs 🪙 " + bet + ".");
     attemptId = game.gameId + "_join_" + bettorUid + "_" + now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
     if (myUid !== bettorUid) return;
+    // v25u intent BEFORE debit.
+    if (!await writeMoneyIntent(bettorUid, {
+        id: attemptId, kind: "bot_join", amount: bet,
+        debitKey: "debit_" + attemptId, roomId,
+        gameId: joinGameId, refundKey: "refund_" + attemptId,
+        refundLabel: "↩️ Refund: " + botGameTitle(game.type) +
+          " bet" }))
+      return botError("Could not save safely — check " +
+        "connection. No coins taken.");
     debited = await debitCreditsOnce(bet, "debit_" + attemptId,
       { type: "game_bot",
-        label: botGameIcon(game.type) + " " + botGameTitle(game.type) + " bet" });
+        label: botGameIcon(game.type) + " " + botGameTitle(game.type) + " bet" },
+      bettorUid); // v25w
     if (!debited)
       return bettorUid === myUid
         ? botError("Not enough credits to join this game.") : undefined;
@@ -26029,6 +27183,7 @@ async function joinBotGame(expectedBet) {
       joinBotGameState(current, bettorUid, bettorPlayer, now(), { gameId: joinGameId, bet }) ||
       undefined); // null would DELETE the game node
     committed = result.committed;
+    if (committed) clearMoneyIntent(bettorUid, attemptId); // v25u
     if (!committed) {
       const refundState = debited
         ? await refundBotBetIfAbsent(roomId,
@@ -26045,16 +27200,11 @@ async function joinBotGame(expectedBet) {
           : debited ? " Refund check pending — do not join again yet."
           : ""));
     }
-    awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) {
-      recordGamePlayed(botUiType(game.type));
       recordGameLog({ game: botUiType(game.type), roomId, uid: bettorUid,
-        rewardGame: false, name: botGameTitle(game.type),
+        rewardGame: false, contestSkip: true,
+        name: botGameTitle(game.type),
         icon: botGameIcon(game.type), bet, result: "Joined game" });
-      payTrailCommission(bet, "placed a game bet",
-        { uid: bettorUid, username: bettorPlayer.name,
-          role: bettorPlayer.role || "",
-          uplineUid: (me && bettorUid === myUid && me.uplineUid) || "" });
       selectGameTab(botUiType(game.type));
       toast("🎮 You joined " + botGameTitle(game.type) + "! Good luck!");
     }
@@ -26635,10 +27785,19 @@ async function placePattiBet(option, amountOverride) {
     betId = game.gameId + "_bet_" + bettorUid + "_" + now().toString(36) +
       "_" + Math.random().toString(36).slice(2, 7);
     if (myUid !== bettorUid) return;
+    // v25u intent BEFORE debit.
+    if (!await writeMoneyIntent(bettorUid, {
+        id: betId, kind: "patti_bet", amount,
+        debitKey: "debit_" + betId, roomId, gameId: betGameId,
+        betId, refundKey: "refund_" + betId,
+        refundLabel: "↩️ Refund: Gurkha Patti bet" }))
+      return botError("Could not save safely — check " +
+        "connection. No coins taken.");
     stage = "deducting your coins";
     debited = await debitCreditsOnce(amount, "debit_" + betId,
       { type: "game_bot",
-        label: "🗡️ Gurkha Patti bet · " + PATTI_OPTIONS[option].label });
+        label: "🗡️ Gurkha Patti bet · " + PATTI_OPTIONS[option].label },
+      bettorUid); // v25w
     if (!debited) return bettorUid === myUid
       ? botError("Not enough credits for this bet.") : undefined;
     let rejectReason = "";
@@ -26657,6 +27816,7 @@ async function placePattiBet(option, amountOverride) {
       return;
     });
     committed = result.committed;
+    if (committed) clearMoneyIntent(bettorUid, betId); // v25u
     if (!committed) {
       const refundState = await refundBotBetIfAbsent(roomId,
         { betId, gameId: game.gameId, uid: bettorUid }, amount,
@@ -26672,17 +27832,12 @@ async function placePattiBet(option, amountOverride) {
     const after = result.snapshot.exists() ? result.snapshot.val() : null;
     const firstBet = !after ||
       pattiBetEntries(after).filter(b => b.uid === bettorUid).length <= 1;
-    if (firstBet) awardCycleTask(bettorUid, "gamesCount", 1);
     if (bettorUid === myUid) {
-      if (firstBet) recordGamePlayed("patti");
       recordGameLog({ game: "patti", roomId, uid: bettorUid,
-        rewardGame: false, name: "Gurkha Patti", icon: "🗡️",
-        bet: amount, contestPlayed: firstBet ? 1 : 0,
+        rewardGame: false, contestSkip: true,
+        name: "Gurkha Patti", icon: "🗡️",
+        bet: amount, contestPlayed: 0,
         result: "Bet " + PATTI_OPTIONS[option].label });
-      payTrailCommission(amount, "placed a game bet",
-        { uid: bettorUid, username: bettorPlayer.name,
-          role: bettorPlayer.role || "",
-          uplineUid: (me && bettorUid === myUid && me.uplineUid) || "" });
       gameState.patti.option = option;
       selectGameTab("patti");
       toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) + " on " +
@@ -26931,7 +28086,7 @@ async function releaseBotQueueItem(roomId, collection, id) {
    and returns after the next game started may miss the
    count — safe side: refunded games can never farm it. */
 const rewardGameCountSeen = {}; // gameId -> last attempt ts
-function maybeCountRewardFinishedGame(game) {
+function maybeCountRewardFinishedGame(game, roomId) {
   if (!game || !myUid || !me || me.banned || game.cancelled)
     return;
   const settled = game.type === "patti"
@@ -26944,14 +28099,55 @@ function maybeCountRewardFinishedGame(game) {
     ? Number(player.betPaid) || 0
     : (player.betPaid != null ? Number(player.betPaid)
         : Number(game.bet)) || 0;
-  if (bet < 100) return;
+  if (bet <= 0) return;
   const ts = Number(game.finishedAt || game.revealAt) || now();
   if (ts > now() + 300000 || now() - ts > 7 * 86400000) return;
   const last = rewardGameCountSeen[game.gameId] || 0;
   if (last && now() - last < 60000) return;
   rewardGameCountSeen[game.gameId] = now();
-  recordRewardActivity("game", bet,
-    { uid: myUid, ts, gameId: game.gameId });
+  if (bet >= 100)
+    recordRewardActivity("game", bet,
+      { uid: myUid, ts, gameId: game.gameId });
+  /* v25y contest + cycle/trail/played on finish only.
+     Contest activity: deterministic key game_{gameId}_{uid},
+     ts = my join/bet time so the contest window matches the
+     spend moment, coins = total stake (Patti: all bets),
+     played = 1. Re-seeing the finished game rewrites the
+     same record — never double. A cancelled/refunded game
+     records nothing (early return above), closing the
+     start-alone/refund contest farm. A player who never
+     returns after the finish may miss the score — safe side,
+     same trade-off as Rewards counting. */
+  const fxUid = myUid, fxGameId = game.gameId;
+  if (roomId)
+    recordContestActivity(roomId, {
+      key: ("game_" + fxGameId + "_" + fxUid)
+        .replace(/[^a-zA-Z0-9_-]/g, "_"),
+      uid: fxUid, username: me.username,
+      country: me.country || "", kind: "game",
+      game: botUiType(game.type), gameId: fxGameId,
+      coins: bet, gifts: 0, played: 1,
+      won: (Array.isArray(game.winners) &&
+        game.winners.includes(fxUid)) ? 1 : 0,
+      ts: Number(player.joinedAt) || Number(game.createdAt) || ts });
+  // Cycle gamesCount + trail + games-played once per game,
+  // ledger-claimed so two tabs / refresh cannot double them.
+  const fxActor = { uid: fxUid,
+    username: player.name || me.username,
+    role: player.role || me.role || "",
+    uplineUid: me.uplineUid || "" };
+  const fxType = botUiType(game.type);
+  claimLedgerKey(fxUid, "gamefx_" + fxGameId,
+      { amount: 0, xp: 0 })
+    .then(async (claim) => {
+      if (claim !== "claimed") return;
+      awardCycleTask(fxUid, "gamesCount", 1);
+      if (fxUid === myUid) recordGamePlayed(fxType);
+      await payTrailCommission(bet, "placed a game bet",
+        fxActor).catch(() => {});
+      finishLedgerKey(fxUid, "gamefx_" + fxGameId)
+        .catch(() => {});
+    }).catch(() => {});
 }
 async function processBotGameQueues(roomId) {
   if (botProcessBusy || !myUid) return;
@@ -26960,7 +28156,7 @@ async function processBotGameQueues(roomId) {
     const snap = await botGameRef(roomId).once("value");
     if (!snap.exists()) return;
     const game = snap.val();
-    maybeCountRewardFinishedGame(game); // v25j
+    maybeCountRewardFinishedGame(game, roomId); // v25j/v25y
 
     const events = Object.values(game.events || {})
       .filter(e => !e.announced)
@@ -27075,16 +28271,9 @@ async function processBotGameQueues(roomId) {
         if (paid && (payout.reason === "winner" ||
             payout.reason === "patti") && payout.uid &&
             Number(payout.amount) > 0) {
-          const wp = game.players && game.players[payout.uid];
-          recordContestActivity(roomId, {
-            key: "win_" + payout.id, uid: payout.uid,
-            username: (wp && wp.name) ||
-              (allUsers[payout.uid] && allUsers[payout.uid].username) ||
-              "user",
-            country: (allUsers[payout.uid] &&
-              allUsers[payout.uid].country) || "",
-            kind: "game", game: botUiType(game.type), coins: 0,
-            played: 0, won: 1, ts: payout.createdAt || now() });
+          // v25y: no cross-user contest win row (rules are
+          // own-uid create-only); the winner's own finish
+          // record carries won=1. Lifetime won stat stays.
           recordGameWonOnce(payout.uid, botUiType(game.type), payout.id);
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
@@ -27118,7 +28307,7 @@ async function botGameTick(roomId, force) {
   if (visible) renderBotGames();
   const game = tab.botGame;
   if (!game) return;
-  maybeCountRewardFinishedGame(game); // v25j
+  maybeCountRewardFinishedGame(game, roomId); // v25j/v25y
 
   const alive = botAlivePlayers(game);
   const allDrawn = game.phase === "drawing" &&
@@ -27484,11 +28673,22 @@ function botStatusHTML(uiType) {
 
 /* ---- v25p card games: status board + tap actions ---- */
 let cgNineSelected = -1;
+let cgNineMode = "flip"; // v25t declared before board render
 function cgCardBtn(card, index, playable) {
   return `<button type="button" class="cg-card${playable ? " playable" : ""}"
     data-cg-action="play" data-cg-index="${index}"
     ${playable ? "" : "disabled"} aria-label="Play ${esc(card.label || "")}">
     <span>${esc(card.label || "?")}</span></button>`;
+}
+function cgTurnPromptHTML(game, easyText, myActionText) {
+  if (game.phase !== "playing") return "";
+  const mine = game.turnUid === myUid;
+  const turnName = game.players[game.turnUid] &&
+    game.players[game.turnUid].name;
+  return `<div class="crown-easy-guide" aria-label="How to play"><b>Easy play</b><span>${easyText}</span></div>` +
+    `<p class="crown-your-turn">${mine
+      ? "👇 Your turn — " + myActionText
+      : "⏳ " + esc(turnName || "Friend") + "'s turn — wait"}</p>`;
 }
 function cgStatusHTML(game) {
   const seconds = game.phase === "finished" ? 0
@@ -27572,28 +28772,30 @@ function cgStatusHTML(game) {
     const hand = cgArr(cg.hands && cg.hands[myUid]);
     const lamps = Array.from({ length: 12 }, (_, i) =>
       `<span class="cg-lamp${i < (cg.path || 0) ? " lit" : ""}">🏮</span>`).join("");
-    board = `<div class="cg-centre">Centre <b>${esc(cg.centre.label || "")}</b>` +
+    board = cgTurnPromptHTML(game, "Match centre symbol or number", "tap a glowing card, or Draw &amp; pass") +
+      `<div class="cg-centre">Centre <b>${esc(cg.centre.label || "")}</b>` +
       ` · Round ${cg.roundInGame || 1}/${cg.totalRounds || 3}</div>` +
       `<div class="cg-lamps" aria-label="Lantern path ${cg.path || 0} of 12">${lamps}</div>` +
       (game.phase === "playing"
         ? `<div class="cg-hand">${hand.map((c, i) =>
-            cgCardBtn(c, i, myTurn)).join("")}</div>` +
+            cgCardBtn(c, i, myTurn && lanternCardPlayable({ cg }, c))).join("")}</div>` +
           `<button type="button" class="btn-soft cg-action-btn" data-cg-action="draw" ${myTurn ? "" : "disabled"}>🃏 Draw & pass</button>`
         : "");
   } else if (game.type === "nine" && cg.grids) {
     const grid = cgArr(cg.grids[myUid]);
-    board = `<p class="cg-note">Your Chum Nine grid — flip, peek, or tap two cells to swap. Turns ${cg.turnsTaken && cg.turnsTaken[myUid] || 0}/${cg.maxTurns || 6}</p>` +
+    board = cgTurnPromptHTML(game, "Flip, peek, or swap — highest score wins", "pick Flip / Peek / Swap, then tap a cell") +
+      `<p class="cg-note">Your Chum Nine grid — flip, peek, or tap two cells to swap. Turns ${cg.turnsTaken && cg.turnsTaken[myUid] || 0}/${cg.maxTurns || 6}</p>` +
       `<div class="cg-grid">${grid.map((c, i) => {
         const shown = c.open || c.peek;
         return `<button type="button" class="cg-cell${c.open ? " open" : ""}${cgNineSelected === i ? " selected" : ""}"
-          data-cg-nine="${i}" ${myTurn && game.phase === "playing" ? "" : "disabled"}
-          aria-label="Cell ${i + 1}${shown ? " " + esc(c.label || "") : " hidden"}">${shown ? esc(c.label || "?") : "🏮"}</button>`;
+          data-cg-nine="${i}" ${myTurn && game.phase === "playing" && !c.open ? "" : "disabled"}
+          aria-label="Cell ${i + 1}${shown ? " " + esc(nineCardLabel(c)) : " hidden"}">${shown ? esc(nineCardLabel(c)) : "🏮"}</button>`;
       }).join("")}</div>` +
       (myTurn && game.phase === "playing"
         ? `<div class="cg-actions">
-            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="flip">🔦 Flip</button>
-            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="peek">👀 Peek</button>
-            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="swap">🔀 Swap two</button>
+            <button type="button" class="btn-soft cg-action-btn${cgNineMode === "flip" ? " cg-mode-selected" : ""}" data-cg-nine-mode="flip" aria-pressed="${cgNineMode === "flip"}">🔦 Flip${cgNineMode === "flip" ? " ✓" : ""}</button>
+            <button type="button" class="btn-soft cg-action-btn${cgNineMode === "peek" ? " cg-mode-selected" : ""}" data-cg-nine-mode="peek" aria-pressed="${cgNineMode === "peek"}">👀 Peek${cgNineMode === "peek" ? " ✓" : ""}</button>
+            <button type="button" class="btn-soft cg-action-btn${cgNineMode === "swap" ? " cg-mode-selected" : ""}" data-cg-nine-mode="swap" aria-pressed="${cgNineMode === "swap"}">🔀 Swap two${cgNineMode === "swap" ? " ✓" : ""}</button>
           </div><p class="cg-note">Pick Flip/Peek then a hidden cell, or Swap then two cells.</p>`
         : "");
   } else if (game.type === "relay" && cg.chain) {
@@ -27601,8 +28803,9 @@ function cgStatusHTML(game) {
     const prog = cg.progress || {};
     const hand = cgArr(cg.hands && cg.hands[myUid]);
     const myTeam = cg.teams && cg.teams[myUid];
-    board = `<div class="cg-centre">🤝 Chum Team ${prog.A || 0}/8 · 🌙 Moon Chums ${prog.B || 0}/8` +
-      (myTeam ? ` · You: ${myTeam === "A" ? "🏮 Lantern" : "🌙 Moon"} Team` : "") + `</div>` +
+    board = cgTurnPromptHTML(game, "Play the next symbol in the chain", "tap the card matching the next symbol") +
+      `<div class="cg-centre">🤝 Chum Team ${prog.A || 0}/8 · 🌙 Moon Chums ${prog.B || 0}/8` +
+      (myTeam ? ` · You: ${myTeam === "A" ? "🤝 Chum Team" : "🌙 Moon Chums"}` : "") + `</div>` +
       `<div class="cg-chain">${chain.slice(0, 8).map((s, i) =>
         `<span class="cg-chain-sym">${esc({lantern:"🏮",drum:"🥁",kite:"🪁",star:"⭐",moon:"🌙"}[s] || s)}</span>`).join("")}</div>` +
       (cg.hint && cg.hint.emoji
@@ -27617,14 +28820,16 @@ function cgStatusHTML(game) {
         : "");
   } else if (game.type === "moon" && cg.item) {
     const items = ["Moon Lantern", "Star Kite", "Golden Drum"];
-    board = `<div class="cg-centre">🌙 Item ${cg.item}/${cg.totalItems || 3}: ` +
+    board = cgTurnPromptHTML(game, "Bid under the secret Moon Price", "Bid higher or Pass") +
+      `<div class="cg-centre">🌙 Item ${cg.item}/${cg.totalItems || 3}: ` +
       `<b>${esc(items[(cg.item - 1) % 3])}</b> · Bid <b>${cg.currentBid || 0}</b>` +
       (cg.leaderUid && game.players[cg.leaderUid]
         ? ` by ${esc(game.players[cg.leaderUid].name)}` : " · no bid yet") +
       `</div><p class="cg-note">Secret Moon Price is hidden. Win the item at or under it to score your bid; over it scores −10.</p>` +
+      `<p class="cg-note">🏆 ${players.map(pl => esc(pl.name) + " " + (scores[pl.uid] || 0) + ((cg.passed && cg.passed[pl.uid]) ? " (passed)" : "") + ((cg.bluffUsed && cg.bluffUsed[pl.uid]) ? " 🃏" : "")).join(" · ")}</p>` +
       (myTurn && game.phase === "playing"
         ? `<div class="cg-actions">
-            ${[1, 5, 10].map(n => `<button type="button" class="btn-soft cg-action-btn" data-cg-action="bid" data-cg-amount="${(cg.currentBid || 0) + n}">Bid ${(cg.currentBid || 0) + n}</button>`).join("")}
+            ${[1, 5, 10].filter(n => (cg.currentBid || 0) + n <= 120).map(n => `<button type="button" class="btn-soft cg-action-btn" data-cg-action="bid" data-cg-amount="${(cg.currentBid || 0) + n}">Bid ${(cg.currentBid || 0) + n}</button>`).join("")}
             <button type="button" class="btn-soft cg-action-btn" data-cg-action="pass">Pass</button>
             ${cg.bluffUsed && cg.bluffUsed[myUid] ? "" :
               `<button type="button" class="btn-soft cg-action-btn" data-cg-action="bluff" data-cg-dir="1">🃏 Bluff +10</button>
@@ -27690,7 +28895,6 @@ async function cardGameAction(action, payload) {
     renderBotGames();
   }
 }
-let cgNineMode = "flip";
 
 function renderBotGames() {
   const lowStatus = $("lowcard-status");
@@ -30225,7 +31429,7 @@ async function loadAdminData() {
       allStockRequests.push({ id: child.key, ...child.val() }));
     const allApplications = appSnap; // v24w merged array
     adminMerchantApplications = allApplications
-      .filter(a => isLivePending(a))
+      .filter(a => isLivePending(a) || isResumableApproved(a))
       .sort((a, b) => (a.ts || 0) - (b.ts || 0));
     renderRecentDecisions("admin-recent-decisions",
       allApplications, allStockRequests);
@@ -30647,11 +31851,13 @@ async function adminSetRole(role, btn) {
   }
 }
 async function setUserBanned(target, ban) {
+  // v25w split: online/lastSeen are own-or-founder in rules;
+  // one atomic update made Staff/Admin ban always fail.
+  await db.ref("users/" + target.uid + "/banned").set(ban);
   await db.ref("users/" + target.uid).update({
-    banned: ban,
     online: ban ? false : !!target.online,
     lastSeen: now()
-  });
+  }).catch(() => {});
   if (ban) {
     await Promise.all(allRoomIds().map(roomId =>
       db.ref("rooms/" + roomId + "/presence/" + target.uid)
@@ -31342,6 +32548,14 @@ function isExpiredPending(rec) {
 }
 function isLivePending(rec) {
   return !!(rec && rec.status === "pending" && !isExpiredPending(rec));
+}
+// v25z: approved but decidedAt never written = crash after
+// claim/debit, before credit/role finished. Show it again so
+// approver can finish (ledger keys replay once). 7-day limit
+// keeps legacy approved records from resurfacing.
+function isResumableApproved(rec) {
+  return !!(rec && rec.status === "approved" && !rec.decidedAt &&
+    rec.ts && now() - rec.ts < 7 * 24 * 60 * 60 * 1000);
 }
 function expiryTimeLeftLabel(rec) {
   if (!rec || !rec.ts) return "";
@@ -32051,7 +33265,13 @@ async function decideRoleApplicationCore(app, approve) {
     return { removed: false,
       error: "Could not load the applicant. Refresh and try again." };
   }
-  if (approve && !canApplyForRole(type, applicant.role || null)) {
+  const resumingApproved = approve && app.status === "approved";
+  if (!approve && app.status === "approved")
+    return { removed: false, error: "This application was " +
+      "already approved — tap Approve to finish it, it cannot " +
+      "be rejected now." };
+  if (approve && !canApplyForRole(type, applicant.role || null) &&
+      !(resumingApproved && applicant.role === type)) {
     // Stale application (role changed since applying, e.g. already
     // promoted): decline + remove it instead of leaving it stuck.
     const claim = await claimPendingStatus(
@@ -32106,7 +33326,10 @@ async function decideRoleApplicationCore(app, approve) {
     // Claim first so a double-tap / second approver cannot decide
     // twice. claimPendingStatus primes + re-reads, so a stale
     // local cache can no longer fake an "already decided".
-    const claim = await claimPendingStatus(
+    const approverUid = myUid; // v25z actor capture
+    const claim = resumingApproved
+      ? { committed: true, current: "approved" }
+      : await claimPendingStatus(
       "merchantApplications/" + app.id + "/status",
       approve ? "approved" : "rejected");
     if (!claim.committed)
@@ -32125,7 +33348,8 @@ async function decideRoleApplicationCore(app, approve) {
       const fresh = freshSnap && freshSnap.exists()
         ? freshSnap.val() : null;
       if (!fresh || fresh.banned ||
-          !canApplyForRole(type, fresh.role || null)) {
+          (!canApplyForRole(type, fresh.role || null) &&
+           !(resumingApproved && fresh.role === type))) {
         const roleChanged = fresh && !fresh.banned;
         await db.ref("merchantApplications/" + app.id + "/status")
           .set(roleChanged ? "rejected" : "pending")
@@ -32142,18 +33366,22 @@ async function decideRoleApplicationCore(app, approve) {
       applicant = fresh;
       // Coins only: merge any legacy stock first, then deduct
       // the amount from the approver's single coin balance.
-      await mergeStockIntoCoins(myUid, me).catch(() => {});
+      if (approverUid !== myUid)
+        throw new Error("account changed during approval");
+      await mergeStockIntoCoins(approverUid, me).catch(() => {});
       // v24n: ledger-idempotent debit/credit per application.
       // An ambiguous commit (landed, response lost) replays as
       // "done" on retry instead of charging/crediting twice.
       const debitOk = await debitCreditsOnce(amount,
-        "role_app_" + app.id + "_debit", null);
+        "role_app_" + app.id + "_debit", null, approverUid);
       deducted = { committed: debitOk,
         after: Number(me && me.credits) || 0 };
       if (!deducted.committed) {
         // Not enough: application STAYS pending until coins are topped up.
-        await db.ref("merchantApplications/" + app.id + "/status")
-          .set("pending").catch(() => {});
+        // v25z resume: keep approved (debit may already have landed).
+        if (!resumingApproved)
+          await db.ref("merchantApplications/" + app.id + "/status")
+            .set("pending").catch(() => {});
         claimed = false;
         return { removed: false, error:
           "Not enough coins — need 🪙 " + fmtCredits(amount) +
@@ -32403,7 +33631,7 @@ async function submitHelpReport() {
       "problem_report");
     $("help-message").value = "";
     $("help-modal").classList.add("hidden");
-    toast("🆘 Problem sent to the Owner/Staff/Admin staff. They will reply by private chat.");
+    toast("🆘 Problem sent to the Owner/Staff. They will reply by private chat.");
   } catch (e) {
     helpError("Could not send your problem. Check your connection and try again.");
   } finally {
@@ -33346,8 +34574,8 @@ async function loadMerchantData() {
     const allRoleApps = [];
     if (roleAppSnap) roleAppSnap.forEach(a => {
       allRoleApps.push(a);
-      if (isLivePending(a) && a.uid !== myUid &&
-          canDecideRoleApplication(a))
+      if ((isLivePending(a) || isResumableApproved(a)) &&
+          a.uid !== myUid && canDecideRoleApplication(a))
         merchantRoleApplications.push(a);
     });
     merchantRoleApplications.sort((a, b) => (a.ts || 0) - (b.ts || 0));
@@ -33566,6 +34794,20 @@ async function merchantSell() {
       return merchantError("Account changed — sale cancelled.");
     }
     await mergeStockIntoCoins(sellerUid, me).catch(() => {});
+    // v25u intent BEFORE debit.
+    if (!await writeMoneyIntent(sellerUid, {
+        id: saleId, kind: "merchant_sale", amount,
+        debitKey: saleId + "_debit",
+        creditKey: saleId + "_credit",
+        queueId: saleId + "_credit",
+        toUid: buyerUid, toName: buyer.username,
+        history: { type: "merchant_buy",
+          label: "🏪 Bought coins from merchant " + sellerName } })) {
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
+      return merchantError("Could not save sale safely — " +
+        "check connection. No coins taken.");
+    }
     const debitOk = sellerUid === myUid &&
       await debitCreditsOnce(amount, saleId + "_debit",
         { type: "merchant_sale",
@@ -33591,15 +34833,17 @@ async function merchantSell() {
       saleId + "_credit", { type: "merchant_buy",
         label: "🏪 Bought coins from merchant " + sellerName });
     let buyerAfter = (Number(buyer.credits) || 0) + amount;
+    if (buyerCredited) clearMoneyIntent(sellerUid, saleId);
     if (!buyerCredited) {
       const queuedSale = await queuePendingCoinCredit(buyerUid, {
         id: saleId + "_credit", ledgerKey: saleId + "_credit",
         amount, history: { type: "merchant_buy",
           label: "🏪 Bought coins from merchant " + sellerName },
         ts: now() });
+      if (queuedSale) clearMoneyIntent(sellerUid, saleId);
       toast(queuedSale
         ? "⚠️ Sale coins queued for buyer — they complete when buyer opens HeyChum."
-        : "⚠️ Sale coins could not be queued — do not sell again, tell Owner/Staff.");
+        : "⚠️ Sale coins could not be queued — reopen HeyChum and recovery will complete it.");
     } else {
       const freshBuyer = await db.ref("users/" + buyerUid + "/credits")
         .once("value").catch(() => null);
@@ -33974,9 +35218,14 @@ async function renderSellers() {
     ${disputes.length ? `<h3 class="section-title">⚠️ Disputes to solve (${disputes.length})</h3>
       <div class="coin-order-list">${disputes.map(coinOrderCardHTML).join("")}</div>` : ""}
     <h3 class="section-title">🧾 My coin orders</h3>
-    <div class="coin-order-list">${myOrders.length
-      ? myOrders.map(coinOrderCardHTML).join("")
-      : `<p class="empty-note">No orders yet. Pick a seller above 🛒</p>`}</div>`;
+    <div class="coin-order-list">${(() => {
+      const hist = myOrders.filter(o =>
+        !["requested", "accepted", "paid", "disputed"].includes(o.status));
+      return hist.length ? hist.map(coinOrderCardHTML).join("")
+        : `<p class="empty-note">${myOrders.length
+          ? "Active order is at the top ☝️"
+          : "No orders yet. Pick a seller above 🛒"}</p>`;
+    })()}</div>`;
   // v25o: active orders move above the seller list (next step first).
   const activeOrders = myOrders.filter(o =>
     ["requested", "accepted", "paid", "disputed"].includes(o.status));
@@ -35506,6 +36755,35 @@ async function submitTransferCoins() {
       Math.random().toString(36).slice(2, 8);
     const remarkText = remarks ? " — \"" + remarks + "\"" : "";
     transferIdForCatch = transferId; transferTargetUid = targetUid;
+    const receiverHistory = { type: "transfer_in",
+      label: "💸 Received from " + senderName + remarkText };
+    const notif = notifEntry("💸", "Coins received",
+      senderName + " transferred " + fmtCredits(amount) +
+      " coins to you." + remarkText, "credits",
+      { amount, fromUid: senderUid, fromName: senderName,
+        fromAvatar: sender.avatar, fromColor: sender.color,
+        fromRole: sender.role });
+    const pmText = "💸 I transferred you 🪙 " + fmtCredits(amount) +
+      " coins." + (remarks ? "\n📝 Remarks: " + remarks : "");
+    const pm = { uid: senderUid, username: senderName,
+      avatar: sender.avatar, color: sender.color,
+      role: sender.role,
+      emailVerified: sender.emailVerified, text: pmText,
+      ts: now(), fromUid: senderUid };
+    // v25u intent BEFORE debit: crash after debit = sweep
+    // queues this exact receiver credit/notification/PM.
+    if (!await writeMoneyIntent(senderUid, {
+        id: transferId, kind: "transfer", amount,
+        debitKey: transferId + "_debit",
+        creditKey: transferId + "_credit",
+        queueId: transferId,
+        toUid: targetUid, toName: target.username,
+        history: receiverHistory, notification: notif, pm })) {
+      if (sellerReserve && sellerReserve.rollback)
+        await sellerReserve.rollback();
+      return tcError("Could not save transfer safely — " +
+        "check connection. No coins taken.");
+    }
     const debited = await debitCreditsOnce(amount,
       transferId + "_debit", { type: "transfer_out",
         label: "💸 Transferred to " + target.username + remarkText }, senderUid);
@@ -35527,23 +36805,8 @@ async function submitTransferCoins() {
       renderMe();
       updateBalanceDisplays();
     }
-    const receiverHistory = { type: "transfer_in",
-      label: "💸 Received from " + senderName + remarkText };
     const credited = await creditUserOnce(targetUid, amount, 0,
       transferId + "_credit", receiverHistory);
-    const notif = notifEntry("💸", "Coins received",
-      senderName + " transferred " + fmtCredits(amount) +
-      " coins to you." + remarkText, "credits",
-      { amount, fromUid: senderUid, fromName: senderName,
-        fromAvatar: sender.avatar, fromColor: sender.color,
-        fromRole: sender.role });
-    const pmText = "💸 I transferred you 🪙 " + fmtCredits(amount) +
-      " coins." + (remarks ? "\n📝 Remarks: " + remarks : "");
-    const pm = { uid: senderUid, username: senderName,
-      avatar: sender.avatar, color: sender.color,
-      role: sender.role,
-      emailVerified: sender.emailVerified, text: pmText,
-      ts: now(), fromUid: senderUid };
     let notified = false, pmOk = false;
     if (credited) {
       notified = await notifyUser(targetUid, "💸", "Coins received",
@@ -35584,18 +36847,15 @@ async function submitTransferCoins() {
       amount, remarks, ts: now(),
       receiverQueued: queued
     }).catch(() => {});
+    if (credited || queued)
+      clearMoneyIntent(senderUid, transferId); // v25u settled
     if (!credited && !queued) {
-      // Receiver credit could not be completed or queued:
-      // refund the sender through the idempotent ledger.
-      const refunded = await creditUserOnce(senderUid, amount, 0,
-        transferId + "_refund", { type: "refund",
-          label: "↩️ Transfer refund: " + target.username });
-      if (sellerReserve && sellerReserve.rollback)
-        await sellerReserve.rollback();
-      return tcError(refunded
-        ? "Transfer could not reach " + target.username +
-          ". Your coins were refunded."
-        : "Transfer refund pending — reopen HeyChum to complete it.");
+      // v25z: credit failure is ambiguous (may have landed,
+      // response lost). Refunding here + sweep completing the
+      // receiver credit paid BOTH sides. Keep the intent; the
+      // recovery sweep completes it once. Never refund.
+      return tcError("Transfer pending — do not send again. " +
+        "It will complete automatically when connection returns.");
     }
     closeTransferCoinsForce();
     toast("✅ Transferred 🪙 " + fmtCredits(amount) + " to " +
@@ -36418,7 +37678,7 @@ function init() {
       showAuth("signup");
       toast("🎁 Invited by " + refCode + " — sign up and verify " +
         "your email to get +🪙 " + fmtCredits(coinControl.referralBonus) +
-        " bonus credits!", 4500);
+        " bonus coins!", 4500);
     }
   } catch (e) { /* no ref param */ }
   buildEmojiBar("room-emoji-bar", "room-input");
@@ -36500,7 +37760,7 @@ function init() {
       settleTrailPending(myUid).catch(() => {});
       applyTheme(); // seasonal month may have changed
       ensureDailyPollListener(); // Nepal day may have changed
-      if (currentViewName === "feed") renderBusyNow();
+      if (currentViewName === "feed") { renderBusyNow(); renderAwayCard(); refreshAwayFriends(); }
       if (currentViewName === "events") renderEvents();
       if (currentViewName === "winner-wall") renderWinnerWall();
     }
@@ -36540,12 +37800,6 @@ function init() {
   });
   $("room-fav-btn").addEventListener("click", () => {
     if (currentRoom) toggleFavRoom(currentRoom.id);
-  });
-  $("room-bar-more-btn").addEventListener("click", () => {
-    const sheet = $("room-more-sheet");
-    const willShow = sheet.classList.contains("hidden");
-    closeChatPanels();
-    if (willShow) { refreshRoomMoreSheet(); sheet.classList.remove("hidden"); }
   });
   $("coin-history-open-btn").addEventListener("click", openCoinHistory);
   $("coin-history-back-btn").addEventListener("click", closeCoinHistory);
@@ -36727,7 +37981,10 @@ function init() {
       const index = Number(cell.dataset.cgNine);
       if (cgNineMode === "swap") {
         if (cgNineSelected < 0) { cgNineSelected = index; renderBotGames(); }
-        else cardGameAction("swap", { a: cgNineSelected, b: index });
+        else if (cgNineSelected === index) {
+          cgNineSelected = -1; renderBotGames();
+        } else { const a = cgNineSelected; cgNineSelected = -1;
+          cardGameAction("swap", { a, b: index }); }
       } else cardGameAction(cgNineMode, { index });
       return;
     }
@@ -36894,7 +38151,7 @@ function init() {
   });
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn, #room-bar-more-btn"))
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn"))
       closeChatPanels();
   });
 
