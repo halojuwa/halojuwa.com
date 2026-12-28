@@ -1,17 +1,17 @@
-/* HeyChum service worker v25s.
+/* HeyChum service worker v25z.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v25s";
-const CACHE = "heychum-v25s-" +
+const HC_SW_VERSION = "v25z";
+const CACHE = "heychum-v25z-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261228v25s",
-  "styles.css?v=20261228v25s",
+  "app.js?v=20261228v25z",
+  "styles.css?v=20261228v25z",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -147,7 +147,7 @@ async function networkFirst(request, fallbackUrl, event) {
       }
       return fresh;
     }
-    if (fresh && fresh.status >= 500) throw new Error("server");
+    if (fresh && (fresh.status >= 500 || fresh.status === 404)) throw new Error("server"); // v25t deploy 404 -> cached shell
     return fresh;
   } catch (err) {
     const reqPath = new URL(request.url).pathname;
@@ -199,6 +199,7 @@ async function cacheFirst(request) {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+  if (req.headers.has("range")) return; // v25t: never cache 206 video
   const url = new URL(req.url);
   // Pinned Firebase compat SDK on gstatic: immutable, cache-first.
   if (url.hostname === "www.gstatic.com" &&
