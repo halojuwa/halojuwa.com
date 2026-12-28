@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25l";
+const HC_VERSION = "v25q";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -113,7 +113,12 @@ const GAME_DEFS = {
   dice:       { label: "🎲 Dice" },
   cricket:    { label: "🏏 Cricket Solo" },
   lucky:      { label: "🍀 Lucky Number" },
-  slot:       { label: "🎰 Slot" }
+  slot:       { label: "🎰 Slot" },
+  lantern:    { label: "🃏 Chum Chase" },
+  nine:       { label: "🔢 Chum Nine" },
+  relay:      { label: "🤝 Chum Relay" },
+  moon:       { label: "🌙 Chum Moon Market" },
+  crown:      { label: "👑 Chum Crown Clash" }
 };
 const ALL_GAME_KEYS = Object.keys(GAME_DEFS);
 // New personal rooms start with LowCard + Cricket Bot on
@@ -121,7 +126,8 @@ const ALL_GAME_KEYS = Object.keys(GAME_DEFS);
 const DEFAULT_ROOM_GAMES = {
   lowcard: true, cricketbot: true, dice: false,
   cricket: false, lucky: false, slot: false, ludo: false, gurkha: false,
-  patti: false
+  patti: false, lantern: false, nine: false,
+  relay: false, moon: false, crown: false
 };
 const COUNTRY_ROOMS = [
   { id: "nepal",     name: "Nepal",     icon: "🇳🇵", color: "#5b2333", kind: "country", desc: "Namaste! Nepali friends here" },
@@ -144,7 +150,12 @@ const GAME_ROOMS = [
   { id: "game-dice",           name: "Official Dice",           icon: "🎲", color: "#5b2a4a", kind: "game", game: "dice",       official: true, desc: "👑 Official · Dice only" },
   { id: "game-single-cricket", name: "Official Single Cricket", icon: "🏏", color: "#1e4634", kind: "game", game: "cricket",    official: true, desc: "👑 Official · Cricket Solo only" },
   { id: "game-slot",           name: "Official Slot",           icon: "🎰", color: "#5b2333", kind: "game", game: "slot",       official: true, desc: "👑 Official · Slot only" },
-  { id: "game-lucky",          name: "Official Lucky Number",   icon: "🍀", color: "#14532d", kind: "game", game: "lucky",      official: true, desc: "👑 Official · Lucky Number only" }
+  { id: "game-lucky",          name: "Official Lucky Number",   icon: "🍀", color: "#14532d", kind: "game", game: "lucky",      official: true, desc: "👑 Official · Lucky Number only" },
+  { id: "game-lantern",        name: "Official Chum Chase",  icon: "🃏", color: "#7c2d12", kind: "game", game: "lantern",    official: true, desc: "👑 Official · 🃏 Chum Chase only" },
+  { id: "game-nine",           name: "Official Chum Nine",  icon: "🔢", color: "#713f12", kind: "game", game: "nine",       official: true, desc: "👑 Official · 🔢 Chum Nine only" },
+  { id: "game-relay",          name: "Official Chum Relay",     icon: "🤝", color: "#134e4a", kind: "game", game: "relay",      official: true, desc: "👑 Official · 🤝 Chum Relay only" },
+  { id: "game-moon",           name: "Official Chum Moon Market",    icon: "🌙", color: "#312e81", kind: "game", game: "moon",       official: true, desc: "👑 Official · 🌙 Chum Moon Market only" },
+  { id: "game-crown",          name: "Official Chum Crown Clash",    icon: "👑", color: "#713f12", kind: "game", game: "crown",      official: true, desc: "👑 Official · Chum Crown Clash only · solo vs bots or team battle" }
 ];
 const SOLO_GAME_KEYS = ["dice", "cricket", "lucky", "slot"];
 const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
@@ -515,7 +526,9 @@ function profileEmailVerified(profile, verificationSince) {
     (profile.createdAt || 0) < verificationSince;
 }
 // Decide a referral reward. Returns {eligible, reason} where
-// reason: ok | no_code | invalid | self | referrer_unverified.
+// reason: ok | no_code | invalid | self | referrer_unverified
+// | banned (v25o: banned actor/referrer never pays, claim is
+// left unburned so an unban can still pay later).
 function referralDecision(opts) {
   const code = normalizeReferralCode(opts && opts.code);
   if (!code) return { eligible: false, reason: "no_code" };
@@ -524,6 +537,9 @@ function referralDecision(opts) {
   if (!opts.referrerUid) return { eligible: false, reason: "invalid" };
   if (opts.referrerUid === opts.uid)
     return { eligible: false, reason: "self" };
+  if (opts.actorBanned || (opts.referrerProfile &&
+      opts.referrerProfile.banned))
+    return { eligible: false, reason: "banned" };
   if (!profileEmailVerified(opts.referrerProfile, opts.verificationSince))
     return { eligible: false, reason: "referrer_unverified" };
   return { eligible: true, reason: "ok" };
@@ -800,6 +816,76 @@ function trailPendingPlan(pending, today) {
     else if (date === today) pendingToday += amount;
   }
   return { due, dueTotal, pendingToday, pendingTotal };
+}
+/* v25o trail claim: one durable claim per payout slice.
+   The claim (key + amount + breakdown snapshot) is stored in
+   the bucket BEFORE paying, so a retry reuses the same key
+   and can never double-pay; late accrual after the claim
+   stays in the bucket and the NEXT claim gets a new key
+   (bucket createdAt + sequence + amount), so a remainder is
+   never stuck behind an already-used date-only key.
+   Example: bucket 100 claimed+paid, late +50 arrives, next
+   claim pays the 50 with its own key. */
+function trailClaimForBucket(date, bucket, atTs) {
+  const b = bucket && typeof bucket === "object" ? bucket : {};
+  if (b.pendingClaim && b.pendingClaim.key &&
+      Number(b.pendingClaim.amount) > 0)
+    return b.pendingClaim;
+  const amount = Math.max(0, Math.floor(Number(b.amount) || 0));
+  const seq = (Math.floor(Number(b.claimSeq) || 0)) + 1;
+  const stamp = Math.floor(Number(b.createdAt) ||
+    Number(b.updatedAt) || Number(atTs) || 0);
+  const byUser = {};
+  Object.entries(b.byUser || {}).forEach(([uid, v]) => {
+    byUser[uid] = {
+      amount: Math.max(0, Math.floor(Number(v && v.amount) || 0)),
+      spending: Math.max(0, Math.floor(Number(v && v.spending) || 0)),
+      gift: Math.max(0, Math.floor(Number(v && v.gift) || 0)),
+      game: Math.max(0, Math.floor(Number(v && v.game) || 0)) };
+  });
+  return { key: "trail_payout_" + String(date).replace(/-/g, "") +
+      "_" + stamp + "_" + seq + "_" + amount,
+    amount, seq,
+    spending: Math.max(0, Math.floor(Number(b.spending) || 0)),
+    giftSpending: Math.max(0,
+      Math.floor(Number(b.giftSpending) || 0)),
+    gameSpending: Math.max(0,
+      Math.floor(Number(b.gameSpending) || 0)),
+    byUser, claimedAt: Number(atTs) || 0 };
+}
+// Subtract exactly the claimed slice (amount + breakdown)
+// from a bucket; late accrual (anything above the claim)
+// survives with its own breakdown. Returns null when empty.
+function trailBucketAfterClaim(bucket, claim) {
+  const b = bucket && typeof bucket === "object" ? bucket : {};
+  // Only the run holding this exact pendingClaim subtracts;
+  // a concurrent settler that already subtracted (claim
+  // cleared) must not subtract the remainder again.
+  if (!b.pendingClaim || !claim ||
+      b.pendingClaim.key !== claim.key) return bucket;
+  const sub = (cur, used) => Math.max(0,
+    Math.floor(Number(cur) || 0) -
+    Math.max(0, Math.floor(Number(used) || 0)));
+  const amount = sub(b.amount, claim && claim.amount);
+  if (amount <= 0) return null;
+  const byUser = {};
+  Object.entries(b.byUser || {}).forEach(([uid, v]) => {
+    const used = (claim && claim.byUser && claim.byUser[uid]) || {};
+    const row = { ...(v || {}),
+      amount: sub(v && v.amount, used.amount),
+      spending: sub(v && v.spending, used.spending),
+      gift: sub(v && v.gift, used.gift),
+      game: sub(v && v.game, used.game) };
+    if (row.amount > 0 || row.spending > 0) byUser[uid] = row;
+  });
+  const out = { ...b, amount,
+    spending: sub(b.spending, claim && claim.spending),
+    giftSpending: sub(b.giftSpending, claim && claim.giftSpending),
+    gameSpending: sub(b.gameSpending, claim && claim.gameSpending),
+    byUser, updatedAt: Math.floor(Number(b.updatedAt) || 0) };
+  if (b.pendingClaim && claim &&
+      b.pendingClaim.key === claim.key) delete out.pendingClaim;
+  return out;
 }
 // Lifetime trail earned from one tag: new tags track the exact
 // accrued amount (trailAccrued, 5% era + legacy base); tags from
@@ -1498,8 +1584,32 @@ function redEnvelopeGrabCheck(env, uid, atTs) {
   const claimed = Object.keys(env.grabs || {}).length;
   if (claimed >= (Number(env.count) || 0))
     return { ok: false, reason: "empty", claimed };
-  return { ok: true, reason: "", claimed,
-    amount: Number((env.shares || [])[claimed]) || 0 };
+  // v25o: no deterministic "next share" amount here. The grab
+  // transaction picks a RANDOM remaining share, so reading the
+  // envelope first cannot tell a grabber what they will get.
+  return { ok: true, reason: "", claimed, amount: 0 };
+}
+// v25o: shares not yet grabbed (multiset: each grab removes
+// one matching share). Sum(grabs) + sum(remaining) always
+// equals sum(shares) = netTotal, so coins are conserved.
+function redEnvelopeRemainingShares(env) {
+  const remaining = (env && Array.isArray(env.shares)
+    ? env.shares : []).map(v => Math.max(0,
+      Math.floor(Number(v) || 0)));
+  Object.values((env && env.grabs) || {}).forEach(g => {
+    const amt = Math.max(0, Math.floor(Number(g && g.amount) || 0));
+    const i = remaining.indexOf(amt);
+    if (i >= 0) remaining.splice(i, 1);
+  });
+  return remaining;
+}
+function redEnvelopePickShare(env, rand) {
+  const remaining = redEnvelopeRemainingShares(env);
+  if (!remaining.length) return { amount: 0, index: -1, remaining };
+  const random = typeof rand === "function" ? rand : Math.random;
+  const index = Math.min(remaining.length - 1,
+    Math.max(0, Math.floor(random() * remaining.length)));
+  return { amount: remaining[index], index, remaining };
 }
 function redEnvelopeUnclaimed(env) {
   const claimedTotal = Object.values(env && env.grabs || {})
@@ -1928,7 +2038,13 @@ function sellerTrusted(user) {
 }
 function sellerDirectorySort(sellers, favUids) {
   const favs = favUids || {};
+  const ready = u => {
+    const p = normalizeSellerProfile(u.sellerProfile);
+    return p.openForOrders && (Number(u.credits) || 0) >= 10000 ? 1 : 0;
+  };
   return [...(sellers || [])].sort((a, b) => {
+    const rdy = ready(b) - ready(a);
+    if (rdy) return rdy;
     const fa = favs[a.uid] ? 1 : 0, fb = favs[b.uid] ? 1 : 0;
     if (fa !== fb) return fb - fa;
     const oa = presenceOf(a) !== "offline" ? 1 : 0;
@@ -4331,7 +4447,8 @@ function setupFriendOnlineWatcher() {
    bet round (Patti: first bet of a round only). Won counts
    solo profit wins and bot/Patti winner payouts. */
 const GAME_STAT_KEYS = ["patti","gurkha","lowcard","cricketbot",
-  "ludo","dice","cricket","slot","lucky"];
+  "ludo","dice","cricket","slot","lucky",
+  "lantern","nine","relay","moon","crown"];
 function bumpGameStat(uid, gameKey, field) {
   if (!uid || !GAME_STAT_KEYS.includes(gameKey)) return;
   if (uid === myUid && me) {
@@ -4782,7 +4899,11 @@ async function payTrailCommission(spendAmount, kindLabel, actor) {
       mine.gift = (Number(mine.gift) || 0) + (isGift ? spend : 0);
       mine.game = (Number(mine.game) || 0) + (isGift ? 0 : spend);
       byUser[actorUid] = mine;
-      return { amount: (Number(b.amount) || 0) + commission,
+      // v25o: keep claimSeq/pendingClaim/createdAt — dropping
+      // them would lose the durable claim and could re-pay.
+      return { ...b,
+        createdAt: Number(b.createdAt) || now(),
+        amount: (Number(b.amount) || 0) + commission,
         spending: (Number(b.spending) || 0) + spend,
         giftSpending: (Number(b.giftSpending) || 0) +
           (isGift ? spend : 0),
@@ -4829,28 +4950,72 @@ async function settleTrailPending(uid) {
     const plan = trailPendingPlan(profile.trailPending, today);
     if (!plan.due.length) return 0;
     let paid = 0, counted = 0;
-    for (const { date, amount } of plan.due) {
-      if (amount <= 0) {
-        await db.ref("users/" + uid + "/trailPending/" + date)
-          .remove().catch(() => {});
+    for (const { date } of plan.due) {
+      // v25o: claim this bucket slice durably FIRST (unique
+      // key per claimed amount + breakdown snapshot). Late
+      // accrual after the claim remains for the next claim
+      // with a new key — never stuck, never double-paid.
+      const bucketRef = db.ref("users/" + uid +
+        "/trailPending/" + date);
+      await bucketRef.once("value").catch(() => null);
+      let claim = null;
+      const claimTx = await bucketRef.transaction(cur => {
+        if (!cur || typeof cur !== "object" ||
+            !(Number(cur.amount) > 0)) return cur;
+        claim = trailClaimForBucket(date, cur, now());
+        if (cur.pendingClaim &&
+            cur.pendingClaim.key === claim.key) return cur;
+        return { ...cur, claimSeq: claim.seq,
+          pendingClaim: claim };
+      }, null, false).catch(() => null);
+      const bucketNow = claimTx && claimTx.snapshot &&
+        claimTx.snapshot.exists() ? claimTx.snapshot.val() : null;
+      claim = (bucketNow && bucketNow.pendingClaim) || claim;
+      if (!bucketNow || !(Number(bucketNow.amount) > 0)) {
+        if (bucketNow && !(Number(bucketNow.amount) > 0) &&
+            !bucketNow.pendingClaim)
+          await bucketRef.remove().catch(() => {});
         continue;
       }
-      const key = "trail_payout_" + date.replace(/-/g, "");
-      const ok = await creditUserOnce(uid, amount, 0, key,
+      if (!claim || !(Number(claim.amount) > 0)) continue;
+      const amount = Math.floor(Number(claim.amount) || 0);
+      const key = claim.key;
+      // Legacy date-only key already paid this exact bucket
+      // (pre-v25o delete failed): do not pay again, just
+      // subtract the claimed slice below. A recreated bucket
+      // (updated after that payment) is new money and pays.
+      const legacyKey = "trail_payout_" + date.replace(/-/g, "");
+      let alreadyPaid = false;
+      if (!bucketNow.claimSeq || Number(bucketNow.claimSeq) <= 1) {
+        const legacySnap = await db.ref("users/" + uid +
+          "/botGameLedger/" + legacyKey).once("value")
+          .catch(() => null);
+        const legacy = legacySnap && legacySnap.exists()
+          ? legacySnap.val() : null;
+        if (legacy && !legacy.pending &&
+            Number(legacy.amount) === amount &&
+            Number(bucketNow.updatedAt || 0) <=
+              Number(legacy.ts || 0))
+          alreadyPaid = true;
+      }
+      const ok = alreadyPaid || await creditUserOnce(uid,
+        amount, 0, key,
         { type: "trail",
           label: "🏷️ Trail daily payout (5%) — " + date +
             " Nepal" });
-      if (!ok) continue; // bucket kept; retry later
-      paid += amount;
+      if (!ok) continue; // bucket + claim kept; retry later
+      if (!alreadyPaid) paid += amount;
       // v24n: counters increment only for the run that claims
       // this bucket's side effects — a retry after bucket-removal
       // failure must not double-count trailAllTime/points.
-      const fx = await claimLedgerKey(uid, key + "_fx",
-        { amount: 0, xp: 0 }).catch(() => "pending");
+      const fx = alreadyPaid ? "done"
+        : await claimLedgerKey(uid, key + "_fx",
+            { amount: 0, xp: 0 }).catch(() => "pending");
       if (fx === "claimed") {
         counted += amount;
         await finishLedgerKey(uid, key + "_fx");
       }
+      if (!alreadyPaid)
       await db.ref("users/" + uid + "/notifications/" + key).set({
         icon: "🏷️", title: "Trail payout received",
         body: "You received 🪙 " + fmtCredits(amount) +
@@ -4861,8 +5026,13 @@ async function settleTrailPending(uid) {
         fromAvatar: "🏷️", fromColor: "#2a3460" }).catch((err) =>
         hcLogWriteFailure("trail-notification",
           "users/" + uid + "/notifications/" + key, err));
-      await db.ref("users/" + uid + "/trailPending/" + date)
-        .remove().catch(() => {});
+      // v25o: subtract exactly the claimed amount AND its
+      // breakdown; late accrual survives with its breakdown.
+      // If this write fails, pendingClaim stays and the retry
+      // reuses the same key (credit already done, no re-pay).
+      await bucketRef.transaction(cur =>
+        trailBucketAfterClaim(cur, claim), null, false)
+        .catch(() => {});
     }
     if (counted > 0) {
       await db.ref("users/" + uid + "/trailAllTime")
@@ -5957,6 +6127,7 @@ async function doSignupInner() {
     }
     await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
     const cred = await auth.createUserWithEmailAndPassword(email, password);
+    clearPasswordFields(); // v25o auth success
     authAccountCreated = true;
     const uid = cred.user.uid;
     const profile = {
@@ -6162,6 +6333,7 @@ async function doLoginInner() {
         : firebase.auth.Auth.Persistence.SESSION;
       await auth.setPersistence(persistence);
       await auth.signInWithEmailAndPassword(username, password);
+      clearPasswordFields(); // v25o auth success
       retryEnterAppAfterLogin(); // v24s
     } catch (e) {
       authError("login-error", friendlyAuthError(e));
@@ -6186,6 +6358,7 @@ async function doLoginInner() {
     await auth.setPersistence(persistence);
     try {
       await auth.signInWithEmailAndPassword(email, password);
+      clearPasswordFields(); // v25o auth success
       retryEnterAppAfterLogin(); // v24s
     } catch (firstError) {
       // Owner-approved email change: if Firebase Auth already
@@ -6195,6 +6368,7 @@ async function doLoginInner() {
           pendingEmail.toLowerCase() === String(email || "").toLowerCase())
         throw firstError;
       await auth.signInWithEmailAndPassword(pendingEmail, password);
+      clearPasswordFields(); // v25o auth success
       retryEnterAppAfterLogin(); // v24s
     }
   } catch (e) {
@@ -6215,6 +6389,32 @@ const FORGOT_GENERIC_SUCCESS =
   "📧 If an account matches, a password reset link is on its way " +
   "to the email on that account. Open it to set a new password, " +
   "then sign in. Please check your spam / junk folder too.";
+/* v25o: clear every password/MPIN field after auth success
+   and on account switch/logout, including eye-toggled
+   fields currently type=text. A shared phone must never
+   keep the last password sitting in the DOM. */
+function clearPasswordFields() {
+  const ids = ["login-password", "su-password",
+    "settings-pending-email-password", "pending-email-password",
+    "mpin-password", "mpin-new", "mpin-confirm", "mpin-entry",
+    "tc-mpin"];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.value = ""; el.type = "password"; }
+  });
+  document.querySelectorAll('input[type="password"]')
+    .forEach(el => { el.value = ""; });
+  [["login-password-toggle"], ["su-password-toggle"]]
+    .forEach(([id]) => {
+      const btn = document.getElementById(id);
+      if (btn) {
+        btn.textContent = "👁️";
+        btn.setAttribute("aria-label", "Show password");
+        btn.setAttribute("aria-pressed", "false");
+        btn.title = "Show password";
+      }
+    });
+}
 function togglePasswordVisibility(inputId, btn) {
   const input = $(inputId);
   if (!input || !btn) return;
@@ -6507,6 +6707,7 @@ async function enterApp(user) {
   // out), this entry aborts before touching myUid/me/UI.
   if (!user || !auth.currentUser ||
       auth.currentUser.uid !== user.uid) return;
+  clearPasswordFields(); // v25o auth success / switch
   hideThemeToast(); // login/auto theme is silent, never a toast
   const gen = ++enterAppGen;
   const enterUid = user.uid;
@@ -6678,13 +6879,14 @@ async function enterApp(user) {
   if (staleEnter()) return;
   verifyUser = null;
   bannedHandling = false;
-  await loadCoinControl().catch(() => {});
+  const coinControlReady = loadCoinControl().catch(() => {});
   if (staleEnter()) return;
   // v24g: migrate legacy readable MPIN hash on login, not only
   // when MPIN is first used.
   loadMpinRecord().catch(() => {});
   // Coins only: merge any legacy selling stock into credits once.
-  await mergeStockIntoCoins(myUid, me).catch(() => {});
+  await Promise.all([coinControlReady,
+    mergeStockIntoCoins(myUid, me).catch(() => {})]); // v25o parallel
   // Referral reward pays out once the new user is email-verified
   // (this point is past the verification gate). Fire-and-forget:
   // idempotent via users/{uid}/referralRewardClaimed.
@@ -6819,6 +7021,7 @@ async function enterApp(user) {
   processPendingGiftRewards().catch(() => {});
   processPendingCoinCredits().catch(() => {});
   recoverPendingSolo().catch(() => {});
+  recoverSpinClaim().catch(() => {}); // v25o recorded prize
   sweepEndedContests().catch(() => {});
   settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
   // 24h expiry sweep for role applications + coin requests
@@ -6834,6 +7037,7 @@ async function enterApp(user) {
     processPendingGiftRewards().catch(() => {});
     processPendingCoinCredits().catch(() => {});
     recoverPendingSolo().catch(() => {});
+    recoverSpinClaim().catch(() => {});
     sweepEndedContests().catch(() => {});
     refreshRoomContestOverlay().catch(() => {});
     settleTrailPending(myUid).catch(() => {});
@@ -6843,6 +7047,7 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  modalUser = null; // v25o shared device
   hideThemeToast();
   stopRewardHeartbeat(); // v25h: no active minutes after logout
   rewardsUsers = null; rewardsLoadedAt = 0; rewardsToken++;
@@ -6940,7 +7145,8 @@ function leaveApp() {
     try { multiIpAccountsRef.off(); } catch(e){} multiIpAccountsRef = null;
   }
   if (typeof clearMpinSession === "function") clearMpinSession();
-  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-new","mpin-confirm","mpin-answer","mpin-entry","mpin-forgot-answer","pending-email-password","settings-pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  ["login-password","su-password","su-email","forgot-identifier","tc-mpin","mpin-new","mpin-confirm","mpin-answer","mpin-entry","mpin-forgot-answer","mpin-password","pending-email-password","settings-pending-email-password"].forEach(id=>{const el=$(id);if(el){el.value="";if(el.type==="text"&&id.includes("password"))el.type="password";}});
+  clearPasswordFields(); // v25o switch/logout
   { const eb = $("mpin-email-btn"); if (eb) eb.href = "#"; }
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
   document.body.classList.remove("app-open");
@@ -7772,13 +7978,27 @@ function busyNowItems(rooms, counts, contests, atTs) {
     count: Number((counts || {})[r.id]) || 0 }))
     .filter(x => x.count > 0)
     .sort((x, y) => y.count - x.count).slice(0, 5);
-  const live = (contests || []).filter(c => c &&
-    contestPhase(c, at) === "live" &&
+  const visible = (contests || []).filter(c => c &&
     contestVisibleTo(c, myUid, me && me.role));
-  const items = [];
-  if (live.length) items.push({ kind: "contest", id: live[0].id || "", icon: "🏆",
-    title: live[0].title || "Contest", count: live.length,
-    sub: live.length + " live" });
+  const live = visible.filter(c => contestPhase(c, at) === "live");
+  const items = live.slice(0, 2).map(c => ({ kind: "contest",
+    id: c.id || "", icon: "🏆", title: c.title || "Contest",
+    count: 1, sub: "● Live" + (c.roomName ? " · " + c.roomName : "") +
+      (c.createdByName ? " · by " + c.createdByName : "") }));
+  // v25o: next contest starting today (Nepal date) on Home.
+  const nextToday = visible
+    .filter(c => contestPhase(c, at) === "upcoming" &&
+      normalizeEventTs(c.startsAt) > at &&
+      nepalDateStr(normalizeEventTs(c.startsAt)) === nepalDateStr(at))
+    .sort((a, b) => normalizeEventTs(a.startsAt) -
+      normalizeEventTs(b.startsAt))[0];
+  if (nextToday) items.push({ kind: "contest", id: nextToday.id || "",
+    icon: "🕐", title: nextToday.title || "Contest", count: 0,
+    sub: "Today " + new Intl.DateTimeFormat("en-GB",
+      { timeZone: "Asia/Kathmandu", hour: "numeric",
+        minute: "2-digit" }).format(normalizeEventTs(nextToday.startsAt)) +
+      " Nepal" + (nextToday.roomName ? " · " + nextToday.roomName : "") +
+      (nextToday.createdByName ? " · by " + nextToday.createdByName : "") });
   return items.concat(roomItems);
 }
 let busyNowSig = "";
@@ -7799,7 +8019,7 @@ function renderBusyNow() {
     list.innerHTML = '<button type="button" class="busy-chip" data-busy-rooms="1">💬 Open Rooms — be first in</button>';
   } else {
     list.innerHTML = items.map(x => x.kind === "contest"
-      ? `<button type="button" class="busy-chip busy-live" data-busy-contest="${esc(x.id || "")}"><span class="busy-title">🏆 ${esc(x.title)}</span> <b>● ${esc(x.sub)}</b></button>`
+      ? `<button type="button" class="busy-chip busy-live" data-busy-contest="${esc(x.id || "")}"><span class="busy-title">${esc(x.icon)} ${esc(x.title)}</span> <b>${esc(x.sub)}</b></button>`
       : `<button type="button" class="busy-chip" data-busy-room="${esc(x.id)}"><span class="busy-title">${esc(x.icon)} ${esc(x.title)}</span> <b>${x.count} online</b></button>`
     ).join("");
   }
@@ -7808,8 +8028,8 @@ function renderBusyNow() {
       const room = allRooms.find(r => r.id === b.dataset.busyRoom);
       if (room) openRoom(room);
     }));
-  const cb = list.querySelector("[data-busy-contest]");
-  if (cb) cb.addEventListener("click", () => { if (cb.dataset.busyContest) openContestById(cb.dataset.busyContest); else showView("contests"); });
+  list.querySelectorAll("[data-busy-contest]").forEach(cb =>
+    cb.addEventListener("click", () => { if (cb.dataset.busyContest) openContestById(cb.dataset.busyContest); else showView("contests"); }));
   const rb = list.querySelector("[data-busy-rooms]");
   if (rb) rb.addEventListener("click", () => showView("chatrooms"));
   list.scrollLeft = keepScroll;
@@ -7852,7 +8072,9 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     items.push({ kind: "contest", id: c.id || "", icon: "🏆", live: phase === "live",
       title: c.title || "Contest",
       ts: phase === "live" ? (normalizeEventTs(c.endsAt) || at) : (normalizeEventTs(c.startsAt) || at),
-      sub: (phase === "live" ? "Ends" : "Starts") + " · 🪙 " +
+      sub: (c.roomName ? "💬 " + c.roomName + " · " : "") +
+        (c.createdByName ? "by " + c.createdByName + " · " : "") +
+        (phase === "live" ? "Ends" : "Starts") + " · 🪙 " +
         fmtCredits(contestPrizePool(c)) + " prize pool" });
   });
   (lucky || []).forEach(d => {
@@ -7876,8 +8098,8 @@ function buildEventItems(contests, lucky, announcements, atTs) {
     : x.live ? 1 : 2;
   // v24m: single sort key per item (transitive); announcements
   // newest-first inside their own rank via negated ts key.
-  const groupRank = x => ({ "Recent": 0, "Today": 1,
-    "Tomorrow": 2, "This week": 3, "Later": 4 })[eventDayGroup(x.ts, at)] ?? 5;
+  const groupRank = x => ({ "Today": 0, "Tomorrow": 1,
+    "This week": 2, "Later": 3, "Recent": 4 })[eventDayGroup(x.ts, at)] ?? 5;
   const key = x => [rank(x), groupRank(x),
     x.kind === "announcement" ? -x.ts : x.ts];
   return items.sort((x, y) => {
@@ -8831,6 +9053,17 @@ function rewardNoteInteraction() {
   rewardHeartbeatTickAt = Date.now();
   rewardHeartbeatTick();
 }
+/* v25o: re-read pauseBonuses fresh from DB immediately
+   before a House Bank Rewards payment. The live listener
+   can lag an Owner pause toggle; a failed read fails
+   closed (claim stays Pending, pays after unpause). */
+async function freshRewardsPaused() {
+  const snap = await db.ref("appSettings/coinControl")
+    .once("value").catch(() => null);
+  if (!snap) return true;
+  applyCoinControl(snap.exists() ? snap.val() : null);
+  return !!coinControl.pauseBonuses;
+}
 /* Pay one Rewards amount from House Bank, never mint.
    Order matters: (1) debit House Bank with an idempotent
    key (requireEnough — insufficient balance queues the
@@ -8949,6 +9182,21 @@ async function claimRewardMission(id, dateOverride, opts) {
     }
     if (uid !== myUid || !me ||
         !rewardMissionClaimAllowedRole(me.role)) return false;
+    // v25m: fresh role/ban check immediately before House payment.
+    const freshClaimer = await db.ref("users/" + uid)
+      .once("value").catch(() => null);
+    const freshProfile = freshClaimer && freshClaimer.exists()
+      ? freshClaimer.val() || {} : null;
+    if (!freshProfile || freshProfile.banned ||
+        !rewardMissionClaimAllowedRole(freshProfile.role)) return false;
+    // v25o: pause rechecked fresh immediately before payment.
+    if (await freshRewardsPaused()) {
+      if (!(opts && opts.auto) && uid === myUid)
+        toast("⏸️ Bonuses paused — your claim is Pending " +
+          "and will pay after Owner unpauses (within 7 days).");
+      return false;
+    }
+    if (uid !== myUid) return false;
     const key = "reward_mission_" + date.replace(/-/g, "") +
       "_" + id + "_" + uid;
     const result = await payRewardFromHouseBank(uid, mission.coins,
@@ -9424,6 +9672,10 @@ async function settleRewardBoards(force) {
         for (const w of winners) {
           if (actorUid !== myUid || coinControl.pauseBonuses)
             return; // v25i: stop; status stays "paying"
+          // v25o: fresh pause recheck before EACH winner's
+          // House Bank payment, not only the cached flag.
+          if (await freshRewardsPaused()) return;
+          if (actorUid !== myUid) return;
           const result = await payRewardFromHouseBank(w.uid,
             w.prize,
             "reward_board_" + info.id + "_" + w.rank + "_" + w.uid,
@@ -10355,7 +10607,7 @@ function renderMe() {
   if (typeof updateBalanceDisplays === "function") updateBalanceDisplays();
   $("me-xp-fill").style.width = xpProgress(me.xp) + "%";
   const spinBtn = $("spin-open-btn");
-  spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin Rewards";
+  if (spinBtn) spinBtn.textContent = me.lastSpin === todayStr() ? "🎡 Spin used ✓" : "🎡 Daily Spin Rewards";
   // Panels live in the ☰ menu only (no doubles on profile);
   // still force-close a panel if the role behind it was lost.
   if (!canEditUsers()) $("admin-modal").classList.add("hidden");
@@ -10642,7 +10894,7 @@ function filterMenuSearch() {
     }
   }
   [["menu-user-card", "profile my account user level friends notifications rooms"],
-   ["menu-coin-card", "coins balance buy store wallet transfer vip lucky gift send"],
+   ["menu-coin-card", "coins balance buy seller store wallet transfer vip lucky gift send"],
    ["menu-status-row", "status online busy away offline"]]
     .forEach(([id, words]) => {
       const el = $(id); if (!el) return;
@@ -10665,7 +10917,7 @@ function filterMenuSearch() {
      () => { storeTab = "gifts"; walletReturnView = "menu";
        openStore(true); }],
     [["transfer"], "💸 Transfer coins ›",
-     () => openTransfer()], // v24r direct
+     () => openTransferCoins()], // v25o: general sheet, no stale prefill
     [["friends","friend"], "🤝 Open Friends ›",
      () => showView("friends")],
     [["notifications","notification"], "🔔 Open Notifications ›",
@@ -11181,6 +11433,15 @@ async function saveAdBannerInner() {
   }
   let contactUid = "", contactUsername =
     $("ad-contact").value.trim().replace(/^@/, "").slice(0, 30);
+  // v25m: booking banner contact is advertiser; editing it must
+  // not demand Owner/Staff contact or lose tap-to-PM advertiser.
+  let adExistingForContact = adBannerItems.find(b => b.id === adEditingId);
+  if (adEditingId) {
+    const freshContactAd = await db.ref("adBanners/" + adEditingId)
+      .once("value").catch(() => null);
+    if (freshContactAd && freshContactAd.exists())
+      adExistingForContact = { id: adEditingId, ...freshContactAd.val() };
+  }
   if (contactUsername) {
     try {
       const s = await db.ref("usernames/" +
@@ -11190,7 +11451,12 @@ async function saveAdBannerInner() {
         const roleSnap = await db.ref("users/" + contactUid + "/role")
           .once("value").catch(() => null);
         const role = roleSnap && roleSnap.exists() ? roleSnap.val() : "";
-        if (!["founder", "staff"].includes(role)) {
+        const keepAdvertiserContact = adExistingForContact &&
+          adExistingForContact.bookingId &&
+          adExistingForContact.advertiserUid &&
+          contactUid === adExistingForContact.advertiserUid;
+        if (!keepAdvertiserContact &&
+            !["founder", "staff"].includes(role)) {
           toast("Advertise contact must be Owner or Staff only 📣");
           return;
         }
@@ -11779,6 +12045,16 @@ async function approveAdBooking(id) {
         ? "Another Owner/Staff is approving this booking 📣"
         : "Booking already decided 📥");
     b = claim.current || { ...b, status: "approving" };
+    // v25o: advertiser + actor rechecked immediately before
+    // the banner goes live (ban/team change during claim).
+    const advertiserStillOk = async () => {
+      if (actorUid !== myUid || !canManageAds()) return false;
+      const s2 = await db.ref("users/" + b.uid).once("value")
+        .catch(() => null);
+      const a2 = s2 && s2.exists() ? s2.val() : null;
+      return !!(a2 && !a2.banned &&
+        !["admin", "staff", "founder"].includes(a2.role || ""));
+    };
     const claimStillMine = async () => {
       const cur = await db.ref("adBookings/" + id).once("value")
         .catch(() => null);
@@ -11809,6 +12085,12 @@ async function approveAdBooking(id) {
         return toast("Banner exists but is expired/hidden — " +
           "create a new booking 📣");
       }
+      if (!(await advertiserStillOk())) {
+        await rollbackAdBanner(id, null);
+        await releaseAdClaim(id, actorUid);
+        return toast("Advertiser is banned or team now — " +
+          "banner not approved 📣");
+      }
       if (!(await finalize())) {
         if (!(await claimStillMine()))
           await rollbackAdBanner(id, actorUid);
@@ -11821,9 +12103,15 @@ async function approveAdBooking(id) {
         await releaseAdClaim(id, actorUid);
         return toast("Banner time finished — create a new booking 📣");
       }
-      // Recheck claim immediately before creating the banner.
+      // Recheck claim + advertiser immediately before
+      // creating the banner (v25o).
       if (!(await claimStillMine()))
         return toast("Booking changed — banner not created 📥");
+      if (!(await advertiserStillOk())) {
+        await releaseAdClaim(id, actorUid);
+        return toast("Advertiser is banned or team now — " +
+          "banner not created 📣");
+      }
       const startsAt = savedStart || serverNow();
       const banner = {
         title: String(b.title || "").slice(0, 80),
@@ -11860,8 +12148,10 @@ async function approveAdBooking(id) {
           return toast("Approved — banner create retry needed 📣");
         }
       }
-      // Recheck after create: claim lost -> rollback banner.
-      if (!(await claimStillMine())) {
+      // Recheck after create: claim lost or advertiser now
+      // banned/team -> rollback banner (v25o).
+      if (!(await claimStillMine()) ||
+          !(await advertiserStillOk())) {
         await rollbackAdBanner(id, actorUid);
         return toast("Booking changed — banner rolled back 📥");
       }
@@ -13326,12 +13616,17 @@ async function buyVip(tierKey, btn) {
 }
 async function claimVipDaily() {
   if (!me || vipBusy || me.banned) return; // v24l banned check
+  // v25o: capture the actor BEFORE any await; an account
+  // switch during time-sync must abort, never claim for
+  // the next account.
+  const vipUid = myUid, vipMe = me;
   // v24n: same Nepal server-date gate as Spin/Streak/Poll —
   // a skewed phone clock must not claim tomorrow's key today.
   if (!(await waitServerOffset(3000)))
     return toast("⭐ Syncing time — try again in a second");
-  if (!me || vipBusy || me.banned) return;
-  const plan = vipDailyClaimPlan(me, coinControl, now());
+  if (vipUid !== myUid || me !== vipMe || vipBusy || me.banned)
+    return;
+  const plan = vipDailyClaimPlan(vipMe, coinControl, now());
   if (!plan.ok) {
     toast(plan.reason === "claimed"
       ? "✓ VIP daily coins already claimed today"
@@ -13344,19 +13639,25 @@ async function claimVipDaily() {
   try {
     // v21g: idempotent ledger credit (one per Nepal day + tier),
     // then claim-date child fields. Retry cannot double-pay.
-    const ok = await creditUserOnce(myUid, plan.amount, 0,
+    const ok = await creditUserOnce(vipUid, plan.amount, 0,
       plan.ledgerKey || ("vip_daily_" + plan.today),
       { type: "vip_daily",
         label: "⭐ Star VIP daily coins (" +
           VIP_TIERS[plan.vip.tier].label + ")" +
           (plan.reason === "upgrade_difference"
             ? " — upgrade difference" : "") });
-    if (!ok) return toast("Could not claim VIP coins. Try again.");
-    await db.ref("users/" + myUid).update({
+    if (!ok) {
+      if (vipUid === myUid)
+        toast("Could not claim VIP coins. Try again.");
+      return;
+    }
+    await db.ref("users/" + vipUid).update({
       vipDailyClaimDate: plan.today,
       vipDailyClaimTier: plan.vip.tier }).catch(() => {});
-    const fresh = await db.ref("users/" + myUid + "/credits")
+    if (vipUid !== myUid || !me) return; // paid actor only
+    const fresh = await db.ref("users/" + vipUid + "/credits")
       .once("value").catch(() => null);
+    if (vipUid !== myUid || !me) return;
     if (fresh) me.credits = Number(fresh.val()) || 0;
     me.vipDailyClaimDate = plan.today;
     me.vipDailyClaimTier = plan.vip.tier;
@@ -13365,9 +13666,11 @@ async function claimVipDaily() {
         ? " (upgrade difference)" : "") + " 🎉");
     renderMe();
   } catch (e) {
-    toast("Could not claim VIP coins. Try again.");
+    if (vipUid === myUid)
+      toast("Could not claim VIP coins. Try again.");
   } finally {
-    vipBusy = false; renderVip();
+    vipBusy = false;
+    if (vipUid === myUid) renderVip();
   }
 }
 function openLuckyDraw(returnView) {
@@ -14773,43 +15076,45 @@ async function grabRedEnvelope(envId) {
   if (!me || !ensureNotBanned() ||
       !redEnvelopeRoleAllowed(me.role) ||
       !envId || redEnvelopeBusy) return;
+  const grabUid = myUid, grabName = me.username; // v25o capture
   redEnvelopeBusy = true;
   try {
     const snap = await db.ref("redEnvelopes/" + envId).once("value");
     if (!snap.exists()) return toast("🧧 Envelope not found.");
     const before = snap.val();
     // v24n: blocked sender/grabber pair cannot grab.
-    if (before.senderUid && before.senderUid !== myUid &&
+    if (before.senderUid && before.senderUid !== grabUid &&
         blockedByMe(before.senderUid))
       return toast("🧧 Envelope not available.");
-    if (before.senderUid && before.senderUid !== myUid &&
+    if (before.senderUid && before.senderUid !== grabUid &&
         await theyBlockedMe(before.senderUid, null))
       return toast("🧧 Envelope not available.");
+    if (grabUid !== myUid) return; // switch: abort grab
     // v24j: PM envelope only for its receiver; room envelope
     // only while in that room (open tab counts).
     const ctx = before.context || {};
-    if (ctx.kind === "pm" && ctx.uid && ctx.uid !== myUid &&
-        before.senderUid !== myUid)
+    if (ctx.kind === "pm" && ctx.uid && ctx.uid !== grabUid &&
+        before.senderUid !== grabUid)
       return toast("🧧 This envelope is for someone else.");
     if (ctx.kind === "room" && ctx.roomId &&
         !(currentRoom && currentRoom.id === ctx.roomId) &&
         !chatTabs.some(t => t && t.kind === "room" &&
           t.room && t.room.id === ctx.roomId))
       return toast("🧧 Join that room to grab this envelope.");
-    const check = redEnvelopeGrabCheck(before, myUid, now());
+    const check = redEnvelopeGrabCheck(before, grabUid, now());
     if (!check.ok) {
       if (check.reason === "expired")
         await settleExpiredRedEnvelope(envId).catch(() => {});
       if (check.reason === "grabbed") {
         const amt = Number(check.amount) || 0;
-        if (amt > 0 && !(await creditUserOnce(myUid, amt, 0,
-            "red_grab_" + envId + "_" + myUid,
+        if (amt > 0 && !(await creditUserOnce(grabUid, amt, 0,
+            "red_grab_" + envId + "_" + grabUid,
             { type: "red_envelope_grab",
               label: "🧧 Red Envelope grabbed from " +
                 (before.senderName || "friend") })))
-          await queuePendingCoinCredit(myUid, {
-            id: "red_grab_" + envId + "_" + myUid,
-            ledgerKey: "red_grab_" + envId + "_" + myUid,
+          await queuePendingCoinCredit(grabUid, {
+            id: "red_grab_" + envId + "_" + grabUid,
+            ledgerKey: "red_grab_" + envId + "_" + grabUid,
             amount: amt,
             history: { type: "red_envelope_grab",
               label: "🧧 Red Envelope grabbed" }, ts: now() });
@@ -14826,14 +15131,20 @@ async function grabRedEnvelope(envId) {
     // luckyTransaction = applyLocally=false: with the default
     // local apply an uncached envelope first reads as null and
     // the grab aborted (same bug class as Lucky ticket buy).
+    if (grabUid !== myUid) return;
     const tx = await luckyTransaction(
       db.ref("redEnvelopes/" + envId), cur => {
       if (!cur || typeof cur !== "object") return undefined;
-      const c = redEnvelopeGrabCheck(cur, myUid, now());
+      const c = redEnvelopeGrabCheck(cur, grabUid, now());
       if (!c.ok) return undefined;
+      // v25o: pick a RANDOM remaining share inside the
+      // transaction — not the deterministic next share.
+      // Amounts conserved: grabs + remaining = netTotal.
+      const pick = redEnvelopePickShare(cur);
+      if (!(pick.amount > 0)) return undefined;
       const next = { ...cur, grabs: { ...(cur.grabs || {}) } };
-      next.grabs[myUid] = { amount: c.amount, username: me.username,
-        ts: now() };
+      next.grabs[grabUid] = { amount: pick.amount,
+        username: grabName, ts: now() };
       if (Object.keys(next.grabs).length >= cur.count)
         next.status = "empty";
       return next;
@@ -14843,7 +15154,7 @@ async function grabRedEnvelope(envId) {
     const committedEnv = tx.committed && tx.snapshot &&
       tx.snapshot.exists() ? tx.snapshot.val() : null;
     const myGrab = committedEnv && committedEnv.grabs &&
-      committedEnv.grabs[myUid];
+      committedEnv.grabs[grabUid];
     const grabbed = myGrab ? { amount: Number(myGrab.amount) || 0,
       senderUid: committedEnv.senderUid,
       senderName: committedEnv.senderName,
@@ -14853,29 +15164,33 @@ async function grabRedEnvelope(envId) {
       refreshRedEnvelopeCard(envId);
       return;
     }
-    const grabCredited = await creditUserOnce(myUid, grabbed.amount, 0,
-      "red_grab_" + envId + "_" + myUid,
+    const grabCredited = await creditUserOnce(grabUid, grabbed.amount, 0,
+      "red_grab_" + envId + "_" + grabUid,
       { type: "red_envelope_grab",
         label: "🧧 Red Envelope grabbed from " + grabbed.senderName });
     if (!grabCredited)
-      await queuePendingCoinCredit(myUid, {
-        id: "red_grab_" + envId + "_" + myUid,
-        ledgerKey: "red_grab_" + envId + "_" + myUid,
+      await queuePendingCoinCredit(grabUid, {
+        id: "red_grab_" + envId + "_" + grabUid,
+        ledgerKey: "red_grab_" + envId + "_" + grabUid,
         amount: grabbed.amount,
         history: { type: "red_envelope_grab",
           label: "🧧 Red Envelope grabbed from " + grabbed.senderName },
         ts: now() });
-    const fresh = await db.ref("users/" + myUid + "/credits")
-      .once("value").catch(() => null);
-    if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
-    showRedEnvelopeAnimation("🎉 You grabbed 🪙 " +
-      fmtCredits(grabbed.amount) + "!");
-    toast("🧧 You grabbed 🪙 " + fmtCredits(grabbed.amount) + " 🎉", 4500);
     notifyUser(grabbed.senderUid, "🧧", "Envelope grabbed",
-      me.username + " grabbed 🪙 " + fmtCredits(grabbed.amount) +
+      grabName + " grabbed 🪙 " + fmtCredits(grabbed.amount) +
       " from your Red Envelope.", "red_envelope_grab",
       { amount: grabbed.amount }).catch(() => {});
-    renderMe();
+    if (grabUid === myUid && me) {
+      const fresh = await db.ref("users/" + grabUid + "/credits")
+        .once("value").catch(() => null);
+      if (grabUid === myUid && me && fresh && fresh.exists())
+        me.credits = Number(fresh.val()) || 0;
+      showRedEnvelopeAnimation("🎉 You grabbed 🪙 " +
+        fmtCredits(grabbed.amount) + "!");
+      toast("🧧 You grabbed 🪙 " + fmtCredits(grabbed.amount) +
+        " 🎉", 4500);
+      renderMe();
+    }
     refreshRedEnvelopeCard(envId);
     renderRedEnvelopePins();
   } catch (e) {
@@ -15966,17 +16281,25 @@ function soloMaxBetForHouseBank(game, balance) {
    {referrerUid, referrerName, username, ts, rewarded}. */
 async function maybeClaimReferralReward(user) {
   if (!me || !myUid || me.referralRewardClaimed) return;
+  // v25o: capture actor; switch during any await aborts
+  // before paying or marking claimed for the next account.
+  const actorUid = myUid, actorMe = me;
+  const actorName = me.username || "";
+  if (me.banned) return; // banned: no pay, claim not burned
   if (coinControl.pauseBonuses) return; // retry after Owner unpauses
+  // v25o: bonus 0 must not burn the claim (a 0-coin ledger
+  // key would also block a later real amount).
+  if (!(Number(coinControl.referralBonus) > 0)) return;
   // No retroactive rewards: only accounts created with this system.
-  if ((me.createdAt || 0) < REFERRAL_SINCE) return;
+  if ((actorMe.createdAt || 0) < REFERRAL_SINCE) return;
   // New user must have verified their email first.
   if (!(user && user.emailVerified)) return; // Auth proof only
-  const code = normalizeReferralCode(me.referral);
+  const code = normalizeReferralCode(actorMe.referral);
   if (!code) return;
   // Resolve referrer (signup record first, else usernames lookup).
   let referrerUid = "", referrerName = code, record = null;
   try {
-    const recSnap = await db.ref("referrals/" + myUid).once("value");
+    const recSnap = await db.ref("referrals/" + actorUid).once("value");
     if (recSnap.exists()) {
       record = recSnap.val();
       referrerUid = record.referrerUid || "";
@@ -15988,8 +16311,9 @@ async function maybeClaimReferralReward(user) {
       if (nameSnap.exists()) referrerUid = nameSnap.val().uid || "";
     }
   } catch (e) { return; /* retry next login */ }
+  if (actorUid !== myUid || me !== actorMe) return;
   let referrerProfile = null;
-  if (referrerUid && referrerUid !== myUid) {
+  if (referrerUid && referrerUid !== actorUid) {
     try {
       const pSnap = await db.ref("users/" + referrerUid).once("value");
       referrerProfile = pSnap.exists() ? pSnap.val() : null;
@@ -15997,64 +16321,70 @@ async function maybeClaimReferralReward(user) {
         referrerName = referrerProfile.username;
     } catch (e) { return; /* retry next login */ }
   }
+  if (actorUid !== myUid || me !== actorMe || me.banned) return;
   const decision = referralDecision({
-    code, username: me.username, uid: myUid, referrerUid,
-    referrerProfile, verificationSince: EMAIL_VERIFICATION_SINCE
+    code, username: actorName, uid: actorUid, referrerUid,
+    referrerProfile, verificationSince: EMAIL_VERIFICATION_SINCE,
+    actorBanned: !!actorMe.banned
   });
   if (!decision.eligible) {
     // Invalid/self code can never pay: mark claimed so we stop
     // re-checking. Referrer not verified yet: leave unclaimed so
     // a later login pays out once they verify.
     if (decision.reason === "invalid" || decision.reason === "self") {
-      me.referralRewardClaimed = true;
-      db.ref("users/" + myUid + "/referralRewardClaimed").set(true)
+      if (actorUid === myUid && me)
+        me.referralRewardClaimed = true;
+      db.ref("users/" + actorUid + "/referralRewardClaimed").set(true)
         .catch(() => {});
     }
     return;
   }
+  if (actorUid !== myUid || me !== actorMe || me.banned) return;
   // Idempotent claim: exactly one tab/login wins the flag, so the
   // +20,000s can never pay twice.
-  const amount = coinControl.referralBonus;
-  const mineOk = await creditUserOnce(myUid, amount, 0,
-    "referral_self_" + myUid, { type: "referral",
+  const amount = Number(coinControl.referralBonus) || 0;
+  if (!(amount > 0)) return; // v25o: never burn on 0
+  const mineOk = await creditUserOnce(actorUid, amount, 0,
+    "referral_self_" + actorUid, { type: "referral",
       label: "🎁 Referral bonus — invited by " + referrerName });
   const theirsOk = await creditUserOnce(referrerUid, amount, 0,
-    "referral_ref_" + myUid, { type: "referral",
-      label: "🎁 Referral reward — " + me.username + " joined" });
+    "referral_ref_" + actorUid, { type: "referral",
+      label: "🎁 Referral reward — " + actorName + " joined" });
   if (!mineOk || !theirsOk) return; // retry next login, no double-pay
-  me.referralRewardClaimed = true;
-  await db.ref("users/" + myUid + "/referralRewardClaimed").set(true)
+  if (actorUid === myUid && me) me.referralRewardClaimed = true;
+  await db.ref("users/" + actorUid + "/referralRewardClaimed").set(true)
     .catch(() => {});
-  await db.ref("referrals/" + myUid).update({
-    referrerUid, referrerName, username: me.username,
+  await db.ref("referrals/" + actorUid).update({
+    referrerUid, referrerName, username: actorName,
     ts: (record && record.ts) || now(), rewarded: true, rewardedAt: now()
   }).catch(() => {});
   // v24n: side effects (invite points, notifications, toast)
   // run only for the run that claims them — if the claimed-flag
   // write failed, later logins must not repeat them.
   const sideFx = await claimLedgerKey(referrerUid,
-    "referral_side_" + myUid, { amount: 0, xp: 0 })
+    "referral_side_" + actorUid, { amount: 0, xp: 0 })
     .catch(() => "pending");
   if (sideFx !== "claimed") return;
-  await finishLedgerKey(referrerUid, "referral_side_" + myUid);
+  await finishLedgerKey(referrerUid, "referral_side_" + actorUid);
   // Notifications both sides (notifyUser skips self, so push mine
   // directly).
-  db.ref("users/" + myUid + "/notifications").push({
+  db.ref("users/" + actorUid + "/notifications").push({
     icon: "🎁", title: "Referral bonus +" + fmtCredits(amount),
     body: "You and " + referrerName + " both got 🪙 " +
       fmtCredits(amount) + " credits. Invite friends to earn more!",
     ts: now(), read: false, type: "referral", amount,
     fromUid: referrerUid, fromName: referrerName
   }).catch((err) => hcLogWriteFailure("referral-notification",
-    "users/" + myUid + "/notifications", err));
+    "users/" + actorUid + "/notifications", err));
   awardCycleTask(referrerUid, "invitesVerified", 1);
   notifyUser(referrerUid, "🎁",
     "Referral reward +" + fmtCredits(amount),
-    me.username + " joined with your code and verified email — " +
+    actorName + " joined with your code and verified email — " +
     "you got 🪙 " + fmtCredits(amount) + " credits!", "referral",
     { amount });
-  toast("🎁 Referral bonus! +🪙 " + fmtCredits(amount) +
-    " credits — you and " + referrerName + " both earned.", 4500);
+  if (actorUid === myUid)
+    toast("🎁 Referral bonus! +🪙 " + fmtCredits(amount) +
+      " credits — you and " + referrerName + " both earned.", 4500);
 }
 function openReferral() {
   if (!me) return;
@@ -18179,14 +18509,19 @@ async function executeGiftCommandInner(plan) {
     const giftQueued = await Promise.all(recipients.map(r =>
       queuePendingGiftReward(r.uid, plan, reward)));
     let giftQueueFailed = giftQueued.filter(q => !q).length;
-    if (reward.houseCoins > 0)
-      await moveHouseBank(reward.houseCoins * n, plan.id + "_house", {
+    if (reward.houseCoins > 0) {
+      const houseMoved = await moveHouseBank(reward.houseCoins * n, plan.id + "_house", {
         type: "gift_house", source: "gift_house", pot: total,
         receiverCoins: reward.coins * n, ts: now(), uid: giftActorUid,
         username: giftActorName,
         label: "🎁 Gift to House Bank: " + gift.emoji + " " +
           gift.name + (plan.kind === "shower"
             ? " shower × " + n : " to " + recipients[0].username) });
+      if (!houseMoved) {
+        await enqueueHouseBank(reward.houseCoins * n, plan.id + "_house", { type: "gift_house", source: "gift_house", pot: total, ts: now(), uid: giftActorUid, username: giftActorName, label: "Gift House share pending" }, "failed").catch(() => false);
+        hcLogWriteFailure("gift-house-bank", "houseBankQueue/" + plan.id + "_house", new Error("gift House share not moved"));
+      }
+    }
     let pendingRewards = 0;
     for (const r of recipients) {
       // Refresh level for the public gift line when the cached
@@ -19980,7 +20315,7 @@ function profileAboutHTML(u, isOwn) {
     <div class="profile-about-title">About me</div>
     ${u.bio ? `<p class="profile-bio">${esc(u.bio)}</p>`
       : `<p class="empty-note">${isOwn ? "No bio yet — tap Edit Profile ✏️" : "No bio yet."}</p>`}
-    ${isSellerRole(u.role) ? `<p class="profile-seller-note">🏪 <b>Coin seller</b> ${tierBadgeHTML(u)}<br><span class="card-sub">Buy coins: private-chat this seller to arrange payment.</span></p>` : ""}
+    ${isSellerRole(u.role) ? `<p class="profile-seller-note">🏪 <b>Coin seller</b> ${tierBadgeHTML(u)}<br><span class="card-sub">Tap Buy Coins for a safe escrow order.</span></p>` : ""}
   </div>`;
 }
 /* Level & XP guide (v19r): tap Level/XP bar on any profile.
@@ -20300,7 +20635,10 @@ const LB_GAMES = [
   ["gurkha", "⚔️ Gurkha Battle"], ["lowcard", "🃏 LowCard"],
   ["cricketbot", "🏏 Cricket Bot"], ["ludo", "🏁 Ludo"],
   ["dice", "🎲 Dice"], ["cricket", "🏏 Single Cricket"],
-  ["slot", "🎰 Slot"], ["lucky", "🍀 Lucky Number"]];
+  ["slot", "🎰 Slot"], ["lucky", "🍀 Lucky Number"],
+  ["lantern", "🃏 Chum Chase"], ["nine", "🔢 Chum Nine"],
+  ["relay", "🤝 Chum Relay"], ["moon", "🌙 Chum Moon Market"],
+  ["crown", "👑 Chum Crown Clash"]];
 let lbGame = "all";
 function legacyGameLogCount(u, key, wonOnly) {
   return Object.values(u.gameLog || {}).filter(g => g &&
@@ -20390,13 +20728,13 @@ function lbStatsOf(uid) {
   return lbStatsCache.map[uid] || { played: 0, won: 0 };
 }
 function lbPlayedOf(u) {
-  if (lbPeriod === "all" && lbTab === "games")
-    return gamePlayedOf(u, lbGame);
+  // v25o: All time (Top Game Played AND Top Winners) uses
+  // lifetime gameStats; Daily/Weekly/Monthly use activity.
+  if (lbPeriod === "all") return gamePlayedOf(u, lbGame);
   return lbStatsOf(u.uid).played;
 }
 function lbWonOf(u) {
-  if (lbPeriod === "all" && lbTab === "games")
-    return gameWonOf(u, lbGame);
+  if (lbPeriod === "all") return gameWonOf(u, lbGame);
   return lbStatsOf(u.uid).won;
 }
 function lbRoomRankings(period, at) {
@@ -20475,6 +20813,9 @@ async function loadLeaderboard(force) {
         (Number(x.ts) || 0));
       lbActivity = lbActivity.slice(0, 20000);
     } else if (!lbActivity) lbActivity = [];
+    // v25o: fresh activity/users loaded — drop the stats
+    // cache so same-length new data cannot serve stale ranks.
+    lbStatsCache = { key: "", map: {} };
     const map = snap.exists() ? snap.val() : {};
     // My live profile wins over the snapshot copy (fresh XP etc.).
     if (me && myUid) map[myUid] = { ...(map[myUid] || {}), ...me };
@@ -21189,18 +21530,10 @@ function renderBuyCoins() {
         <span class="coin-package-icon">🪙</span>
         <span class="card-info">
           <span class="card-name">${fmtCredits(amount)} coins</span>
-          <span class="card-sub">Price set in store</span>
+          <span class="card-sub">Store package</span>
         </span>
       </div>
-      <div class="coin-package-stores">
-        <button type="button" class="coin-store-btn" disabled
-          aria-disabled="true"
-          title="Coming soon in HeyChum app">🍎 App Store</button>
-        <button type="button" class="coin-store-btn" disabled
-          aria-disabled="true"
-          title="Coming soon in HeyChum app">▶ Google Play</button>
-      </div>
-      <p class="coin-package-soon">Coming soon in HeyChum app</p>
+      <p class="coin-package-soon">Coming soon</p>
     </div>`).join("");
 }
 function openStore(keepReturn) {
@@ -21965,7 +22298,9 @@ const gameState = {
   dice:    { bet: 25, guess: "high" },
   cricket: { bet: 25 },
   lucky:   { bet: 25, number: 7 },
-  slot:    { bet: 25 }
+  slot:    { bet: 25 },
+  lantern: { bet: 50 }, nine: { bet: 50 },
+  relay:   { bet: 50 }, moon: { bet: 50 }, crown: { bet: 50 }
 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 /* Custom bet: every game has chips + a custom amount input.
@@ -21979,7 +22314,12 @@ const GAME_PLAY_BUTTONS = {
   dice: ["dice-play-btn", "🎲 Roll Dice"],
   cricket: ["cricket-play-btn", "🏏 Bat!"],
   lucky: ["lucky-play-btn", "🍀 Draw Number"],
-  slot: ["slot-play-btn", "🎰 Spin Slot"]
+  slot: ["slot-play-btn", "🎰 Spin Slot"],
+  lantern: ["lantern-start-btn", "🃏 Start Chum Chase"],
+  nine:    ["nine-start-btn", "🔢 Start Chum Nine"],
+  relay:   ["relay-start-btn", "🤝 Start Chum Relay"],
+  moon:    ["moon-start-btn", "🌙 Start Chum Moon Market"],
+  crown:   ["crown-start-btn", "👑 Start Chum Crown Clash"]
 };
 const validBetAmount = (amount) =>
   Number.isInteger(amount) && amount >= MIN_BET &&
@@ -22257,15 +22597,23 @@ async function playGameInner(game, animate, outcomeFn) {
       return gameError("Not enough credits — balance changed. Try again.");
     }
     updateBalanceDisplays();
-    await animate();
-    const outcome = outcomeFn(bet);
-    // v24q: record the outcome in the durable pending record
-    // BEFORE paying, so recovery pays winnings (not a bet
-    // refund) if the app dies during credit/queue.
-    await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
+    // v25o: compute the outcome and record outcomeKnown +
+    // payout in pendingSolo BEFORE revealing anything
+    // (reels/dice/number). Closing the app after seeing a
+    // losing reveal can no longer refund a known loss;
+    // recovery pays the recorded payout (0 = lost) once.
+    // Example: bet 1,000, Slot payout recorded 0, app closed
+    // mid-reels -> no refund. Payout 2,000 recorded -> 2,000.
+    const outcome = outcomeFn(bet, soloName);
+    const outcomeRecorded = await db.ref(
+      "users/" + soloUid + "/pendingSolo/" + soloAttempt)
       .update({ payout: outcome.payout || 0,
         outcomeKnown: true, label: soloLabel })
-      .catch(() => {});
+      .then(() => true).catch(() => false);
+    // Reveal only once the outcome is durable. If recording
+    // failed, settle the money below without revealing, so
+    // an abort still cannot turn a known loss into a refund.
+    if (outcomeRecorded) await animate(outcome);
     // v24w: cycle/trail/games-played only after outcome is
     // known, so an interrupted refunded bet cannot farm them.
     awardCycleTask(soloUid, "gamesCount", 1);
@@ -22323,31 +22671,31 @@ async function playGameInner(game, animate, outcomeFn) {
 async function playDice() {
   const stage = $("dice-stage");
   const faces = ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
-  await playGame("dice", async () => {
+  await playGame("dice", async (outcome) => {
     stage.classList.add("rolling");
     const cycler = setInterval(() =>
       { stage.textContent = faces[Math.floor(Math.random() * 6)]; }, 90);
     await sleep(950);
     clearInterval(cycler);
     stage.classList.remove("rolling");
-  }, (bet) => {
+    stage.textContent = faces[outcome.roll - 1]; // reveal last
+  }, (bet, name) => {
     const roll = 1 + Math.floor(Math.random() * 6);
-    stage.textContent = faces[roll - 1];
     const guess = gameState.dice.guess;
     const won = guess === "high" ? roll >= 4 : roll <= 3;
     const guessLabel = guess === "high" ? "High" : "Low";
     if (won) {
       const payout = bet * 2;
       return {
-        payout,
-        announce: "🎲 " + me.username + " rolled " + roll + " (" + guessLabel +
+        payout, roll,
+        announce: "🎲 " + name + " rolled " + roll + " (" + guessLabel +
           ") and won " + payout + " credits!",
         result: "🎲 You rolled " + roll + " — you won " + payout + " credits! 🎉"
       };
     }
     return {
-      payout: 0,
-      announce: "🎲 " + me.username + " rolled " + roll + " (guessed " + guessLabel +
+      payout: 0, roll,
+      announce: "🎲 " + name + " rolled " + roll + " (guessed " + guessLabel +
         ") and lost " + bet + " credits.",
       result: "🎲 You rolled " + roll + " — unlucky, lost " + bet + " credits."
     };
@@ -22356,12 +22704,13 @@ async function playDice() {
 
 async function playCricket() {
   const stage = $("cricket-stage");
-  await playGame("cricket", async () => {
+  await playGame("cricket", async (outcome) => {
     stage.textContent = "🏏";
     stage.classList.add("swinging");
     await sleep(1000);
     stage.classList.remove("swinging");
-  }, (bet) => {
+    stage.textContent = outcome.stageText; // reveal last
+  }, (bet, name) => {
     // Weighted outcomes: [runs|"OUT", weight]
     const table = [[0, 28], [1, 25], [2, 18], [3, 8], [4, 9], [6, 5], ["OUT", 7]]; // ~97% return
     let r = Math.random() * 100, outcome = 0;
@@ -22370,41 +22719,40 @@ async function playCricket() {
       r -= weight;
     }
     if (outcome === "OUT") {
-      stage.textContent = "☝️ OUT!";
       return {
-        payout: 0,
-        announce: "🏏 " + me.username + " is OUT! Lost " + bet + " credits.",
+        payout: 0, stageText: "☝️ OUT!",
+        announce: "🏏 " + name + " is OUT! Lost " + bet + " credits.",
         result: "🏏 OUT! You lost " + bet + " credits."
       };
     }
     const mult = outcome === 6 ? 3 : outcome === 4 ? 2
       : (outcome === 3 || outcome === 2) ? 1.5 : outcome === 1 ? 1 : 0;
     const payout = Math.round(bet * mult);
-    stage.textContent = outcome === 6 ? "🏏 SIX! 🎉"
+    const stageText = outcome === 6 ? "🏏 SIX! 🎉"
       : outcome === 4 ? "🏏 FOUR! 🎉" : "🏏 " + outcome + (outcome === 1 ? " run" : " runs");
     if (outcome === 6) return {
-      payout,
-      announce: "🏏 " + me.username + " hit a SIX! Won " + payout + " credits!",
+      payout, stageText,
+      announce: "🏏 " + name + " hit a SIX! Won " + payout + " credits!",
       result: "🏏 SIX! You won " + payout + " credits! 🎉"
     };
     if (outcome === 4) return {
-      payout,
-      announce: "🏏 " + me.username + " hit a FOUR! Won " + payout + " credits!",
+      payout, stageText,
+      announce: "🏏 " + name + " hit a FOUR! Won " + payout + " credits!",
       result: "🏏 FOUR! You won " + payout + " credits! 🎉"
     };
     if (outcome === 1) return {
-      payout,
-      announce: "🏏 " + me.username + " scored 1 run and got their " + bet + " credits back.",
+      payout, stageText,
+      announce: "🏏 " + name + " scored 1 run and got their " + bet + " credits back.",
       result: "🏏 1 run — your " + bet + " credits back."
     };
     if (outcome === 0) return {
-      payout: 0,
-      announce: "🏏 " + me.username + " scored 0 and lost " + bet + " credits.",
+      payout: 0, stageText,
+      announce: "🏏 " + name + " scored 0 and lost " + bet + " credits.",
       result: "🏏 0 runs — lost " + bet + " credits."
     };
     return {
-      payout,
-      announce: "🏏 " + me.username + " scored " + outcome + " runs and won " + payout + " credits!",
+      payout, stageText,
+      announce: "🏏 " + name + " scored " + outcome + " runs and won " + payout + " credits!",
       result: "🏏 " + outcome + " runs — you won " + payout + " credits! 🎉"
     };
   });
@@ -22412,34 +22760,34 @@ async function playCricket() {
 
 async function playLucky() {
   const stage = $("lucky-stage");
-  await playGame("lucky", async () => {
+  await playGame("lucky", async (outcome) => {
     stage.classList.add("drawing");
     const cycler = setInterval(() =>
       { stage.textContent = "🍀 " + (1 + Math.floor(Math.random() * 10)); }, 90);
     await sleep(950);
     clearInterval(cycler);
     stage.classList.remove("drawing");
-  }, (bet) => {
+    stage.textContent = "🍀 " + outcome.drawn; // reveal last
+  }, (bet, name) => {
     const drawn = 1 + Math.floor(Math.random() * 10);
     const pick = gameState.lucky.number;
-    stage.textContent = "🍀 " + drawn;
     if (drawn === pick) {
       const payout = bet * 8;
       return {
-        payout,
-        announce: "🍀 " + me.username + " picked " + pick + " — exact match! Won " + payout + " credits!",
+        payout, drawn,
+        announce: "🍀 " + name + " picked " + pick + " — exact match! Won " + payout + " credits!",
         result: "🍀 Exact match " + drawn + "! You won " + payout + " credits! 🎉"
       };
     }
     if (Math.abs(drawn - pick) === 1) return {
-      payout: bet,
-      announce: "🍀 " + me.username + " picked " + pick + ", drawn " + drawn +
+      payout: bet, drawn,
+      announce: "🍀 " + name + " picked " + pick + ", drawn " + drawn +
         " — so close! Got their " + bet + " credits back.",
       result: "🍀 Drawn " + drawn + " — off by one, your " + bet + " credits back."
     };
     return {
-      payout: 0,
-      announce: "🍀 " + me.username + " picked " + pick + ", drawn " + drawn +
+      payout: 0, drawn,
+      announce: "🍀 " + name + " picked " + pick + ", drawn " + drawn +
         " and lost " + bet + " credits.",
       result: "🍀 Drawn " + drawn + " — lost " + bet + " credits."
     };
@@ -22479,9 +22827,9 @@ function slotPayout(reels, bet) {
   return { mult: 0, payout: 0, jackpot: false };
 }
 async function playSlot() {
-  const reels = [randomSlotSymbol(), randomSlotSymbol(), randomSlotSymbol()];
   const reelEls = [$("slot-reel-1"), $("slot-reel-2"), $("slot-reel-3")];
-  await playGame("slot", async () => {
+  await playGame("slot", async (outcome) => {
+    const reels = outcome.reels; // recorded before reveal
     const cyclers = reelEls.map((el, i) => {
       el.classList.add("spinning");
       return setInterval(() => {
@@ -22496,19 +22844,21 @@ async function playSlot() {
       reelEls[i].classList.remove("spinning");
       reelEls[i].textContent = reels[i];
     }
-  }, (bet) => {
+  }, (bet, name) => {
+    const reels = [randomSlotSymbol(), randomSlotSymbol(),
+      randomSlotSymbol()];
     const { mult, payout, jackpot } = slotPayout(reels, bet);
     const shown = reels.join(" ");
     if (jackpot) return {
-      payout,
-      announce: "🎰 JACKPOT! " + me.username + " hit " + shown +
+      payout, reels,
+      announce: "🎰 JACKPOT! " + name + " hit " + shown +
         " and won " + payout + " credits (50×)! 🎉",
       result: "🎰 JACKPOT! " + shown + " — you won " + payout +
         " credits (50×)! 🎉"
     };
     if (payout > 0) return {
-      payout,
-      announce: "🎰 " + me.username + " spun " + shown + (mult === 1
+      payout, reels,
+      announce: "🎰 " + name + " spun " + shown + (mult === 1
         ? " and got their bet back."
         : " and won " + payout + " credits (" + mult + "×)!"),
       result: "🎰 " + shown + (mult === 1
@@ -22516,8 +22866,8 @@ async function playSlot() {
         : " — you won " + payout + " credits (" + mult + "×)! 🎉")
     };
     return {
-      payout: 0,
-      announce: "🎰 " + me.username + " spun " + shown + " and lost " +
+      payout: 0, reels,
+      announce: "🎰 " + name + " spun " + shown + " and lost " +
         bet + " credits.",
       result: "🎰 " + shown + " — unlucky, lost " + bet + " credits."
     };
@@ -22550,15 +22900,26 @@ const BOT_WARRIOR_UID = "__gurkha_bot__"; // house-funded solo opponent
 function botClone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
+const CARD_GAME_TYPES = ["lantern", "nine", "relay", "moon", "crown"];
+const CARD_GAME_CAPS = { lantern: [2, 10], nine: [2, 8],
+  relay: [4, 6], moon: [2, 8], crown: [2, 8] };
 function botGameTitle(type) {
   return type === "cricket" ? "Cricket Bot"
     : type === "ludo" ? "Ludo"
     : type === "gurkha" ? "Gurkha Battle"
-    : type === "patti" ? "Gurkha Patti" : "LowCard";
+    : type === "patti" ? "Gurkha Patti"
+    : type === "lantern" ? "Chum Chase"
+    : type === "nine" ? "Chum Nine"
+    : type === "relay" ? "Chum Relay"
+    : type === "moon" ? "Chum Moon Market"
+    : type === "crown" ? "Chum Crown Clash" : "LowCard";
 }
 function botGameIcon(type) {
   return type === "cricket" ? "🏏" : type === "ludo" ? "🏁"
-    : type === "gurkha" ? "⚔️" : type === "patti" ? "🗡️" : "🃏";
+    : type === "gurkha" ? "⚔️" : type === "patti" ? "🗡️"
+    : type === "lantern" ? "🃏" : type === "nine" ? "🔢"
+    : type === "relay" ? "🤝" : type === "moon" ? "🌙"
+    : type === "crown" ? "👑" : "🃏";
 }
 // Bot state type <-> games-panel tab key (only cricket differs).
 function botUiType(type) {
@@ -22571,6 +22932,10 @@ function botPlayerEntries(state) {
   return Object.keys((state && state.players) || {})
     .map(uid => ({ uid, ...state.players[uid] }))
     .sort((a, b) => ((a.joinedAt || 0) - (b.joinedAt || 0)) || a.uid.localeCompare(b.uid));
+}
+function isHouseBotPlayer(p) {
+  return !!p && (p.uid === BOT_WARRIOR_UID ||
+    (p.isBot && p.houseFunded));
 }
 function botAlivePlayers(state) {
   return botPlayerEntries(state).filter(p => p.alive);
@@ -22681,6 +23046,9 @@ function joinBotGameState(input, uid, player, ts, expected) {
   if (input.phaseEndsAt && ts >= input.phaseEndsAt) return null;
   if (input.type === "gurkha" &&
       Object.keys(input.players).length >= BOT_GURKHA_MAX_PLAYERS) return null;
+  if (CARD_GAME_CAPS[input.type] &&
+      Object.keys(input.players).length >= CARD_GAME_CAPS[input.type][1])
+    return null;
   const state = botClone(input);
   state.players[uid] = { ...player, alive: true, card: null, runs: 0, umpire: false, pos: 0, hp: BOT_GURKHA_HP, shield: false, joinedAt: ts, betPaid: state.bet };
   state.pot = (state.pot || 0) + state.bet;
@@ -22732,13 +23100,14 @@ function finishBotGameState(state, winnerUids, ts) {
   state.houseFee = fee;
   let houseAmount = fee;
   winners.forEach(uid => {
-    if (uid === BOT_WARRIOR_UID) houseAmount += share; // bot prize -> house
+    if (isHouseBotPlayer({ uid, ...state.players[uid] }))
+      houseAmount += share; // house-funded bot prize -> house
     else addBotPayout(state, uid, share, 20, "winner", ts);
   });
-  if (state.type === "gurkha") {
-    // Every other warrior earns +5 XP for fighting (winner gets +20).
+  if (state.type === "gurkha" || state.type === "crown") {
+    // Every other fighter earns +5 XP (winners get +20).
     botPlayerEntries(state).forEach(p => {
-      if (!winners.includes(p.uid) && p.uid !== BOT_WARRIOR_UID)
+      if (!winners.includes(p.uid) && !isHouseBotPlayer(p))
         addBotPayout(state, p.uid, 0, 5, "xp", ts);
     });
   }
@@ -22763,11 +23132,12 @@ function cancelBotGameState(state, ts, reason) {
   state.winner = null;
   state.winners = [];
   state.pendingWinners = null;
-  if (state.botWarriorHouseFunded &&
-      state.players && state.players[BOT_WARRIOR_UID])
-    addBotPayout(state, "", state.bet, 0, "botwarrior_refund", ts,
+  const houseBots = botPlayerEntries(state).filter(isHouseBotPlayer);
+  if (houseBots.length)
+    addBotPayout(state, "", state.bet * houseBots.length, 0,
+      "botwarrior_refund", ts,
       { pot: state.pot || 0, gameType: state.type });
-  botPlayerEntries(state).filter(p => p.uid !== BOT_WARRIOR_UID).forEach(p =>
+  botPlayerEntries(state).filter(p => !isHouseBotPlayer(p)).forEach(p =>
     // Refund what was actually deducted (betPaid). Games created
     // before 2026-12-18l may have betPaid 0 for the founder, who
     // really was not charged then; legacy entries without betPaid
@@ -23001,6 +23371,23 @@ function attackBotGameState(input, uid, ts, rng) {
   return applyGurkhaAttack(botClone(input), uid, ts, rng, false);
 }
 function beginBotDrawingRound(state, ts, rng) {
+  if (CARD_GAME_TYPES.includes(state.type)) {
+    const count = botPlayerEntries(state).length;
+    const cap = CARD_GAME_CAPS[state.type];
+    if (count < cap[0] || count > cap[1] ||
+        ((state.type === "relay" || state.type === "crown") &&
+          count % 2 !== 0))
+      return cancelBotGameState(state, ts,
+        botGameTitle(state.type) + " needs " +
+        (state.type === "relay" ? "4 or 6"
+          : state.type === "crown"
+            ? "even teams (2, 4, 6 or 8) — host can fill bots"
+            : cap[0] + "–" + cap[1]) +
+        " players");
+    state.phase = "playing";
+    state.round = 1;
+    return cgBegin(state, ts, rng);
+  }
   if (state.type === "gurkha") {
     const order = botPlayerEntries(state);
     order.forEach(p => {
@@ -23127,6 +23514,15 @@ function advanceBotGameState(input, ts, rng) {
     return resolveBotRoundState(state, ts);
   }
 
+  if (state.phase === "playing" &&
+      CARD_GAME_TYPES.includes(state.type)) {
+    if (players.length < 2)
+      return cancelBotGameState(state, ts, "Not enough players");
+    if (state.type === "crown" && crownAllHumansPicked(state))
+      return crownResolveRound(state, ts, rng);
+    if (ts < state.phaseEndsAt) return null;
+    return cgAutoState(state, ts, rng); // turn timer: auto move
+  }
   if (state.phase === "playing") {
     // Ludo: one auto-roll per tick for the player whose turn it is.
     if (players.length < 2)
@@ -23488,6 +23884,1589 @@ function finishPattiState(state, ts) {
     ts, "finish");
   return state;
 }
+
+/* ---- Original HeyChum card games (v25p preview) ----
+   Chum Chase / Chum Nine / Chum Relay / Chum Moon Market.
+   Own Night Bazaar designs: no Teen Patti hand ranking, no
+   Red/Blue side betting, not solo. They reuse the room bot
+   game pot: equal entry, joining 30s, winner(s) paid from
+   the pot after the normal room-game fee, cancel = refund.
+   Hands/grids/secret price live in shared room state like
+   every client-settled game here; the UI hides other
+   players' cards, but a modified client could read them —
+   server settlement is the fix before big cash play. */
+function cgArr(v) {
+  if (Array.isArray(v)) return v.filter(x => x != null);
+  if (v && typeof v === "object")
+    return Object.keys(v).sort((a, b) => Number(a) - Number(b))
+      .map(k => v[k]).filter(x => x != null);
+  return [];
+}
+function cgShuffle(arr, rng) {
+  const random = rng || Math.random;
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+function cgNextTurn(state, ts) {
+  const order = botPlayerEntries(state).map(p => p.uid);
+  if (!order.length) return state;
+  const dir = (state.cg && state.cg.direction) || 1;
+  let idx = order.indexOf(state.turnUid);
+  if (idx < 0) idx = 0;
+  else idx = (idx + dir + order.length) % order.length;
+  state.turnUid = order[idx];
+  state.phase = "playing";
+  state.phaseEndsAt = ts + 30000;
+  state.lastActionAt = ts;
+  return state;
+}
+function cgBegin(state, ts, rng) {
+  if (state.type === "lantern") return beginLantern(state, ts, rng);
+  if (state.type === "nine") return beginNine(state, ts, rng);
+  if (state.type === "relay") return beginRelay(state, ts, rng);
+  if (state.type === "moon") return beginMoon(state, ts, rng);
+  if (state.type === "crown") return beginCrown(state, ts, rng);
+  return state;
+}
+function cgActionState(input, uid, action, payload, ts, rng) {
+  if (!input || !CARD_GAME_TYPES.includes(input.type) ||
+      input.phase !== "playing") return null;
+  const state = botClone(input);
+  if (state.type === "lantern")
+    return actionLantern(state, uid, action, payload, ts, rng);
+  if (state.type === "nine")
+    return actionNine(state, uid, action, payload, ts, rng);
+  if (state.type === "relay")
+    return actionRelay(state, uid, action, payload, ts, rng);
+  if (state.type === "moon")
+    return actionMoon(state, uid, action, payload, ts, rng);
+  if (state.type === "crown")
+    return actionCrown(state, uid, action, payload, ts, rng);
+  return null;
+}
+function cgAutoState(state, ts, rng) {
+  if (state.type === "lantern") return autoLantern(state, ts, rng);
+  if (state.type === "nine") return autoNine(state, ts, rng);
+  if (state.type === "relay") return autoRelay(state, ts, rng);
+  if (state.type === "moon") return autoMoon(state, ts, rng);
+  if (state.type === "crown") return crownResolveRound(state, ts, rng);
+  return state;
+}
+
+/* ---- lantern logic ---- */
+// Chum Chase - pure game logic snippet (preview only, no coin logic).
+// Integration helpers expected in scope:
+//   botClone(v), botPlayerEntries(state), addBotEvent(state, text, ts, kind),
+//   finishBotGameState(state, winnerUids, ts), cancelBotGameState(state, ts, reason),
+//   cgArr(v), cgNextTurn(state, ts), cgShuffle(arr, rng)
+//
+// Rules summary:
+// - 2-10 players (joining is enforced elsewhere), 5 cards each, 3 rounds.
+// - Deck: Lantern/Drum/Kite/Star/Moon x numbers 1-9 (45 cards), plus
+//   Swap/Shield/Reverse/Double/Wild x2 each (10 cards). 55 cards total.
+// - On your turn, play a card matching the centre symbol or number, play any
+//   special card, or draw 1 card and end your turn. Timeout auto-draws.
+// - Specials: Swap = swap hands with the next player, Shield = protect
+//   yourself from the next "everyone draws" lamp surprise, Reverse = flip
+//   turn direction, Double = light 2 path lamps instead of 1, Wild = always
+//   playable. After a special is played, the next card must still match the
+//   symbol/number that was showing before it (kept in cg.centreMatch).
+// - Every played card lights path lamps. Each time the path crosses a
+//   multiple of 4 (4, 8, 12) a lamp surprise fires, cycling in order:
+//   rotate all hands, reverse direction, everyone draws 1 (a Shield blocks
+//   and is consumed), +5 score to the player who lit it. At 12 the path
+//   resets to 0. Playing your last card ends the round immediately, before
+//   any special effect or lamp surprise from that card.
+// - Round winner scores 10 + the numbers left in everyone else's hands
+//   (special cards count 5). After round 3 the highest score wins; ties
+//   share the win.
+
+var LANTERN_SYMBOLS = [
+  { key: "lantern", icon: "🏮", name: "Lantern" },
+  { key: "drum", icon: "🥁", name: "Drum" },
+  { key: "kite", icon: "🪁", name: "Kite" },
+  { key: "star", icon: "⭐", name: "Star" },
+  { key: "moon", icon: "🌙", name: "Moon" }
+];
+
+var LANTERN_SPECIALS = [
+  { kind: "swap", icon: "🔀", name: "Swap" },
+  { kind: "shield", icon: "🛡️", name: "Shield" },
+  { kind: "reverse", icon: "↩️", name: "Reverse" },
+  { kind: "double", icon: "✨", name: "Double" },
+  { kind: "wild", icon: "🌕", name: "Wild" }
+];
+
+function lanternBuildDeck() {
+  var deck = [];
+  var s, n, i, copy;
+  for (s = 0; s < LANTERN_SYMBOLS.length; s++) {
+    for (n = 1; n <= 9; n++) {
+      deck.push({
+        id: LANTERN_SYMBOLS[s].key + "-" + n,
+        sym: LANTERN_SYMBOLS[s].key,
+        num: n,
+        kind: "normal",
+        label: LANTERN_SYMBOLS[s].icon + " " + LANTERN_SYMBOLS[s].name + " " + n
+      });
+    }
+  }
+  for (i = 0; i < LANTERN_SPECIALS.length; i++) {
+    for (copy = 1; copy <= 2; copy++) {
+      deck.push({
+        id: LANTERN_SPECIALS[i].kind + "-" + copy,
+        sym: "special",
+        num: 0,
+        kind: LANTERN_SPECIALS[i].kind,
+        label: LANTERN_SPECIALS[i].icon + " " + LANTERN_SPECIALS[i].name
+      });
+    }
+  }
+  return deck;
+}
+
+function lanternShuffled(arr, rng) {
+  var out = cgShuffle(arr, rng);
+  return Array.isArray(out) ? out : arr;
+}
+
+function lanternPlayerName(state, uid) {
+  var entries = botPlayerEntries(state);
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].uid === uid) return entries[i].name || uid;
+  }
+  return uid;
+}
+
+// The player who plays after uid, following the current direction.
+function lanternNextUid(state, uid) {
+  var entries = botPlayerEntries(state);
+  if (!entries.length) return uid;
+  var idx = 0;
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].uid === uid) { idx = i; break; }
+  }
+  var dir = state.cg && state.cg.direction === -1 ? -1 : 1;
+  var next = (idx + dir + entries.length) % entries.length;
+  return entries[next].uid;
+}
+
+// Firebase turns arrays into objects (and drops empty ones), so rebuild
+// every array-shaped field before touching it.
+function lanternNormalize(state) {
+  if (!state.cg || typeof state.cg !== "object") state.cg = {};
+  var cg = state.cg;
+  var entries = botPlayerEntries(state);
+  if (!cg.hands || typeof cg.hands !== "object") cg.hands = {};
+  var uid;
+  for (uid in cg.hands) {
+    if (Object.prototype.hasOwnProperty.call(cg.hands, uid)) {
+      cg.hands[uid] = cgArr(cg.hands[uid]);
+    }
+  }
+  for (var i = 0; i < entries.length; i++) {
+    if (!Array.isArray(cg.hands[entries[i].uid])) cg.hands[entries[i].uid] = [];
+  }
+  cg.deck = cgArr(cg.deck);
+  cg.discard = cgArr(cg.discard);
+  if (!cg.scores || typeof cg.scores !== "object") cg.scores = {};
+  if (!cg.shields || typeof cg.shields !== "object") cg.shields = {};
+  for (var j = 0; j < entries.length; j++) {
+    uid = entries[j].uid;
+    if (typeof cg.scores[uid] !== "number" || !isFinite(cg.scores[uid])) cg.scores[uid] = 0;
+    cg.shields[uid] = cg.shields[uid] === true;
+  }
+  cg.path = typeof cg.path === "number" && isFinite(cg.path) ? Math.max(0, Math.floor(cg.path)) : 0;
+  cg.direction = cg.direction === -1 ? -1 : 1;
+  cg.roundInGame = typeof cg.roundInGame === "number" && cg.roundInGame >= 1 ? Math.floor(cg.roundInGame) : 1;
+  cg.totalRounds = typeof cg.totalRounds === "number" && cg.totalRounds >= 1 ? Math.floor(cg.totalRounds) : 3;
+  cg.surpriseIndex = typeof cg.surpriseIndex === "number" && cg.surpriseIndex >= 0 ? Math.floor(cg.surpriseIndex) : 0;
+  if (typeof cg.lastPlay !== "string") cg.lastPlay = "";
+  if (!cg.centreMatch || typeof cg.centreMatch !== "object") {
+    // Older/partial state: fall back to the centre card itself. If the
+    // centre is a special with no saved match, leave centreMatch null so
+    // the next player is never blocked.
+    cg.centreMatch = cg.centre && cg.centre.kind === "normal"
+      ? { sym: cg.centre.sym, num: cg.centre.num }
+      : null;
+  }
+  return state;
+}
+
+// Deal a fresh round into state.cg. Scores are kept; everything else resets.
+// startUid plays first (the previous round winner, or the first player).
+function lanternDealRound(state, ts, rng, startUid) {
+  var cg = state.cg;
+  var entries = botPlayerEntries(state);
+  var deck = lanternShuffled(lanternBuildDeck(), rng);
+  cg.hands = {};
+  var i, c;
+  for (i = 0; i < entries.length; i++) cg.hands[entries[i].uid] = [];
+  for (c = 0; c < 5; c++) {
+    for (i = 0; i < entries.length; i++) {
+      if (deck.length) cg.hands[entries[i].uid].push(deck.pop());
+    }
+  }
+  // Centre card is never a special.
+  var centre = null;
+  for (i = deck.length - 1; i >= 0; i--) {
+    if (deck[i].kind === "normal") { centre = deck.splice(i, 1)[0]; break; }
+  }
+  cg.deck = deck;
+  cg.centre = centre;
+  cg.centreMatch = centre ? { sym: centre.sym, num: centre.num } : null;
+  cg.discard = centre ? [centre] : [];
+  cg.path = 0;
+  cg.direction = 1;
+  cg.surpriseIndex = 0;
+  cg.shields = {};
+  for (i = 0; i < entries.length; i++) cg.shields[entries[i].uid] = false;
+  cg.lastPlay = "";
+  state.turnUid = startUid || (entries.length ? entries[0].uid : null);
+  state.phaseEndsAt = ts + 30000;
+  return state;
+}
+
+function beginLantern(state, ts, rng) {
+  state = botClone(state);
+  var entries = botPlayerEntries(state);
+  if (entries.length < 2 || entries.length > 10) {
+    cancelBotGameState(state, ts, "Chum Chase needs 2 to 10 players.");
+    return state;
+  }
+  state.cg = {
+    hands: {},
+    deck: [],
+    discard: [],
+    centre: null,
+    centreMatch: null,
+    path: 0,
+    direction: 1,
+    scores: {},
+    shields: {},
+    roundInGame: 1,
+    totalRounds: 3,
+    surpriseIndex: 0,
+    lastPlay: ""
+  };
+  for (var i = 0; i < entries.length; i++) state.cg.scores[entries[i].uid] = 0;
+  lanternDealRound(state, ts, rng, entries[0].uid);
+  addBotEvent(state,
+    "🃏 Chum Chase started! Round 1 of 3. Match the centre card by symbol or number, or play a special. " +
+    lanternPlayerName(state, state.turnUid) + " plays first.",
+    ts, "start");
+  return state;
+}
+
+// Draw one card into uid's hand. Reshuffles the discard pile (minus the
+// centre card) when the deck runs out. Returns the card, or null when no
+// card is available anywhere.
+function lanternDrawOne(state, uid, rng) {
+  var cg = state.cg;
+  if (!cg.deck.length && cg.discard.length > 1) {
+    var pool = cg.discard.slice();
+    if (cg.centre && pool.length && pool[pool.length - 1].id === cg.centre.id) {
+      pool.pop();
+    } else if (cg.centre) {
+      for (var i = pool.length - 1; i >= 0; i--) {
+        if (pool[i].id === cg.centre.id) { pool.splice(i, 1); break; }
+      }
+    }
+    cg.discard = cg.centre ? [cg.centre] : [];
+    cg.deck = lanternShuffled(pool, rng);
+  }
+  if (!cg.deck.length) return null;
+  var card = cg.deck.pop();
+  if (!Array.isArray(cg.hands[uid])) cg.hands[uid] = [];
+  cg.hands[uid].push(card);
+  return card;
+}
+
+function lanternCardPlayable(state, card) {
+  if (!card) return false;
+  if (card.kind && card.kind !== "normal") return true; // any special, incl. Wild
+  var match = state.cg.centreMatch;
+  if (!match) return true;
+  return card.sym === match.sym || card.num === match.num;
+}
+
+// Lamp surprise, fired when the path crosses a multiple of 4. The four
+// surprises cycle in order across the round.
+function lanternLampSurprise(state, uid, ts, rng) {
+  var cg = state.cg;
+  var entries = botPlayerEntries(state);
+  var which = cg.surpriseIndex % 4;
+  cg.surpriseIndex += 1;
+  var i, entryUid;
+  if (which === 0) {
+    // Rotate hands: every hand moves one seat in the current direction.
+    var oldHands = cg.hands;
+    var newHands = {};
+    for (i = 0; i < entries.length; i++) {
+      var from = (i - cg.direction + entries.length) % entries.length;
+      newHands[entries[i].uid] = oldHands[entries[from].uid] || [];
+    }
+    cg.hands = newHands;
+    addBotEvent(state, "🏮 Lamp surprise! All hands rotate one seat.", ts, "lamp");
+  } else if (which === 1) {
+    cg.direction = cg.direction === -1 ? 1 : -1;
+    addBotEvent(state, "🏮 Lamp surprise! Turn direction reverses.", ts, "lamp");
+  } else if (which === 2) {
+    var drew = [];
+    var blocked = [];
+    for (i = 0; i < entries.length; i++) {
+      entryUid = entries[i].uid;
+      if (cg.shields[entryUid]) {
+        cg.shields[entryUid] = false;
+        blocked.push(lanternPlayerName(state, entryUid));
+      } else if (lanternDrawOne(state, entryUid, rng)) {
+        drew.push(lanternPlayerName(state, entryUid));
+      }
+    }
+    var text = "🏮 Lamp surprise! Everyone draws 1 card.";
+    if (blocked.length) text += " Shield blocked it for " + blocked.join(", ") + ".";
+    if (!drew.length && !blocked.length) text = "🏮 Lamp surprise! Everyone should draw, but no cards are left.";
+    addBotEvent(state, text, ts, "lamp");
+  } else {
+    cg.scores[uid] = (cg.scores[uid] || 0) + 5;
+    addBotEvent(state,
+      "🏮 Lamp surprise! " + lanternPlayerName(state, uid) + " scores +5.",
+      ts, "lamp");
+  }
+}
+
+// The player who just emptied their hand wins the round. Either redeal the
+// next round (winner starts) or finish the game on total score.
+function lanternEndRound(state, winnerUid, ts, rng) {
+  var cg = state.cg;
+  var entries = botPlayerEntries(state);
+  var points = 10;
+  for (var i = 0; i < entries.length; i++) {
+    var uid = entries[i].uid;
+    if (uid === winnerUid) continue;
+    var hand = cg.hands[uid] || [];
+    for (var j = 0; j < hand.length; j++) {
+      points += hand[j].kind === "normal" ? (hand[j].num || 0) : 5;
+    }
+  }
+  cg.scores[winnerUid] = (cg.scores[winnerUid] || 0) + points;
+  var winnerName = lanternPlayerName(state, winnerUid);
+  if (cg.roundInGame < cg.totalRounds) {
+    addBotEvent(state,
+      "🎉 " + winnerName + " emptied their hand and wins round " + cg.roundInGame +
+      " (+" + points + " points, total " + cg.scores[winnerUid] + ").",
+      ts, "round");
+    cg.roundInGame += 1;
+    lanternDealRound(state, ts, rng, winnerUid);
+    addBotEvent(state,
+      "🏮 Round " + cg.roundInGame + " of " + cg.totalRounds + ". " + winnerName + " plays first.",
+      ts, "round");
+    return state;
+  }
+  var best = null;
+  var winners = [];
+  for (var k = 0; k < entries.length; k++) {
+    var score = cg.scores[entries[k].uid] || 0;
+    if (best === null || score > best) { best = score; winners = [entries[k].uid]; }
+    else if (score === best) { winners.push(entries[k].uid); }
+  }
+  var names = [];
+  for (var m = 0; m < winners.length; m++) names.push(lanternPlayerName(state, winners[m]));
+  cg.lastPlay = winnerName + " won the final round (+" + points + " points).";
+  addBotEvent(state,
+    "🎉 " + winnerName + " emptied their hand and wins the final round (+" + points +
+    " points). 🏆 Chum Chase winner" + (winners.length > 1 ? "s" : "") + ": " +
+    names.join(", ") + " with " + best + " points.",
+    ts, "finish");
+  finishBotGameState(state, winners, ts);
+  return state;
+}
+
+// action: "play" with payload {index}, or "draw".
+// Returns the new state, or null when the move is not allowed.
+function actionLantern(state, uid, action, payload, ts, rng) {
+  if (!state || !state.cg) return null;
+  state = botClone(state);
+  lanternNormalize(state);
+  var cg = state.cg;
+  if (uid !== state.turnUid) return null;
+  var entries = botPlayerEntries(state);
+  var isPlayer = false;
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].uid === uid) { isPlayer = true; break; }
+  }
+  if (!isPlayer) return null;
+  var name = lanternPlayerName(state, uid);
+
+  if (action === "draw") {
+    var drawn = lanternDrawOne(state, uid, rng);
+    cg.lastPlay = drawn ? name + " drew a card." : name + " could not draw - no cards left.";
+    addBotEvent(state, "🃏 " + cg.lastPlay, ts, "draw");
+    cgNextTurn(state, ts);
+    return state;
+  }
+
+  if (action !== "play") return null;
+  var hand = cg.hands[uid] || [];
+  var index = payload && typeof payload.index === "number" ? Math.floor(payload.index) : -1;
+  if (index < 0 || index >= hand.length) return null;
+  var card = hand[index];
+  if (!lanternCardPlayable(state, card)) return null;
+
+  hand.splice(index, 1);
+  cg.centre = card;
+  cg.discard.push(card);
+  if (card.kind === "normal") {
+    cg.centreMatch = { sym: card.sym, num: card.num };
+  }
+  // A special centre keeps the previous centreMatch, so the next player
+  // still matches the symbol/number showing before the special.
+  cg.lastPlay = name + " played " + card.label + ".";
+  addBotEvent(state, "🏮 " + cg.lastPlay, ts, "play");
+
+  // Empty hand ends the round at once, before special effects/surprises.
+  if (!hand.length) return lanternEndRound(state, uid, ts, rng);
+
+  if (card.kind === "swap") {
+    var nextUid = lanternNextUid(state, uid);
+    var mine = cg.hands[uid];
+    cg.hands[uid] = cg.hands[nextUid] || [];
+    cg.hands[nextUid] = mine;
+    addBotEvent(state,
+      "🔀 " + name + " swapped hands with " + lanternPlayerName(state, nextUid) + ".",
+      ts, "special");
+  } else if (card.kind === "shield") {
+    cg.shields[uid] = true;
+    addBotEvent(state, "🛡️ " + name + " raised a Shield.", ts, "special");
+  } else if (card.kind === "reverse") {
+    cg.direction = cg.direction === -1 ? 1 : -1;
+    addBotEvent(state, "↩️ " + name + " reversed the turn direction.", ts, "special");
+  }
+
+  var oldPath = cg.path;
+  cg.path += card.kind === "double" ? 2 : 1;
+  if (Math.floor(cg.path / 4) > Math.floor(oldPath / 4)) {
+    if (cg.path >= 12) cg.path = 0;
+    lanternLampSurprise(state, uid, ts, rng);
+  }
+
+  cgNextTurn(state, ts);
+  return state;
+}
+
+// Timeout: the current player auto-draws.
+function autoLantern(state, ts, rng) {
+  if (!state || !state.cg || !state.turnUid) return state;
+  var next = actionLantern(state, state.turnUid, "draw", {}, ts, rng);
+  return next || state;
+}
+
+
+/* ---- nine logic ---- */
+/* ---- Chum Nine (HeyChum original card game, preview logic) ----
+   2-8 players. Each player has their own 3x3 grid of 9 cards
+   { sym, num, open, peek } dealt from a shuffled 45-card deck
+   (5 symbols x numbers 1-9); 3 random cells start open. On your
+   turn do ONE of: flip a hidden card open, peek at a hidden card
+   (only you see it, still uses the turn), or swap two of your own
+   cells. 6 turns each. Score = sum of open numbers, +15 for every
+   complete row / column / diagonal whose 3 cards are all open with
+   the same symbol. At the end every card is revealed and the
+   highest score wins (ties split). No coins are handled here.
+
+   Shared helpers assumed to exist (provided by the caller):
+   botClone, botPlayerEntries(state) in join order,
+   addBotEvent(state, text, ts, kind),
+   finishBotGameState(state, winnerUids, ts),
+   cgArr(v) Firebase array normalize,
+   cgNextTurn(state, ts) sets next turnUid + phaseEndsAt = ts+30000,
+   cgShuffle(arr, rng).
+
+   beginNine mutates the state it is given (caller clones first, as
+   with beginBotDrawingRound) and returns it, or null if the player
+   count is outside 2-8. actionNine / autoNine never mutate their
+   input: they clone, and return the new state or null if invalid. */
+
+const NINE_SYMS = ["🏮", "🥁", "🪁", "⭐", "🌙"];
+const NINE_MAX_TURNS = 6;
+const NINE_TURN_MS = 30000;
+const NINE_LINE_BONUS = 15;
+// Rows, columns, diagonals of a 3x3 grid (indexes 0-8).
+const NINE_LINES = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8],
+  [0, 3, 6], [1, 4, 7], [2, 5, 8],
+  [0, 4, 8], [2, 4, 6]
+];
+
+function nineDeck(rng) {
+  const deck = [];
+  NINE_SYMS.forEach(sym => {
+    for (let num = 1; num <= 9; num++)
+      deck.push({ sym, num, open: false, peek: false });
+  });
+  return cgShuffle(deck, rng) || deck;
+}
+
+function nineScoreGrid(grid) {
+  const cards = cgArr(grid) || [];
+  let score = 0;
+  cards.forEach(card => {
+    if (card && card.open) score += Number(card.num) || 0;
+  });
+  NINE_LINES.forEach(line => {
+    const cells = line.map(i => cards[i]);
+    if (cells.every(c => c && c.open && c.sym && c.sym === cells[0].sym))
+      score += NINE_LINE_BONUS;
+  });
+  return score;
+}
+
+function nineCardLabel(card) {
+  return card ? String(card.sym || "") + (Number(card.num) || 0) : "";
+}
+
+function ninePlayerName(state, uid) {
+  const player = state.players && state.players[uid];
+  return (player && player.name) || uid;
+}
+
+// Normalize Firebase-shaped state in place: grids may come back as
+// {0: card, 1: card, ...} objects instead of arrays. Also refreshes
+// every score from the grids, so cg.scores is always current.
+// Returns false if the cg block / a player's grid is unusable.
+function nineNormalize(state) {
+  if (!state || !state.cg) return false;
+  const cg = state.cg;
+  cg.grids = cg.grids || {};
+  cg.scores = cg.scores || {};
+  cg.turnsTaken = cg.turnsTaken || {};
+  cg.maxTurns = Number(cg.maxTurns) > 0
+    ? Math.floor(Number(cg.maxTurns)) : NINE_MAX_TURNS;
+  cg.lastPlay = cg.lastPlay || "";
+  const entries = botPlayerEntries(state);
+  if (!entries.length) return false;
+  for (const entry of entries) {
+    const grid = cgArr(cg.grids[entry.uid]) || [];
+    if (grid.length !== 9 || grid.some(c => !c || typeof c !== "object"))
+      return false;
+    grid.forEach(card => {
+      card.sym = String(card.sym || "");
+      card.num = Number(card.num) || 0;
+      card.open = !!card.open;
+      card.peek = !!card.peek;
+    });
+    cg.grids[entry.uid] = grid;
+    const taken = Math.floor(Number(cg.turnsTaken[entry.uid]) || 0);
+    cg.turnsTaken[entry.uid] = Math.max(0, taken);
+    cg.scores[entry.uid] = nineScoreGrid(grid);
+  }
+  return true;
+}
+
+function nineValidIndex(value) {
+  const index = Number(value);
+  return Number.isInteger(index) && index >= 0 && index <= 8
+    ? index : -1;
+}
+
+// After a counted turn: finish the game if everyone has used all
+// their turns or every grid is fully open, otherwise hand over.
+// Returns true when the game finished.
+function nineAfterTurn(state, ts) {
+  const cg = state.cg;
+  const entries = botPlayerEntries(state);
+  const allTurnsUsed = entries.every(
+    p => (cg.turnsTaken[p.uid] || 0) >= cg.maxTurns);
+  const allOpen = entries.every(
+    p => cg.grids[p.uid].every(card => card.open));
+  if (!allTurnsUsed && !allOpen) {
+    cgNextTurn(state, ts);
+    return false;
+  }
+  // Reveal everything, then final scores decide the winner(s).
+  entries.forEach(p => {
+    cg.grids[p.uid].forEach(card => {
+      card.open = true;
+      card.peek = false;
+    });
+    cg.scores[p.uid] = nineScoreGrid(cg.grids[p.uid]);
+  });
+  const best = Math.max(...entries.map(p => cg.scores[p.uid] || 0));
+  const winners = entries
+    .filter(p => (cg.scores[p.uid] || 0) === best)
+    .map(p => p.uid);
+  const summary = entries
+    .map(p => ninePlayerName(state, p.uid) + " " + (cg.scores[p.uid] || 0))
+    .join(", ");
+  cg.lastPlay = "Final scores: " + summary + ".";
+  addBotEvent(state,
+    "🔢 Chum Nine final scores: " + summary + ".", ts, "round");
+  finishBotGameState(state, winners, ts);
+  return true;
+}
+
+// Apply one already-validated turn to a cloned, normalized state.
+// action: "flip" | "peek" | "swap" | "pass" (pass is auto-only).
+// Returns the state, or null if the move itself is not legal.
+function nineApply(state, uid, action, payload, ts, auto) {
+  const cg = state.cg;
+  const grid = cg.grids[uid];
+  const name = ninePlayerName(state, uid);
+  let text = "";
+
+  if (action === "flip" || action === "peek") {
+    const index = nineValidIndex(payload && payload.index);
+    if (index < 0) return null;
+    const card = grid[index];
+    if (card.open) return null;
+    if (action === "flip") {
+      card.open = true;
+      card.peek = false;
+      text = name + " flipped cell " + (index + 1) + ": " +
+        nineCardLabel(card) + ".";
+    } else {
+      if (card.peek) return null; // already peeked: no new information
+      card.peek = true;
+      // Never name the card here: a peek is for the owner only.
+      text = name + " peeked at a hidden card.";
+    }
+  } else if (action === "swap") {
+    const a = nineValidIndex(payload && payload.a);
+    const b = nineValidIndex(payload && payload.b);
+    if (a < 0 || b < 0 || a === b) return null;
+    const held = grid[a];
+    grid[a] = grid[b];
+    grid[b] = held;
+    text = name + " swapped cells " + (a + 1) + " and " + (b + 1) + ".";
+  } else if (action === "pass") {
+    if (!auto) return null;
+    text = name + " passed (grid fully open).";
+  } else {
+    return null;
+  }
+
+  cg.turnsTaken[uid] = (cg.turnsTaken[uid] || 0) + 1;
+  cg.lastPlay = text + (auto ? " (auto)" : "");
+  state.lastActionAt = ts;
+  // Refresh every score (open sums + line bonuses) after each action.
+  botPlayerEntries(state).forEach(p => {
+    cg.scores[p.uid] = nineScoreGrid(cg.grids[p.uid]);
+  });
+  addBotEvent(state, "🏮 " + cg.lastPlay, ts, "round");
+  nineAfterTurn(state, ts);
+  return state;
+}
+
+function beginNine(state, ts, rng) {
+  if (!state || !state.players) return null;
+  const entries = botPlayerEntries(state);
+  if (entries.length < 2 || entries.length > 8) return null;
+
+  const grids = {};
+  const scores = {};
+  const turnsTaken = {};
+  let deck = nineDeck(rng);
+  entries.forEach(entry => {
+    const grid = [];
+    for (let i = 0; i < 9; i++) {
+      // 6-8 players need more than 45 cards: when the deck runs
+      // out, shuffle a fresh 45 and keep dealing.
+      if (!deck.length) deck = nineDeck(rng);
+      grid.push(deck.pop());
+    }
+    const openCells = (cgShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8], rng) ||
+      [0, 1, 2, 3, 4, 5, 6, 7, 8]).slice(0, 3);
+    openCells.forEach(i => { grid[i].open = true; });
+    grids[entry.uid] = grid;
+    scores[entry.uid] = nineScoreGrid(grid);
+    turnsTaken[entry.uid] = 0;
+    if (state.players[entry.uid]) state.players[entry.uid].alive = true;
+  });
+
+  state.cg = {
+    grids,
+    scores,
+    turnsTaken,
+    maxTurns: NINE_MAX_TURNS,
+    lastPlay: ""
+  };
+  state.phase = "playing";
+  state.round = 1;
+  state.turnUid = entries[0].uid;
+  state.phaseEndsAt = ts + NINE_TURN_MS;
+  state.lastActionAt = ts;
+  addBotEvent(state,
+    "🔢 Chum Nine started! " + entries.length +
+    " players, 3 cards open each, " + NINE_MAX_TURNS +
+    " turns each. On your turn flip, peek, or swap two of your " +
+    "cards. Highest score wins (+15 per same-symbol line). " +
+    ninePlayerName(state, entries[0].uid) + " goes first…",
+    ts, "round");
+  return state;
+}
+
+function actionNine(input, uid, action, payload, ts, rng) {
+  if (!input || !input.cg || !input.players || !input.players[uid])
+    return null;
+  if (input.phase && input.phase !== "playing") return null;
+  if (input.turnUid !== uid) return null;
+  if (!["flip", "peek", "swap"].includes(action)) return null;
+  const state = botClone(input);
+  if (!nineNormalize(state)) return null;
+  if ((state.cg.turnsTaken[uid] || 0) >= state.cg.maxTurns) return null;
+  return nineApply(state, uid, action, payload || {}, ts, false);
+}
+
+// Timer expiry for the current player: flip their first hidden
+// card, or pass (still counts as their turn) if none is hidden.
+function autoNine(input, ts, rng) {
+  if (!input || !input.cg || !input.players) return null;
+  if (input.phase && input.phase !== "playing") return null;
+  const uid = input.turnUid;
+  if (!uid || !input.players[uid]) return null;
+  const state = botClone(input);
+  if (!nineNormalize(state)) return null;
+  if ((state.cg.turnsTaken[uid] || 0) >= state.cg.maxTurns) {
+    // Nothing legal left for this player; still move the game on
+    // (finishes if everyone is done, else hands the turn over).
+    state.lastActionAt = ts;
+    nineAfterTurn(state, ts);
+    return state;
+  }
+  const index = state.cg.grids[uid].findIndex(card => !card.open);
+  if (index < 0)
+    return nineApply(state, uid, "pass", {}, ts, true);
+  return nineApply(state, uid, "flip", { index }, ts, true);
+}
+
+
+/* ---- relay logic ---- */
+/* ---- Chum Relay (preview logic only, not deployed) ----
+   Teams 2v2 or 3v3 (exactly 4 or 6 players) build one shared
+   symbol chain. Teams alternate in join order: A, B, A, B...
+   Turn order is join order, so turns alternate teams too.
+   On your turn play one card from your 4-card hand:
+     card.sym === chain[your team progress] -> progress + 1
+     otherwise -> progress - 1 (never below 0), card discarded
+   Either way you draw a replacement card. First team to
+   progress 8 wins; after 40 plays the higher progress wins
+   (tie = every player wins). A non-turn teammate may send
+   one emoji hint per turn; a hint never ends the turn.
+   No coin logic here: finishBotGameState / cancelBotGameState
+   settle the pot / refunds exactly as for the other bot games.
+
+   Shared helpers assumed (defined elsewhere in the pure section):
+     botClone(v)
+     botPlayerEntries(state)            -> join-order entries
+     addBotEvent(state, text, ts, kind)
+     finishBotGameState(state, winnerUids, ts)
+     cancelBotGameState(state, ts, reason)
+     cgArr(v)                           -> array (Firebase-safe)
+     cgNextTurn(state, ts)              -> next turnUid,
+                                           phaseEndsAt = ts + 30000
+     cgShuffle(arr, rng)                -> shuffled arr
+   State written: state.phase = "playing", state.turnUid,
+   state.phaseEndsAt, and state.cg = {
+     teams:     { uid: "A" | "B" },
+     teamNames: { A: "Chum Team", B: "Moon Chums" },
+     chain:     [16 symbols],          // shared target sequence
+     progress:  { A: 0, B: 0 },        // index into chain
+     hands:     { uid: [4 cards] },    // card = { sym, num, label }
+     deck:      [cards],
+     plays:     0,                     // plays so far, max 40
+     hint:      null | { uid, emoji, turnUid },
+     lastPlay:  null | { uid, team, card, correct, progress, auto, ts },
+     winnerTeam: null | "A" | "B"      // null also on a tie finish
+   }
+   beginRelay mutates the (already cloned) state it is given,
+   like beginBotDrawingRound. actionRelay / autoRelay clone
+   their input and return null when the move is not allowed,
+   leaving the input untouched. */
+
+const RELAY_SYMBOLS = ["🏮", "🥁", "🪁", "⭐", "🌙"];
+const RELAY_HINT_EMOJIS = ["😀", "😮", "🔥", "👏", "🤔", "🎉"];
+const RELAY_CHAIN_LEN = 16;
+const RELAY_WIN_PROGRESS = 8;
+const RELAY_MAX_PLAYS = 40;
+const RELAY_HAND_SIZE = 4;
+
+function relayMakeDeck(rng) {
+  // Two copies of every symbol x number 1-9 = 90 cards: enough
+  // for 6 hands of 4 plus a replacement draw on all 40 plays.
+  const deck = [];
+  for (let copy = 0; copy < 2; copy++) {
+    RELAY_SYMBOLS.forEach(sym => {
+      for (let num = 1; num <= 9; num++)
+        deck.push({ sym, num, label: sym + num });
+    });
+  }
+  return cgShuffle(deck, rng) || deck;
+}
+
+function relayTeamUids(state, team) {
+  const teams = (state.cg && state.cg.teams) || {};
+  return botPlayerEntries(state)
+    .map(p => p.uid)
+    .filter(uid => teams[uid] === team);
+}
+
+function relayNormalize(state) {
+  // Firebase may hand arrays back as objects; restore real arrays
+  // and sane numbers before any rule reads them.
+  const cg = state.cg || (state.cg = {});
+  cg.teams = cg.teams || {};
+  cg.teamNames = cg.teamNames ||
+    { A: "Chum Team", B: "Moon Chums" };
+  cg.chain = cgArr(cg.chain) || [];
+  cg.deck = cgArr(cg.deck) || [];
+  cg.hands = cg.hands || {};
+  Object.keys(cg.hands).forEach(uid => {
+    cg.hands[uid] = cgArr(cg.hands[uid]) || [];
+  });
+  cg.progress = cg.progress || {};
+  cg.progress.A = Math.max(0, Number(cg.progress.A) || 0);
+  cg.progress.B = Math.max(0, Number(cg.progress.B) || 0);
+  cg.plays = Math.max(0, Number(cg.plays) || 0);
+  if (cg.hint && typeof cg.hint !== "object") cg.hint = null;
+  return cg;
+}
+
+function relayDraw(state, rng) {
+  const cg = state.cg;
+  if (!cg.deck.length) cg.deck = relayMakeDeck(rng);
+  return cg.deck.pop() || null;
+}
+
+function beginRelay(state, ts, rng) {
+  const random = rng || Math.random;
+  const order = botPlayerEntries(state);
+  if (order.length !== 4 && order.length !== 6)
+    return cancelBotGameState(state, ts,
+      "Chum Relay needs 4 or 6 players");
+
+  const teams = {};
+  order.forEach((p, i) => { teams[p.uid] = i % 2 === 0 ? "A" : "B"; });
+
+  const chain = [];
+  for (let i = 0; i < RELAY_CHAIN_LEN; i++) {
+    const idx = Math.min(RELAY_SYMBOLS.length - 1,
+      Math.floor(random() * RELAY_SYMBOLS.length));
+    chain.push(RELAY_SYMBOLS[idx]);
+  }
+
+  const deck = relayMakeDeck(random);
+  const hands = {};
+  order.forEach(p => {
+    hands[p.uid] = [];
+    for (let i = 0; i < RELAY_HAND_SIZE; i++)
+      hands[p.uid].push(deck.pop());
+  });
+
+  state.cg = {
+    teams,
+    teamNames: { A: "Chum Team", B: "Moon Chums" },
+    chain,
+    progress: { A: 0, B: 0 },
+    hands,
+    deck,
+    plays: 0,
+    hint: null,
+    lastPlay: null,
+    winnerTeam: null
+  };
+  state.phase = "playing";
+  state.turnUid = order[0].uid;
+  state.phaseEndsAt = ts + 30000;
+  state.lastActionAt = ts;
+
+  const namesOf = team => relayTeamUids(state, team)
+    .map(uid => state.players[uid].name).join(", ");
+  addBotEvent(state,
+    "🤝 Chum Relay started! Chum Team: " + namesOf("A") +
+    " vs Moon Chums: " + namesOf("B") +
+    ". First team to " + RELAY_WIN_PROGRESS +
+    " chain steps wins. " + order[0].name +
+    " plays first — target " + chain[0] + ".",
+    ts, "round");
+  return state;
+}
+
+function relayFinishByProgress(state, ts) {
+  // 40 plays used up without a team reaching the win progress.
+  const cg = state.cg;
+  addBotEvent(state,
+    "🏮 " + RELAY_MAX_PLAYS + " plays done — Chum Team " +
+    cg.progress.A + ", Moon Chums " + cg.progress.B + ".",
+    ts, "round");
+  if (cg.progress.A === cg.progress.B) {
+    cg.winnerTeam = null;
+    addBotEvent(state,
+      "🤝 Chum Relay is a tie — every player wins!", ts, "round");
+    return finishBotGameState(state,
+      botPlayerEntries(state).map(p => p.uid), ts);
+  }
+  const team = cg.progress.A > cg.progress.B ? "A" : "B";
+  cg.winnerTeam = team;
+  addBotEvent(state,
+    "🤝 " + cg.teamNames[team] + " wins Chum Relay " +
+    cg.progress[team] + " to " +
+    cg.progress[team === "A" ? "B" : "A"] + "!", ts, "round");
+  return finishBotGameState(state, relayTeamUids(state, team), ts);
+}
+
+function relayApplyPlay(state, uid, index, ts, rng, auto) {
+  // Caller has validated turn / index. Mutates the cloned state.
+  const cg = state.cg;
+  const team = cg.teams[uid];
+  const hand = cg.hands[uid];
+  const card = hand[index];
+  const target = cg.chain[cg.progress[team]];
+  const correct = !!card && card.sym === target;
+
+  hand.splice(index, 1);
+  if (correct) cg.progress[team] += 1;
+  else cg.progress[team] = Math.max(0, cg.progress[team] - 1);
+  const drawn = relayDraw(state, rng);
+  if (drawn) hand.push(drawn);
+  cg.plays += 1;
+  cg.hint = null;
+  cg.lastPlay = {
+    uid, team,
+    card: card ? { sym: card.sym, num: card.num, label: card.label } : null,
+    correct, progress: cg.progress[team], auto: !!auto, ts
+  };
+  state.lastActionAt = ts;
+
+  const name = (state.players[uid] && state.players[uid].name) || uid;
+  const label = card ? (card.label || card.sym) : "?";
+  addBotEvent(state, correct
+    ? "🏮 " + name + " (" + cg.teamNames[team] + ") played " + label +
+      " — correct! " + cg.teamNames[team] + " chain " +
+      cg.progress[team] + "/" + RELAY_WIN_PROGRESS + "." +
+      (cg.progress[team] >= RELAY_WIN_PROGRESS
+        ? ""
+        : " Next target " + cg.chain[cg.progress[team]] + ".") +
+      (auto ? " (auto-play)" : "")
+    : "🏮 " + name + " (" + cg.teamNames[team] + ") played " + label +
+      " — needed " + target + ", chain slips to " +
+      cg.progress[team] + "/" + RELAY_WIN_PROGRESS + "." +
+      (auto ? " (auto-play)" : ""),
+    ts, "play");
+
+  if (cg.progress[team] >= RELAY_WIN_PROGRESS) {
+    cg.winnerTeam = team;
+    addBotEvent(state,
+      "🏮 " + cg.teamNames[team] + " completed the relay and wins!",
+      ts, "round");
+    return finishBotGameState(state, relayTeamUids(state, team), ts);
+  }
+  if (cg.plays >= RELAY_MAX_PLAYS)
+    return relayFinishByProgress(state, ts);
+
+  state = cgNextTurn(state, ts) || state;
+  return state;
+}
+
+function actionRelay(input, uid, action, payload, ts, rng) {
+  if (!input || !input.cg) return null;
+  if (input.phase && input.phase !== "playing") return null;
+  if (!input.players || !input.players[uid]) return null;
+  // Turn-timer gating is the caller's job, as in the sibling games:
+  // it calls autoRelay once phaseEndsAt passes.
+
+  const state = botClone(input);
+  const cg = relayNormalize(state);
+  const turnUid = state.turnUid;
+  if (!turnUid || !state.players[turnUid]) return null;
+  const body = payload || {};
+
+  if (action === "play") {
+    if (uid !== turnUid) return null;
+    const hand = cg.hands[uid] || (cg.hands[uid] = []);
+    const index = body.index;
+    if (!Number.isInteger(index) || index < 0 || index >= hand.length)
+      return null;
+    if (!hand[index] || !hand[index].sym) return null;
+    if (!cg.teams[uid]) return null;
+    return relayApplyPlay(state, uid, index, ts, rng, false);
+  }
+
+  if (action === "hint") {
+    // Only a non-turn teammate of the turn player, once per turn.
+    // A hint never ends the turn and never moves the timer.
+    if (uid === turnUid) return null;
+    if (!cg.teams[uid] || cg.teams[uid] !== cg.teams[turnUid])
+      return null;
+    if (!RELAY_HINT_EMOJIS.includes(body.emoji)) return null;
+    if (cg.hint && cg.hint.turnUid === turnUid) return null;
+    cg.hint = { uid, emoji: body.emoji, turnUid };
+    state.lastActionAt = ts;
+    const name = state.players[uid].name || uid;
+    const turnName = state.players[turnUid].name || turnUid;
+    addBotEvent(state,
+      "💡 " + name + " hints " + body.emoji +
+      " to teammate " + turnName + ".",
+      ts, "hint");
+    return state;
+  }
+
+  return null;
+}
+
+function autoRelay(input, ts, rng) {
+  // Caller invokes this when the turn timer runs out: the turn
+  // player auto-plays their first card.
+  if (!input || !input.cg) return null;
+  if (input.phase && input.phase !== "playing") return null;
+
+  const state = botClone(input);
+  const cg = relayNormalize(state);
+  const order = botPlayerEntries(state);
+  if (!order.length) return null;
+  const uid = state.players[state.turnUid]
+    ? state.turnUid : order[0].uid;
+  state.turnUid = uid;
+  const hand = cg.hands[uid] || (cg.hands[uid] = []);
+  if (!hand.length) {
+    const drawn = relayDraw(state, rng);
+    if (drawn) hand.push(drawn);
+  }
+  if (!hand.length || !hand[0] || !hand[0].sym || !cg.teams[uid])
+    return null;
+  return relayApplyPlay(state, uid, 0, ts, rng, true);
+}
+
+
+/* ---- moon logic ---- */
+/* ---- Chum Moon Market (preview logic only, not wired into the app) ----
+   2-8 players, 3 items. Each item has a secret Moon Price (20-100).
+   Players bid in join order, skipping anyone who has passed. The
+   highest bidder (leader) scores +bid if bid <= secret, else -10.
+   Once per game, on your turn, you may play Bluff to move the secret
+   by +10 or -10 (clamped 10-120); bluffing does not end your turn,
+   so you still bid or pass afterwards (the 30s timer keeps running).
+   An item ends when everyone except the leader has passed, when
+   everyone passes with no leader, or immediately on a bid of 120.
+   Highest total score after item 3 wins; ties split.
+   No coins: this logic never touches bet/pot/payouts. If it is ever
+   wired to the real finishBotGameState (which pays out state.pot),
+   the game must be created with bet/pot 0.
+   CLIENT-TRUST WARNING: cg.secret lives in the shared state, so any
+   client that inspects the state can see it. Events/UI must not show
+   it before an item resolves, but that is only a display rule, not
+   secrecy. Preview only; real secrecy would need server-side state.
+   Assumes shared helpers: botClone, botPlayerEntries (join order),
+   addBotEvent, finishBotGameState, cgArr. cgNextTurn is deliberately
+   not used: it does not skip passed players, so moonAdvanceTurn
+   below implements the passed-skipping advance (30s per turn).
+   Phase used while bidding: "playing". beginMoon mutates the state
+   it is given (caller clones first, like beginBotDrawingRound) and
+   returns it, or null if the player count is outside 2-8.
+   actionMoon/autoMoon never mutate their input: they clone, apply,
+   and return the new state, or null when the action is not valid.
+   Turn-timer gating is the caller's job, as in the sibling games:
+   it calls autoMoon once phaseEndsAt passes. */
+
+const MOON_ITEMS = ["Moon Lantern", "Star Kite", "Golden Drum"];
+const MOON_TURN_MS = 30000;
+const MOON_MAX_BID = 120;
+
+function moonItemName(item) {
+  return MOON_ITEMS[((item || 1) - 1) % MOON_ITEMS.length];
+}
+function moonName(state, uid) {
+  const player = state.players && state.players[uid];
+  return (player && player.name) || uid;
+}
+function moonSecret(rng) {
+  const roll = (rng || Math.random)();
+  const value = 20 + Math.floor((Number.isFinite(roll) ? roll : 0) * 81);
+  return Math.max(20, Math.min(100, value)); // 20..100 inclusive
+}
+// Firebase can hand arrays back as objects and drop empty fields, so
+// normalise cg (especially history via cgArr) before every use.
+function moonNormalize(state, rng) {
+  const order = botPlayerEntries(state).map(p => p.uid);
+  const cg = state.cg && typeof state.cg === "object" ? state.cg : {};
+  cg.item = Number.isInteger(cg.item)
+    ? Math.max(1, Math.min(3, cg.item)) : 1;
+  cg.totalItems = 3;
+  if (!Number.isFinite(cg.secret)) cg.secret = moonSecret(rng);
+  cg.secret = Math.max(10, Math.min(120, Math.round(cg.secret)));
+  cg.currentBid = Number.isFinite(cg.currentBid)
+    ? Math.max(0, Math.floor(cg.currentBid)) : 0;
+  cg.leaderUid = typeof cg.leaderUid === "string" &&
+    state.players[cg.leaderUid] ? cg.leaderUid : "";
+  if (!cg.currentBid) cg.leaderUid = "";
+  ["passed", "scores", "bluffUsed"].forEach(key => {
+    if (!cg[key] || typeof cg[key] !== "object" || Array.isArray(cg[key]))
+      cg[key] = {};
+  });
+  order.forEach(uid => {
+    cg.passed[uid] = !!cg.passed[uid];
+    cg.bluffUsed[uid] = !!cg.bluffUsed[uid];
+    if (!Number.isFinite(cg.scores[uid])) cg.scores[uid] = 0;
+  });
+  cg.lastPlay = typeof cg.lastPlay === "string" ? cg.lastPlay : "";
+  cg.history = cgArr(cg.history).filter(h => h && typeof h === "object");
+  state.cg = cg;
+  return order;
+}
+function moonIsItemOver(cg, order) {
+  if (!order.length) return true;
+  return cg.leaderUid
+    ? order.every(uid => uid === cg.leaderUid || cg.passed[uid])
+    : order.every(uid => cg.passed[uid]);
+}
+// Own advance: next player in join order who has not passed.
+// (The leader may have passed too; they are skipped like anyone else
+// and stay leader until outbid or the item resolves.)
+function moonAdvanceTurn(state, order, ts) {
+  const cg = state.cg;
+  const idx = order.indexOf(state.turnUid);
+  state.turnUid = null;
+  for (let step = 1; step <= order.length; step++) {
+    const uid = order[(idx + step) % order.length];
+    if (!cg.passed[uid]) { state.turnUid = uid; break; }
+  }
+  state.phase = "playing";
+  state.phaseEndsAt = ts + MOON_TURN_MS;
+  return state;
+}
+function moonResolveItem(state, order, ts, rng) {
+  const cg = state.cg;
+  const item = cg.item;
+  const name = moonItemName(item);
+  const leaderUid = cg.leaderUid || "";
+  const bid = cg.currentBid || 0;
+  const secret = cg.secret;
+  let text;
+  if (leaderUid) {
+    const delta = bid <= secret ? bid : -10;
+    cg.scores[leaderUid] = (cg.scores[leaderUid] || 0) + delta;
+    text = "🌙 " + name + " sold! The secret Moon Price was " + secret +
+      ". " + moonName(state, leaderUid) + " bid " + bid +
+      (delta >= 0
+        ? " and scores +" + delta
+        : ", over the price, and scores " + delta) +
+      " (total " + cg.scores[leaderUid] + ").";
+  } else {
+    text = "🌙 " + name + " unsold — everyone passed. " +
+      "The secret Moon Price was " + secret + ". No points.";
+  }
+  cg.history = cgArr(cg.history);
+  cg.history.push({ item, secret, bid, leaderUid });
+  cg.lastPlay = text;
+  state.lastActionAt = ts;
+  addBotEvent(state, text, ts, "round");
+
+  if (item >= cg.totalItems) {
+    const best = Math.max(...order.map(uid => cg.scores[uid] || 0));
+    const winners = order.filter(uid => (cg.scores[uid] || 0) === best);
+    addBotEvent(state,
+      "🌙 Chum Moon Market final scores: " + order.map(uid =>
+        moonName(state, uid) + " " + (cg.scores[uid] || 0)).join(", ") + ".",
+      ts, "round");
+    state.turnUid = null;
+    return finishBotGameState(state, winners, ts) || state;
+  }
+
+  // Next item: fresh bid/passed/secret, scores and bluffs carry over,
+  // and the starting player rotates by item (item 2 starts with the
+  // second player in join order, item 3 with the third, wrapping).
+  cg.item = item + 1;
+  cg.secret = moonSecret(rng);
+  cg.currentBid = 0;
+  cg.leaderUid = "";
+  order.forEach(uid => { cg.passed[uid] = false; });
+  state.round = cg.item;
+  state.turnUid = order[(cg.item - 1) % order.length];
+  state.phase = "playing";
+  state.phaseEndsAt = ts + MOON_TURN_MS;
+  addBotEvent(state,
+    "🌙 Item " + cg.item + "/" + cg.totalItems + ": " +
+    moonItemName(cg.item) + " — bidding open. " +
+    moonName(state, state.turnUid) + " starts.",
+    ts, "round");
+  return state;
+}
+// Applies one already-validated turn to a cloned, normalised state.
+// Returns the state, or null if the action itself is not legal.
+function moonApply(state, order, uid, action, payload, ts, rng, auto) {
+  const cg = state.cg;
+  const name = moonName(state, uid);
+  const itemName = moonItemName(cg.item);
+
+  if (action === "bluff") {
+    const dir = payload && payload.dir;
+    if (dir !== 1 && dir !== -1) return null;
+    if (cg.bluffUsed[uid]) return null; // once per game
+    cg.bluffUsed[uid] = true;
+    cg.secret = Math.max(10, Math.min(120, cg.secret + 10 * dir));
+    // Direction and new price stay unannounced: that is the bluff.
+    cg.lastPlay = name + " played a Bluff card on the " + itemName + ".";
+    state.lastActionAt = ts;
+    addBotEvent(state,
+      "🌙 " + cg.lastPlay + " The Moon Price may have moved… " +
+      name + " still to bid or pass.",
+      ts, "bluff");
+    return state; // same turn, same phaseEndsAt
+  }
+
+  if (action === "bid") {
+    const amount = payload && payload.amount;
+    if (!Number.isInteger(amount) ||
+        amount <= cg.currentBid || amount > MOON_MAX_BID) return null;
+    cg.currentBid = amount;
+    cg.leaderUid = uid;
+    cg.lastPlay = name + " bid " + amount + " on the " + itemName + ".";
+    state.lastActionAt = ts;
+    addBotEvent(state, "🌙 " + cg.lastPlay, ts, "bid");
+    if (amount >= MOON_MAX_BID || moonIsItemOver(cg, order))
+      return moonResolveItem(state, order, ts, rng);
+    return moonAdvanceTurn(state, order, ts);
+  }
+
+  if (action === "pass") {
+    cg.passed[uid] = true;
+    cg.lastPlay = name + " passed on the " + itemName +
+      (auto ? " (time up, auto-pass)" : "") + ".";
+    state.lastActionAt = ts;
+    addBotEvent(state, "🌙 " + cg.lastPlay, ts, "pass");
+    if (moonIsItemOver(cg, order))
+      return moonResolveItem(state, order, ts, rng);
+    return moonAdvanceTurn(state, order, ts);
+  }
+
+  return null;
+}
+function beginMoon(state, ts, rng) {
+  if (!state || !state.players) return null;
+  const order = botPlayerEntries(state).map(p => p.uid);
+  if (order.length < 2 || order.length > 8) return null;
+  const passed = {}, scores = {}, bluffUsed = {};
+  order.forEach(uid => {
+    passed[uid] = false;
+    scores[uid] = 0;
+    bluffUsed[uid] = false;
+  });
+  state.cg = {
+    item: 1,
+    totalItems: 3,
+    secret: moonSecret(rng),
+    currentBid: 0,
+    leaderUid: "",
+    passed,
+    scores,
+    bluffUsed,
+    lastPlay: "",
+    history: []
+  };
+  state.phase = "playing";
+  state.round = 1;
+  state.turnUid = order[0];
+  state.phaseEndsAt = ts + MOON_TURN_MS;
+  state.lastActionAt = ts;
+  state.cg.lastPlay = "Item 1/3: " + moonItemName(1) + " — " +
+    moonName(state, state.turnUid) + " to bid.";
+  addBotEvent(state,
+    "🌙 Chum Moon Market started! " + order.length + " players, 3 items. " +
+    "Each item hides a secret Moon Price (20-100). Bid higher than " +
+    "the last bid without going over the price: the leader scores " +
+    "their bid, or -10 if over. Pass and you are out for that item. " +
+    "Everyone has one Bluff card for the whole game to move the " +
+    "price. Item 1/3: " + moonItemName(1) + " — " +
+    moonName(state, state.turnUid) + " starts.",
+    ts, "round");
+  return state;
+}
+function actionMoon(input, uid, action, payload, ts, rng) {
+  if (!input || !input.cg) return null;
+  if (input.phase && input.phase !== "playing") return null;
+  if (!input.players || !input.players[uid]) return null;
+  if (input.turnUid !== uid) return null;
+  const state = botClone(input);
+  const order = moonNormalize(state, rng);
+  if (state.cg.passed[uid]) return null;
+  return moonApply(state, order, uid, action, payload || {}, ts, rng, false);
+}
+// Timeout: the player whose turn it is auto-passes. The caller
+// invokes this when the turn timer runs out.
+function autoMoon(input, ts, rng) {
+  if (!input || !input.cg) return null;
+  if (input.phase && input.phase !== "playing") return null;
+  const state = botClone(input);
+  const order = moonNormalize(state, rng);
+  let uid = state.turnUid;
+  if (!state.players[uid] || state.cg.passed[uid])
+    uid = order.find(u => !state.cg.passed[u]) || "";
+  if (!uid) return moonResolveItem(state, order, ts, rng); // defensive: nobody left to act
+  state.turnUid = uid;
+  return moonApply(state, order, uid, "pass", {}, ts, rng, true);
+}
+
+
+/* ---- Chum Crown Clash (v25q preview) ----
+   Original HeyChum upgraded team battle. Amber vs Teal, even
+   teams 2-8 (1v1, 2v2, 3v3, 4v4). Single player: host fills
+   House-funded Crown Bots to 2v2 (you + bot vs 2 bots), like
+   solo Royal Battle feeling but own rules: no Red/Blue side
+   betting, no hand ranking, no multipliers. Every round all
+   fighters secretly pick one tactic, then reveal together:
+   Flame beats Leaf, Leaf beats Wave, Wave beats Flame
+   (win 18 / tie 10 / countered 5 damage to a random enemy),
+   Guard halves incoming damage, Heal +12 to lowest teammate,
+   Crown charges (2 charges = next attack +10 ultimate).
+   HP 60 each, max 9 rounds; team wipe wins, else higher team
+   HP, then crown charges, then damage dealt.
+   Solo fairness simulated 15k matches/policy (heal 12, ult
+   +10, bot attack 88%): always-attack human ~51% win =
+   ~97 coins back per 100 bet after pot fee; smart heal/crown
+   ~47%. No farm. Bots pick at reveal from the same weights
+   for teammate and enemies. Picks live in shared room state
+   like other client-settled games; UI hides them until
+   reveal, a modified client could peek — server settlement
+   remains the fix before big cash play. */
+const CROWN_HP = 60;
+const CROWN_MAX_ROUNDS = 9;
+const CROWN_PICK_MS = 20000;
+const CROWN_TACTICS = {
+  flame: { icon: "🔥", name: "Flame", beats: "leaf" },
+  leaf:  { icon: "🍃", name: "Leaf",  beats: "wave" },
+  wave:  { icon: "🌊", name: "Wave",  beats: "flame" },
+  guard: { icon: "🛡️", name: "Guard" },
+  heal:  { icon: "💚", name: "Heal" },
+  crown: { icon: "👑", name: "Crown" }
+};
+function crownTeamName(team) {
+  return team === "A" ? "🟠 Amber Team" : "🩵 Teal Team";
+}
+function crownNormalize(state) {
+  state.cg = state.cg || {};
+  const cg = state.cg;
+  cg.teams = cg.teams || {};
+  cg.hp = cg.hp || {};
+  cg.crown = cg.crown || {};
+  cg.picks = cg.picks || {};
+  cg.damage = cg.damage || { A: 0, B: 0 };
+  cg.cheer = cg.cheer || { A: 0, B: 0 };
+  cg.lastReveal = cgArr(cg.lastReveal);
+  cg.roundInGame = cg.roundInGame || 1;
+  botPlayerEntries(state).forEach((p, i) => {
+    if (!cg.teams[p.uid]) cg.teams[p.uid] = i % 2 === 0 ? "A" : "B";
+    if (cg.hp[p.uid] == null) cg.hp[p.uid] = CROWN_HP;
+    if (cg.crown[p.uid] == null) cg.crown[p.uid] = 0;
+  });
+  return cg;
+}
+function crownTeamUids(state, team) {
+  const cg = crownNormalize(state);
+  return botPlayerEntries(state)
+    .filter(p => cg.teams[p.uid] === team).map(p => p.uid);
+}
+function crownTeamHp(state, team) {
+  const cg = crownNormalize(state);
+  return crownTeamUids(state, team)
+    .reduce((sum, uid) => sum + Math.max(0, cg.hp[uid] || 0), 0);
+}
+function crownAllHumansPicked(state) {
+  if (!state || state.type !== "crown" || state.phase !== "playing")
+    return false;
+  const cg = crownNormalize(state);
+  const allHumans = botPlayerEntries(state)
+    .filter(p => !isHouseBotPlayer(p));
+  const humans = allHumans.filter(p => (cg.hp[p.uid] || 0) > 0);
+  // Sole human knocked out: bots finish fast, no 20s waits.
+  if (allHumans.length && !humans.length) return true;
+  return humans.length > 0 &&
+    humans.every(p => CROWN_TACTICS[cg.picks[p.uid]]);
+}
+function beginCrown(state, ts, rng) {
+  const order = botPlayerEntries(state);
+  state.cg = { teams: {}, hp: {}, crown: {}, picks: {},
+    damage: { A: 0, B: 0 }, cheer: { A: 0, B: 0 },
+    lastReveal: [], roundInGame: 1, lastPlay: "" };
+  order.forEach((p, i) => {
+    state.cg.teams[p.uid] = i % 2 === 0 ? "A" : "B";
+    state.cg.hp[p.uid] = CROWN_HP;
+    state.cg.crown[p.uid] = 0;
+    state.players[p.uid].alive = true;
+  });
+  state.phase = "playing";
+  state.round = 1;
+  state.turnUid = null;
+  state.phaseEndsAt = ts + CROWN_PICK_MS;
+  state.lastActionAt = ts;
+  const solo = order.filter(p => !isHouseBotPlayer(p)).length === 1;
+  state.cg.lastPlay = "Round 1/" + CROWN_MAX_ROUNDS +
+    " — pick your secret tactic!";
+  addBotEvent(state,
+    "👑 Chum Crown Clash started! " + crownTeamName("A") + ": " +
+    crownTeamUids(state, "A").map(u => state.players[u].name).join(", ") +
+    " vs " + crownTeamName("B") + ": " +
+    crownTeamUids(state, "B").map(u => state.players[u].name).join(", ") +
+    ". HP " + CROWN_HP + " each. Every round secretly pick " +
+    "🔥 Flame / 🍃 Leaf / 🌊 Wave / 🛡️ Guard / 💚 Heal / 👑 Crown, " +
+    "then all reveal together!" +
+    (solo ? " Solo vs bots — good luck, champion!" : ""),
+    ts, "round");
+  return state;
+}
+function crownBotPick(state, uid, rng) {
+  const cg = crownNormalize(state);
+  const random = rng || Math.random;
+  const elements = ["flame", "leaf", "wave"];
+  if ((cg.hp[uid] || 0) < 28 && random() < 0.55) return "heal";
+  if ((cg.crown[uid] || 0) >= 2 && random() < 0.85)
+    return elements[Math.floor(random() * 3)];
+  const r = random();
+  if (r < 0.88) return elements[Math.floor(random() * 3)];
+  if (r < 0.95) return "guard";
+  return (cg.crown[uid] || 0) < 2 ? "crown"
+    : elements[Math.floor(random() * 3)];
+}
+function crownFinish(state, team, ts, why) {
+  const cg = crownNormalize(state);
+  const winners = crownTeamUids(state, team);
+  cg.lastPlay = crownTeamName(team) + " wins the Crown! " + why;
+  addBotEvent(state,
+    "👑 " + crownTeamName(team) + " wins Chum Crown Clash! " + why +
+    " Final HP — Amber " + crownTeamHp(state, "A") +
+    " · Teal " + crownTeamHp(state, "B") + ".",
+    ts, "round");
+  return finishBotGameState(state, winners, ts);
+}
+function crownResolveRound(input, ts, rng) {
+  const state = input;
+  if (!state || state.type !== "crown" || state.phase !== "playing")
+    return state;
+  const cg = crownNormalize(state);
+  const random = rng || Math.random;
+  const order = botPlayerEntries(state).map(p => p.uid);
+  const picks = {};
+  order.forEach(uid => {
+    if ((cg.hp[uid] || 0) <= 0) { picks[uid] = ""; return; }
+    if (CROWN_TACTICS[cg.picks[uid]]) picks[uid] = cg.picks[uid];
+    else if (isHouseBotPlayer({ uid, ...state.players[uid] }))
+      picks[uid] = crownBotPick(state, uid, random);
+    else picks[uid] = "guard"; // no pick in time = Guard
+  });
+  const incoming = {}, healed = {}, lines = [];
+  order.forEach(uid => { incoming[uid] = 0; healed[uid] = 0; });
+  order.forEach(uid => {
+    const pick = picks[uid];
+    if (!pick) return;
+    const p = state.players[uid];
+    const team = cg.teams[uid];
+    const label = CROWN_TACTICS[pick].icon + " " +
+      CROWN_TACTICS[pick].name;
+    if (pick === "heal") {
+      const mates = crownTeamUids(state, team)
+        .filter(u => (cg.hp[u] || 0) > 0);
+      const target = mates.sort((a, b) => cg.hp[a] - cg.hp[b])[0];
+      if (target) {
+        healed[target] += 12;
+        lines.push(p.name + " " + label + " → " +
+          state.players[target].name + " +12 HP");
+      }
+    } else if (pick === "crown") {
+      cg.crown[uid] = Math.min(2, (cg.crown[uid] || 0) + 1);
+      lines.push(p.name + " " + label + " charge " +
+        cg.crown[uid] + "/2" +
+        (cg.crown[uid] >= 2 ? " — ultimate ready!" : ""));
+    } else if (pick === "guard") {
+      lines.push(p.name + " " + label);
+    } else {
+      const foes = crownTeamUids(state, team === "A" ? "B" : "A")
+        .filter(u => (cg.hp[u] || 0) > 0);
+      if (!foes.length) return;
+      const target = foes[Math.floor(random() * foes.length)];
+      const tp = picks[target];
+      let dmg = CROWN_TACTICS[pick].beats === tp ? 18
+        : tp === pick ? 10
+        : CROWN_TACTICS[tp] && CROWN_TACTICS[tp].beats ? 5 : 10;
+      let ult = false;
+      if ((cg.crown[uid] || 0) >= 2) {
+        dmg += 10; cg.crown[uid] = 0; ult = true;
+      }
+      if (tp === "guard") dmg = Math.floor(dmg / 2);
+      incoming[target] += dmg;
+      cg.damage[team] = (cg.damage[team] || 0) + dmg;
+      lines.push(p.name + " " + label + (ult ? " 👑ULTIMATE" : "") +
+        " → " + state.players[target].name + " -" + dmg + " HP");
+    }
+  });
+  order.forEach(uid => {
+    if ((cg.hp[uid] || 0) > 0) {
+      cg.hp[uid] = Math.max(0, Math.min(CROWN_HP,
+        cg.hp[uid] + healed[uid] - incoming[uid]));
+      state.players[uid].alive = cg.hp[uid] > 0;
+      state.players[uid].hp = cg.hp[uid];
+    }
+  });
+  cg.lastReveal = lines;
+  cg.picks = {};
+  const hpA = crownTeamHp(state, "A"), hpB = crownTeamHp(state, "B");
+  const round = cg.roundInGame || 1;
+  addBotEvent(state,
+    "👑 Crown Clash round " + round + " reveal: " +
+    lines.join(" · ") + ". Team HP — Amber " + hpA +
+    " · Teal " + hpB + ".",
+    ts, "round");
+  state.lastActionAt = ts;
+  if (hpA <= 0 || hpB <= 0) {
+    if (hpA <= 0 && hpB <= 0)
+      return crownFinish(state,
+        (cg.damage.A || 0) >= (cg.damage.B || 0) ? "A" : "B",
+        ts, "Both teams fell — more damage dealt takes the Crown.");
+    return crownFinish(state, hpB <= 0 ? "A" : "B", ts,
+      "Enemy team wiped out!");
+  }
+  if (round >= CROWN_MAX_ROUNDS) {
+    if (hpA !== hpB)
+      return crownFinish(state, hpA > hpB ? "A" : "B", ts,
+        "Higher team HP after " + CROWN_MAX_ROUNDS + " rounds.");
+    const crownA = crownTeamUids(state, "A")
+      .reduce((s, u) => s + (cg.crown[u] || 0), 0);
+    const crownB = crownTeamUids(state, "B")
+      .reduce((s, u) => s + (cg.crown[u] || 0), 0);
+    if (crownA !== crownB)
+      return crownFinish(state, crownA > crownB ? "A" : "B", ts,
+        "Equal HP — more Crown charges wins.");
+    return crownFinish(state,
+      (cg.damage.A || 0) >= (cg.damage.B || 0) ? "A" : "B", ts,
+      "Equal HP — more damage dealt wins.");
+  }
+  cg.roundInGame = round + 1;
+  state.round = cg.roundInGame;
+  cg.lastPlay = "Round " + cg.roundInGame + "/" + CROWN_MAX_ROUNDS +
+    " — Amber HP " + hpA + " · Teal HP " + hpB +
+    " — pick your secret tactic!";
+  state.phase = "playing";
+  state.phaseEndsAt = ts + CROWN_PICK_MS;
+  return state;
+}
+function actionCrown(input, uid, action, payload, ts, rng) {
+  if (!input || !input.cg || input.phase !== "playing") return null;
+  if (!input.players || !input.players[uid]) return null;
+  if (action !== "tactic") return null;
+  const tactic = payload && payload.tactic;
+  if (!CROWN_TACTICS[tactic]) return null;
+  const state = botClone(input);
+  const cg = crownNormalize(state);
+  if ((cg.hp[uid] || 0) <= 0) return null;
+  if (isHouseBotPlayer({ uid, ...state.players[uid] })) return null;
+  cg.picks[uid] = tactic; // can change until reveal
+  state.lastActionAt = ts;
+  if (crownAllHumansPicked(state))
+    return crownResolveRound(state, ts, rng);
+  return state;
+}
+
 // BOTGAME_PURE_END
 
 function botGameRef(roomId) {
@@ -24020,6 +25999,11 @@ async function joinBotGame(expectedBet) {
     if (game.type === "gurkha" &&
         Object.keys(game.players || {}).length >= BOT_GURKHA_MAX_PLAYERS)
       return botError("⚔️ Gurkha Battle is full (20 warriors).");
+    if (CARD_GAME_CAPS[game.type] &&
+        Object.keys(game.players || {}).length >= CARD_GAME_CAPS[game.type][1])
+      return botError(botGameIcon(game.type) + " " +
+        botGameTitle(game.type) + " is full (" +
+        CARD_GAME_CAPS[game.type][1] + " players).");
     bet = game.bet;
     if (!Number.isInteger(bet) || !validBetAmount(bet))
       return botError("This game bet is not valid now.");
@@ -24319,6 +26303,218 @@ async function startBattleNow() {
   } finally {
     releaseBotBusy(busyToken); renderBotGames();
   }
+}
+
+/* Chum Crown Clash solo / fill bots: host fills House-funded
+   Crown Bots to even teams (min 2v2), so one player alone can
+   play you + bot vs 2 bots. Bot entries join the pot; bot
+   winner shares return to House Bank (finishBotGameState),
+   cancel refunds bot entries to House Bank. */
+function crownBotsNeeded(count) {
+  const target = Math.max(4, count % 2 ? count + 1 : count);
+  return Math.max(0, Math.min(8, target) - count);
+}
+async function addCrownBots(startNow) {
+  if (botBusy || gameBusy) return false;
+  if (!currentRoom || !me) { toast("Join a chat room to play games 🎮"); return false; }
+  const roomId = currentRoom.id;
+  const actorUid = myUid, actorName = me.username;
+  const busyToken = claimBotBusy();
+  if (!busyToken) return false;
+  botError(""); renderBotGames();
+  let fundKey = "", fundAmount = 0, funded = false, added = false, gameId = "";
+  const refundHouse = async () => {
+    if (!funded || added) return;
+    const ok = await moveHouseBank(fundAmount,
+      "botwarrior_refund_" + fundKey, {
+        type: "gurkha-botwarrior-refund",
+        source: "gurkha-botwarrior-refund",
+        gameId, pot: fundAmount, ts: now(), roomId,
+        uid: actorUid, username: actorName,
+        label: "↩️ Crown Bot bets returned to House Bank"
+      }).catch(() => false);
+    if (ok) funded = false;
+  };
+  try {
+    const beforeSnap = await botGameRef(roomId).once("value");
+    if (actorUid !== myUid) return false;
+    const before = beforeSnap.exists() ? beforeSnap.val() : null;
+    if (!before || before.type !== "crown" ||
+        before.phase !== "joining" ||
+        (before.phaseEndsAt && now() >= before.phaseEndsAt) ||
+        before.hostUid !== actorUid)
+      { botError("Crown Bots can be filled by the host while joining is open."); return false; }
+    const count = Object.keys(before.players || {}).length;
+    const needed = crownBotsNeeded(count);
+    if (!needed) {
+      if (startNow) {
+        const r = await botGameRef(roomId).transaction((current) => {
+          if (!current || current.type !== "crown" ||
+              current.gameId !== before.gameId ||
+              current.phase !== "joining" ||
+              current.hostUid !== actorUid) return;
+          const st = botClone(current);
+          st.phaseEndsAt = now() - 1;
+          return st;
+        });
+        if (r.committed) { await botGameTick(roomId, true); return true; }
+      }
+      botError("Teams are already even — tap ▶️ Start Clash Now.");
+      return false;
+    }
+    const bet = Math.floor(Number(before.bet) || 0);
+    gameId = before.gameId;
+    fundAmount = bet * needed;
+    const attempt = now().toString(36) + "_" +
+      Math.random().toString(36).slice(2, 8);
+    fundKey = "botwarrior_bet_" + gameId + "_" + attempt;
+    if (actorUid !== myUid) return false;
+    const ok = await debitHouseBank(fundAmount, fundKey, {
+      type: "gurkha-botwarrior", source: "gurkha-botwarrior",
+      gameId, pot: fundAmount, ts: now(), roomId,
+      uid: actorUid, username: actorName,
+      label: "🤖 Crown Bot bets paid by House Bank"
+    }, { noQueue: true });
+    if (!ok) {
+      await fetchHouseBank();
+      if (actorUid === myUid)
+        botError("🤖 Crown Bots cannot join now — House Bank is low. Try a smaller bet.");
+      return false;
+    }
+    funded = true;
+    if (actorUid !== myUid) { await refundHouse(); return false; }
+    const botNames = ["🤖 Crown Bot Asha", "🤖 Crown Bot Bhim",
+      "🤖 Crown Bot Chandra", "🤖 Crown Bot Dipa",
+      "🤖 Crown Bot Ekta", "🤖 Crown Bot Firoz",
+      "🤖 Crown Bot Gita"];
+    const result = await botGameRef(roomId).transaction((current) => {
+      if (!current || current.type !== "crown" ||
+          current.gameId !== gameId ||
+          Number(current.bet) !== bet ||
+          current.phase !== "joining" ||
+          (current.phaseEndsAt && now() >= current.phaseEndsAt) ||
+          current.hostUid !== actorUid ||
+          Object.keys(current.players || {}).length !== count)
+        return;
+      const state = botClone(current);
+      for (let i = 0; i < needed; i++) {
+        let n = 1;
+        while (state.players["__crown_bot_" + n + "__"]) n++;
+        const uid = "__crown_bot_" + n + "__";
+        state.players[uid] = {
+          name: botNames[(n - 1) % botNames.length],
+          avatar: "🤖", color: "#713f12", role: "", level: 1,
+          alive: true, card: null, runs: 0, umpire: false, pos: 0,
+          hp: CROWN_HP, shield: false, isBot: true,
+          houseFunded: true, joinedAt: now() + i, betPaid: state.bet
+        };
+      }
+      state.houseBotCount = (state.houseBotCount || 0) + needed;
+      state.pot = (state.pot || 0) + fundAmount;
+      state.lastActionAt = now();
+      if (startNow) state.phaseEndsAt = now() - 1;
+      addBotEvent(state,
+        "🤖 " + needed + " Crown Bot" + (needed > 1 ? "s" : "") +
+        " joined Chum Crown Clash (pot " + state.pot + " credits)." +
+        (startNow ? " Clash starting!" : " Host can tap ▶️ Start Clash Now!"),
+        now(), "join");
+      return state;
+    });
+    if (!result.committed) {
+      await refundHouse();
+      if (actorUid === myUid)
+        botError("Could not fill Crown Bots — joining may have closed.");
+      return false;
+    }
+    added = true;
+    if (actorUid === myUid)
+      toast("🤖 Crown Bots joined — " +
+        (count === 1 ? "solo clash!" : "even teams!"));
+    await processBotGameQueues(roomId);
+    if (startNow) await botGameTick(roomId, true);
+    return true;
+  } catch (e) {
+    if (funded && !added) {
+      const snap = await botGameRef(roomId).once("value").catch(() => null);
+      const cur = snap && snap.exists() ? snap.val() : null;
+      const landed = cur && cur.gameId === gameId &&
+        Object.values(cur.players || {}).some(p => p && p.houseFunded);
+      if (!landed) await refundHouse();
+    }
+    if (actorUid === myUid)
+      botError("Could not fill Crown Bots. Please try again.");
+    return false;
+  } finally {
+    releaseBotBusy(busyToken); renderBotGames();
+  }
+}
+async function playCrownSolo() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  if (botGame && botGame.phase !== "finished") {
+    if (botGame.type === "crown" && botGame.phase === "joining" &&
+        botGame.hostUid === myUid) return addCrownBots(true);
+    return botError("A " + botGameTitle(botGame.type) +
+      " game is already running in this room.");
+  }
+  await startBotGame("crown");
+  // startBotGame released its busy token; fill + start if the
+  // fresh game is ours and still joining.
+  const snap = await botGameRef(currentRoom.id).once("value")
+    .catch(() => null);
+  const game = snap && snap.exists() ? snap.val() : null;
+  if (game && game.type === "crown" && game.phase === "joining" &&
+      game.hostUid === myUid)
+    await addCrownBots(true);
+}
+async function startCrownNow() {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  const actorUid = myUid;
+  const busyToken = claimBotBusy();
+  if (!busyToken) return;
+  botError(""); renderBotGames();
+  try {
+    const result = await botGameRef(roomId).transaction((current) => {
+      if (!current || current.type !== "crown" ||
+          current.phase !== "joining" ||
+          current.hostUid !== actorUid) return;
+      const count = Object.keys(current.players || {}).length;
+      if (count < 2 || count % 2 !== 0) return;
+      const state = botClone(current);
+      state.phaseEndsAt = now() - 1;
+      return state;
+    });
+    if (!result.committed)
+      return actorUid === myUid
+        ? botError("Need even teams — friends join, or host taps 🤖 Fill Bots (solo works!).")
+        : undefined;
+    await botGameTick(roomId, true);
+  } catch (e) {
+    if (actorUid === myUid)
+      botError("Could not start the clash. Please try again.");
+  } finally {
+    releaseBotBusy(busyToken); renderBotGames();
+  }
+}
+let crownCheerAt = 0;
+async function crownCheer(team) {
+  if (!currentRoom || !me || (team !== "A" && team !== "B")) return;
+  if (now() - crownCheerAt < 3000)
+    return toast("📣 Cheer again in a few seconds!");
+  crownCheerAt = now();
+  const roomId = currentRoom.id;
+  await botGameRef(roomId).transaction((current) => {
+    if (!current || current.type !== "crown" ||
+        current.phase === "finished") return;
+    const state = botClone(current);
+    crownNormalize(state);
+    state.cg.cheer[team] = (state.cg.cheer[team] || 0) + 1;
+    return state;
+  }).catch(() => {});
+  toast("📣 You cheered for " + crownTeamName(team) + "!");
+  renderBotGames();
 }
 
 /* ---- Gurkha Patti live flow (sealed deal + betting) ---- */
@@ -24660,9 +26856,10 @@ async function handleBotCommand(text) {
     toast("Use !bet red 500, !bet blue 500, !bet j 100, !bet c 100, !bet r 100 (Run), !bet d 100 or !bet t 100");
     return true;
   }
-  const start = clean.match(/^!start (lowcard|cricket|ludo|gurkha)(?: (\d+))?$/);
+  const start = clean.match(/^!start (lowcard|cricket|ludo|gurkha|chase|lantern|nine|relay|moon|crown)(?: (\d+))?$/);
   if (start) {
-    const uiType = start[1] === "cricket" ? "cricketbot" : start[1];
+    const uiType = start[1] === "cricket" ? "cricketbot"
+      : start[1] === "chase" ? "lantern" : start[1];
     if (!isGameEnabledInRoom(currentRoom, uiType)) {
       toast(gamesBlockedMessage(currentRoom));
       return true;
@@ -24680,7 +26877,7 @@ async function handleBotCommand(text) {
     return true;
   }
   if (clean.startsWith("!start")) {
-    toast("Use !start then !bet red 500 / !bet blue 500 (Gurkha Patti), !start lowcard 50, !start cricket 50, !start ludo 50 or !start gurkha 1000");
+    toast("Use !start then !bet red 500 / !bet blue 500 (Gurkha Patti), !start crown 50, !start chase 50, !start lowcard 50 or !start gurkha 1000");
     return true;
   }
   return false;
@@ -24921,7 +27118,9 @@ async function botGameTick(roomId, force) {
   const alive = botAlivePlayers(game);
   const allDrawn = game.phase === "drawing" &&
     (alive.length <= 1 || alive.every(p => p.card));
-  const due = game.phase !== "finished" && now() >= (game.phaseEndsAt || 0);
+  const due = game.phase !== "finished" &&
+    (now() >= (game.phaseEndsAt || 0) ||
+      (game.type === "crown" && crownAllHumansPicked(game)));
   const stuck = game.phase !== "finished" &&
     (!game.phaseEndsAt || !["joining", "drawing", "roundEnd", "playing", "battle", "betting", "revealWait", "revealing"].includes(game.phase)) &&
     now() - (game.createdAt || 0) > BOT_STUCK_MS;
@@ -24968,6 +27167,19 @@ function botPhaseLabel(game) {
     return "Round " + game.round + " · " +
       botAlivePlayers(game).length + " warriors alive" +
       (turn ? " · ⚔️ " + turn.name + "'s turn" : "");
+  }
+  if (game.phase === "playing" && game.type === "crown") {
+    const cg = game.cg || {};
+    return "Round " + (cg.roundInGame || 1) + "/" + CROWN_MAX_ROUNDS +
+      " · Amber HP " + crownTeamHp(game, "A") +
+      " · Teal HP " + crownTeamHp(game, "B") +
+      " · pick secret tactic";
+  }
+  if (game.phase === "playing" &&
+      CARD_GAME_TYPES.includes(game.type)) {
+    const turn = game.players && game.players[game.turnUid];
+    return (game.cg && game.cg.lastPlay ? game.cg.lastPlay + " · " : "") +
+      (turn ? turn.name + "'s turn" : "Playing");
   }
   if (game.phase === "playing") {
     const turn = game.players && game.players[game.turnUid];
@@ -25225,6 +27437,7 @@ function botStatusHTML(uiType) {
     return `<p class="bot-empty">${game.phase === "finished" ? "The last game was" : "A"} <b>${botGameIcon(game.type)} ${botGameTitle(game.type)}</b> game ${game.phase === "finished" ? "in this room." : "is running in this room. Open its tab to join."}</p>`;
   }
   if (game.type === "gurkha") return gurkhaStatusHTML(game);
+  if (CARD_GAME_TYPES.includes(game.type)) return cgStatusHTML(game);
   const seconds = game.phase === "finished" ? 0
     : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
   const players = botPlayerEntries(game);
@@ -25263,6 +27476,209 @@ function botStatusHTML(uiType) {
         </div>`).join("")}
     </div>`;
 }
+
+/* ---- v25p card games: status board + tap actions ---- */
+let cgNineSelected = -1;
+function cgCardBtn(card, index, playable) {
+  return `<button type="button" class="cg-card${playable ? " playable" : ""}"
+    data-cg-action="play" data-cg-index="${index}"
+    ${playable ? "" : "disabled"} aria-label="Play ${esc(card.label || "")}">
+    <span>${esc(card.label || "?")}</span></button>`;
+}
+function cgStatusHTML(game) {
+  const seconds = game.phase === "finished" ? 0
+    : Math.max(0, Math.ceil(((game.phaseEndsAt || 0) - now()) / 1000));
+  const players = botPlayerEntries(game);
+  const cg = game.cg || {};
+  const scores = cg.scores || {};
+  const winnerNames = (game.winners || [])
+    .map(uid => game.players[uid] && game.players[uid].name)
+    .filter(Boolean);
+  const myTurn = game.phase === "playing" && game.turnUid === myUid;
+  let board = "";
+  if (game.phase === "joining") {
+    const cap = CARD_GAME_CAPS[game.type];
+    board = `<p class="cg-note">⏳ Joining open ${seconds}s · ` +
+      `${players.length} player(s) · needs ` +
+      `${game.type === "relay" ? "4 or 6"
+        : game.type === "crown" ? "even teams 2/4/6/8"
+        : cap[0] + "–" + cap[1]}. ` +
+      `Friends tap Join or type <b>!j</b>.` +
+      (game.type === "crown"
+        ? ` Alone? Host taps <b>🤖 Fill Bots &amp; Start</b> — solo 2v2 vs bots!`
+        : "") + `</p>`;
+  } else if (game.type === "crown" && cg.teams) {
+    const myTeam = cg.teams[myUid];
+    const myPick = cg.picks && cg.picks[myUid];
+    const teamBox = (team) => {
+      const uids = crownTeamUids(game, team);
+      const hp = crownTeamHp(game, team);
+      const max = Math.max(1, uids.length * CROWN_HP);
+      return `<div class="crown-team crown-team-${team.toLowerCase()}">
+        <div class="crown-team-head"><b>${crownTeamName(team)}</b>
+        <span>HP ${hp}/${max} · 📣 ${(cg.cheer && cg.cheer[team]) || 0}</span></div>
+        <div class="crown-hpbar"><div style="width:${Math.round(hp / max * 100)}%"></div></div>
+        ${uids.map(uid => {
+          const pl = game.players[uid] || {};
+          const php = (cg.hp && cg.hp[uid]) || 0;
+          const picked = game.phase === "playing" &&
+            (isHouseBotPlayer({ uid, ...pl }) ||
+              (cg.picks && cg.picks[uid]));
+          return `<div class="crown-fighter${php <= 0 ? " out" : ""}">
+            <span>${esc(pl.name || "user")}${uid === myUid ? " (you)" : ""}</span>
+            <span>${php <= 0 ? "💀" : "❤️ " + php}` +
+            `${(cg.crown && cg.crown[uid]) ? " 👑×" + cg.crown[uid] : ""}` +
+            `${game.phase === "playing" && php > 0
+              ? (picked ? " ✅ picked" : " ⏳ picking") : ""}</span></div>`;
+        }).join("")}
+      </div>`;
+    };
+    board = `<div class="crown-teams">${teamBox("A")}${teamBox("B")}</div>` +
+      (cg.lastPlay ? `<p class="cg-note">${esc(cg.lastPlay)}</p>` : "") +
+      (cgArr(cg.lastReveal).length
+        ? `<div class="crown-reveal"><b>Last reveal</b>` +
+          cgArr(cg.lastReveal).map(l =>
+            `<div>${esc(l)}</div>`).join("") + `</div>` : "") +
+      (game.phase === "playing" && myTeam &&
+          ((cg.hp && cg.hp[myUid]) || 0) > 0
+        ? `<p class="cg-note">You are ${crownTeamName(myTeam)}. ` +
+          `Pick secret tactic — Flame beats Leaf, Leaf beats Wave, Wave beats Flame.` +
+          (myPick ? ` Picked: <b>${CROWN_TACTICS[myPick].icon} ${CROWN_TACTICS[myPick].name}</b> (tap another to change)` : "") +
+          `</p><div class="crown-tactics">` +
+          Object.keys(CROWN_TACTICS).map(k =>
+            `<button type="button" class="btn-soft crown-tactic${myPick === k ? " selected" : ""}" data-cg-action="tactic" data-cg-tactic="${k}" aria-label="Pick ${CROWN_TACTICS[k].name}">${CROWN_TACTICS[k].icon}<small>${CROWN_TACTICS[k].name}</small></button>`).join("") +
+          `</div>`
+        : game.phase === "playing"
+          ? `<p class="cg-note">Watch the clash — cheer your team!</p>` : "") +
+      (game.phase === "playing"
+        ? `<div class="cg-actions">
+            <button type="button" class="btn-soft cg-action-btn" data-crown-cheer="A">📣 Cheer Amber</button>
+            <button type="button" class="btn-soft cg-action-btn" data-crown-cheer="B">📣 Cheer Teal</button>
+          </div>` : "");
+  } else if (game.type === "lantern" && cg.centre) {
+    const hand = cgArr(cg.hands && cg.hands[myUid]);
+    const lamps = Array.from({ length: 12 }, (_, i) =>
+      `<span class="cg-lamp${i < (cg.path || 0) ? " lit" : ""}">🏮</span>`).join("");
+    board = `<div class="cg-centre">Centre <b>${esc(cg.centre.label || "")}</b>` +
+      ` · Round ${cg.roundInGame || 1}/${cg.totalRounds || 3}</div>` +
+      `<div class="cg-lamps" aria-label="Lantern path ${cg.path || 0} of 12">${lamps}</div>` +
+      (game.phase === "playing"
+        ? `<div class="cg-hand">${hand.map((c, i) =>
+            cgCardBtn(c, i, myTurn)).join("")}</div>` +
+          `<button type="button" class="btn-soft cg-action-btn" data-cg-action="draw" ${myTurn ? "" : "disabled"}>🃏 Draw & pass</button>`
+        : "");
+  } else if (game.type === "nine" && cg.grids) {
+    const grid = cgArr(cg.grids[myUid]);
+    board = `<p class="cg-note">Your Chum Nine grid — flip, peek, or tap two cells to swap. Turns ${cg.turnsTaken && cg.turnsTaken[myUid] || 0}/${cg.maxTurns || 6}</p>` +
+      `<div class="cg-grid">${grid.map((c, i) => {
+        const shown = c.open || c.peek;
+        return `<button type="button" class="cg-cell${c.open ? " open" : ""}${cgNineSelected === i ? " selected" : ""}"
+          data-cg-nine="${i}" ${myTurn && game.phase === "playing" ? "" : "disabled"}
+          aria-label="Cell ${i + 1}${shown ? " " + esc(c.label || "") : " hidden"}">${shown ? esc(c.label || "?") : "🏮"}</button>`;
+      }).join("")}</div>` +
+      (myTurn && game.phase === "playing"
+        ? `<div class="cg-actions">
+            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="flip">🔦 Flip</button>
+            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="peek">👀 Peek</button>
+            <button type="button" class="btn-soft cg-action-btn" data-cg-nine-mode="swap">🔀 Swap two</button>
+          </div><p class="cg-note">Pick Flip/Peek then a hidden cell, or Swap then two cells.</p>`
+        : "");
+  } else if (game.type === "relay" && cg.chain) {
+    const chain = cgArr(cg.chain);
+    const prog = cg.progress || {};
+    const hand = cgArr(cg.hands && cg.hands[myUid]);
+    const myTeam = cg.teams && cg.teams[myUid];
+    board = `<div class="cg-centre">🤝 Chum Team ${prog.A || 0}/8 · 🌙 Moon Chums ${prog.B || 0}/8` +
+      (myTeam ? ` · You: ${myTeam === "A" ? "🏮 Lantern" : "🌙 Moon"} Team` : "") + `</div>` +
+      `<div class="cg-chain">${chain.slice(0, 8).map((s, i) =>
+        `<span class="cg-chain-sym">${esc({lantern:"🏮",drum:"🥁",kite:"🪁",star:"⭐",moon:"🌙"}[s] || s)}</span>`).join("")}</div>` +
+      (cg.hint && cg.hint.emoji
+        ? `<p class="cg-note">Hint from teammate: ${esc(cg.hint.emoji)}</p>` : "") +
+      (game.phase === "playing"
+        ? `<div class="cg-hand">${hand.map((c, i) =>
+            cgCardBtn(c, i, myTurn)).join("")}</div>` +
+          (!myTurn && myTeam && cg.teams[game.turnUid] === myTeam
+            ? `<div class="cg-actions">${["😀","😮","🔥","👏","🤔","🎉"].map(e =>
+                `<button type="button" class="btn-soft cg-action-btn" data-cg-action="hint" data-cg-emoji="${e}" aria-label="Hint ${e}">${e}</button>`).join("")}</div>`
+            : "")
+        : "");
+  } else if (game.type === "moon" && cg.item) {
+    const items = ["Moon Lantern", "Star Kite", "Golden Drum"];
+    board = `<div class="cg-centre">🌙 Item ${cg.item}/${cg.totalItems || 3}: ` +
+      `<b>${esc(items[(cg.item - 1) % 3])}</b> · Bid <b>${cg.currentBid || 0}</b>` +
+      (cg.leaderUid && game.players[cg.leaderUid]
+        ? ` by ${esc(game.players[cg.leaderUid].name)}` : " · no bid yet") +
+      `</div><p class="cg-note">Secret Moon Price is hidden. Win the item at or under it to score your bid; over it scores −10.</p>` +
+      (myTurn && game.phase === "playing"
+        ? `<div class="cg-actions">
+            ${[1, 5, 10].map(n => `<button type="button" class="btn-soft cg-action-btn" data-cg-action="bid" data-cg-amount="${(cg.currentBid || 0) + n}">Bid ${(cg.currentBid || 0) + n}</button>`).join("")}
+            <button type="button" class="btn-soft cg-action-btn" data-cg-action="pass">Pass</button>
+            ${cg.bluffUsed && cg.bluffUsed[myUid] ? "" :
+              `<button type="button" class="btn-soft cg-action-btn" data-cg-action="bluff" data-cg-dir="1">🃏 Bluff +10</button>
+               <button type="button" class="btn-soft cg-action-btn" data-cg-action="bluff" data-cg-dir="-1">🃏 Bluff −10</button>`}
+          </div>`
+        : "");
+  }
+  return `
+    <div class="bot-status-head"><div>
+      <div class="bot-status-title">${botGameIcon(game.type)} ${botGameTitle(game.type)} · ${esc(botPhaseLabel(game))}</div>
+      <div class="bot-status-sub">Host ${esc(game.hostName)} · Bet 🪙 ${fmtCredits(game.bet)} · Pot <span class="bot-pot">🪙 ${fmtCredits(game.pot)}</span>${winnerNames.length && game.phase === "finished" ? " · 🏆 " + esc(winnerNames.join(", ")) : ""}</div>
+    </div>${game.phase === "finished" ? "" : `<span class="bot-countdown">⏳ ${seconds}s</span>`}</div>
+    ${game.cancelled ? `<p class="cg-note">↩️ Cancelled — bets refunded.</p>` : ""}
+    ${board}
+    <div class="bot-players">${players.map(p => `
+      <div class="bot-player${game.phase === "playing" && game.turnUid === p.uid ? " gurkha-turn" : ""}">
+        ${avatarHTML(p)}
+        <div class="bot-player-info">
+          <div class="bot-player-name">${esc(p.name)}${roleBadge(p.role)}${p.uid === game.hostUid ? " · host" : ""}${p.uid === myUid ? " · you" : ""}</div>
+          <div class="bot-player-sub">${game.phase === "joining" ? "joined" :
+            game.type === "relay" && cg.teams ? (cg.teams[p.uid] === "A" ? "🤝 Chum Team" : "🌙 Moon Chums") :
+            "Score " + (scores[p.uid] || 0)}${game.phase === "playing" && game.turnUid === p.uid ? " · ▶️ turn" : ""}</div>
+        </div>
+        <span class="bot-card">${game.type === "lantern" || game.type === "relay"
+          ? "🃏 " + cgArr(cg.hands && cg.hands[p.uid]).length
+          : game.type === "nine" ? "🏮 " + cgArr(cg.grids && cg.grids[p.uid]).filter(c => c.open).length + "/9"
+          : cg.passed && cg.passed[p.uid] ? "passed" : "🌙"}</span>
+      </div>`).join("")}</div>`;
+}
+async function cardGameAction(action, payload) {
+  if (botBusy || gameBusy) return;
+  if (!currentRoom || !me) return toast("Join a chat room to play games 🎮");
+  const roomId = currentRoom.id;
+  const actorUid = myUid;
+  const busyToken = claimBotBusy();
+  if (!busyToken) return;
+  botError("");
+  try {
+    const snap = await botGameRef(roomId).once("value");
+    if (actorUid !== myUid) return;
+    const game = snap.exists() ? snap.val() : null;
+    if (!game || !CARD_GAME_TYPES.includes(game.type) ||
+        game.phase !== "playing")
+      return botError("No card game is playing right now.");
+    if (!game.players || !game.players[actorUid])
+      return botError("You are not a player in this game.");
+    const result = await botGameRef(roomId).transaction((current) =>
+      (current && current.gameId === game.gameId
+        ? cgActionState(current, actorUid, action, payload || {}, now())
+        : null) || undefined);
+    if (!result.committed)
+      return actorUid === myUid
+        ? botError("That move is not allowed now — check the card and your turn.")
+        : undefined;
+    cgNineSelected = -1;
+    await processBotGameQueues(roomId);
+    await botGameTick(roomId, true);
+  } catch (e) {
+    if (actorUid === myUid)
+      botError("Could not play that move. Please try again.");
+  } finally {
+    releaseBotBusy(busyToken);
+    renderBotGames();
+  }
+}
+let cgNineMode = "flip";
+
 function renderBotGames() {
   const lowStatus = $("lowcard-status");
   const cricketStatus = $("cricketbot-status");
@@ -25270,6 +27686,10 @@ function renderBotGames() {
   const gurkhaStatus = $("gurkha-status");
   const pattiStatus = $("patti-status");
   if (!lowStatus || !cricketStatus || !ludoStatus || !gurkhaStatus || !pattiStatus) return;
+  CARD_GAME_TYPES.forEach(t => {
+    const el = $(t + "-status");
+    if (el) el.innerHTML = botStatusHTML(t);
+  });
   lowStatus.innerHTML = botStatusHTML("lowcard");
   cricketStatus.innerHTML = botStatusHTML("cricketbot");
   ludoStatus.innerHTML = botStatusHTML("ludo");
@@ -25319,7 +27739,8 @@ function renderBotGames() {
   const myPlayer = botGame && myUid && botGame.players ? botGame.players[myUid] : null;
   const controls = [
     ["lowcard", "lowcard"], ["cricketbot", "cricket"], ["ludo", "ludo"],
-    ["gurkha", "gurkha"]
+    ["gurkha", "gurkha"], ["lantern", "lantern"], ["nine", "nine"],
+    ["relay", "relay"], ["moon", "moon"], ["crown", "crown"]
   ];
   controls.forEach(([uiType, type]) => {
     const isThisGame = active && botGame.type === type;
@@ -25385,6 +27806,44 @@ function renderBotGames() {
     });
     const betInput = $(uiType + "-custom-bet");
     if (betInput) betInput.disabled = botBusy || gameBusy || active;
+    if (uiType === "crown") {
+      const count = isThisGame ? Object.keys(botGame.players || {}).length : 0;
+      const needed = crownBotsNeeded(count);
+      const soloBtn = $("crown-solo-btn");
+      const fillBtn = $("crown-fill-btn");
+      const nowBtn = $("crown-start-now-btn");
+      const hint = $("crown-hint");
+      const hostJoining = isThisGame && botGame.phase === "joining" &&
+        botGame.hostUid === myUid;
+      if (soloBtn) {
+        soloBtn.disabled = botBusy || gameBusy ||
+          (active && !hostJoining);
+        soloBtn.textContent = hostJoining
+          ? "🤖 Fill Bots & Start (solo 2v2)"
+          : "🤖 Play Solo vs Bots";
+      }
+      if (fillBtn) fillBtn.disabled = botBusy || gameBusy ||
+        !hostJoining || !needed;
+      if (nowBtn) nowBtn.disabled = botBusy || gameBusy ||
+        !hostJoining || count < 2 || count % 2 !== 0;
+      if (hint) {
+        const secs = isThisGame
+          ? Math.max(0, Math.ceil(((botGame.phaseEndsAt || 0) - now()) / 1000)) : 0;
+        hint.textContent = !isThisGame
+          ? (active ? "🎮 Another game is running in this room — wait for it to finish."
+            : "Alone? Tap 🤖 Play Solo vs Bots. With friends: Start, friends Join, even teams battle.")
+          : botGame.phase === "joining"
+            ? "⏳ Joining open " + secs + "s · " + count + " fighter(s) · bet 🪙 " +
+              fmtCredits(botGame.bet) + " each" +
+              (botGame.hostUid === myUid
+                ? (needed ? " — tap 🤖 Fill Bots & Start, or wait for friends."
+                  : " — tap ▶️ Start Clash Now or wait.")
+                : " — clash starts when timer ends.")
+            : botGame.phase === "playing"
+              ? "👑 Pick your secret tactic below — reveal together!"
+              : "";
+      }
+    }
   });
   updateBalanceDisplays();
 }
@@ -25448,6 +27907,52 @@ const GAME_HELP = {
       ["💰 Payout & XP", "Winnings land together as one credit when the round settles. Bettors who win earn <b>+20 XP</b>, other bettors <b>+5 XP</b>. A round that cannot settle refunds every bet."]
     ]
   },
+  lantern: {
+    title: "🃏 Chum Chase — How to play",
+    sub: "Original HeyChum card game · 2–10 players",
+    sections: [
+      ["▶️ Start & join", "Pick a bet and tap <b>Start Chum Chase</b> — or type <b>!start chase 50</b>. Joining is open <b>30 seconds</b>; friends join with <b>!j</b>. Everyone pays the same entry into the pot."],
+      ["🃏 How to play", "You get <b>5 cards</b> (Lantern, Drum, Kite, Star, Moon, numbers 1–9). On your turn play a card matching the centre <b>symbol or number</b>, or draw and pass. Special cards swap hands, shield you, reverse turns, light a double lamp, or act wild. Every play lights the shared <b>12-lamp path</b> — surprise lamps rotate hands, reverse, make everyone draw, or give points."],
+      ["🏆 Win & payout", "First to finish their cards wins the round and scores from rivals' leftovers. Best score after <b>3 rounds</b> wins the prize coins and <b>+20 XP</b>."]
+    ]
+  },
+  nine: {
+    title: "🔢 Chum Nine — How to play",
+    sub: "Original HeyChum card game · 2–8 players",
+    sections: [
+      ["▶️ Start & join", "Pick a bet and tap <b>Start Chum Nine</b> — or type <b>!start nine 50</b>. Joining is open <b>30 seconds</b>; join with <b>!j</b>."],
+      ["🔢 How to play", "Your cards hide in a <b>3×3 Chum Nine grid</b>, 3 already lit. Each turn <b>flip</b> a hidden card, <b>peek</b> at one, or <b>swap</b> two of your cells. Open cards score their number; a full row, column or diagonal of one symbol scores <b>+15</b>."],
+      ["🏆 Win & payout", "After <b>6 turns each</b> all grids light up. Highest score wins the prize coins and <b>+20 XP</b>."]
+    ]
+  },
+  relay: {
+    title: "🤝 Chum Relay — How to play",
+    sub: "Original HeyChum team card game · 4 or 6 players",
+    sections: [
+      ["▶️ Start & join", "Pick a bet and tap <b>Start Chum Relay</b> — or type <b>!start relay 50</b>. Needs exactly <b>4 or 6 players</b> (2v2 or 3v3); otherwise bets refund."],
+      ["🤝 How to play", "Teams build a shared <b>symbol chain</b>. On your turn play the card matching your team's next symbol — a wrong card breaks the chain back one step. Teammates can send one <b>emoji hint</b> per turn."],
+      ["🏆 Win & payout", "First team to light <b>8 chain symbols</b> wins; every winning teammate shares the prize coins and earns <b>+20 XP</b>."]
+    ]
+  },
+  moon: {
+    title: "🌙 Chum Moon Market — How to play",
+    sub: "Original HeyChum bluff bidding · 2–8 players",
+    sections: [
+      ["▶️ Start & join", "Pick a bet and tap <b>Start Chum Moon Market</b> — or type <b>!start moon 50</b>. Joining is open <b>30 seconds</b>; join with <b>!j</b>."],
+      ["🌙 How to play", "Three treasures hide a secret <b>Moon Price</b>. Bid higher or pass; last bidder wins the item. Bid at or under the secret price to score your bid — over it scores <b>−10</b>. Once per game your <b>bluff card</b> secretly moves the price ±10."],
+      ["🏆 Win & payout", "Highest score after <b>3 items</b> wins the prize coins and <b>+20 XP</b>."]
+    ]
+  },
+  crown: {
+    title: "👑 Chum Crown Clash — How to play",
+    sub: "Original HeyChum team battle · solo vs bots or 1v1–4v4",
+    sections: [
+      ["▶️ Solo or multiplayer", "Alone? Tap <b>🤖 Play Solo vs Bots</b> — you + a Crown Bot vs 2 Crown Bots (2v2). With friends: tap <b>Start Chum Crown Clash</b> or type <b>!start crown 50</b>, friends join in <b>30 seconds</b> with <b>!j</b>. Teams must be even (2, 4, 6 or 8 fighters); host can tap <b>🤖 Fill Bots</b> to even teams. Everyone pays the same entry into the pot. Example: solo bet 🪙 1,000, pot 🪙 4,000, winning team shares the prize — you get about 🪙 1,900 if your team wins."],
+      ["👑 How battle works", "<b>🟠 Amber Team vs 🩵 Teal Team</b>, HP <b>60</b> each, max <b>9 rounds</b>. Every round secretly pick one tactic, then all reveal together: <b>🔥 Flame beats 🍃 Leaf, 🍃 Leaf beats 🌊 Wave, 🌊 Wave beats 🔥 Flame</b>. Winning element hits a random enemy for <b>18</b>, same element <b>10</b>, countered element <b>5</b>."],
+      ["🛡️💚👑 Specials", "<b>🛡️ Guard</b> halves damage you take that round. <b>💚 Heal</b> gives <b>+12 HP</b> to your lowest teammate. <b>👑 Crown</b> charges your ultimate — at <b>2 charges</b> your next attack deals <b>+10</b> extra. No pick in 20 seconds = Guard. Spectators tap <b>📣 Cheer</b> for their team."],
+      ["🏆 Win & payout", "Wipe out the enemy team, or higher team HP after 9 rounds. Winning teammates share the prize coins and earn <b>+20 XP</b>; other fighters earn <b>+5 XP</b>."]
+    ]
+  },
   dice: {
     title: "🎲 Dice — How to play",
     sub: "Solo game · guess Low or High",
@@ -25487,7 +27992,8 @@ const GAME_HELP = {
 };
 const GAME_WINNER_KEYS = {
   lowcard: "lowcard", cricketbot: "cricket", ludo: "ludo",
-  gurkha: "gurkha", patti: "patti"
+  gurkha: "gurkha", patti: "patti", lantern: "lantern",
+  nine: "nine", relay: "relay", moon: "moon", crown: "crown"
 };
 function gameWinnersHTML(key) {
   const botType = GAME_WINNER_KEYS[key];
@@ -31241,7 +33747,9 @@ function sellerAvailability(u) {
   if (!profile.openForOrders) return { label: "🔴 Closed", open: false };
   if ((Number(u.credits) || 0) < 10000)
     return { label: "🟡 Low coins", open: true };
-  return { label: "🟢 Available", open: true };
+  return presenceOf(u) !== "offline"
+    ? { label: "🟢 Online · open", open: true }
+    : { label: "⚪ Offline · orders open", open: true };
 }
 function sellerCardHTML(u) {
   const profile = normalizeSellerProfile(u.sellerProfile);
@@ -31319,8 +33827,32 @@ function coinOrderCardHTML(o) {
     ${["accepted", "paid", "disputed"].includes(o.status) ? `<p class="order-escrow-note">🛡️ 🪙 ${fmtCredits(o.totalCoins)} reserved in escrow — coins move only on confirm / Staff release.</p>` : ""}
     ${o.dispute ? `<p class="card-sub">⚠️ Dispute by ${esc(o.dispute.byName || "")}: ${esc(o.dispute.reason || "")}</p>` : ""}
     ${o.resolutionNote ? `<p class="card-sub">🛡️ Staff note: ${esc(o.resolutionNote)}</p>` : ""}
+    ${coinOrderNextStepHTML(o)}
     ${coinOrderActionsHTML(o)}
   </article>`;
+}
+
+function coinOrderNextStepHTML(o) {
+  const buyer = o.buyerUid === myUid, seller = o.sellerUid === myUid;
+  if (!buyer && !seller) return "";
+  const left = o.expiresAt ? Math.max(0, o.expiresAt - now()) : 0;
+  const exp = left ? " · expires in " +
+    (left >= 3600000 ? Math.ceil(left / 3600000) + "h"
+      : Math.ceil(left / 60000) + "m") : "";
+  const steps = {
+    requested: buyer ? "⏳ Waiting for seller to accept — do not pay yet" + exp
+      : "🧾 Accept to reserve coins in escrow, or reject" + exp,
+    accepted: buyer ? "💸 Pay seller outside the app, then tap I paid" + exp
+      : "⏳ Waiting for buyer to pay outside the app" + exp,
+    paid: buyer ? "⏳ Seller is checking payment, then coins release"
+      : "✅ Check payment received, then Confirm + release",
+    disputed: "⚠️ Staff will solve this dispute — coins stay in escrow"
+  };
+  const step = steps[o.status];
+  if (!step) return "";
+  const other = buyer ? o.sellerUid : o.buyerUid;
+  return `<p class="order-next-step">${esc(step)}</p>` +
+    (other ? `<button type="button" class="btn-soft" data-order-pm="${esc(other)}">💬 Message ${esc(buyer ? o.sellerName : o.buyerName)}</button>` : "");
 }
 function bindCoinOrderButtons(root) {
   if (!root) return;
@@ -31331,6 +33863,8 @@ function bindCoinOrderButtons(root) {
       transitionCoinOrder(id, action, btn,
         noteEl ? noteEl.value.trim() : "");
     }));
+  root.querySelectorAll("[data-order-pm]").forEach(btn =>
+    btn.addEventListener("click", () => openPM(btn.dataset.orderPm)));
   root.querySelectorAll("[data-order-rate]").forEach(btn =>
     btn.addEventListener("click", () => {
       const [id, stars] = btn.dataset.orderRate.split(":");
@@ -31410,6 +33944,17 @@ async function renderSellers() {
     <div class="coin-order-list">${myOrders.length
       ? myOrders.map(coinOrderCardHTML).join("")
       : `<p class="empty-note">No orders yet. Pick a seller above 🛒</p>`}</div>`;
+  // v25o: active orders move above the seller list (next step first).
+  const activeOrders = myOrders.filter(o =>
+    ["requested", "accepted", "paid", "disputed"].includes(o.status));
+  if (activeOrders.length) {
+    const hero = body.querySelector(".sellers-hero");
+    const box = document.createElement("div");
+    box.innerHTML = `<h3 class="section-title">🧾 Active order — next step</h3>
+      <div class="coin-order-list">${activeOrders.map(coinOrderCardHTML).join("")}</div>`;
+    if (hero && hero.nextSibling) body.insertBefore(box, hero.nextSibling);
+    else body.prepend(box);
+  }
   const search = $("seller-search");
   search.addEventListener("input", () => {
     sellersFilter.q = search.value;
@@ -33082,37 +35627,43 @@ function pickSpinSegment() {
   }
   return 0;
 }
+/* v25o: recovery pays the RECORDED claim (day + prize in
+   spinClaim) exactly once via its ledger key — e.g. claim
+   recorded 20,000, app closed during the wheel animation,
+   next login/open pays 20,000 and never re-rolls. */
+async function recoverSpinClaim() {
+  if (!me || !myUid) return false;
+  const spinUid0 = myUid, spinMe0 = me;
+  const spinClaim0 = spinMe0.spinClaim &&
+    typeof spinMe0.spinClaim === "object" ? spinMe0.spinClaim : null;
+  const recoverDay = spinClaim0 && spinClaim0.day &&
+      Number(spinClaim0.prize) > 0 &&
+      spinMe0.lastSpinPrizeClaimedDate !== spinClaim0.day
+    ? spinClaim0.day
+    : (spinMe0.lastSpin &&
+       spinMe0.lastSpinPrizeDate === spinMe0.lastSpin &&
+       Number(spinMe0.lastSpinPrize) > 0 &&
+       spinMe0.lastSpinPrizeClaimedDate !== spinMe0.lastSpin
+       ? spinMe0.lastSpin : "");
+  if (!recoverDay) return false;
+  const prize0 = spinClaim0 && spinClaim0.day === recoverDay
+    ? Number(spinClaim0.prize) : Number(spinMe0.lastSpinPrize);
+  const ok = await creditUserOnce(spinUid0, prize0, 10,
+    "spin_" + recoverDay + "_" + spinUid0,
+    { type: "spin", label: "🎡 Daily Spin prize" })
+    .catch(() => false);
+  if (ok) {
+    if (spinUid0 === myUid && me)
+      me.lastSpinPrizeClaimedDate = recoverDay;
+    await db.ref("users/" + spinUid0 +
+      "/lastSpinPrizeClaimedDate").set(recoverDay).catch(() => {});
+  }
+  return !!ok;
+}
 function openSpin() {
   if (!me || !ensureNotBanned()) return;
   buildSpinWheel();
-  // v24m: recover an uncredited prize even next day / while
-  // paused; same ledger key pays once, marker stops re-checks.
-  // v24n: recovery pays only the prize recorded WITH its day
-  // (spinClaim), never a stale lastSpinPrize from yesterday.
-  const spinClaim0 = me.spinClaim && typeof me.spinClaim === "object"
-    ? me.spinClaim : null;
-  const recoverDay = spinClaim0 && spinClaim0.day &&
-      Number(spinClaim0.prize) > 0 &&
-      me.lastSpinPrizeClaimedDate !== spinClaim0.day
-    ? spinClaim0.day
-    : (me.lastSpin && me.lastSpinPrizeDate === me.lastSpin &&
-       Number(me.lastSpinPrize) > 0 &&
-       me.lastSpinPrizeClaimedDate !== me.lastSpin
-       ? me.lastSpin : "");
-  if (recoverDay) {
-    const spinDay0 = recoverDay, spinUid0 = myUid; // v24u capture
-    const prize0 = spinClaim0 && spinClaim0.day === recoverDay
-      ? Number(spinClaim0.prize) : Number(me.lastSpinPrize);
-    creditUserOnce(spinUid0, prize0, 10,
-      "spin_" + spinDay0 + "_" + spinUid0,
-      { type: "spin", label: "🎡 Daily Spin prize" })
-      .then(ok => { if (ok) {
-        if (spinUid0 === myUid && me)
-          me.lastSpinPrizeClaimedDate = spinDay0;
-        db.ref("users/" + spinUid0 + "/lastSpinPrizeClaimedDate")
-          .set(spinDay0).catch(() => {});
-      } }).catch(() => {});
-  }
+  recoverSpinClaim().catch(() => {});
   if (coinControl.pauseSpin) {
     $("spin-result").className = "spin-result";
     $("spin-result").textContent = "⏸️ Daily Spin is paused by Owner.";
@@ -33123,15 +35674,21 @@ function openSpin() {
     saveViewState();
     return;
   }
-  const used = me.lastSpin === todayStr();
+  // v25o: a recorded claim for today counts as used even
+  // if lastSpin fields never landed (closed mid-animation).
+  const claimToday = me.spinClaim &&
+    me.spinClaim.day === todayStr() ? me.spinClaim : null;
+  const used = me.lastSpin === todayStr() || !!claimToday;
+  const shownPrize = claimToday ? Number(claimToday.prize) || 0
+    : Number(me.lastSpinPrize) || 0;
   $("spin-jackpot").classList.add("hidden");
   $("spin-confetti").innerHTML = "";
   $("spin-result").className = "spin-result";
-  $("spin-result").textContent = used && me.lastSpinPrize
-    ? "🎉 Last win: 🪙 " + fmtCredits(me.lastSpinPrize) + " credits"
+  $("spin-result").textContent = used && shownPrize
+    ? "🎉 Last win: 🪙 " + fmtCredits(shownPrize) + " credits"
     : "";
-  $("spin-counter").textContent = used && me.lastSpinPrize
-    ? "🪙 " + fmtCredits(me.lastSpinPrize)
+  $("spin-counter").textContent = used && shownPrize
+    ? "🪙 " + fmtCredits(shownPrize)
     : "🪙 " + fmtCredits(Math.min(10000, coinControl.spinMax)) +
       " – " + fmtCredits(coinControl.spinMax);
   $("spin-btn").disabled = used || spinBusy;
@@ -33178,100 +35735,134 @@ async function doSpin() {
   if (coinControl.pauseSpin || !(Number(coinControl.spinMax) > 0))
     return toast("⏸️ Daily Spin is paused by Owner."); // v24r: 0 prize must not burn the day
   if (spinBusy) return;
-  // v24k: spin day = Nepal date on the server-synced clock.
+  const spinUid = myUid, spinMe = me; // v25o capture actor
   spinBusy = true;
-  if (!(await waitServerOffset(3000))) {
-    spinBusy = false;
-    return toast("🎡 Syncing time — try again in a second");
-  }
-  if (!me || me.banned || me.lastSpin === todayStr() ||
-      (me.spinClaim && me.spinClaim.day === todayStr())) {
-    spinBusy = false;
-    if (me && (me.lastSpin === todayStr() ||
-        (me.spinClaim && me.spinClaim.day === todayStr())))
-      $("spin-result").textContent = "✓ Daily Spin already used today.";
-    return;
-  }
-  const spinUid = myUid, spinDay = todayStr();
-  buildSpinWheel();
-  $("spin-btn").disabled = true;
-  $("spin-btn").textContent = "Spinning…";
-  $("spin-result").textContent = "";
-  $("spin-jackpot").classList.add("hidden");
-  const idx = pickSpinSegment();
-  const prize = coinControlSpinPrize(SPIN_SEGMENTS[idx].amount, coinControl);
-  // Rotate ~5 full turns, landing the pointer (top) on segment idx.
-  const jitter = Math.random() * 28 - 14;
-  const targetMod = ((360 - idx * 45 + jitter) % 360 + 360) % 360;
-  const curMod = ((spinRotation % 360) + 360) % 360;
-  spinRotation += 1800 + ((targetMod - curMod + 360) % 360);
-  $("spin-wheel").style.transform = "rotate(" + spinRotation + "deg)";
-  spinCounterTick(prize, 3950);
-  setTimeout(async () => {
-    try {
-      const uid = spinUid, day = spinDay;
-      if (!uid) throw new Error("signed out");
-      // v24n: claim day+prize atomically in ONE node, so
-      // recovery can never pay yesterday's prize for today.
-      const claimTx = await db.ref("users/" + uid + "/spinClaim")
-        .transaction(cur => (cur && cur.day === day)
-          ? undefined : { day, prize, ts: now() }, null, false);
-      if (!claimTx.committed) {
-        if (uid === myUid)
-          $("spin-result").textContent = "✓ Daily Spin already used today.";
-        return;
-      }
-      await db.ref("users/" + uid).update({
-        lastSpin: day, lastSpinPrize: prize,
-        lastSpinPrizeDate: day }).catch(() => {});
-      const paid = await creditUserOnce(uid, prize, 10,
-        "spin_" + day + "_" + uid,
-        { type: "spin", label: SPIN_SEGMENTS[idx].amount === 100000
-          ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize" });
-      if (!paid) {
-        // v24g: day is claimed; queue prize so it is not lost.
-        await queuePendingCoinCredit(uid, {
-          id: "spin_" + day + "_" + uid,
-          ledgerKey: "spin_" + day + "_" + uid,
-          amount: prize, xp: 10,
-          history: { type: "spin",
-            label: SPIN_SEGMENTS[idx].amount === 100000
-              ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize" },
-          ts: now() })
-          .catch(() => false);
-        throw new Error("spin credit pending");
-      }
-      if (uid === myUid && me) {
-        const fresh = await db.ref("users/" + uid + "/credits")
-          .once("value").catch(() => null);
-        if (fresh && fresh.exists()) me.credits = Number(fresh.val()) || 0;
-        me.lastSpin = day; me.lastSpinPrize = prize;
-        me.lastSpinPrizeDate = day;
-        me.spinClaim = { day, prize };
-        me.lastSpinPrizeClaimedDate = day;
-        db.ref("users/" + uid + "/lastSpinPrizeClaimedDate").set(day).catch(() => {});
-      }
-      if (uid !== myUid) return; // v24t: no cross-account modal paint
-      if (typeof renderMe === "function") renderMe();
-      const result = $("spin-result");
-      if (SPIN_SEGMENTS[idx].amount === 100000) {
-        spinJackpotCelebration();
-        result.className = "spin-result big";
-        result.textContent = "🎰 JACKPOT! You won 🪙 " + fmtCredits(prize) + " credits!";
-      } else {
-        result.textContent = "🎉 You won 🪙 " + fmtCredits(prize) + " credits!";
-      }
-    } catch (e) {
-      if (spinUid === myUid)
-        $("spin-result").textContent = "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
-    } finally {
-      spinBusy = false;
-      if (spinUid === myUid) {
-        $("spin-btn").disabled = true;
-        $("spin-btn").textContent = "Come back tomorrow";
-      }
+  try {
+    // v24k: spin day = Nepal date on the server-synced clock.
+    if (!(await waitServerOffset(3000))) {
+      return toast("🎡 Syncing time — try again in a second");
     }
-  }, 4100);
+    if (spinUid !== myUid || me !== spinMe || me.banned) return;
+    const spinDay = todayStr();
+    if (me.lastSpin === spinDay ||
+        (me.spinClaim && me.spinClaim.day === spinDay)) {
+      $("spin-result").textContent =
+        "✓ Daily Spin already used today.";
+      recoverSpinClaim().catch(() => {});
+      return;
+    }
+    buildSpinWheel();
+    $("spin-btn").disabled = true;
+    $("spin-btn").textContent = "Spinning…";
+    $("spin-result").textContent = "";
+    $("spin-jackpot").classList.add("hidden");
+    const idx = pickSpinSegment();
+    const prize = coinControlSpinPrize(
+      SPIN_SEGMENTS[idx].amount, coinControl);
+    // v25o: claim day + prize in ONE transaction BEFORE the
+    // wheel animation/reveal. Closing the app after seeing a
+    // small prize can no longer re-roll: the recorded claim
+    // is what recovery pays, exactly once. Example: claim
+    // 10,000 recorded, app closed mid-wheel -> 10,000 paid
+    // on next login, no second spin that day.
+    await db.ref("users/" + spinUid + "/spinClaim")
+      .once("value").catch(() => null);
+    const claimTx = await db.ref("users/" + spinUid + "/spinClaim")
+      .transaction(cur => (cur && cur.day === spinDay)
+        ? undefined : { day: spinDay, prize, ts: now() },
+        null, false).catch(() => null);
+    if (!claimTx || !claimTx.committed) {
+      // Another device/tab claimed today first (or write
+      // failed): reveal nothing, pay the recorded claim.
+      if (spinUid === myUid) {
+        const cur = claimTx && claimTx.snapshot &&
+          claimTx.snapshot.exists() ? claimTx.snapshot.val() : null;
+        if (cur && cur.day === spinDay && me) {
+          me.spinClaim = cur;
+          me.lastSpin = spinDay;
+          me.lastSpinPrize = Number(cur.prize) || 0;
+          me.lastSpinPrizeDate = spinDay;
+        }
+        $("spin-result").textContent = cur && cur.day === spinDay
+          ? "✓ Daily Spin already used today."
+          : "⚠️ Could not start Daily Spin. Check connection and try again.";
+        $("spin-btn").disabled = !!(cur && cur.day === spinDay);
+        $("spin-btn").textContent = cur && cur.day === spinDay
+          ? "Come back tomorrow" : "Spin";
+      }
+      recoverSpinClaim().catch(() => {});
+      return;
+    }
+    if (spinUid === myUid && me) {
+      me.spinClaim = { day: spinDay, prize };
+      me.lastSpin = spinDay; me.lastSpinPrize = prize;
+      me.lastSpinPrizeDate = spinDay;
+    }
+    await db.ref("users/" + spinUid).update({
+      lastSpin: spinDay, lastSpinPrize: prize,
+      lastSpinPrizeDate: spinDay }).catch(() => {});
+    // Claim is durable — now animate/reveal.
+    const jitter = Math.random() * 28 - 14;
+    const targetMod = ((360 - idx * 45 + jitter) % 360 + 360) % 360;
+    const curMod = ((spinRotation % 360) + 360) % 360;
+    spinRotation += 1800 + ((targetMod - curMod + 360) % 360);
+    if (spinUid === myUid) {
+      $("spin-wheel").style.transform =
+        "rotate(" + spinRotation + "deg)";
+      spinCounterTick(prize, 3950);
+    }
+    await sleep(4100);
+    const label = SPIN_SEGMENTS[idx].amount === 100000
+      ? "🎰 Daily Spin JACKPOT" : "🎡 Daily Spin prize";
+    const paid = await creditUserOnce(spinUid, prize, 10,
+      "spin_" + spinDay + "_" + spinUid,
+      { type: "spin", label });
+    if (!paid) {
+      // Day is claimed; queue the recorded prize once.
+      await queuePendingCoinCredit(spinUid, {
+        id: "spin_" + spinDay + "_" + spinUid,
+        ledgerKey: "spin_" + spinDay + "_" + spinUid,
+        amount: prize, xp: 10,
+        history: { type: "spin", label }, ts: now() })
+        .catch(() => false);
+      if (spinUid === myUid)
+        $("spin-result").textContent =
+          "⚠️ Prize is pending — reopen Daily Spin to complete it.";
+      return;
+    }
+    await db.ref("users/" + spinUid +
+      "/lastSpinPrizeClaimedDate").set(spinDay).catch(() => {});
+    if (spinUid !== myUid || !me) return;
+    const fresh = await db.ref("users/" + spinUid + "/credits")
+      .once("value").catch(() => null);
+    if (spinUid !== myUid || !me) return;
+    if (fresh && fresh.exists())
+      me.credits = Number(fresh.val()) || 0;
+    me.lastSpinPrizeClaimedDate = spinDay;
+    if (typeof renderMe === "function") renderMe();
+    const result = $("spin-result");
+    if (SPIN_SEGMENTS[idx].amount === 100000) {
+      spinJackpotCelebration();
+      result.className = "spin-result big";
+      result.textContent = "🎰 JACKPOT! You won 🪙 " +
+        fmtCredits(prize) + " credits!";
+    } else {
+      result.textContent = "🎉 You won 🪙 " +
+        fmtCredits(prize) + " credits!";
+    }
+  } catch (e) {
+    if (spinUid === myUid)
+      $("spin-result").textContent =
+        "⚠️ Could not credit your prize. Check connection and reopen Daily Spin.";
+  } finally {
+    spinBusy = false;
+    if (spinUid === myUid && me &&
+        (me.lastSpin === todayStr() ||
+         (me.spinClaim && me.spinClaim.day === todayStr()))) {
+      $("spin-btn").disabled = true;
+      $("spin-btn").textContent = "Come back tomorrow";
+    }
+  }
 }
 
 /* ---------------- Emoji bars ---------------- */
@@ -33883,7 +36474,7 @@ function init() {
   });
   window.addEventListener("beforeunload", () => saveViewState());
 
-  $("refer-open-btn").addEventListener("click", openReferral);
+  if ($("refer-open-btn")) $("refer-open-btn").addEventListener("click", openReferral);
   $("referral-copy-btn").addEventListener("click", copyReferralLink);
   $("referral-share-btn").addEventListener("click", shareReferralLink);
   $("create-room-btn").addEventListener("click", openCreateRoom);
@@ -34022,7 +36613,7 @@ function init() {
   $("premium-gift-overlay").addEventListener("click", hidePremiumGift);
   $("leaderboard-back-btn").addEventListener("click", closeLeaderboard);
   $("leaderboard-close-btn").addEventListener("click", closeLeaderboard);
-  $("spin-open-btn").addEventListener("click", openSpin);
+  if ($("spin-open-btn")) $("spin-open-btn").addEventListener("click", openSpin);
   $("spin-btn").addEventListener("click", doSpin);
 
   $("room-game-filter-btn").addEventListener("click", () => {
@@ -34089,6 +36680,38 @@ function init() {
   $("cricketbot-start-btn").addEventListener("click", () => startBotGame("cricketbot"));
   $("ludo-start-btn").addEventListener("click", () => startBotGame("ludo"));
   $("gurkha-start-btn").addEventListener("click", () => startBotGame("gurkha"));
+  CARD_GAME_TYPES.forEach(t => {
+    const s = $(t + "-start-btn"), j = $(t + "-join-btn");
+    if (s) s.addEventListener("click", () => startBotGame(t));
+    if (j) j.addEventListener("click", () => joinBotGame());
+  });
+  document.addEventListener("click", (e) => {
+    const modeBtn = e.target.closest("[data-cg-nine-mode]");
+    if (modeBtn) { cgNineMode = modeBtn.dataset.cgNineMode;
+      cgNineSelected = -1; renderBotGames(); return; }
+    const cell = e.target.closest("[data-cg-nine]");
+    if (cell) {
+      const index = Number(cell.dataset.cgNine);
+      if (cgNineMode === "swap") {
+        if (cgNineSelected < 0) { cgNineSelected = index; renderBotGames(); }
+        else cardGameAction("swap", { a: cgNineSelected, b: index });
+      } else cardGameAction(cgNineMode, { index });
+      return;
+    }
+    const cheerBtn = e.target.closest("[data-crown-cheer]");
+    if (cheerBtn && !cheerBtn.disabled) {
+      crownCheer(cheerBtn.dataset.crownCheer); return;
+    }
+    const btn = e.target.closest("[data-cg-action]");
+    if (!btn || btn.disabled) return;
+    cardGameAction(btn.dataset.cgAction, {
+      index: Number(btn.dataset.cgIndex),
+      amount: Number(btn.dataset.cgAmount),
+      dir: Number(btn.dataset.cgDir),
+      emoji: btn.dataset.cgEmoji || "",
+      tactic: btn.dataset.cgTactic || ""
+    });
+  });
   // v24q: never pass the click MouseEvent as expectedBet.
   $("lowcard-join-btn").addEventListener("click", () => joinBotGame());
   $("cricketbot-join-btn").addEventListener("click", () => joinBotGame());
@@ -34097,6 +36720,9 @@ function init() {
   $("gurkha-attack-btn").addEventListener("click", attackBotGame);
   $("gurkha-bot-btn").addEventListener("click", addBotWarrior);
   $("gurkha-start-now-btn").addEventListener("click", startBattleNow);
+  $("crown-solo-btn").addEventListener("click", playCrownSolo);
+  $("crown-fill-btn").addEventListener("click", () => addCrownBots(true));
+  $("crown-start-now-btn").addEventListener("click", startCrownNow);
   $("patti-start-btn").addEventListener("click", () => startPattiRound());
   $("patti-bet-btn").addEventListener("click", () =>
     placePattiBet(gameState.patti.option));
@@ -34569,7 +37195,7 @@ document.addEventListener("DOMContentLoaded", init);
     try {
       try { sessionStorage.removeItem("hc-update-accepted"); }
       catch (e) {}
-      const registration = await navigator.serviceWorker.register("sw.js");
+      const registration = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
       let updateAccepted = false;
       const workerVersion = (worker) => new Promise(resolve => {
         // v24k: ask the waiting worker its own version. The old
