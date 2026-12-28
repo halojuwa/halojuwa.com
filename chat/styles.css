@@ -1,4 +1,4 @@
-/* HeyChum styles v25q */
+/* HeyChum styles v25s */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -2105,6 +2105,9 @@ button.trail-card{width:100%;font:inherit;color:var(--text);text-align:left;curs
 .game-help-card{text-align:left}
 .game-help-card h3{text-align:center}
 .game-help-card .auth-sub{text-align:center}
+.game-help-video{margin-top:14px;text-align:center}
+.game-help-video-label{font-weight:1000;font-size:15px;color:#ffd54d;margin-bottom:8px}
+.game-help-video-player{display:block;width:100%;max-width:420px;aspect-ratio:1/1;margin:0 auto;border-radius:18px;background:#07112b;border:1px solid rgba(255,213,77,.45)}
 .game-help-body{display:grid;gap:10px;margin-top:14px}
 .game-help-item{background:var(--field);border:1px solid rgba(255,255,255,.07);border-left:4px solid #ff2e7e;border-radius:16px;padding:13px 14px}
 .game-help-item>b{display:block;font-size:15.5px;margin-bottom:5px;color:#fff}
@@ -4902,7 +4905,7 @@ html[data-theme="light-cream"] .store-filter-chip.sort{
 html[data-theme="light"] .cg-note{color:#5b4a2f}
 @media (max-width:340px){.cg-card{min-width:54px;min-height:72px;font-size:13px}}
 
-/* ===== v25q Chum Crown Clash ===== */
+/* ===== v25r Chum Crown Clash ===== */
 .crown-teams{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
 .crown-team{border-radius:14px;padding:10px;border:2px solid var(--border,#334)}
 .crown-team-a{background:linear-gradient(160deg,rgba(245,158,11,.22),rgba(124,45,18,.25))}
@@ -4918,3 +4921,23 @@ html[data-theme="light"] .cg-note{color:#5b4a2f}
 .crown-tactic small{font-size:12px;font-weight:800}
 .crown-tactic.selected{outline:3px solid #ffb020;transform:translateY(-2px)}
 @media (max-width:340px){.crown-teams{grid-template-columns:1fr}.crown-tactic{min-height:50px;font-size:19px}}
+
+/* ===== v25r Crown Clash easy first play ===== */
+.crown-easy-guide{display:grid;grid-template-columns:auto repeat(3,1fr);gap:6px;align-items:center;margin:10px 0;padding:9px;border-radius:14px;background:linear-gradient(135deg,rgba(245,158,11,.25),rgba(20,184,166,.18));font-size:12px}
+.crown-easy-guide b{font-size:14px}.crown-easy-guide span{background:rgba(0,0,0,.22);border-radius:999px;padding:5px 6px;text-align:center;font-weight:700}
+.crown-your-turn{text-align:center;font-size:16px;margin:8px 0;animation:crownPulse 1.4s ease-in-out infinite}
+.crown-choice-label{font-weight:900;letter-spacing:.04em;margin:10px 0 5px}
+.crown-tactic{min-height:82px;position:relative;transition:transform .15s,outline .15s}
+.crown-tactic:active{transform:scale(.96)}
+.crown-tactic-icon{font-size:30px;line-height:1}.crown-tactic em{font-style:normal;font-size:11px;opacity:.85;text-align:center}
+.crown-attack{background:linear-gradient(160deg,rgba(239,68,68,.28),rgba(245,158,11,.18))}
+.crown-help{background:linear-gradient(160deg,rgba(20,184,166,.24),rgba(59,130,246,.16))}
+.crown-tactic.selected{outline:4px solid #ffb020;transform:translateY(-3px) scale(1.02);box-shadow:0 8px 20px rgba(0,0,0,.28)}
+.crown-picked{position:absolute;top:5px;right:5px;background:#ffb020;color:#111;border-radius:999px;padding:2px 6px;font-size:10px}
+.crown-simple-note{text-align:center;font-weight:800}
+.crown-hpbar>div{transition:width .7s ease}
+.crown-reveal-pop{animation:crownReveal .45s ease-out}
+@keyframes crownPulse{50%{transform:scale(1.025)}}
+@keyframes crownReveal{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+@media(max-width:430px){.crown-easy-guide{grid-template-columns:1fr 1fr 1fr}.crown-easy-guide b{grid-column:1/-1;text-align:center}.crown-tactic{min-height:78px;padding:6px 3px}}
+@media(prefers-reduced-motion:reduce){.crown-your-turn,.crown-reveal-pop{animation:none}.crown-hpbar>div{transition:none}}

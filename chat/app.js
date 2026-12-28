@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25q";
+const HC_VERSION = "v25s";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -10110,7 +10110,12 @@ function closeModalLayer(top) {
   if (document.activeElement && top.contains &&
       top.contains(document.activeElement) &&
       document.activeElement.blur) document.activeElement.blur();
-  if (top.id === "mpin-modal" && typeof closeMpin === "function")
+  if (top.id === "game-help-modal") {
+    const v = top.querySelector && top.querySelector("video");
+    if (v && v.pause) v.pause();
+    top.classList.add("hidden");
+  }
+  else if (top.id === "mpin-modal" && typeof closeMpin === "function")
     closeMpin(false); // resolve awaiting flow, never hang MPIN
   else if (top.id === "transfer-coins-modal" &&
       typeof closeTransferCoins === "function")
@@ -25303,7 +25308,7 @@ function beginCrown(state, ts, rng) {
   state.lastActionAt = ts;
   const solo = order.filter(p => !isHouseBotPlayer(p)).length === 1;
   state.cg.lastPlay = "Round 1/" + CROWN_MAX_ROUNDS +
-    " — pick your secret tactic!";
+    " — tap ATTACK, Guard, Heal or Crown!";
   addBotEvent(state,
     "👑 Chum Crown Clash started! " + crownTeamName("A") + ": " +
     crownTeamUids(state, "A").map(u => state.players[u].name).join(", ") +
@@ -25445,7 +25450,7 @@ function crownResolveRound(input, ts, rng) {
   state.round = cg.roundInGame;
   cg.lastPlay = "Round " + cg.roundInGame + "/" + CROWN_MAX_ROUNDS +
     " — Amber HP " + hpA + " · Teal HP " + hpB +
-    " — pick your secret tactic!";
+    " — tap ATTACK, Guard, Heal or Crown!";
   state.phase = "playing";
   state.phaseEndsAt = ts + CROWN_PICK_MS;
   return state;
@@ -27536,18 +27541,26 @@ function cgStatusHTML(game) {
     board = `<div class="crown-teams">${teamBox("A")}${teamBox("B")}</div>` +
       (cg.lastPlay ? `<p class="cg-note">${esc(cg.lastPlay)}</p>` : "") +
       (cgArr(cg.lastReveal).length
-        ? `<div class="crown-reveal"><b>Last reveal</b>` +
+        ? `<div class="crown-reveal crown-reveal-pop"><b>💥 What happened</b>` +
           cgArr(cg.lastReveal).map(l =>
             `<div>${esc(l)}</div>`).join("") + `</div>` : "") +
       (game.phase === "playing" && myTeam &&
           ((cg.hp && cg.hp[myUid]) || 0) > 0
-        ? `<p class="cg-note">You are ${crownTeamName(myTeam)}. ` +
-          `Pick secret tactic — Flame beats Leaf, Leaf beats Wave, Wave beats Flame.` +
-          (myPick ? ` Picked: <b>${CROWN_TACTICS[myPick].icon} ${CROWN_TACTICS[myPick].name}</b> (tap another to change)` : "") +
-          `</p><div class="crown-tactics">` +
-          Object.keys(CROWN_TACTICS).map(k =>
-            `<button type="button" class="btn-soft crown-tactic${myPick === k ? " selected" : ""}" data-cg-action="tactic" data-cg-tactic="${k}" aria-label="Pick ${CROWN_TACTICS[k].name}">${CROWN_TACTICS[k].icon}<small>${CROWN_TACTICS[k].name}</small></button>`).join("") +
-          `</div>`
+        ? `<div class="crown-easy-guide" aria-label="How to play">
+             <b>Easy play</b><span>1 Tap one button</span><span>2 Wait reveal</span><span>3 Enemy HP 0 = win</span>
+           </div>
+           <p class="crown-your-turn">${myPick
+             ? `✅ You picked <b>${CROWN_TACTICS[myPick].icon} ${CROWN_TACTICS[myPick].name}</b> — waiting… tap another to change`
+             : `👇 Your turn — tap <b>ATTACK</b> to fight`}</p>
+           <div class="crown-choice-label">⚔️ ATTACK — pick one</div>
+           <div class="crown-tactics crown-attacks">` +
+          ["flame","leaf","wave"].map(k =>
+            `<button type="button" class="btn-soft crown-tactic crown-attack${myPick === k ? " selected" : ""}" data-cg-action="tactic" data-cg-tactic="${k}" aria-label="Attack with ${CROWN_TACTICS[k].name}, beats ${CROWN_TACTICS[CROWN_TACTICS[k].beats].name}"><span class="crown-tactic-icon">${CROWN_TACTICS[k].icon}</span><small>${CROWN_TACTICS[k].name}</small><em>beats ${CROWN_TACTICS[CROWN_TACTICS[k].beats].icon}</em>${myPick===k?'<b class="crown-picked">✓ PICKED</b>':''}</button>`).join("") +
+          `</div><div class="crown-choice-label">🛟 HELP — or pick one</div>
+           <div class="crown-tactics crown-helps">` +
+          [["guard","Take half damage"],["heal","Friend +12 HP"],["crown","Charge power ×2"]].map(([k,help]) =>
+            `<button type="button" class="btn-soft crown-tactic crown-help${myPick === k ? " selected" : ""}" data-cg-action="tactic" data-cg-tactic="${k}" aria-label="Pick ${CROWN_TACTICS[k].name}, ${help}"><span class="crown-tactic-icon">${CROWN_TACTICS[k].icon}</span><small>${CROWN_TACTICS[k].name}</small><em>${help}</em>${myPick===k?'<b class="crown-picked">✓ PICKED</b>':''}</button>`).join("") +
+          `</div><p class="cg-note crown-simple-note">🔥 beats 🍃 · 🍃 beats 🌊 · 🌊 beats 🔥 · No tap = 🛡️ Guard</p>`
         : game.phase === "playing"
           ? `<p class="cg-note">Watch the clash — cheer your team!</p>` : "") +
       (game.phase === "playing"
@@ -27840,7 +27853,7 @@ function renderBotGames() {
                   : " — tap ▶️ Start Clash Now or wait.")
                 : " — clash starts when timer ends.")
             : botGame.phase === "playing"
-              ? "👑 Pick your secret tactic below — reveal together!"
+              ? "👇 Tap ATTACK below — easy!"
               : "";
       }
     }
@@ -27944,13 +27957,18 @@ const GAME_HELP = {
     ]
   },
   crown: {
-    title: "👑 Chum Crown Clash — How to play",
-    sub: "Original HeyChum team battle · solo vs bots or 1v1–4v4",
+    video: {
+      src: "videos/chum-crown-clash-how-to-play.mp4",
+      poster: "videos/chum-crown-clash-how-to-play-poster.jpg",
+      label: "▶️ Watch step by step (25 seconds)"
+    },
+    title: "👑 Chum Crown Clash — Easy play",
+    sub: "Tap one button each round · enemy HP 0 = win",
     sections: [
-      ["▶️ Solo or multiplayer", "Alone? Tap <b>🤖 Play Solo vs Bots</b> — you + a Crown Bot vs 2 Crown Bots (2v2). With friends: tap <b>Start Chum Crown Clash</b> or type <b>!start crown 50</b>, friends join in <b>30 seconds</b> with <b>!j</b>. Teams must be even (2, 4, 6 or 8 fighters); host can tap <b>🤖 Fill Bots</b> to even teams. Everyone pays the same entry into the pot. Example: solo bet 🪙 1,000, pot 🪙 4,000, winning team shares the prize — you get about 🪙 1,900 if your team wins."],
-      ["👑 How battle works", "<b>🟠 Amber Team vs 🩵 Teal Team</b>, HP <b>60</b> each, max <b>9 rounds</b>. Every round secretly pick one tactic, then all reveal together: <b>🔥 Flame beats 🍃 Leaf, 🍃 Leaf beats 🌊 Wave, 🌊 Wave beats 🔥 Flame</b>. Winning element hits a random enemy for <b>18</b>, same element <b>10</b>, countered element <b>5</b>."],
-      ["🛡️💚👑 Specials", "<b>🛡️ Guard</b> halves damage you take that round. <b>💚 Heal</b> gives <b>+12 HP</b> to your lowest teammate. <b>👑 Crown</b> charges your ultimate — at <b>2 charges</b> your next attack deals <b>+10</b> extra. No pick in 20 seconds = Guard. Spectators tap <b>📣 Cheer</b> for their team."],
-      ["🏆 Win & payout", "Wipe out the enemy team, or higher team HP after 9 rounds. Winning teammates share the prize coins and earn <b>+20 XP</b>; other fighters earn <b>+5 XP</b>."]
+      ["1️⃣ Tap one button", "<b>⚔️ ATTACK:</b> tap 🔥 Flame, 🍃 Leaf or 🌊 Wave. <b>🛡️ Guard:</b> take half damage. <b>💚 Heal:</b> friend +12 HP. <b>👑 Crown:</b> charge power; 2 charges = next attack +10."],
+      ["2️⃣ Wait for reveal", "Everyone picks secretly, then all buttons show together. <b>🔥 beats 🍃 · 🍃 beats 🌊 · 🌊 beats 🔥</b>. Good attack = <b>18 damage</b>, same = <b>10</b>, wrong = <b>5</b>. No tap = Guard."],
+      ["3️⃣ Win", "Make enemy team HP <b>0</b>, or have more team HP after <b>9 rounds</b>. Winning team shares prize coins and earns <b>+20 XP</b>."],
+      ["▶️ Start", "Alone? Tap <b>🤖 Play Solo vs Bots</b>. With friends: Start, friends Join, even teams. Example solo bet 🪙 1,000 → pot 🪙 4,000 → win about 🪙 1,900."]
     ]
   },
   dice: {
@@ -28084,6 +28102,21 @@ function openGameHelp(key) {
   if (!help) return;
   $("game-help-title").textContent = help.title;
   $("game-help-sub").textContent = help.sub;
+  const helpVideo = $("game-help-video");
+  if (helpVideo) {
+    if (help.video) {
+      helpVideo.innerHTML =
+        `<div class="game-help-video-label">${esc(help.video.label)}</div>` +
+        `<video class="game-help-video-player" controls playsinline ` +
+        `preload="metadata" poster="${esc(help.video.poster)}" ` +
+        `aria-label="Chum Crown Clash step by step video">` +
+        `<source src="${esc(help.video.src)}" type="video/mp4"></video>`;
+      helpVideo.classList.remove("hidden");
+    } else {
+      helpVideo.innerHTML = "";
+      helpVideo.classList.add("hidden");
+    }
+  }
   $("game-help-body").innerHTML = help.sections.map(([head, body]) => {
     const liveBody = body;
     return `<div class="game-help-item"><b>${head}</b><span>${liveBody}</span></div>`;
