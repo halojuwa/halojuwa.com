@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v25z";
+const HC_VERSION = "v26a";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -365,6 +365,34 @@ const DEFAULT_BUBBLES = [
   { id: "bubble-vip-gold", name: "VIP Sun Crown", icon: "☀️", style: "vip-gold", price: 0, vipTier: "gold", category: "VIP" },
   { id: "bubble-vip-diamond", name: "VIP Ice Crystal", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond", category: "VIP" }
 ];
+/* v26a movable royal bubbles: side ornaments move in room
+   entry, chat and Store. Lion gets a roar burst + tap sound. */
+const BUBBLE_ORNAMENTS = {
+  imperial:["🌿","👑"], lion:["🦁","🦁"], emerald:["🌿","💚"],
+  ruby:["🌹","❤️"], purple:["🪽","💜"], sun:["🔥","☀️"],
+  sapphire:["💎","💙"], ice:["❄️","💎"], neonheart:["💖","✨"],
+  sakura:["🌸","🌸"], rose:["🌹","🌹"], moon:["🌙","⭐"],
+  angel:["🪽","🪽"], demon:["🐉","🔥"], midnightflame:["🔥","🔥"],
+  phoenix:["🔥","🦅"], neon:["✨","🌌"], cyber:["💠","🎮"],
+  "vip-silver":["🌙","🪽"], "vip-gold":["🔥","☀️"],
+  "vip-diamond":["💎","❄️"], gradient:["✨","👑"],
+  ocean:["🌊","💎"], hearts:["💖","💖"], sparkle:["✨","☀️"],
+  party:["🎉","✨"], gold:["👑","✨"]
+};
+function bubbleOrnamentsHTML(style) {
+  const pair = BUBBLE_ORNAMENTS[style] || ["✨","✨"];
+  return `<span class="bubble-ornament left ornament-style-${style}" aria-hidden="true">${pair[0]}</span>` +
+    `<span class="bubble-ornament right ornament-style-${style}" aria-hidden="true">${pair[1]}</span>` +
+    (style === "lion"
+      ? `<span class="bubble-roar" aria-hidden="true">ROAR!</span>` : "");
+}
+function bubbleChatSampleHTML(bubble) {
+  const style = bubble && BUBBLE_STYLES.includes(bubble.style)
+    ? bubble.style : "gradient";
+  return `<span class="bubble-chat-sample bubble-style-${style}"` +
+    (style === "lion" ? ` data-lion-roar="1" title="Tap: lion roar"` : "") +
+    `>${bubbleOrnamentsHTML(style)}<span class="bubble-sample-text">Hello bro ✨</span></span>`;
+}
 const DEFAULT_EMOJI_PACKS = [
   { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
     emojis: ["💘","💝","💞","💓","💗","💖","💕","🫰","😍","🥰","😘","💋"] },
@@ -422,7 +450,8 @@ function mergedStoreItems(defaults, overrides, kind) {
     else if (kind === "bubble")
       out.push({ ...base,
         icon: String(o.icon || "💬").slice(0, 8),
-        style: BUBBLE_STYLES.includes(o.style) ? o.style : "gradient" });
+        style: BUBBLE_STYLES.includes(o.style) &&
+          !String(o.style).startsWith("vip-") ? o.style : "gradient" });
     else if (kind === "emojiPack")
       out.push({ ...base,
         icon: String(o.icon || "😀").slice(0, 8),
@@ -2101,7 +2130,7 @@ function applyCoinControl(raw) {
     "“With users” is every account balance together, including Owner account. " +
     "House Bank coins = available balance + Lucky prize reserve held. Gift " +
     housePct + "% (receiver " + giftPct +
-    "%), store/VIP 100%, game fees/losses, Lucky tickets and Red Envelope fee go to House Bank.";
+    "%), store 100% (VIP is contact-only, no coin sale), game fees/losses, Lucky tickets and Red Envelope fee go to House Bank.";
   const adminOpen = document.getElementById("admin-modal") &&
     !document.getElementById("admin-modal").classList.contains("hidden");
   if (adminOpen && typeof renderCoinControl === "function")
@@ -14053,12 +14082,11 @@ function announcementCardHTML(n) {
   </div>`;
 }
 
-/* ---------------- ⭐ HeyChum Star VIP (v20i) ----------------
-   Own prayer-flag/gold membership, bought with coins. Silver
-   7d, Gold/Diamond 30d; Owner edits prices + daily coins in
-   Coin Control. Renew/upgrade simply extends from the current
-   expiry and keeps the higher tier. Exclusive frame/bubble
-   show only while VIP is active. */
+/* ---------------- ⭐ HeyChum Star VIP ----------------
+   v26a owner rule: VIP is NOT bought with coins. To become
+   VIP, contact Owner or Staff; Owner grants it. VIP frames
+   and VIP bubbles are FREE only while VIP is active and can
+   never be bought with coins. Silver 7d, Gold/Diamond 30d. */
 let vipBusy = false;
 function openVip(returnView) {
   if (returnView) vipReturnView = returnView;
@@ -14074,7 +14102,7 @@ function closeVip() {
 function vipBenefitsHTML() {
   const rows = [
     ["⭐", "Star VIP badge + prayer-flag name", "Gradient name you can turn on/off"],
-    ["🖼️", "Exclusive VIP frame + entry bubble", "Only while your VIP is active"],
+    ["🖼️", "FREE VIP frame + movable VIP bubble", "VIP users only · never sold for coins"],
     ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
     ["🪙", "Daily VIP coins", "Claim once every Nepal day"],
     ["🚀", "Feed Star Boost", "VIP posts are shown to every user, with a boost badge"],
@@ -14091,28 +14119,33 @@ function renderVip() {
   const vip = vipOf(me);
   const claim = vipDailyClaimPlan(me, coinControl, now());
   const prefs = me.vipPrefs || {};
+  const teamSelf = me.role === "founder" || me.role === "staff";
   const tierCard = (key) => {
-    const plan = vipPurchasePlan(me, key, coinControl, now());
     const tier = VIP_TIERS[key];
+    const daily = vipDailyOf(key, coinControl);
     const current = vip && vip.tier === key;
-    const btnLabel = plan.action === "buy"
-      ? `⭐ Get ${tier.label} · 🪙 ${fmtCredits(plan.price)}`
-      : plan.action === "upgrade"
-        ? `⬆️ Upgrade +${tier.days} days · 🪙 ${fmtCredits(plan.price)}`
-        : `🔄 Renew +${tier.days} days · 🪙 ${fmtCredits(plan.price)}`;
+    const frame = frameById(tier.frameId);
+    const bubble = bubbleById(tier.bubbleId);
     return `<article class="vip-tier vip-tier-${key}${current ? " current" : ""}">
       <div class="vip-tier-head"><span class="vip-tier-icon">${tier.icon}</span>
-        <span><b>Star ${tier.label}</b><small>${tier.days} days · 🪙 ${fmtCredits(plan.daily)} daily coins</small></span>
+        <span><b>Star ${tier.label}</b><small>${tier.days} days · 🪙 ${fmtCredits(daily)} daily coins</small></span>
         ${current ? `<span class="vip-current-pill">ACTIVE</span>` : ""}</div>
       <div class="vip-tier-preview">${avatarHTML({ ...me, uid: myUid, online: undefined,
-        equippedFrame: tier.frameId }, "big")}
+        equippedFrame: tier.frameId, vip: { tier: key,
+          expiresAt: now() + 86400000 } }, "big")}
         <span>${vipNameHTML(me.username, { vip: { tier: key,
           expiresAt: now() + 86400000 } })}${vipBadge({ vip: { tier: key,
           expiresAt: now() + 86400000 } })}</span></div>
-      <p class="vip-tier-note">${vip
-        ? "Extends to " + fmtDate(plan.expiresAt) + " · keeps " + plan.nextLabel
-        : "Exclusive frame + bubble included while active"}</p>
-      <button type="button" class="btn-primary vip-buy-btn" data-vip-buy="${key}" ${vipBusy ? "disabled" : ""}>${btnLabel}</button>
+      ${bubble ? `<div class="vip-bubble-preview">${entryBubbleHTML(
+        { ...me, uid: myUid, username: me.username,
+          level: levelFromXP(me.xp), vip: { tier: key,
+            expiresAt: now() + 86400000 } }, bubble)}
+        ${bubbleChatSampleHTML(bubble)}</div>` : ""}
+      <p class="vip-tier-note">🖼️ ${esc(frame ? frame.name : "VIP frame")} + 💬 ${esc(bubble ? bubble.name : "VIP bubble")} — <b>FREE with VIP</b>. VIP users only, not for coins.</p>
+      <button type="button" class="btn-primary vip-contact-btn" data-vip-contact="${key}" ${teamSelf ? "disabled" : ""}>${teamSelf
+        ? "👑 Owner / Staff team"
+        : vip ? `⭐ Contact Owner / Staff · renew ${tier.label}`
+        : `⭐ Contact Owner / Staff for ${tier.label} VIP`}</button>
     </article>`;
   };
   body.innerHTML = `
@@ -14120,8 +14153,8 @@ function renderVip() {
       <div class="vip-flags" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <div class="vip-hero-star">⭐</div>
       <h2>HeyChum Star VIP</h2>
-      <p>Prayer-flag shine, gold star power — HeyChum's own membership.</p>
-      <div class="vip-balance">🪙 ${fmtCredits(me.credits || 0)} coins</div>
+      <p>VIP is not bought with coins. Contact Owner or Staff to become VIP.</p>
+      <div class="vip-balance">🖼️💬 VIP frame + bubble FREE with VIP</div>
     </div>
     ${vip ? `<div class="vip-status-card">
       <b>${vip.icon} Star ${vip.label} active</b>
@@ -14141,18 +14174,65 @@ function renderVip() {
       </div>
       <p class="auth-sub">Quiet entry hides your entry announcement. Grand entrance shows when quiet is off.</p>
     </div>` : `<div class="vip-status-card"><b>Not VIP yet</b>
-      <span>Choose Silver, Gold or Diamond below. Pay with HeyChum coins.</span></div>`}
+      <span>Tap Contact Owner / Staff below. VIP cannot be bought with coins.</span></div>`}
+    <div id="vip-contact-list" class="vip-contact-list" aria-live="polite"></div>
     <div class="vip-tier-list">${["silver", "gold", "diamond"].map(tierCard).join("")}</div>
     <h3 class="section-title">What Star VIP gets</h3>
     ${vipBenefitsHTML()}
-    <p class="auth-sub vip-fine">Renew/upgrade adds days from your current expiry and keeps the higher tier — paid days are never lost. Daily coins reset at 00:00 Nepal time. VIP frame/bubble stop showing after expiry.</p>`;
-  body.querySelectorAll("[data-vip-buy]").forEach(btn =>
-    btn.addEventListener("click", () => buyVip(btn.dataset.vipBuy, btn)));
+    <p class="auth-sub vip-fine">Owner grants VIP after you contact Owner or Staff. Renew/upgrade is also by contact, never by coins. VIP frame/bubble are free while VIP is active and stop showing after expiry. Daily coins reset at 00:00 Nepal time.</p>`;
+  body.querySelectorAll("[data-vip-contact]").forEach(btn =>
+    btn.addEventListener("click", () =>
+      contactVipTeam(btn.dataset.vipContact)));
   const claimBtn = $("vip-claim-btn");
   if (claimBtn) claimBtn.addEventListener("click", claimVipDaily);
   body.querySelectorAll("[data-vip-pref]").forEach(box =>
     box.addEventListener("change", () =>
       setVipPref(box.dataset.vipPref, box.checked)));
+  bindLionRoar(body);
+}
+let vipContactTier = "";
+async function contactVipTeam(tierKey) {
+  const tier = VIP_TIERS[tierKey];
+  const box = $("vip-contact-list");
+  if (!tier || !box || !me) return;
+  if (me.role === "founder" || me.role === "staff")
+    return toast("👑 You are Owner/Staff team. Owner grants VIP in Edit user.");
+  vipContactTier = tierKey;
+  box.innerHTML = `<div class="vip-contact-card"><b>⭐ Contact for Star ${tier.label} VIP</b><span>Loading Owner / Staff…</span></div>`;
+  box.scrollIntoView({ behavior: "smooth", block: "center" });
+  let users = {};
+  try {
+    for (const role of ["founder", "staff"]) {
+      const snap = await db.ref("users").orderByChild("role")
+        .equalTo(role).once("value");
+      if (snap.exists()) Object.assign(users, snap.val() || {});
+    }
+  } catch (e) { users = {}; }
+  if (vipContactTier !== tierKey || !$("vip-contact-list")) return;
+  const team = Object.keys(users).map(uid => ({ uid, ...users[uid] }))
+    .filter(u => ["founder", "staff"].includes(u.role) &&
+      u.uid !== myUid && !u.banned)
+    .sort((x, y) => ({ founder: 0, staff: 1 }[x.role] -
+      { founder: 0, staff: 1 }[y.role]));
+  box.innerHTML = `<div class="vip-contact-card">
+      <b>⭐ Contact Owner / Staff for Star ${tier.label} VIP</b>
+      <span>Tap one person. Your VIP request message will be ready — just tap Send.</span>
+      ${team.length ? team.map(u =>
+        `<button type="button" class="menu-item vip-contact-person" data-vip-pm="${esc(u.uid)}">
+          <span class="menu-icon">${u.role === "founder" ? "👑" : "🛡️"}</span>
+          ${esc(u.username || "team")} <small>${u.role === "founder" ? "Owner" : "Staff"}</small>
+          <span class="menu-chevron menu-item-chev">›</span></button>`).join("")
+        : `<p class="empty-note">Message Owner or Staff in a chatroom.</p>`}
+    </div>`;
+  box.querySelectorAll("[data-vip-pm]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      await openPM(btn.dataset.vipPm);
+      const input = $("pm-input");
+      if (input && !input.value)
+        input.value = "Hello, I want Star " + tier.label +
+          " VIP (" + tier.days + " days). Please help me become VIP. Thank you.";
+      if (input) input.focus();
+    }));
 }
 async function setVipPref(key, value) {
   if (!me || !vipOf(me)) return;
@@ -14165,119 +14245,55 @@ async function setVipPref(key, value) {
   renderMe(); renderVip();
   toast("⭐ VIP setting saved");
 }
-async function buyVip(tierKey, btn) {
-  if (!me || vipBusy || !ensureNotBanned()) return;
-  // v25l: buyer captured up front; a switch must never grant
-  // VIP to (or debit) the next account.
-  const buyerUid = myUid;
-  const plan = vipPurchasePlan(me, tierKey, coinControl, now());
-  if (!plan) return;
-  if (plan.blockedLower)
-    return toast("⭐ You already have higher Star " +
-      VIP_TIERS[plan.currentTier].label +
-      " VIP — renew that tier instead.");
-  if ((me.credits || 0) < plan.price)
-    return toast("Not enough coins for Star " + plan.label +
-      " — need 🪙 " + fmtCredits(plan.price));
-  if (!window.confirm((plan.action === "buy" ? "Get" :
-      plan.action === "upgrade" ? "Upgrade" : "Renew") +
-      " Star " + plan.label + " for 🪙 " + fmtCredits(plan.price) +
-      " coins? VIP until " + fmtDate(plan.expiresAt) + ".")) return;
-  if (buyerUid !== myUid) return;
-  vipBusy = true; renderVip();
-  try {
-    // v21g child writes: fresh profile read, then ONE multi-path
-    // update (credits + vip + prefs/equipped) so rules v3 can see
-    // the payment in the same write as the VIP grant.
-    const ts = now();
-    const snap = await db.ref("users/" + buyerUid).once("value");
-    const cur = snap.exists() ? snap.val() : null;
-    if (!cur) return toast("⭐ VIP buy failed — try again.");
-    const p = vipPurchasePlan(cur, tierKey, coinControl, ts);
-    if (p && p.blockedLower)
-      return toast("⭐ You already have higher Star VIP — renew that tier instead.");
-    if (!p || (Number(cur.credits) || 0) < p.price)
-      return toast("⭐ VIP buy failed — check your coin balance.");
-    const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
-    const vip = { tier: p.nextTier, expiresAt: p.expiresAt,
-      startedAt: oldVip.startedAt || ts, updatedAt: ts,
-      source: "coins", lastTierBought: tierKey };
-    const vipPrefs = { rainbowName: true, grandEntrance: true,
-      quietEntry: false, ...(cur.vipPrefs || {}) };
-    // Rules require the credits drop in the SAME write as the
-    // VIP grant (separate debit first = drop 0 = denied for
-    // every non-Owner). Re-read fresh, then one update.
-    const snap2 = await db.ref("users/" + buyerUid + "/credits")
-      .once("value").catch(() => null);
-    const freshCredits = snap2 && snap2.exists()
-      ? Number(snap2.val()) || 0 : (Number(cur.credits) || 0);
-    if (freshCredits < p.price)
-      return toast("⭐ VIP buy failed — check your coin balance.");
-    const debit = { after: freshCredits - p.price };
-    const updates = { vip, vipPrefs, credits: debit.after };
-    // Auto-wear the exclusive set unless a bought frame/bubble
-    // is already worn (VIP items can be re-equipped in Store).
-    const frame = frameById(cur.equippedFrame);
-    if (!cur.equippedFrame || (frame && frame.vipTier))
-      updates.equippedFrame = VIP_TIERS[p.nextTier].frameId;
-    const bubble = bubbleById(cur.equippedBubble);
-    if (!cur.equippedBubble || (bubble && bubble.vipTier))
-      updates.equippedBubble = VIP_TIERS[p.nextTier].bubbleId;
-    // v24n: multi-path CHILD update. The v24k whole-profile
-    // transaction was permission-denied by rules for every
-    // existing non-Owner (parent write grant is create/delete
-    // only; child grants do not authorize a parent transaction),
-    // so VIP sales were dead. Rules require the credits drop in
-    // the SAME write as the VIP grant — this update is that
-    // write. Re-read credits+VIP immediately before and abort
-    // if either changed, so a landed credit/debit is not eaten.
-    const snap3 = await db.ref("users/" + buyerUid).once("value")
-      .catch(() => null);
-    const cur3 = snap3 && snap3.exists() ? snap3.val() : null;
-    if (!cur3)
-      return toast("⭐ VIP buy failed. Check connection and try again.");
-    const vip3 = cur3.vip && typeof cur3.vip === "object"
-      ? cur3.vip : {};
-    if ((Number(cur3.credits) || 0) !== freshCredits ||
-        (vip3.tier || "") !== (oldVip.tier || "") ||
-        (Number(vip3.expiresAt) || 0) !==
-          (Number(oldVip.expiresAt) || 0))
-      return toast("⭐ Balance changed — check your coins and tap buy again.");
-    if (buyerUid !== myUid)
-      return toast("⭐ Account changed — VIP not bought.");
-    const vipOk = await db.ref("users/" + buyerUid).update(updates)
-      .then(() => true).catch(() => false);
-    if (!vipOk)
-      return toast("⭐ VIP buy failed. Check connection and try again.");
-    if (buyerUid === myUid && me) {
-      me.credits = debit.after;
-      me.vip = vip;
-      me.vipPrefs = vipPrefs;
-      if (updates.equippedFrame) me.equippedFrame = updates.equippedFrame;
-      if (updates.equippedBubble) me.equippedBubble = updates.equippedBubble;
-    }
-    recordCoinHistory(buyerUid, -p.price, "vip_buy",
-      "⭐ Star VIP: " + p.label + " " + p.days +
-      " days (until " + fmtDate(p.expiresAt) + ")",
-      { balanceAfter: debit.after });
-    await applyStoreToHouseBank(p.price, "Star VIP " + p.label,
-      "store_income_vip_" + buyerUid + "_" + p.nextTier + "_" + p.expiresAt);
-    const dailyAfter = vipDailyClaimPlan(
-      { ...cur, vip }, coinControl, now());
-    if (buyerUid !== myUid) return;
-    toast("⭐ Star " + VIP_TIERS[p.nextTier].label +
-      " VIP active until " + fmtDate(p.expiresAt) + " 🎉" +
-      (dailyAfter.ok &&
-        dailyAfter.reason === "upgrade_difference"
-        ? " Claim today's upgrade difference: 🪙 " +
-          fmtCredits(dailyAfter.amount) + "."
-        : ""), 5000);
-    renderMe(); refreshFrameViews();
-  } catch (e) {
-    toast("⭐ VIP buy failed. Check connection and try again.");
-  } finally {
-    vipBusy = false; renderVip();
+async function buyVip(tierKey) {
+  // v26a: no coin purchase path exists. Any old/stale button
+  // lands on the contact flow instead of debiting coins.
+  openVip("store");
+  contactVipTeam(tierKey);
+}
+/* Lion bubble roar: visual ROAR burst always animates; sound
+   only after a user tap (browser autoplay rule), synthesized
+   locally — no copied audio file. */
+let lionRoarCtx = null;
+function playLionRoar(el) {
+  if (el) {
+    el.classList.remove("lion-roaring");
+    void el.offsetWidth;
+    el.classList.add("lion-roaring");
+    setTimeout(() => el.classList.remove("lion-roaring"), 950);
   }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    lionRoarCtx = lionRoarCtx || new AC();
+    const ctx = lionRoarCtx;
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.16, t + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.82);
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(520, t);
+    filter.frequency.exponentialRampToValueAtTime(150, t + 0.8);
+    [72, 96, 144].forEach((base, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(base * 1.55, t);
+      osc.frequency.exponentialRampToValueAtTime(base, t + 0.72);
+      osc.connect(filter); osc.start(t); osc.stop(t + 0.85);
+    });
+    filter.connect(gain); gain.connect(ctx.destination);
+  } catch (e) { /* visual roar still shows */ }
+}
+function bindLionRoar(scope) {
+  if (!scope || !scope.querySelectorAll) return;
+  scope.querySelectorAll("[data-lion-roar]").forEach(el => {
+    if (el.dataset.roarBound) return;
+    el.dataset.roarBound = "1";
+    el.addEventListener("click", () => playLionRoar(el));
+  });
 }
 async function claimVipDaily() {
   if (!me || vipBusy || me.banned) return; // v24l banned check
@@ -18205,8 +18221,9 @@ function entryBubbleHTML(u, bubble) {
     ? bubble.style : "gradient";
   const icon = bubble ? bubble.icon : "⭐";
   const vip = vipOf(u);
-  return `<span class="entry-bubble bubble-style-${style}">` +
-    avatarHTML(u, "entry-avatar") +
+  return `<span class="entry-bubble bubble-style-${style}"` +
+    (style === "lion" ? ` data-lion-roar="1" title="Lion roar"` : "") + `>` +
+    bubbleOrnamentsHTML(style) + avatarHTML(u, "entry-avatar") +
     `<span class="entry-text">${esc(icon)} ${vip ? vip.icon + " " : ""}` +
     `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
     `joined the room 🪔</span></span>`;
@@ -18237,7 +18254,9 @@ function renderRoomEntryBubble(u) {
     div.className = "system-msg vip-grand-entry vip-grand-" + vip.tier;
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
       avatarHTML(u, "entry-avatar") +
-      `<span class="entry-text">${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `<span class="entry-text bubble-style-vip-${vip.tier}">` +
+      bubbleOrnamentsHTML("vip-" + vip.tier) +
+      `${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
       `[${Number(u.level) || 1}] joined the room 🪔</span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
@@ -22336,8 +22355,8 @@ function storeFrameCardHTML(f) {
       <div class="store-frame-stage"><span class="store-season-badge">⭐ VIP</span>
         <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, vip: { tier: f.vipTier, expiresAt: now() + 86400000 } }, "big")}</div></div>
       <div class="store-card-name">${esc(f.name)}</div>
-      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
-      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
+      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · FREE with VIP · not for coins</div>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Contact Owner / Staff for VIP</button>
     </div>`;
   }
   const equipped = !!(me && me.equippedFrame === f.id && own && !own.expired);
@@ -22349,12 +22368,12 @@ function storeFrameCardHTML(f) {
       ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)} · Buy again</button>`
       : `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else if (equipped) {
-    priceLine = f.vipTier ? "⭐ VIP · until " + fmtDate(own.expiresAt)
+    priceLine = f.vipTier ? "⭐ FREE with VIP · until " + fmtDate(own.expiresAt)
       : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
     btn = `<button type="button" class="store-send-btn equipped" data-frame-equip="${esc(f.id)}">✓ Wearing · Take off</button>`;
   } else if (own) {
-    priceLine = f.vipTier ? "⭐ VIP · until " + fmtDate(own.expiresAt)
+    priceLine = f.vipTier ? "⭐ FREE with VIP · until " + fmtDate(own.expiresAt)
       : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
     btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}">Equip</button>`;
@@ -22387,10 +22406,10 @@ function storeBubbleCardHTML(b) {
   if (b.vipTier && !owned) {
     const tier = VIP_TIERS[b.vipTier];
     return `<div class="store-bubble-card vip-store-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}<span class="bubble-chat-sample bubble-style-${esc(b.style)}">Hello bro ✨</span></div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleChatSampleHTML(b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
-      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · while active</div>
-      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get Star VIP</button>
+      <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · FREE with VIP · not for coins</div>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Contact Owner / Staff for VIP</button>
     </div>`;
   }
   const equipped = !!(me && me.equippedBubble === b.id);
@@ -22400,9 +22419,9 @@ function storeBubbleCardHTML(b) {
       ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
       : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(b.price)}</button>`;
   return `<div class="store-bubble-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}<span class="bubble-chat-sample bubble-style-${esc(b.style)}">Hello bro ✨</span></div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleChatSampleHTML(b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
-      <div class="store-card-sub">${b.vipTier && owned ? "⭐ VIP · while active"
+      <div class="store-card-sub">${b.vipTier && owned ? "⭐ FREE with VIP · while active"
         : owned ? "Owned · Forever"
         : "🪙 " + fmtShortCredits(b.price) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Entry + chat</div>
       ${btn}
@@ -22516,6 +22535,7 @@ function renderStore() {
     el.addEventListener("click", () => removeStoreItem(el)));
   document.querySelectorAll("[data-vip-open]").forEach(el =>
     el.addEventListener("click", () => openVip("store")));
+  bindLionRoar(document);
 }
 /* Frame equip must show at once on profile/feed/menu, not only
    Store (user reported "frames is not changed" in v19z8). */
@@ -22946,7 +22966,8 @@ async function addStoreBubbleInner() {
   const style = $("store-new-bubble-style").value;
   const price = Math.floor(Number($("store-new-bubble-price").value));
   if (!validStoreNamePrice(name, price)) return;
-  if (icon.length > 8 || !BUBBLE_STYLES.includes(style))
+  if (icon.length > 8 || !BUBBLE_STYLES.includes(style) ||
+      style.startsWith("vip-"))
     return toast("Pick a bubble icon and style.");
   try { await db.ref("storeBubbles/" + newStoreId("bubble")).set({
     name, icon, style, price,
@@ -30265,7 +30286,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
       [["By source", sourceKey], ["By user", userKey],
        ["By Nepal date", dateKey]],
       { valueFn: signedVal, total: t.houseEarned,
-        note: "Coins users spent or lost into House Bank: gift 95%, store/VIP 100%, game fees/losses, Lucky tickets, Red Envelope fee. Recharge and Owner transfers are not earnings." }],
+        note: "Coins users spent or lost into House Bank: gift 95%, store 100% (VIP is contact-only, no coin sale), game fees/losses, Lucky tickets, Red Envelope fee. Recharge and Owner transfers are not earnings." }],
     housePaidWins: ["🏆 Paid wins/prizes by House Bank",
       (agg.houseTransactions || []).filter(r =>
         (r.amount < 0 &&
@@ -30585,7 +30606,7 @@ function renderCoinBusiness() {
     `<div class="coin-flow-health ${flowHealthClass}">${esc(flowHealthText)}</div>` +
     `<details class="coin-flow-help"><summary>❓ How coins move — easy examples</summary>` +
     `<div class="coin-flow-example"><b>Gift 🪙 100,000:</b> sender −100,000 · receiver +🪙 ${fmtCredits(Math.round(100000 * coinControl.giftReceiverPercent / 100))} (${giftReceiverPct}%) · House Bank +🪙 ${fmtCredits(100000 - Math.round(100000 * coinControl.giftReceiverPercent / 100))} (${giftHousePct}%). Total coins do not change.</div>` +
-    `<div class="coin-flow-example"><b>Store / VIP 🪙 100,000:</b> user −100,000 · House Bank +100,000. Total coins do not change.</div>` +
+    `<div class="coin-flow-example"><b>Store 🪙 100,000:</b> user −100,000 · House Bank +100,000. Total coins do not change.</div>` +
     `<div class="coin-flow-example"><b>Lucky prize 🪙 100,000:</b> ticket 🪙 100 goes to House Bank. Prize 100,000 is held in reserve first, then paid to winner. Owner/Staff cannot buy tickets.</div>` +
     `<div class="coin-flow-example"><b>Solo game bet 🪙 1,000:</b> lose all → House Bank +1,000. Win payout 🪙 2,000 → House Bank pays the extra 1,000 profit.</div>` +
     `<ul>` +
@@ -30953,7 +30974,8 @@ function renderCoinBizDetailSheet(keepTools) {
  // new draws have no house-fee %, so it is not an editable field.
 const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS)
   .filter(k => k !== "luckyDrawHouseFeePercent" &&
-    k !== "storeBurnPercent");
+    k !== "storeBurnPercent" &&
+    !["vipSilverPrice","vipGoldPrice","vipDiamondPrice"].includes(k));
 const COIN_CONTROL_LABELS = {
   dailyCreationLimit: "Daily new coins Owner adds to users", spinMax: "Spin max",
   streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
@@ -30979,8 +31001,6 @@ const COIN_CONTROL_LABELS = {
   multiAccountWarnIp: "Warn same IP",
   multiAccountBlockIpSignup: "Block signup same IP",
   maxAccountsPerIp: "Max accounts/IP",
-  vipSilverPrice: "VIP Silver price", vipGoldPrice: "VIP Gold price",
-  vipDiamondPrice: "VIP Diamond price",
   vipSilverDaily: "VIP Silver daily", vipGoldDaily: "VIP Gold daily",
   vipDiamondDaily: "VIP Diamond daily",
   luckyDrawHouseFeePercent: "Lucky Draw house fee %",
@@ -31042,16 +31062,11 @@ async function saveCoinControl(resetDefaults) {
       : el && el.type === "checkbox" ? el.checked
       : el ? Number(el.value) : COIN_CONTROL_DEFAULTS[key];
   });
-  if (!resetDefaults) {
-    for (const k of ["vipSilverPrice","vipGoldPrice","vipDiamondPrice"]) {
-      const el = $("cc-" + k);
-      if (!el || el.value.trim() === "" || !(Number(el.value) > 0)) {
-        const m = $("coin-control-msg");
-        if (m) m.textContent = "⚠️ VIP price cannot be blank or 0.";
-        return adminError("VIP price cannot be blank or 0.");
-      }
-    }
-  }
+  // v26a: VIP has no coin price. Preserve legacy stored values
+  // untouched so saving Coin Control never rewrites them.
+  raw.vipSilverPrice = coinControl.vipSilverPrice;
+  raw.vipGoldPrice = coinControl.vipGoldPrice;
+  raw.vipDiamondPrice = coinControl.vipDiamondPrice;
   raw.luckyDrawHouseFeePercent = coinControl.luckyDrawHouseFeePercent;
   raw.storeBurnPercent = 0; // removed: store spend -> House Bank
   const next = normalizeCoinControl(raw);
