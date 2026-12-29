@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26q";
+const HC_VERSION = "v26r";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -392,14 +392,12 @@ function bubbleOrnamentsHTML(style) {
         `<span class="vip-bubble-shine" aria-hidden="true"></span>` +
         `<span class="vip-bubble-gems" aria-hidden="true">◆ ◆ ◆</span>` : "");
 }
-function bubbleChatSampleHTML(bubble) {
-  const style = bubble && BUBBLE_STYLES.includes(bubble.style)
-    ? bubble.style : "gradient";
-  return `<span class="bubble-chat-sample bubble-style-${style}"` +
-    (style === "lion" ? ` data-lion-roar="1" title="Tap: lion roar"` : "") +
-    (style.startsWith("vip-")
-      ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") +
-    `>${bubbleOrnamentsHTML(style)}<span class="bubble-sample-text">Hello bro ✨</span></span>`;
+/* v26r owner rule: bubbles show ONLY when joining/leaving a
+   room, never on normal chat messages. Store/VIP preview the
+   joined + left pair. */
+function bubbleExitSampleHTML(bubble, user) {
+  return entryBubbleHTML(user || { username: "you", level: 1 },
+    bubble, "left");
 }
 const DEFAULT_EMOJI_PACKS = [
   { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
@@ -3166,19 +3164,6 @@ function equippedFrameOf(user) {
   return frame;
 }
 
-/* v24y ornate bubbles: one purchase styles room entry AND
-   chat message body (room + PM), from live profile so old
-   messages pick up the current look. Ownership/VIP checked. */
-function chatBubbleClassOf(user) {
-  if (!user) return "";
-  let owner = user, id = user.equippedBubble || "";
-  if (user.uid && user.uid === myUid && me) { owner = me; if (!id) id = me.equippedBubble || ""; }
-  else if (user.uid && allUsers[user.uid]) { owner = allUsers[user.uid]; if (!id) id = owner.equippedBubble || ""; }
-  const bubble = id ? bubbleById(id) : null;
-  if (!bubble || !bubbleOwned(bubble, owner)) return "";
-  return BUBBLE_STYLES.includes(bubble.style)
-    ? " chat-bubble bubble-style-" + bubble.style : "";
-}
 /* v24y ornate 3D-style frame art: original HeyChum SVG designs
    (crown / wings / lion / flame / sakura / moon / heart /
    demon / ice / purple / rose / angel / neon categories),
@@ -14177,7 +14162,7 @@ function renderVip() {
         { ...me, uid: myUid, username: me.username,
           level: levelFromXP(me.xp), vip: { tier: key,
             expiresAt: now() + 86400000 } }, bubble)}
-        ${bubbleChatSampleHTML(bubble)}</div>` : ""}
+        ${bubbleExitSampleHTML(bubble, { ...me, uid: myUid, username: me.username, level: levelFromXP(me.xp), vip: { tier: key, expiresAt: now() + 86400000 } })}</div>` : ""}
       <p class="vip-tier-note">🖼️ ${esc(frame ? frame.name : "VIP frame")} + 💬 ${esc(bubble ? bubble.name : "VIP bubble")} — <b>FREE with VIP</b>. VIP users only, not for coins.</p>
       <button type="button" class="btn-primary vip-contact-btn" data-vip-contact="${key}" ${teamSelf ? "disabled" : ""}>${teamSelf
         ? "👑 Owner / Staff team"
@@ -14438,12 +14423,6 @@ function unlockVipSound() {
     const el = e.target && e.target.closest
       ? e.target.closest("[data-vip-sound]") : null;
     if (el) { playVipBubbleSound(el.dataset.vipSound, el, true); return; }
-    const chat = e.target && e.target.closest
-      ? e.target.closest(".msg-body.chat-bubble") : null;
-    if (!chat) return;
-    const m = /bubble-style-vip-(silver|gold|diamond)/
-      .exec(chat.className || "");
-    if (m) playVipBubbleSound(m[1], chat, true);
   });
 }
 function playVipBubbleSound(tier, el, fromTap) {
@@ -18486,19 +18465,27 @@ function renderRoomUsers() {
 
 /* Entry bubble (Store > Bubbles): "username [level] has
    entered." in the joiner's equipped bubble style. */
-function entryBubbleHTML(u, bubble) {
+function entryBubbleHTML(u, bubble, action) {
+  const left = action === "left";
   const style = bubble && BUBBLE_STYLES.includes(bubble.style)
     ? bubble.style : "gradient";
   const icon = bubble ? bubble.icon : "⭐";
   const vip = vipOf(u);
-  return `<span class="entry-bubble bubble-style-${style}"` +
-    (style === "lion" ? ` data-lion-roar="1" title="Lion roar"` : "") +
-    (style.startsWith("vip-")
+  return `<span class="entry-bubble${left ? " exit-bubble" : ""} bubble-style-${style}"` +
+    (!left && style === "lion" ? ` data-lion-roar="1" title="Lion roar"` : "") +
+    (!left && style.startsWith("vip-")
       ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") + `>` +
     bubbleOrnamentsHTML(style) + avatarHTML(u, "entry-avatar") +
-    `<span class="entry-text">${esc(icon)} ${vip ? vip.icon + " " : ""}` +
+    `<span class="entry-text">${left ? "👋" : esc(icon)} ${vip ? vip.icon + " " : ""}` +
     `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
-    `joined the room 🪔</span></span>`;
+    `${left ? "left the room." : "joined the room 🪔"}</span></span>`;
+}
+function equippedBubbleOf(u) {
+  if (!u) return null;
+  let owner = u, id = u.equippedBubble || "";
+  if (u.uid && allUsers[u.uid]) { owner = allUsers[u.uid]; if (!id) id = owner.equippedBubble || ""; }
+  const bubble = id ? bubbleById(id) : null;
+  return bubble && bubbleOwned(bubble, owner) ? bubble : null;
 }
 function renderRoomExitBubble(u) {
   const box = $("room-messages");
@@ -18507,10 +18494,7 @@ function renderRoomExitBubble(u) {
   if (vip && vip.quietEntry) return;
   const div = document.createElement("div");
   div.className = "system-msg entry-bubble-wrap";
-  div.innerHTML = `<span class="entry-bubble exit-bubble">` +
-    avatarHTML(u, "entry-avatar") +
-    `<span class="entry-text">👋 ${vip ? vip.icon + " " : ""}${esc(u.username)} ` +
-    `[${Number(u.level) || 1}] left the room.</span></span>`;
+  div.innerHTML = entryBubbleHTML(u, equippedBubbleOf(u), "left");
   box.appendChild(div);
 }
 function renderRoomEntryBubble(u) {
@@ -18518,9 +18502,7 @@ function renderRoomEntryBubble(u) {
   if (!box || !u) return;
   const vip = vipOf(u);
   if (vip && vip.quietEntry) return; // quiet VIP entry
-  const bubble = u.equippedBubble &&
-      bubbleOwned(bubbleById(u.equippedBubble), u)
-    ? bubbleById(u.equippedBubble) : null;
+  const bubble = equippedBubbleOf(u);
   const div = document.createElement("div");
   if (vip && vip.grandEntrance) {
     div.className = "system-msg vip-grand-entry vip-grand-" + vip.tier;
@@ -18569,7 +18551,7 @@ function renderRoomMessage(m, key, animate) {
   div.className = "msg" + (mine ? " mine" : "");
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
-    <div class="msg-body${chatBubbleClassOf(m)}">
+    <div class="msg-body">
       <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
         : chatMessageBodyHTML(m)}
@@ -18577,6 +18559,7 @@ function renderRoomMessage(m, key, animate) {
         ` <button type="button" class="msg-report-btn" data-report-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
   bindUserRows(div);
+  bindChatMedia(div);
   const repBtn = div.querySelector("[data-report-message]");
   if (repBtn) repBtn.addEventListener("click", () =>
     openSafetyReport({ kind: "message", targetUid: m.uid,
@@ -19018,16 +19001,18 @@ function chatMessageBodyHTML(m) {
     ? `<div class="msg-text chat-media-caption">${esc(m.text)}</div>` : "";
   let media = "";
   if (m.mediaType === "photo")
-    media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${m.mediaData}" alt="Chat photo" loading="lazy"></button>`;
+    media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${m.mediaData}" alt="Chat photo" loading="eager" decoding="async"></button>`;
   else if (m.mediaType === "voice") {
     const bars = Array.from({ length: 18 }, (_, i) =>
       `<i style="height:${6 + ((i * 7 + (Number(m.ts) || 0)) % 15)}px"></i>`).join("");
-    media = `<div class="chat-media-voice"><button type="button" class="chat-voice-play" data-chat-voice aria-label="Play voice note">▶</button><span class="chat-voice-bars" aria-hidden="true">${bars}</span><b>${fmtMediaDur(m.mediaDuration)}</b><audio preload="none" src="${m.mediaData}"></audio></div>`;
+    media = `<div class="chat-media-voice"><button type="button" class="chat-voice-play" data-chat-voice aria-label="Play voice note">▶</button><span class="chat-voice-bars" aria-hidden="true">${bars}</span><b>${fmtMediaDur(m.mediaDuration)}</b><audio preload="metadata" playsinline src="${m.mediaData}"></audio></div>`;
   } else
     media = `<video class="chat-media-video" controls playsinline preload="metadata" src="${m.mediaData}"></video><div class="chat-media-dur">🎬 ${fmtMediaDur(m.mediaDuration)}</div>`;
   return `<div class="chat-media">${media}${caption}</div>`;
 }
 function bindChatMedia(div) {
+  if (!div || div.dataset.chatMediaBound) return;
+  div.dataset.chatMediaBound = "1";
   const photo = div.querySelector("[data-chat-photo]");
   if (photo) photo.addEventListener("click", () => {
     const img = photo.querySelector("img");
@@ -19038,19 +19023,27 @@ function bindChatMedia(div) {
   const voiceBtn = div.querySelector("[data-chat-voice]");
   if (voiceBtn) {
     const audio = div.querySelector(".chat-media-voice audio");
-    voiceBtn.addEventListener("click", () => {
+    voiceBtn.addEventListener("click", async () => {
       if (!audio) return;
       document.querySelectorAll(".chat-media-voice audio").forEach(a => {
         if (a !== audio && !a.paused) a.pause();
       });
-      if (audio.paused) audio.play().catch(() =>
-        toast("Could not play voice note 🎤"));
-      else audio.pause();
+      if (!audio.paused) { audio.pause(); return; }
+      try {
+        if (audio.readyState === 0) audio.load();
+        await audio.play();
+      } catch (e) {
+        voiceBtn.textContent = "▶";
+        toast("Could not play this voice note on this phone 🎤");
+      }
     });
     if (audio) {
       audio.addEventListener("play", () => voiceBtn.textContent = "⏸");
       audio.addEventListener("pause", () => voiceBtn.textContent = "▶");
       audio.addEventListener("ended", () => voiceBtn.textContent = "▶");
+      audio.addEventListener("error", () => {
+        voiceBtn.textContent = "▶";
+      });
     }
   }
 }
@@ -19251,8 +19244,8 @@ async function startChatVoice(kind, t) {
   } catch (e) {
     return toast("Microphone permission needed for voice note 🎤");
   }
-  const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm",
-    "audio/ogg;codecs=opus"].find(m => {
+  const mime = ["audio/mp4", "audio/x-m4a", "audio/webm;codecs=opus",
+    "audio/webm", "audio/ogg;codecs=opus"].find(m => {
       try { return MediaRecorder.isTypeSupported(m); }
       catch (e) { return false; }
     }) || "";
@@ -20584,7 +20577,7 @@ function renderPMMessage(m, key, animate) {
     (m.type === "premiumGift" ? " premium-gift-msg" : "");
   div.innerHTML = `
     ${avatarHTML(m)}
-    <div class="msg-body${chatBubbleClassOf(m)}">
+    <div class="msg-body">
       <div class="msg-name" style="color:${safeColor(m.color, "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : chatMessageBodyHTML(m)}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
@@ -20601,6 +20594,7 @@ function renderPMMessage(m, key, animate) {
     openSafetyReport({ kind: "message", targetUid: m.uid,
       targetUsername: m.username || "", targetRole: m.role || "",
       messageId: key || "", evidence: m.text || "" }));
+  bindChatMedia(div);
   $("pm-messages").appendChild(div);
 }
 async function openPM(uid) {
@@ -23121,7 +23115,7 @@ function storeBubbleCardHTML(b) {
   if (b.vipTier && !owned) {
     const tier = VIP_TIERS[b.vipTier];
     return `<div class="store-bubble-card vip-store-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleChatSampleHTML(b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleExitSampleHTML(b, storePreviewUser())}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · FREE with VIP · not for coins</div>
       <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Contact Owner / Staff for VIP</button>
@@ -23134,11 +23128,11 @@ function storeBubbleCardHTML(b) {
       ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
       : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(vipStorePrice(b.price, me))}</button>`;
   return `<div class="store-bubble-card">
-      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleChatSampleHTML(b)}</div>
+      <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleExitSampleHTML(b, storePreviewUser())}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${b.vipTier && owned ? "⭐ FREE with VIP · while active"
         : owned ? "Owned · Forever"
-        : "🪙 " + fmtShortCredits(vipStorePrice(b.price, me)) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Entry + chat</div>
+        : "🪙 " + fmtShortCredits(vipStorePrice(b.price, me)) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Join + leave only</div>
       ${btn}
       ${b.vipTier ? "" : storeRemoveBtnHTML("bubble", b.id)}
     </div>`;
@@ -23214,10 +23208,10 @@ function renderStore() {
   const wearingBubble = wearingBubbleRaw &&
       bubbleOwned(wearingBubbleRaw, me) ? wearingBubbleRaw : null;
   $("store-bubble-wearing").innerHTML = `<div class="store-wearing-card bubble">
-      <span class="store-wearing-text"><small>ENTERING ROOMS AS</small>
+      <span class="store-wearing-text"><small>JOIN / LEAVE ROOMS AS</small>
       ${wearingBubble
         ? entryBubbleHTML(storePreviewUser(), wearingBubble)
-        : `<b>No bubble</b><span>Pick one below for your room entry.</span>`}</span>
+        : `<b>No bubble</b><span>Pick one below for joining and leaving rooms. Normal chat stays plain.</span>`}</span>
       ${wearingBubble
         ? `<button type="button" class="btn-soft" data-bubble-equip="${esc(wearingBubble.id)}">Take off</button>` : ""}
     </div>
