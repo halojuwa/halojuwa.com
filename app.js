@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27c";
+const HC_VERSION = "v27d";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -3163,8 +3163,73 @@ function detachAll() {
 const validPhoto = (p, max) => typeof p === "string" && p.length < (max || 400000) &&
   /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : "";
 const safeColor = (c, fb) => /^#[0-9a-fA-F]{6}$/.test(String(c || "")) ? String(c) : (fb || "#2a3460"); // v24m: colour fields are user data — never raw CSS
+/* v27d profile photo sync: room presence/message snapshots carry
+   only the emoji, and allUsers is not loaded inside chatrooms,
+   so other phones kept showing the old emoji. Now every avatar
+   with a uid is watched live at users/{uid}/avatarPhoto and the
+   DOM is repainted in place when that user changes/removes it. */
+const avatarPhotoLive = {};   // uid -> photo data URL or ""
+const avatarPhotoWatchers = {}; // uid -> {ref, cb}
+function applyAvatarPhoto(uid, photo) {
+  if (!uid) return;
+  avatarPhotoLive[uid] = photo || "";
+  if (allUsers[uid]) allUsers[uid].avatarPhoto = photo || null;
+  document.querySelectorAll('.avatar[data-avatar-uid="' + uid + '"]')
+    .forEach(el => {
+      let img = el.querySelector(":scope > img.avatar-photo");
+      if (photo) {
+        if (!img) {
+          img = document.createElement("img");
+          img.className = "avatar-photo"; img.alt = "";
+          img.decoding = "async";
+          el.insertBefore(img, el.firstChild);
+        }
+        if (img.getAttribute("src") !== photo) img.src = photo;
+        [...el.childNodes].forEach(n => {
+          if (n.nodeType === 3) n.remove();
+        });
+      } else {
+        if (img) img.remove();
+        if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
+          el.insertBefore(document.createTextNode(
+            el.dataset.avatarEmoji || "😀"), el.firstChild);
+      }
+    });
+}
+function watchAvatarPhoto(uid) {
+  if (!uid || avatarPhotoWatchers[uid] || typeof db === "undefined" || !db)
+    return;
+  try {
+    const ref = db.ref("users/" + uid + "/avatarPhoto");
+    const cb = snap => applyAvatarPhoto(uid,
+      validPhoto(snap && snap.exists() ? snap.val() : ""));
+    avatarPhotoWatchers[uid] = { ref, cb };
+    ref.on("value", cb, () => {});
+  } catch (e) { /* emoji fallback stays */ }
+}
+function clearAvatarPhotoWatchers() {
+  Object.values(avatarPhotoWatchers).forEach(w => {
+    try { w.ref.off("value", w.cb); } catch (e) {}
+  });
+  Object.keys(avatarPhotoWatchers).forEach(k => delete avatarPhotoWatchers[k]);
+  Object.keys(avatarPhotoLive).forEach(k => delete avatarPhotoLive[k]);
+}
+let avatarHydrateTimer = null;
+function hydrateAvatarPhotos() {
+  if (avatarHydrateTimer) return;
+  avatarHydrateTimer = setTimeout(() => {
+    avatarHydrateTimer = null;
+    document.querySelectorAll(".avatar[data-avatar-uid]")
+      .forEach(el => watchAvatarPhoto(el.dataset.avatarUid));
+  }, 30);
+}
+if (typeof MutationObserver !== "undefined" && document.body)
+  new MutationObserver(hydrateAvatarPhotos)
+    .observe(document.body, { childList: true, subtree: true });
 function avatarPhotoOf(user) {
   if (!user) return "";
+  if (user.uid && user.uid in avatarPhotoLive)
+    return avatarPhotoLive[user.uid];
   const own = validPhoto(user.avatarPhoto);
   if (own) return own;
   // Posts/messages store only the emoji; look the photo up live.
@@ -3518,7 +3583,9 @@ function avatarHTML(user, cls) {
     (art ? " frame-art-" + art : "") : "";
   const frameStyle = frame
     ? `;--frame-gradient:${frameGradientCSS(frame)}` : "";
-  return `<div class="avatar ${cls || ""}${frameCls}" style="background:${color}44${frameStyle}">${inner}${frameDecoHTML(frame)}${dot}</div>`;
+  const uidAttr = user && user.uid
+    ? ` data-avatar-uid="${esc(user.uid)}" data-avatar-emoji="${esc(emoji)}"` : "";
+  return `<div class="avatar ${cls || ""}${frameCls}"${uidAttr} style="background:${color}44${frameStyle}">${inner}${frameDecoHTML(frame)}${dot}</div>`;
 }
 function setAvatarEl(el, user) {
   if (!el || !user) return;
@@ -7175,6 +7242,8 @@ function leaveApp() {
   if (typeof lbToken !== "undefined") lbToken++;
   if (typeof lbLoadedAt !== "undefined") lbLoadedAt = 0;
   allUsers = {};
+  if (typeof clearAvatarPhotoWatchers === "function")
+    clearAvatarPhotoWatchers();
   if (typeof rewardGameCountSeen !== "undefined")
     Object.keys(rewardGameCountSeen)
       .forEach(k => delete rewardGameCountSeen[k]);
@@ -7721,6 +7790,7 @@ function createRoomTab(room) {
     mutedUntil: 0, botGame: null
   };
   tab.items.push({ type: "entry", u: {
+    uid: myUid,
     username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
     equippedFrame: me.equippedFrame || "",
@@ -7756,6 +7826,9 @@ function createRoomTab(room) {
   const presRef = db.ref("rooms/" + room.id + "/presence");
   tabListen(tab, presRef, "value", (snap) => {
     tab.users = snap.exists() ? snap.val() : {};
+    Object.keys(tab.users).forEach(uid => {
+      if (tab.users[uid]) tab.users[uid] = { uid, ...tab.users[uid] };
+    });
     if (isChatTabVisible(tab)) {
       lastRoomUsers = tab.users;
       $("room-online").textContent = Object.keys(tab.users).length + " online";
@@ -7766,7 +7839,7 @@ function createRoomTab(room) {
   });
   tabListen(tab, presRef, "child_added", (snap) => {
     if (!snap.key || snap.key === myUid) return;
-    const u = snap.val() || {};
+    const u = { uid: snap.key, ...(snap.val() || {}) };
     if (!((Number(u.ts) || 0) > tab.enteredAt + 400)) return;
     tab.items.push({ type: "entry", u });
     if (isChatTabVisible(tab)) {
@@ -7778,7 +7851,7 @@ function createRoomTab(room) {
   });
   tabListen(tab, presRef, "child_removed", (snap) => {
     if (!snap.key || snap.key === myUid) return;
-    const u = snap.val() || {};
+    const u = { uid: snap.key, ...(snap.val() || {}) };
     tab.items.push({ type: "exit", u });
     if (isChatTabVisible(tab)) {
       const stick = roomNearBottom();
@@ -18212,6 +18285,7 @@ const roomPresenceSent = {};
 function joinRoomPresence(room, force) {
   if (!room || !me || !myUid) return;
   const payload = {
+    uid: myUid,
     username: me.username, avatar: me.avatar, color: me.color,
     level: levelFromXP(me.xp), role: me.role || "",
     cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
@@ -18468,7 +18542,7 @@ function renderRoomUsers() {
   }
   const canAssign = canAssignRoomModerator(currentRoom);
   html += Object.keys(users).map(uid => {
-    const u = users[uid];
+    const u = { uid, ...users[uid] };
     const chip = `<button class="user-chip" data-user="${esc(uid)}">
         ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints, u)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${Number(u.level) || 1}</span>
       </button>`;
@@ -23293,6 +23367,11 @@ async function savePhotoCrop() {
     me[field] = data;
     allUsers[myUid] = allUsers[myUid] || {};
     allUsers[myUid][field] = data;
+    if (field === "avatarPhoto") {
+      applyAvatarPhoto(myUid, data);
+      chatTabs.filter(t => t.kind === "room")
+        .forEach(t => joinRoomPresence(t.room, true));
+    }
     closePhotoCrop();
     toast(kind === "cover" ? "Cover photo updated ✓" :
       "Profile photo updated ✓");
@@ -23378,6 +23457,7 @@ async function removeProfilePhoto(kind) {
     await db.ref("users/" + myUid).update({ [field]: null });
     me[field] = null;
     allUsers[myUid] = allUsers[myUid] || {}; allUsers[myUid][field] = null;
+    if (field === "avatarPhoto") applyAvatarPhoto(myUid, "");
     toast("Photo removed ✓");
     renderProfile();
     renderMenuUser();
