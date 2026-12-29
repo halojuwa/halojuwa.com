@@ -1,4 +1,4 @@
-/* HeyChum styles v27e */
+/* HeyChum styles v27h */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5620,3 +5620,58 @@ button.chat-media-voice{width:100%;border:0;background:rgba(255,255,255,.08);col
 #merchant-modal .trail-pending-banner{border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px}
 #merchant-modal .trail-card{border-radius:12px;padding:9px 11px;gap:9px}
 @media (max-width:380px){#merchant-modal .admin-card{padding-left:11px;padding-right:11px}#merchant-modal .renewal-points{font-size:23px}#merchant-modal .task-label{font-size:12.5px}}
+
+/* v27f role ID colours (owner correction 2026-12-29):
+   HMT black · Mentor red · Merchant purple · user blue.
+   Final layer so no older teal/green/orange badge or tier
+   colour can win. HMT black sits on a pale gold pill so
+   black is clearly seen on the dark app (pure black text
+   alone disappeared). */
+.room-id-name.id-head_mentor{color:#000 !important;background:linear-gradient(135deg,#fff8e1,#f6c453);-webkit-text-fill-color:#000;-webkit-text-stroke:0;text-shadow:none;padding:0 6px;border-radius:999px;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 1px 5px rgba(246,196,83,.45)}
+.room-id-name.id-mentor{color:#ff2d2d !important;text-shadow:0 0 6px rgba(255,45,45,.35)}
+.room-id-name.id-merchant{color:#b26bff !important;text-shadow:0 0 6px rgba(178,107,255,.35)}
+.room-id-name.id-user{color:#3fa9f5 !important}
+.role-badge.head_mentor{background:linear-gradient(135deg,#2b2b2b,#000);color:#f6c453;border:1px solid rgba(246,196,83,.75);box-shadow:0 1px 6px rgba(0,0,0,.6)}
+.role-badge.mentor{background:linear-gradient(135deg,#ff5a5a,#c40000);color:#fff;box-shadow:0 1px 6px rgba(255,45,45,.45)}
+.role-badge.merchant{background:linear-gradient(135deg,#c084fc,#7c3aed);color:#fff;box-shadow:0 1px 6px rgba(147,51,234,.45)}
+.role-badge.user{background:linear-gradient(135deg,#38bdf8,#2563eb);color:#fff;box-shadow:0 1px 6px rgba(59,130,246,.4)}
+html[data-theme="light-cream"] .room-id-name.id-head_mentor{color:#000 !important;-webkit-text-fill-color:#000 !important}
+html[data-theme="light-cream"] .room-id-name.id-mentor{color:#c40000 !important}
+html[data-theme="light-cream"] .room-id-name.id-merchant{color:#6d28a8 !important}
+html[data-theme="light-cream"] .room-id-name.id-user{color:#1d4ed8 !important}
+
+
+/* v27h role colours + sharp VIP (owner 2026-12-29):
+   Owner imperial gold · Staff emerald · Admin coral (changed)
+   · HMT black / Mentor red / Merchant purple / user blue fixed
+   · appointed MOD yellow · creator keeps real colour + ♛ ROOM
+   · Verified cyan. VIP names are DHAMI but SHARP: crisp tier
+   gradient, hard 1px shadow only — no blur glow. */
+.room-id-name.id-founder{background:linear-gradient(90deg,#fff3b0,#f6c453 45%,#d97706);-webkit-background-clip:text;background-clip:text;color:transparent !important;-webkit-text-fill-color:transparent;filter:drop-shadow(0 1px 0 rgba(0,0,0,.65))}
+.room-id-name.id-staff{color:#10d98a !important;text-shadow:0 1px 0 rgba(0,0,0,.55)}
+.room-id-name.id-admin{color:#ff7a59 !important;text-shadow:0 1px 0 rgba(0,0,0,.55)}
+.room-id-name.id-room-mod{color:#ffd60a !important;text-shadow:0 1px 0 rgba(0,0,0,.6)}
+.role-badge.founder{background:linear-gradient(135deg,#2b1d00,#000);color:#f6c453;border:1px solid rgba(246,196,83,.9);box-shadow:0 1px 4px rgba(0,0,0,.55)}
+.role-badge.staff{background:linear-gradient(135deg,#10d98a,#047857);color:#022c1e;border:1px solid rgba(167,243,208,.8);box-shadow:0 1px 4px rgba(4,120,87,.5)}
+.role-badge.admin{background:linear-gradient(135deg,#ffb199,#ff5a3c);color:#3b0d04;border:1px solid rgba(255,209,196,.85);box-shadow:0 1px 4px rgba(255,90,60,.5)}
+.role-badge.room-mod{background:linear-gradient(135deg,#ffe45e,#f5c400);color:#332700;border:1px solid rgba(255,240,160,.9);box-shadow:0 1px 4px rgba(245,196,0,.5)}
+.role-badge.room-creator{background:linear-gradient(135deg,#fff3b0,#d97706);color:#2b1d00;border:1px solid rgba(246,196,83,.9);box-shadow:0 1px 4px rgba(217,119,6,.5)}
+.verified-badge{background:linear-gradient(135deg,#67e8f9,#0891b2);color:#04222b;border:1px solid rgba(207,250,254,.85);box-shadow:0 1px 4px rgba(8,145,178,.5)}
+/* Sharp VIP tier names — no rainbow, no blur. */
+.vip-rainbow-name{font-weight:900;letter-spacing:.01em;background-size:180% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;filter:drop-shadow(0 1px 0 rgba(0,0,0,.7));animation:vip-name-shine 4.5s linear infinite}
+.vip-name-silver{background-image:linear-gradient(90deg,#f8fbff,#9fb4d8 35%,#e8f1ff 55%,#7c93bd 80%,#f8fbff)}
+.vip-name-gold{background-image:linear-gradient(90deg,#ffe45e,#ff8a00 38%,#fff3b0 55%,#e85d04 80%,#ffe45e)}
+.vip-name-diamond{background-image:linear-gradient(90deg,#22d3ee,#818cf8 35%,#f0abfc 60%,#67e8f9 85%,#22d3ee)}
+.vip-badge{box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.vip-badge.vip-silver{background:linear-gradient(135deg,#ffffff,#8fa6c9 60%,#dbeafe);color:#16233c}
+.vip-badge.vip-gold{background:linear-gradient(135deg,#fff3b0,#f59e0b 60%,#b45309);color:#2b1d00}
+.vip-badge.vip-diamond{background:linear-gradient(135deg,#a5f3fc,#818cf8 55%,#e879f9);color:#1e1b4b}
+html[data-theme="light-cream"] .room-id-name.id-founder{background-image:linear-gradient(90deg,#92400e,#d97706 50%,#78350f);filter:none}
+html[data-theme="light-cream"] .room-id-name.id-staff{color:#047857 !important;text-shadow:none}
+html[data-theme="light-cream"] .room-id-name.id-admin{color:#c2410c !important;text-shadow:none}
+html[data-theme="light-cream"] .room-id-name.id-room-mod{color:#a16207 !important;text-shadow:none}
+html[data-theme="light-cream"] .vip-rainbow-name{filter:none}
+html[data-theme="light-cream"] .vip-name-silver{background-image:linear-gradient(90deg,#334155,#64748b 40%,#1e293b 70%,#475569)}
+html[data-theme="light-cream"] .vip-name-gold{background-image:linear-gradient(90deg,#b45309,#ea580c 45%,#92400e 75%,#c2410c)}
+html[data-theme="light-cream"] .vip-name-diamond{background-image:linear-gradient(90deg,#0369a1,#6d28d9 45%,#a21caf 75%,#0e7490)}
+@media (prefers-reduced-motion:reduce){.vip-rainbow-name{animation:none}}

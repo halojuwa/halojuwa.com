@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27e";
+const HC_VERSION = "v27h";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -657,26 +657,47 @@ function nextTierForPoints(points) {
   const pts = Number(points) || 0;
   return RENEWAL_TIERS.find(t => pts < t.min) || null;
 }
-// Points from raw task counters (owner's exact rates
-// 2026-12-18). Caps keep any single task from carrying a
-// renewal alone; trail is unlimited. (Sell-coins task removed
-// 2026-12-18 — selling still tags buyers and earns trail.)
-//   Send gifts:     100 pts for 100,000 gift value sent (cap 100)
-//   Receive gifts:  100 pts for 100,000 value received (cap 100)
+// Points from raw task counters. Caps keep any single task
+// from carrying a renewal alone; trail is unlimited.
+// (Sell-coins task removed 2026-12-18 — selling still tags
+// buyers and earns trail.)
+//   Send gifts:     100 pts for 100,000 gifts sent (cap 100)
+//   Receive gifts:  100 pts for 100,000 gifts received (cap 100)
 //   Play games:     200 pts for 3,500 games (cap 200)
 //   Premium gifts:  200 pts for 10 premium gifts sent (cap 200)
 //   Invite friends: 100 pts for 5 verified friends (20 each, cap 100)
 //   Trail received: 20 pts per 100,000, unlimited
-// Legacy counters migrate without losing or double-counting
-// points: giftSentValue (first version) is already a value;
-// giftsSentCount (second version, 1 gift = 1 pt) converts at
-// 1,000 value per gift, which preserves its points exactly
-// under the value rule. The new counter, once present, wins.
+// Owner correction 2026-12-29: gift renewal tasks count the
+// NUMBER of gifts (100k ota), never gift price/coin value.
+// A shower counts once for every receiver. Existing cycles
+// keep the gift points they already earned: when a count
+// counter is first created it is seeded at the old points
+// x 1,000 (so 12 old pts -> 12,000 count -> still 12 pts),
+// then only real gift counts are added. Fresh cycles start
+// at a true 0 count.
 const giftsSentValueOf = (t) => {
   if (!t) return 0;
   if (t.giftsSentValue != null) return Number(t.giftsSentValue) || 0;
   if (t.giftSentValue != null) return Number(t.giftSentValue) || 0;
   return (Number(t.giftsSentCount) || 0) * 1000;
+};
+const giftCountSeed = (value) => Math.min(100,
+  Math.floor(Math.max(0, Number(value) || 0) / 1000)) * 1000;
+const giftsSentCountOf = (t) => {
+  if (!t) return 0;
+  // A count beside a value counter is the new true counter.
+  // A lone legacy giftsSentCount meant 1 gift = 1 pt, so seed
+  // from its earned points instead of dropping them.
+  if (t.giftsSentCount != null &&
+      (t.giftsSentValue != null || t.giftSentValue != null))
+    return Math.max(0, Math.floor(Number(t.giftsSentCount) || 0));
+  return giftCountSeed(giftsSentValueOf(t));
+};
+const giftsReceivedCountOf = (t) => {
+  if (!t) return 0;
+  if (t.giftsReceivedCount != null)
+    return Math.max(0, Math.floor(Number(t.giftsReceivedCount) || 0));
+  return giftCountSeed(t.giftReceivedValue);
 };
 const gamesCountOf = (t) => t && t.gamesCount != null
   ? Number(t.gamesCount) || 0
@@ -684,9 +705,9 @@ const gamesCountOf = (t) => t && t.gamesCount != null
 function renewalTaskPoints(tasks) {
   const t = tasks || {};
   const giftSent = Math.min(100,
-    Math.floor(giftsSentValueOf(t) / 1000));
+    Math.floor(giftsSentCountOf(t) / 1000));
   const giftReceived = Math.min(100,
-    Math.floor((Number(t.giftReceivedValue) || 0) / 1000));
+    Math.floor(giftsReceivedCountOf(t) / 1000));
   const games = Math.min(200,
     Math.floor(gamesCountOf(t) * 200 / 3500));
   const premium = Math.min(200,
@@ -3609,8 +3630,8 @@ function setAvatarEl(el, user) {
 }
 /* HeyChum roles (v19z2). A user holds ONE role at a time
    (users/{uid}/role): founder (Owner, gold O, all powers),
-   staff (S, orange ID — Staff+Admin panels, user profile edits,
-   no coin minting), admin (A, white ID — Admin Panel rooms/
+   staff (S, emerald ID — Staff+Admin panels, user profile edits,
+   no coin minting), admin (A, coral ID — Admin Panel rooms/
    announcements only). Head Mentor, Mentor and Merchant are
    seller users only, never staff/admin. */
 const ROLE_INFO = {
@@ -3818,11 +3839,11 @@ const verifiedBadge = (user, large) =>
   user && (user.verified === true ||
     (user.role === "founder" && user.emailVerified))
   ? `<span class="verified-badge${large ? " large" : ""}" title="Verified">V</span>` : "";
-/* Letter badges: 👑 O Owner (gold) · 🛡️ S Staff (orange) ·
-   ⭐ A Admin (white) · 🎓 HMT black · 🧭 MT red · 🏪 M purple ·
-   U user blue · V verified. A normal room owner moderating
-   their own room keeps a teal room-mod S so it is not confused
-   with the official Staff role. */
+/* Letter badges (v27h): 👑 O Owner imperial gold · 🛡️ S Staff
+   emerald · ⭐ A Admin coral · 🎓 HMT black · 🧭 MT red ·
+   🏪 M purple · U user blue · MOD yellow · V verified cyan.
+   A room creator keeps their real ID colour and only gets a
+   gold ♛ ROOM badge in their own room. */
 const isPersonalRoom = (room) => !!(room && room.custom && !room.official);
 const isRoomCreator = (room, uid) => !!(room && room.custom &&
   uid && room.ownerUid === uid);
@@ -3839,7 +3860,7 @@ const staffBadge = (role, uid) => {
   if (!currentRoom || !uid) return "";
   if (isPersonalRoom(currentRoom) &&
       currentRoom.ownerUid === uid && !role)
-    return `<span class="role-badge room-mod" title="Room creator">🛡️ S</span>`;
+    return `<span class="role-badge room-creator" title="Room creator">♛ ROOM</span>`;
   if (currentRoomModerators && currentRoomModerators[uid] &&
       !["founder", "staff", "admin"].includes(role))
     return `<span class="role-badge room-mod" title="Room moderator">🛡️ MOD</span>`;
@@ -3852,34 +3873,49 @@ function vipBadge(user, large) {
   return vip ? `<span class="vip-badge vip-${vip.tier}${large ? " large" : ""}" title="HeyChum Star VIP ${vip.label}">${vip.icon} VIP ${vip.label}</span>` : "";
 }
 function vipNameHTML(username, user) {
+  // v27f: a real role ID colour always wins (HMT black /
+  // Mentor red / Merchant purple / team colours). Only a
+  // normal VIP user keeps the sharp tier VIP name; a normal
+  // non-VIP user is blue.
+  if (user && (ROLE_INFO[user.role] || user.role === ""))
+    return roomIdNameHTML(username || "user", user.role,
+      user.uid, user.emailVerified, 0, user);
   const vip = vipOf(user);
   return vip && vip.rainbow
     ? `<span class="vip-rainbow-name vip-name-${vip.tier}">${esc(username || "user")}</span>`
-    : esc(username || "user");
+    : `<span class="room-id-name id-user">${esc(username || "user")}</span>`;
 }
+const userNameHTML = (u) => u
+  ? roomIdNameHTML(u.username || "user", u.role || "", u.uid,
+      u.emailVerified, 0, u)
+  : `<span class="room-id-name id-user">user</span>`;
 const vipMultNote = (user) => vipOf(user) ? "VIP 2×" : "";
 function roomBadgesHTML(user, uid) {
   const role = user && user.role;
   const staff = staffBadge(role, uid);
-  const rolePart = staff && !ROLE_INFO[role] ? "" : roleBadge(role);
-  // seller moderator: MOD badge + seller badge; normal: MOD replaces U
+  const rolePart = staff.includes("room-mod") && !ROLE_INFO[role]
+    ? "" : roleBadge(role);
+  // seller moderator: MOD + seller badge; normal MOD replaces U;
+  // creator keeps real badge + ♛ ROOM.
   return staff + rolePart + verifiedBadge(user) + vipBadge(user);
 }
 function roomIdClass(role, uid, verified, cyclePoints) {
-  // Seller role colour by renewal tier (300 🟣 / 600 🩷 /
-  // 1,000 🔴) wins over the plain role colour; badge unchanged.
-  const tierCls = tierColourClass(role, cyclePoints);
-  if (tierCls) return "room-id-name " + tierCls;
-  // Role colour otherwise (O gold, S orange, A white,
-  // HMT black, MT red, M purple).
+  // v27f owner correction: role ID colour NEVER changes by
+  // renewal tier points — HMT always black, Mentor always
+  // red, Merchant always purple, normal user blue. Tier is
+  // shown by its own badge only.
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
-  // Teal only for a normal (U) room owner in their own room.
-  if (isRoomStaff(role, uid)) return "room-id-name id-room-mod";
+  // v27h: yellow only for an appointed room moderator.
+  // The room creator keeps their real ID colour (♛ ROOM badge).
+  if (currentRoom && uid && currentRoomModerators &&
+      currentRoomModerators[uid])
+    return "room-id-name id-room-mod";
   return "room-id-name id-user";
 }
 function roomIdNameHTML(username, role, uid, verified, cyclePoints, user) {
   const vip = user ? vipOf(user) : null;
-  if (vip && vip.rainbow)
+  // v27f/v27h: VIP name must not hide a role ID colour.
+  if (!ROLE_INFO[role] && vip && vip.rainbow)
     return `<span class="room-id-name vip-rainbow-name vip-name-${vip.tier}">${esc(username)}</span>`;
   return `<span class="${roomIdClass(role, uid, verified, cyclePoints)}">${esc(username)}</span>`;
 }
@@ -4733,7 +4769,8 @@ function recordGiftSentValue(price, uid) {
    failure must never break a sale, gift or game. */
 const freshCycle = (start) => ({
   start: start || now(), points: 0,
-  tasks: { giftsSentValue: 0, giftReceivedValue: 0,
+  tasks: { giftsSentCount: 0, giftsReceivedCount: 0,
+    giftsSentValue: 0, giftReceivedValue: 0,
     gamesCount: 0, premiumSentCount: 0, invitesVerified: 0,
     trailCommission: 0 },
   trailCycle: 0
@@ -4774,8 +4811,14 @@ async function awardCycleTask(uid, taskKey, delta) {
       if (!cur || !cur.start) return cur;
       const cycle = { ...cur, tasks: { ...(cur.tasks || {}) } };
       // Migrate legacy counters once, keeping earned points.
+      // Gift tasks are counts now (100,000 gifts = 100 pts);
+      // seed counts from old earned points, never from price.
+      const sentCountSeed = giftsSentCountOf(cycle.tasks);
+      const receivedCountSeed = giftsReceivedCountOf(cycle.tasks);
       if (cycle.tasks.giftsSentValue == null)
         cycle.tasks.giftsSentValue = giftsSentValueOf(cycle.tasks);
+      cycle.tasks.giftsSentCount = sentCountSeed;
+      cycle.tasks.giftsReceivedCount = receivedCountSeed;
       if (cycle.tasks.gamesCount == null)
         cycle.tasks.gamesCount = gamesCountOf(cycle.tasks);
       cycle.tasks[taskKey] = (Number(cycle.tasks[taskKey]) || 0) + delta;
@@ -5192,6 +5235,10 @@ async function settleTrailPending(uid) {
             if (!cur || typeof cur !== "object") return cur;
             const cycle = { ...cur,
               tasks: { ...(cur.tasks || {}) } };
+            cycle.tasks.giftsSentCount =
+              giftsSentCountOf(cycle.tasks);
+            cycle.tasks.giftsReceivedCount =
+              giftsReceivedCountOf(cycle.tasks);
             cycle.tasks.trailCommission =
               (Number(cycle.tasks.trailCommission) || 0) + counted;
             cycle.trailCycle =
@@ -10236,7 +10283,7 @@ function renderRewardsBody() {
         return `<button type="button" class="lb-pod lb-pod-${i + 1}${u.uid === myUid ? " lb-me" : ""}" data-reward-user="${esc(u.uid)}">
           ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
           <span class="lb-pod-avatar">${avatarHTML(u, i === 0 ? "big" : "")}</span>
-          <span class="lb-pod-name">${medals[i]} ${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
+          <span class="lb-pod-name">${medals[i]} ${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
           <span class="lb-pod-score">🏮 ${fmtCredits(u.points)} pts</span>
           <span class="reward-prize">Prize 🪙 ${fmtCredits(u.prize)}</span>
         </button>`;
@@ -10246,7 +10293,7 @@ function renderRewardsBody() {
         <span class="lb-rank">${u.rank}</span>
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
           <span class="card-sub">Prize 🪙 ${fmtCredits(u.prize)} coins</span>
         </span>
         <span class="lb-score">🏮 ${fmtCredits(u.points)} pts</span>
@@ -14225,7 +14272,7 @@ function closeVip() {
 }
 function vipBenefitsHTML() {
   const rows = [
-    ["⭐", "Star VIP badge + prayer-flag name", "Gradient name you can turn on/off"],
+    ["⭐", "Star VIP badge + sharp tier name", "Sharp VIP name you can turn on/off"],
     ["🖼️", "FREE VIP frame + movable VIP bubble", "VIP users only · never sold for coins"],
     ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
     ["🎁", "Instant Lantern Chest", "Silver 50,000 · Gold 150,000 · Diamond 225,000 coins on grant"],
@@ -14297,7 +14344,7 @@ function renderVip() {
             ? `⭐ Daily coins are 0 today`
             : `✓ Daily coins claimed · come back tomorrow`}</button>
       <div class="vip-toggles">
-        <label><input type="checkbox" data-vip-pref="rainbowName" ${prefs.rainbowName !== false ? "checked" : ""}> 🌈 Gradient name</label>
+        <label><input type="checkbox" data-vip-pref="rainbowName" ${prefs.rainbowName !== false ? "checked" : ""}> ✨ Sharp VIP name</label>
         <label><input type="checkbox" data-vip-pref="grandEntrance" ${prefs.grandEntrance !== false ? "checked" : ""}> 🚩 Grand entrance</label>
         <label><input type="checkbox" data-vip-pref="quietEntry" ${prefs.quietEntry ? "checked" : ""}> 🤫 Quiet room entry</label>
         <label><input type="checkbox" data-vip-pref="entrySound" ${prefs.entrySound !== false ? "checked" : ""}> 🔊 VIP entry sound</label>
@@ -18627,7 +18674,7 @@ function entryBubbleHTML(u, bubble, action) {
       ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") + `>` +
     bubbleOrnamentsHTML(style) + avatarHTML(u, "entry-avatar") +
     `<span class="entry-text">${left ? "👋" : esc(icon)} ${vip ? vip.icon + " " : ""}` +
-    `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
+    `${userNameHTML(u)} [${Number(u && u.level) || 1}] ` +
     `${left ? "left the room." : "joined the room 🪔"}</span></span>`;
 }
 function equippedBubbleOf(u) {
@@ -20315,8 +20362,7 @@ async function processPendingGiftRewards() {
         await db.ref("users/" + actorUid + "/giftsReceivedValue")
           .transaction(v => (v || 0) + entry.gift.price)
           .catch(() => {});
-        await awardCycleTask(actorUid, "giftReceivedValue",
-          entry.gift.price);
+        await awardCycleTask(actorUid, "giftsReceivedCount", 1);
         await finishLedgerKey(actorUid, entry.id + "_fx");
       }
       if (actorUid !== myUid) return done;
@@ -20540,7 +20586,7 @@ async function executeGiftCommandInner(plan) {
           .transaction(v => (v || 0) + 1).catch(() => {});
         await db.ref("users/" + r.uid + "/giftsReceivedValue")
           .transaction(v => (v || 0) + gift.price).catch(() => {});
-        await awardCycleTask(r.uid, "giftReceivedValue", gift.price);
+        await awardCycleTask(r.uid, "giftsReceivedCount", 1);
         await finishLedgerKey(r.uid, plan.id + "_fx");
       }
       const logged = await writeUserLogOnce(r.uid, "giftLog", plan.id, {
@@ -20593,7 +20639,7 @@ async function executeGiftCommandInner(plan) {
       recordGiftSentValue(total, giftActorUid); // v25j explicit
       // v25h Rewards: shower = 1 gift action, value = total.
       recordRewardActivity("gift", total, { uid: giftActorUid });
-      awardCycleTask(giftActorUid, "giftsSentValue", total);
+      awardCycleTask(giftActorUid, "giftsSentCount", n);
       if (gift.premium)
         awardCycleTask(giftActorUid, "premiumSentCount", n);
       db.ref("giftStats/" + gift.id + "/sentCount")
@@ -20989,7 +21035,7 @@ async function drawFriendSearch() {
       <button class="friend-search-info" data-user="${u.uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
       </button>
@@ -21035,7 +21081,7 @@ function renderFriends() {
       <div class="card-row">
         ${avatarHTML(reqs[uid])}
         <span class="card-info">
-          <span class="card-name">${esc(reqs[uid].username)}${roleBadge(reqs[uid].role)}${verifiedBadge(reqs[uid])}</span>
+          <span class="card-name">${userNameHTML(reqs[uid])}${roleBadge(reqs[uid].role)}${verifiedBadge(reqs[uid])}</span>
           <span class="card-sub">wants to be your friend</span>
         </span>
         <span class="card-actions">
@@ -21061,7 +21107,7 @@ function renderFriends() {
       return `<button class="card-row" data-pm="${uid}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
         <span>💬</span>
@@ -21082,7 +21128,7 @@ function renderFriends() {
       <button class="card-row pm-thread-row" data-pm="${uid}">
         ${avatarHTML(threads[uid])}
         <span class="card-info pm-thread-info">
-          <span class="card-name pm-thread-name">${esc(threads[uid].username)}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
+          <span class="card-name pm-thread-name">${userNameHTML(threads[uid])}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
           <span class="card-sub pm-thread-preview">${esc(threads[uid].last || "")}</span>
         </span>
         <span class="pm-thread-time">${threads[uid].ts ? fmtTime(threads[uid].ts) : ""}</span>
@@ -21129,7 +21175,7 @@ function renderPMMessage(m, key, animate) {
   div.innerHTML = `
     ${avatarHTML(m)}
     <div class="msg-body">
-      <div class="msg-name" style="color:${safeColor(m.color, "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
+      <div class="msg-name">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : chatMessageBodyHTML(m)}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-pm-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
@@ -21785,7 +21831,7 @@ async function openComments(postId) {
   ref.off();
   const commentHTML = (c) => `${avatarHTML(c)}
       <div class="comment-body">
-        <div class="msg-name">${esc(c.username)}${roleBadge(c.role)}${verifiedBadge(c)}</div>
+        <div class="msg-name">${userNameHTML(c)}${roleBadge(c.role)}${verifiedBadge(c)}</div>
         <div class="msg-text">${esc(c.text)}</div>
         <div class="msg-time">${fmtTime(c.ts)}</div>
       </div>`;
@@ -22288,7 +22334,7 @@ async function renderYouMayKnow() {
         <button type="button" class="ymk-main" data-user="${uid}">
           ${avatarHTML(u)}
           <span class="card-info">
-            <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+            <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
             <span class="card-sub">${count} mutual friend${count === 1 ? "" : "s"} · Lv ${levelFromXP(u.xp)}</span>
           </span>
         </button>${btn}
@@ -22530,7 +22576,7 @@ function renderSocialList() {
       <button type="button" class="friend-search-info" data-social-profile="${esc(u.uid)}">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username || "user")}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}${st.kind === "footprints" && u.visitedTs ? " · 👣 " + fmtDate(u.visitedTs) + " " + fmtTime(u.visitedTs) : ""}</span>
         </span>
       </button>
@@ -22935,7 +22981,7 @@ function renderLeaderboardBody() {
       return `<button type="button" class="lb-pod lb-pod-${i + 1}${u.uid === myUid ? " lb-me" : ""}" data-lb-user="${esc(u.uid)}">
         ${i === 0 ? `<span class="lb-crown">👑</span>` : `<span class="lb-crown lb-crown-empty"></span>`}
         <span class="lb-pod-avatar">${avatarHTML(u, i === 0 ? "big" : "")}</span>
-        <span class="lb-pod-name">${medals[i]} ${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
+        <span class="lb-pod-name">${medals[i]} ${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)}</span>
         <span class="lb-pod-score">${cat.scoreText(u)}</span>
       </button>`;
     }).join("") + `</div>`;
@@ -22945,7 +22991,7 @@ function renderLeaderboardBody() {
         <span class="lb-rank">${rank}</span>
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}</span>
           <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)}</span>
         </span>
         <span class="lb-score">${cat.scoreText(u)}</span>
@@ -31866,7 +31912,7 @@ function coinBizTopHTML(title, rows, key, subFn, detailKey) {
   const body = rows.length ? rows.map((u, i) =>
     `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
     `<span class="coin-biz-rank">${i + 1}</span>` +
-    `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+    `<span class="card-info"><span class="card-name">${userNameHTML(u)}` +
     `${roleBadge(u.role || null)}</span>` +
     `<span class="card-sub">${COIN_BIZ_ROLE_LABELS[u.role] || "👤 User"}` +
     `${subFn ? " · " + subFn(u) : ""}</span></span>` +
@@ -32160,7 +32206,7 @@ function renderCoinBusiness() {
     `<div class="coin-biz-list">` + (agg.sellerUsage.length
       ? agg.sellerUsage.slice(0, 10).map(u =>
           `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
-          `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+          `<span class="card-info"><span class="card-name">${userNameHTML(u)}` +
           `${roleBadge(u.role || null)}${u.sellerLimits.hasOverride ? " · override" : ""}</span>` +
           `<span class="card-sub">${COIN_BIZ_ROLE_LABELS[u.role]} · today 🪙 ` +
           `${fmtCredits(u.sellerUsageToday)}${u.sellerLimits.dailyMax ? " / " + fmtCredits(u.sellerLimits.dailyMax) : ""}` +
@@ -32344,7 +32390,7 @@ function renderCoinBizDetailSheet(keepTools) {
       `<div class="coin-biz-list">` + detail.rankedUsers.map((u, i) =>
         `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
         `<span class="coin-biz-rank">${i + 1}</span>` +
-        `<span class="card-info"><span class="card-name">${esc(u.username)}` +
+        `<span class="card-info"><span class="card-name">${userNameHTML(u)}` +
         `${roleBadge(u.role || null)}</span><span class="card-sub">` +
         `${COIN_BIZ_ROLE_LABELS[u.role] || "👤 User"} · balance 🪙 ` +
         `${fmtCredits(u.balance)}</span></span>` +
@@ -32966,7 +33012,7 @@ function renderAdminUsers() {
     <button type="button" class="admin-user-row${u.uid === adminSelectedUid ? " selected" : ""}" data-admin-user="${esc(u.uid)}">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
+        <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}${u.uid === myUid ? " (you)" : ""}</span>
         <span class="card-sub">Level ${levelFromXP(u.xp)} · ${presenceLabel(u)} · ${esc(u.country || "")}</span>
         ${isSellerRole(u.role) ? `<span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>` : ""}
       </span>
@@ -35422,7 +35468,7 @@ function renderAdminPanelUsers() {
     <div class="admin-room-row">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
+        <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
         <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
       </span>
       <span class="admin-room-actions">${canBan
@@ -35561,7 +35607,7 @@ function renderStaffList() {
       <div class="admin-room-row">
         ${avatarHTML(u)}
         <span class="card-info">
-          <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
+          <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${u.uid === myUid ? " (you)" : ""}</span>
           <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
         </span>
       </div>`).join("");
@@ -35583,7 +35629,7 @@ function renderStaffUsers() {
     <div class="admin-room-row">
       ${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
+        <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${u.banned ? '<span class="banned-tag">🚫 Banned</span>' : ""}</span>
         <span class="card-sub">${presenceLabel(u)} · Level ${levelFromXP(u.xp)}</span>
       </span>
       <span class="admin-room-actions">${action}</span>
@@ -35885,16 +35931,18 @@ function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
     </div>
     <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (coins kept).</p>`;
   const taskRows = [
-    { icon: "🎁", label: "Gift sent (gift value)",
-      progress: "🎁 Gift sent 🪙 " +
-        fmtCredits(giftsSentValueOf(tasks)) +
-        " / 100,000 gift value · 100 pts · coin transfer/sell does not count",
-      pts: pts.giftSent, cap: 100, pct: pts.giftSent },
-    { icon: "💝", label: "Gift received (gift value)",
-      progress: "💝 Gift received 🪙 " +
-        fmtCredits(tasks.giftReceivedValue) +
-        " / 100,000 gift value · 100 pts · coin received does not count",
-      pts: pts.giftReceived, cap: 100, pct: pts.giftReceived },
+    { icon: "🎁", label: "Gifts sent (count)",
+      progress: "🎁 " + fmtCredits(giftsSentCountOf(tasks)) +
+        " / 100,000 gifts sent · 100 pts for 100,000 gifts · " +
+        "gift price/coin value does not count",
+      pts: pts.giftSent, cap: 100,
+      pct: Math.min(100, giftsSentCountOf(tasks) / 1000) },
+    { icon: "💝", label: "Gifts received (count)",
+      progress: "💝 " + fmtCredits(giftsReceivedCountOf(tasks)) +
+        " / 100,000 gifts received · 100 pts for 100,000 gifts · " +
+        "gift price/coin value does not count",
+      pts: pts.giftReceived, cap: 100,
+      pct: Math.min(100, giftsReceivedCountOf(tasks) / 1000) },
     { icon: "🎮", label: "Play games in chatrooms",
       progress: fmtCredits(gamesCountOf(tasks)) +
         " / 3,500 games played · 200 pts for 3,500 games",
@@ -35990,7 +36038,7 @@ async function loadMerchantData() {
         <div class="admin-room-row">
           ${avatarHTML(u)}
           <span class="card-info">
-            <span class="card-name">${esc(u.username)}${roleBadge(u.role)}</span>
+            <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}</span>
             <span class="card-sub">🔄 ${cyclePointsOf(u.cycle)} pts · ${tierForPoints(cyclePointsOf(u.cycle)).icon} ${tierForPoints(cyclePointsOf(u.cycle)).label} · ${u.cycle && u.cycle.start ? cycleDaysLeft(u.cycle.start, now()) + "d left" : "cycle not started"}</span>
           </span>
           <span class="admin-user-balance">${creditsLabel(u.credits)}<span>coins</span></span>
@@ -36507,7 +36555,7 @@ function sellerCardHTML(u) {
   return `<article class="seller-card${selected ? " selected" : ""}">
     <div class="seller-card-head">${avatarHTML(u)}
       <span class="card-info">
-        <span class="card-name">${esc(u.username)}${roleBadge(u.role)}${verifiedBadge(u)}${sellerTrusted(u) ? ' <span class="seller-trusted">🛡️ Trusted</span>' : ""}</span>
+        <span class="card-name">${userNameHTML(u)}${roleBadge(u.role)}${verifiedBadge(u)}${sellerTrusted(u) ? ' <span class="seller-trusted">🛡️ Trusted</span>' : ""}</span>
         <span class="card-sub">${roleName(u.role)} · ${esc(u.country || "—")} · ${presenceLabel(u)}</span>
         <span class="card-sub">${rating.count ? "⭐ " + rating.avg.toFixed(1) + " (" + rating.count + ")" : "⭐ No ratings yet"} · 🧾 ${fmtCredits(sellerSalesCount(u))} sales · ${avail.label}</span>
       </span>
@@ -36666,7 +36714,7 @@ async function renderSellers() {
       <button type="button" class="store-filter-chip${sellersFilter.favOnly ? " active" : ""}" id="seller-fav-toggle">⭐ Favourites</button>
     </div>
     ${selected && selected.uid !== myUid ? `<div class="hc-create-box seller-order-box" id="seller-order-box">
-      <h3>🛒 Order from ${esc(selected.username)} ${roleBadge(selected.role)}</h3>
+      <h3>🛒 Order from ${userNameHTML(selected)} ${roleBadge(selected.role)}</h3>
       <p class="auth-sub">Pay the seller outside HeyChum (${selProfile.paymentMethods.length ? esc(selProfile.paymentMethods.join(" / ")) : "ask in PM"}). Coins are escrow-reserved when the seller accepts.</p>
       <div class="seller-amount-chips">${[10000, 50000, 100000, 500000].map(a =>
         `<button type="button" data-order-amount-chip="${a}">🪙 ${fmtCredits(a)}</button>`).join("")}</div>
