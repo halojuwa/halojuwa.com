@@ -1,4 +1,4 @@
-/* HeyChum styles v27o */
+/* HeyChum styles v27p */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5759,3 +5759,16 @@ html[data-theme="light-cream"] .vip-name-diamond{background-image:linear-gradien
    Assets reworked: black removed, lower ring squeezed up to
    the photo circle, exact transparent hole punched. CSS
    exact-fit rule above (transform:none, 200% overlay) stays. */
+
+/* v27p digging: frame clearance, bubble stage, Light Cream */
+.store-wearing-card{overflow:visible;padding-top:34px;padding-bottom:34px}
+.vip-tier-preview{overflow:visible;margin:34px 18px 18px}
+.store-bubble-stage{overflow:hidden;padding:26px 28px 18px;box-sizing:border-box}
+html[data-theme="light"] .store-gift-card.premium,
+html[data-theme="light"] .vip-status-card,
+html[data-theme="light"] .vip-contact-card{color:#fff}
+html[data-theme="light"] .store-gift-card.premium .store-card-name,
+html[data-theme="light"] .vip-status-card b,
+html[data-theme="light"] .vip-contact-card b{color:#fff}
+.entry-bubble.exit-bubble{color:#e8ecff}
+@media (max-width:340px){.store-wearing-card{flex-wrap:wrap}}

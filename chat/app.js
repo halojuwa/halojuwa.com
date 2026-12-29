@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27o";
+const HC_VERSION = "v27p";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -452,7 +452,7 @@ let storeBubblesRef = null, storeEmojiPacksRef = null, giftStatsRef = null;
 let storeTab = "gifts";
 let storeGiftFilter = "all";   // all | premium | popular | special
 let storeGiftSearch = "";
-let storeGiftSort = "featured"; // featured | low | high
+let storeGiftSort = "low"; // featured | low | high
 const validStorePrice = (v) => Number.isInteger(Number(v)) &&
   Number(v) >= 1 && Number(v) <= 10000000;
 function mergedStoreItems(defaults, overrides, kind) {
@@ -1955,6 +1955,8 @@ function contestCreateCheck(input, balance, atTs) {
   if (!title) return fail("title");
   if (!roomId) return fail("room");
   if (!prizes.length || prizes.some(v => v < 1)) return fail("prizes");
+  if (prizes.some((v, i) => i && v > prizes[i - 1]))
+    return fail("prize-order");
   if (!startsAt || !endsAt || endsAt <= startsAt) return fail("schedule");
   if (endsAt <= at) return fail("ended");
   if (pool > Math.max(0, Number(balance) || 0)) return fail("balance");
@@ -3290,6 +3292,7 @@ function avatarPhotoOf(user) {
    the live profile (me / allUsers) like avatar photos do. */
 function equippedFrameOf(user) {
   if (!user) return null;
+  if (user.previewFrameId) return frameById(user.previewFrameId);
   let id = user.equippedFrame;
   let owner = user;
   if (user.uid && user.uid === myUid && me) {
@@ -3306,6 +3309,11 @@ function equippedFrameOf(user) {
   const own = frameOwnership(frame, owner);
   if (frame.vipTier && (!own || own.expired)) return null;
   if (own && own.expired) return null;
+  // v27p: a coin frame with no ownership must not show when we
+  // have the owner's full record (stale/forged equippedFrame).
+  const fullOwner = owner === me || owner.ownedFrames ||
+    (user.uid && allUsers[user.uid] === owner);
+  if (!own && fullOwner) return null;
   return frame;
 }
 
@@ -3611,7 +3619,7 @@ function frameDecoSVG(art) {
    without image keep the v24y SVG art. */
 function frameDecoHTML(frame) {
   if (frame && frame.image)
-    return `<img class="frame-deco frame-img" src="${esc(frame.image)}" alt="" loading="lazy" decoding="async" draggable="false">`;
+    return `<img class="frame-deco frame-img" src="${esc(frame.image)}" alt="" loading="lazy" decoding="async" draggable="false" onerror="this.parentElement&&this.parentElement.classList.remove('frame-has-img');this.remove()">`;
   return frameDecoSVG(frameArtOf(frame));
 }
 function avatarHTML(user, cls) {
@@ -6009,7 +6017,7 @@ function streakCountOf(u, today) {
   if (!count) return 0;
   const diff = dateDiffDays(s.lastDate,
     today || nepalDateStr(serverNow())); // v24k Nepal server date
-  return (diff == null || diff > 1) ? 0 : count;
+  return (diff == null || diff < 0 || diff > 1) ? 0 : count;
 }
 // ROOM_PURE_END
 function requireFounder() {
@@ -7605,7 +7613,8 @@ function renderChatTabs(scrollActive) {
     scheduleTabPillUpdate(!!scrollActive);
 }
 function noteChatTabMessage(tab, m) {
-  if (!isChatTabVisible(tab) && m && m.uid !== myUid && !m.system && m.type !== "botGame" && m.type !== "giftShower") {
+  const blockedSender = m && me && me.blockedUsers && me.blockedUsers[m.uid];
+  if ((!isChatTabVisible(tab) || document.hidden) && m && !blockedSender && m.uid !== myUid && !m.system && m.type !== "botGame" && m.type !== "giftShower") {
     tab.unread = (tab.unread || 0) + 1;
     renderChatTabs();
   }
@@ -7759,7 +7768,7 @@ function activateChatTab(key, opts) {
       $("room-input").focus(); // v24l: no keyboard pop on phones
   } else {
     const livePm = (typeof allUsers !== "undefined" && allUsers[tab.pm.uid]) || null;
-    if (livePm) tab.pm = { ...tab.pm, online: livePm.online, lastSeen: livePm.lastSeen, presence: livePm.presence, role: livePm.role || tab.pm.role };
+    if (livePm) tab.pm = { ...tab.pm, online: livePm.online, lastSeen: livePm.lastSeen, presenceStatus: livePm.presenceStatus, role: livePm.role || tab.pm.role };
     currentPM = tab.pm;
     currentRoom = null;
     pmOpenedAt = tab.openedAt;
@@ -9025,6 +9034,12 @@ async function renderEvents() {
   const gen = ++eventsGen;
   if (!list.querySelector(".event-card"))
     list.innerHTML = '<p class="empty-note">Loading events…</p>';
+  if (typeof fetchContests === "function" &&
+      !(contestListCache && contestListCache.items &&
+        contestListCache.items.length))
+    fetchContests().then(() => {
+      if (currentViewName === "events") renderEvents();
+    }).catch(() => {});
   const [luckySnap, annSnap] = await Promise.all([
     db.ref("luckyDraws").limitToLast(50).once("value").catch(() => null),
     db.ref("announcements").limitToLast(50).once("value").catch(() => null)]);
@@ -11139,7 +11154,13 @@ function pauseGameHelpVideo() {
   if (v && !v.paused) { try { v.pause(); } catch (e) {} }
 }
 function closeAllModals() {
-  pauseGameHelpVideo(); // v25t: no hidden video/audio after navigation
+  pauseGameHelpVideo();
+  document.querySelectorAll(".chat-media-voice audio, .chat-media-video video, video.chat-media-video")
+    .forEach(v => { try { v.pause(); } catch (e) {} });
+  if (typeof closePhotoCrop === "function" &&
+      document.getElementById("photo-crop-modal") &&
+      !document.getElementById("photo-crop-modal").classList.contains("hidden"))
+    closePhotoCrop(); // v25t: no hidden video/audio after navigation
   // v24q: blur any focused field inside a closing modal.
   if (document.activeElement && document.activeElement.closest &&
       document.activeElement.closest(".modal, .share-sheet-backdrop") &&
@@ -11431,6 +11452,7 @@ function swipeOverlayOpen() {
     ".premium-gift-overlay:not(.hidden), " +
     ".red-envelope-overlay:not(.hidden), " +
     ".chat-more-sheet:not(.hidden), .emoji-bar:not(.hidden), " +
+    ".chat-media-sheet:not(.hidden), .chat-photo-lightbox:not(.hidden), " +
     ".users-panel:not(.hidden), .post-react-wrap.bar-open");
 }
 function swipeStartExcluded(target) {
@@ -11443,6 +11465,7 @@ function swipeStartExcluded(target) {
       "audio, canvas, iframe, [data-swipe-ignore], " +
       ".chat-tab-bar, .composer, .chat-action-bar, .emoji-bar, " +
       ".chat-more-sheet, .users-panel, .post-react-wrap, .busy-now-list, " +
+      ".chat-media-sheet, .chat-photo-lightbox, " +
       ".share-sheet-backdrop, .modal, .game-pane"))
     return true;
   const selection = window.getSelection && window.getSelection();
@@ -14418,7 +14441,7 @@ function renderVip() {
         <span><b>Star ${tier.label}</b><small>US$${tier.usd} · ${tier.days} days · 🎁 ${fmtCredits(tier.welcome)} chest · 🪙 ${fmtCredits(daily)}/day · up to ${fmtCredits(vipMaxCoinsOf(key))} coins total</small></span>
         ${current ? `<span class="vip-current-pill">ACTIVE</span>` : ""}</div>
       <div class="vip-tier-preview">${avatarHTML({ ...me, uid: myUid, online: undefined,
-        equippedFrame: tier.frameId, vip: { tier: key,
+        previewFrameId: tier.frameId, vip: { tier: key,
           expiresAt: now() + 86400000 } }, "big")}
         <span>${vipNameHTML(me.username, { vip: { tier: key,
           expiresAt: now() + 86400000 } })}${vipBadge({ vip: { tier: key,
@@ -17945,7 +17968,7 @@ function renderRoomList() {
       : "➕ Create your own chatroom";
     createSub.textContent = isFounder()
       ? "Free for founder · no room limit"
-      : "Free · up to 5 rooms";
+      : "Free · up to " + vipRoomLimit(me) + " rooms";
   }
 }
 function renderChatrooms() {
@@ -19281,8 +19304,11 @@ async function sendRoomMessage() {
     // invite spam). Help + moderator commands stay allowed
     // for those who can moderate.
     const cmdWord = text.slice(1).split(/\s+/)[0].toLowerCase();
+    const modCmds = ["kick","silence","mute","ban","unkick","unsilence",
+      "unmute","unban","lock","unlock","roomlock","roomunlock",
+      "announcement","announce","mod","unmod"];
     const exempt = ["help", "commands"].includes(cmdWord) ||
-      canModerateRoom(roomTarget);
+      (modCmds.includes(cmdWord) && canModerateRoom(roomTarget));
     if (!exempt && !roomChatAllowed(roomTarget,
         currentRoomSilenced, me.role, myUid, currentRoomModerators)) {
       toast("🔇 This room is silenced. Only the creator, moderators " +
@@ -21650,8 +21676,10 @@ function renderPMMessage(m, key, animate) {
   bindChatMedia(div);
   $("pm-messages").appendChild(div);
 }
+let openPmToken = 0;
 async function openPM(uid) {
   if (!uid || uid === myUid) return;
+  const pmToken = ++openPmToken;
   const existing = findChatTab(chatTabKeyOf("pm", uid));
   if (!existing && !chatTabCanOpen(null, chatTabs.length))
     return chatTabLimitToast();
@@ -21661,9 +21689,11 @@ async function openPM(uid) {
     if (!snap.exists()) return toast("User not found.");
     u = snap.val();
   }
+  if (pmToken !== openPmToken) return;
   if (!(await ensureNotBlockedWith(
       { uid, username: u.username, blockedUsers: u.blockedUsers },
       "message"))) return;
+  if (pmToken !== openPmToken) return;
   const pm = { uid, username: u.username, avatar: u.avatar,
     color: u.color, level: levelFromXP(u.xp), role: u.role || "",
     online: u.online, presenceStatus: u.presenceStatus,
@@ -22682,14 +22712,16 @@ async function toggleFollowUser(target) {
       !(await ensureNotBlockedWith(target, "follow"))) return false;
   try {
     if (isFollowing) {
-      await db.ref("users/" + myUid + "/following/" + target.uid).remove();
-      await db.ref("users/" + target.uid + "/followers/" + myUid).remove();
+      await db.ref().update({
+        ["users/" + myUid + "/following/" + target.uid]: null,
+        ["users/" + target.uid + "/followers/" + myUid]: null });
       if (me.following) delete me.following[target.uid];
       if (target.followers) delete target.followers[myUid];
       toast("Unfollowed " + target.username);
     } else {
-      await db.ref("users/" + myUid + "/following/" + target.uid).set(now());
-      await db.ref("users/" + target.uid + "/followers/" + myUid).set(now());
+      await db.ref().update({
+        ["users/" + myUid + "/following/" + target.uid]: now(),
+        ["users/" + target.uid + "/followers/" + myUid]: now() });
       me.following = me.following || {};
       me.following[target.uid] = now();
       target.followers = target.followers || {};
@@ -22721,6 +22753,10 @@ function recordFootprint(uid) {
   // neither the footprint nor the "viewed your profile"
   // notification is recorded — the visit stays invisible.
   if (!uid || uid === myUid || !me || !hcPrefs.footprints) return;
+  if (me.blockedUsers && me.blockedUsers[uid]) return;
+  const targetProfile = allUsers[uid] || (modalUser && modalUser.uid === uid ? modalUser : null);
+  if (targetProfile && targetProfile.blockedUsers &&
+      targetProfile.blockedUsers[myUid]) return;
   db.ref("users/" + uid + "/footprints/" + myUid).set({
     username: me.username, avatar: me.avatar, color: me.color,
     role: me.role || "", emailVerified: !!me.emailVerified, ts: now()
@@ -24309,10 +24345,10 @@ function storeFrameCardHTML(f) {
     const tier = VIP_TIERS[f.vipTier];
     return `<div class="store-card frame-card vip-store-card">
       <div class="store-frame-stage"><span class="store-season-badge">⭐ VIP</span>
-        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, vip: { tier: f.vipTier, expiresAt: now() + 86400000 } }, "big")}</div></div>
+        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, previewFrameId: f.id, vip: { tier: f.vipTier, expiresAt: now() + 86400000 } }, "big")}</div></div>
       <div class="store-card-name">${esc(f.name)}</div>
       <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · FREE with VIP · not for coins</div>
-      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Contact Owner / Staff for VIP</button>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get VIP</button>
     </div>`;
   }
   const equipped = !!(me && me.equippedFrame === f.id && own && !own.expired);
@@ -24344,7 +24380,7 @@ function storeFrameCardHTML(f) {
   return `<div class="store-card frame-card">
       <div class="store-frame-stage">
         ${f.seasonal ? `<span class="store-season-badge">Until Dec 31</span>` : ""}
-        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, equippedFrame: f.id, ownedFrames: { [f.id]: true } }, "big")}</div>
+        <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, previewFrameId: f.id }, "big")}</div>
       </div>
       <div class="store-card-name">${esc(f.name)}</div>
       <div class="store-card-sub">${f.category ? esc(f.category) + " · " : ""}${esc(priceLine)}</div>
@@ -24365,10 +24401,10 @@ function storeBubbleCardHTML(b) {
       <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleExitSampleHTML(b, storePreviewUser())}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${tier.icon} Star ${tier.label} VIP · FREE with VIP · not for coins</div>
-      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Contact Owner / Staff for VIP</button>
+      <button type="button" class="store-send-btn vip-get-btn" data-vip-open>⭐ Get VIP</button>
     </div>`;
   }
-  const equipped = !!(me && me.equippedBubble === b.id);
+  const equipped = !!(me && me.equippedBubble === b.id && owned);
   const btn = equipped
     ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}">✓ Wearing · Take off</button>`
     : owned
@@ -24450,11 +24486,10 @@ function renderStore() {
   $("store-frames-count").textContent = frames.length;
   $("store-frame-list").innerHTML = frames.map(storeFrameCardHTML).join("") ||
     `<p class="empty-note">No frames right now.</p>`;
-  $("store-mine-count").textContent = mine.length;
-  $("store-mine-list").innerHTML = mine.map(storeFrameCardHTML).join("") ||
-    `<p class="empty-note">You own no frames yet 🖼️</p>`;
+  // v27p: no duplicate Mine list — owned frames show once in
+  // the price list with Equip/Wearing buttons (owner: no double UI).
   // Bubbles
-  const bubbles = storeBubbles();
+  const bubbles = storeBubbles().slice().sort(byPriceVipLast);
   const wearingBubbleRaw = me && me.equippedBubble
     ? bubbleById(me.equippedBubble) : null;
   const wearingBubble = wearingBubbleRaw &&
@@ -24464,15 +24499,15 @@ function renderStore() {
       ${wearingBubble
         ? entryBubbleHTML(storePreviewUser(), wearingBubble)
         : `<b>No bubble</b><span>Pick one below for joining and leaving rooms. Normal chat stays plain.</span>`}</span>
-      ${wearingBubble
-        ? `<button type="button" class="btn-soft" data-bubble-equip="${esc(wearingBubble.id)}">Take off</button>` : ""}
+      ${wearingBubbleRaw
+        ? `<button type="button" class="btn-soft" data-bubble-equip="${esc(wearingBubbleRaw.id)}">Take off</button>` : ""}
     </div>
     <h3 class="store-section-title">Bubbles <span class="store-count">${bubbles.length}</span></h3>`;
   $("store-bubble-list").innerHTML = bubbles.map(storeBubbleCardHTML).join("") ||
     `<p class="empty-note">No bubbles right now.</p>`;
   // Emoji packs
   $("store-emoji-list").innerHTML =
-    storeEmojiPacks().map(storeEmojiPackCardHTML).join("") ||
+    storeEmojiPacks().slice().sort(byPriceVipLast).map(storeEmojiPackCardHTML).join("") ||
     `<p class="empty-note">No emoji packs right now.</p>`;
   $("store-manage").classList.toggle("hidden", !canManageStore());
   document.querySelectorAll("[data-store-send]").forEach(el =>
@@ -24692,7 +24727,10 @@ async function buyBubbleInner(bubbleId) {
   renderStore(); renderMe();
 }
 async function toggleEquipBubble(bubbleId) {
-  if (!me || !bubbleOwned(bubbleById(bubbleId), me)) return;
+  if (!me) return;
+  // Stale equipped bubble can always be taken off.
+  if (!bubbleOwned(bubbleById(bubbleId), me) &&
+      me.equippedBubble !== bubbleId) return;
   const prevBubble = me.equippedBubble || "";
   const next = prevBubble === bubbleId ? "" : bubbleId;
   me.equippedBubble = next;
@@ -38965,7 +39003,7 @@ function pickSpinSegment() {
    recorded 20,000, app closed during the wheel animation,
    next login/open pays 20,000 and never re-rolls. */
 async function recoverSpinClaim() {
-  if (!me || !myUid) return false;
+  if (!me || !myUid || me.banned || coinControl.pauseSpin) return false;
   const spinUid0 = myUid, spinMe0 = me;
   const spinClaim0 = spinMe0.spinClaim &&
     typeof spinMe0.spinClaim === "object" ? spinMe0.spinClaim : null;
@@ -38979,8 +39017,14 @@ async function recoverSpinClaim() {
        spinMe0.lastSpinPrizeClaimedDate !== spinMe0.lastSpin
        ? spinMe0.lastSpin : "");
   if (!recoverDay) return false;
+  // v27p: only today/yesterday (Nepal) can recover — forged
+  // old-day claims must not mint coins repeatedly.
+  const spinAge = dateDiffDays(recoverDay, todayStr());
+  if (spinAge == null || spinAge < 0 || spinAge > 1) return false;
   const prize0 = spinClaim0 && spinClaim0.day === recoverDay
     ? Number(spinClaim0.prize) : Number(spinMe0.lastSpinPrize);
+  if (!(prize0 > 0) || prize0 > (Number(coinControl.spinMax) || 100000))
+    return false;
   const ok = await creditUserOnce(spinUid0, prize0, 10,
     "spin_" + recoverDay + "_" + spinUid0,
     { type: "spin", label: "🎡 Daily Spin prize" })
@@ -39244,6 +39288,11 @@ function rebuildEmojiBars() {
 }
 /* ---------------- HeyChum in-chat bottom bar ---------------- */
 function closeChatPanels() {
+  // v27p privacy: never hide a live recorder / pending media
+  // preview — cancel it visibly instead of recording unseen.
+  if (typeof chatMediaRecorder !== "undefined" &&
+      (chatMediaRecorder || chatMediaPending || chatMediaStarting) &&
+      typeof cancelChatMedia === "function") cancelChatMedia(true);
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
    "room-users-panel", "room-media-sheet", "pm-media-sheet"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
