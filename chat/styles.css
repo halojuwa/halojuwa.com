@@ -1,4 +1,4 @@
-/* HeyChum styles v27h */
+/* HeyChum styles v27i */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -1044,7 +1044,6 @@ textarea.field { font-family: inherit; resize: none; }
 .room-id-name.id-staff { color: #00d4c5; }
 .room-id-name.id-user { color: #3fa9f5; }
 /* Seller role colour tiers by renewal points (300/600/1,000) */
-.room-id-name.id-tier-purple { color: #a855f7; }
 .room-id-name.id-tier-pink { color: #ec4899; }
 .room-id-name.id-tier-red { color: #ef4444;
   text-shadow: 0 0 6px rgba(239,68,68,.55); }
@@ -1315,7 +1314,6 @@ html, body { overflow-x: hidden; max-width: 100%; }
   padding: 3px 9px; border-radius: 999px; vertical-align: middle;
   background: rgba(255,255,255,.22); color: #fff; white-space: nowrap; }
 .tier-badge.tier-starter { background: #14532d; }
-.tier-badge.tier-purple { background: #7e22ce; }
 .tier-badge.tier-pink { background: #db2777; }
 .tier-badge.tier-red { background: #b91c1c; }
 .renewal-card .tier-badge { background: rgba(255,255,255,.24); }
@@ -5675,3 +5673,18 @@ html[data-theme="light-cream"] .vip-name-silver{background-image:linear-gradient
 html[data-theme="light-cream"] .vip-name-gold{background-image:linear-gradient(90deg,#b45309,#ea580c 45%,#92400e 75%,#c2410c)}
 html[data-theme="light-cream"] .vip-name-diamond{background-image:linear-gradient(90deg,#0369a1,#6d28d9 45%,#a21caf 75%,#0e7490)}
 @media (prefers-reduced-motion:reduce){.vip-rainbow-name{animation:none}}
+
+/* v27i digging fixes (preview): royal HMT/Mentor badges,
+   true 2:1 cover, contest settling note, presence grace.
+   HMT = black imperial shield, gold double edge, ♛.
+   Mentor = deep red flame shield, gold edge, ⚜.
+   Compact: same height family as other badges, phone-fit. */
+.role-badge.head_mentor{background:linear-gradient(160deg,#3a2c00,#000 55%,#241a00);color:#ffd968;border:1.5px solid #f6c453;border-radius:6px 6px 10px 10px;padding:1px 7px;letter-spacing:.06em;box-shadow:inset 0 0 0 1px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,243,176,.55),0 1px 6px rgba(246,196,83,.55);text-shadow:0 1px 0 #000}
+.role-badge.mentor{background:linear-gradient(160deg,#ff7a45,#c40000 55%,#6d0000);color:#fff3d6;border:1.5px solid #ffb347;border-radius:6px 6px 10px 10px;padding:1px 7px;letter-spacing:.06em;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 1px 6px rgba(255,45,45,.55);text-shadow:0 1px 0 rgba(0,0,0,.55)}
+.role-badge.head_mentor.large,.role-badge.mentor.large{padding:2px 9px}
+/* Cover keeps exact 2:1 (crop ratio) at every phone width —
+   min/max-height used to break the ratio and re-crop. */
+.profile-cover{height:auto;aspect-ratio:2/1;min-height:0;max-height:none}
+@media(max-width:380px){.profile-cover{min-height:0}}
+.contest-settling-note{margin:10px 0 0;padding:9px 11px;border-radius:12px;background:rgba(246,196,83,.14);border:1px solid rgba(246,196,83,.45);font-size:12.5px;font-weight:700;line-height:1.45}
+.presence-grace{font-size:11px;opacity:.85}
