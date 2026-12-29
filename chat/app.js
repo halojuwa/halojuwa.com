@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26s";
+const HC_VERSION = "v26u";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -18965,7 +18965,7 @@ async function sendRoomMessage() {
    notifications and reports still read sensibly. Rules v41 validate
    mediaType/mediaData/duration + uid=auth.uid on media messages. */
 const CHAT_MEDIA_CAPS = { photoChars: 160000, voiceSec: 60,
-  voiceChars: 600000, videoSec: 15, videoBytes: 700 * 1024,
+  voiceChars: 600000, videoSec: 15, videoBytes: 700 * 1024, videoInputBytes: 80 * 1024 * 1024,
   videoChars: 1000000 };
 const CHAT_MEDIA_LABEL = { photo: "📷 Photo", voice: "🎤 Voice note",
   video: "🎬 Short video" };
@@ -19048,11 +19048,15 @@ function bindChatMedia(div) {
   }
 }
 function chatMediaTarget(kind) {
-  if (kind === "room")
-    return currentRoom ? { kind, id: currentRoom.id,
-      target: { ...currentRoom } } : null;
-  return currentPM ? { kind, id: currentPM.uid,
-    target: { ...currentPM } } : null;
+  /* v26u clip fix: never silently no-op. If currentRoom/currentPM
+     went stale (multi-tab restore), fall back to the active tab. */
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  if (kind === "room") {
+    const room = currentRoom || (tab && tab.kind === "room" ? tab.room : null);
+    return room ? { kind, id: room.id, target: { ...room } } : null;
+  }
+  const pm = currentPM || (tab && tab.kind === "pm" ? tab.pm : null);
+  return pm ? { kind, id: pm.uid, target: { ...pm } } : null;
 }
 async function chatMediaGuard(kind, target) {
   if (!me || !ensureNotBanned() || !target) return false;
@@ -19099,62 +19103,181 @@ function hideChatMediaSheets() {
 }
 function openChatMediaSheet(kind) {
   const t = chatMediaTarget(kind);
-  if (!t) return;
+  if (!t) { toast("Open a room or chat first, then tap 📎"); return; }
   closeChatPanels();
+  /* v26t iPhone fix: photo/video choices are <label for=input>,
+     so iOS opens the picker inside the same tap. The old async
+     guard-then-input.click() lost the user gesture and iPhone
+     Safari/PWA silently refused to open Photos. Guard still runs
+     after picking and again at send. */
+  /* v26u clip fix: the file input lives INSIDE its label and
+     covers it, so the tap lands directly on the input itself.
+     label-for + a far-away 1px pointer-events:none input did
+     not open Photos on his iPhone. */
   showChatMediaSheet(kind, `
     <div class="chat-media-grid">
-      <button type="button" data-media-pick="photo"><span>📷</span>Photo</button>
-      <button type="button" data-media-pick="video"><span>🎬</span>Short video<small>max 15s</small></button>
-      <button type="button" data-media-pick="video-record"><span>📹</span>Record video<small>max 15s</small></button>
+      <label class="chat-media-pick"><span>📷</span>Photo<input type="file" accept="image/*,.heic,.heif" class="chat-pick-input" data-media-file="photo" aria-label="Choose photo"></label>
+      <label class="chat-media-pick"><span>🎬</span>Short video<small>max 15s</small><input type="file" accept="video/*,.mov,.mp4,.m4v" class="chat-pick-input" data-media-file="video" aria-label="Choose short video"></label>
+      <label class="chat-media-pick"><span>📹</span>Record video<small>max 15s</small><input type="file" accept="video/*,.mov,.mp4,.m4v" capture="environment" class="chat-pick-input" data-media-file="video" aria-label="Record short video"></label>
       <button type="button" data-media-pick="voice"><span>🎤</span>Voice note<small>max 60s</small></button>
     </div>
-    <p class="chat-media-note">Type a caption first if you want. Big videos need server storage later — short small video only for now.</p>`);
+    <p class="chat-media-note">Type a caption first if you want. Video max 15 seconds — HeyChum shrinks it on your phone before sending.</p>`);
+  chatMediaSheet(kind).querySelectorAll("[data-media-file]")
+    .forEach(input => input.addEventListener("change", e => {
+      const f = e.target.files && e.target.files[0];
+      Promise.resolve(handleChatMediaFile(kind,
+        input.dataset.mediaFile, f))
+        .finally(() => { e.target.value = ""; });
+    }));
   chatMediaSheet(kind).querySelectorAll("[data-media-pick]")
     .forEach(btn => btn.addEventListener("click", async () => {
-      const pick = btn.dataset.mediaPick;
       if (!(await chatMediaGuard(kind, t.target))) return;
-      if (pick === "voice") return startChatVoice(kind, t);
-      const input = $(kind + "-" + pick + "-input");
-      if (input) input.click();
+      startChatVoice(kind, t);
     }));
 }
-async function compressChatPhoto(file) {
+async function decodeChatPhoto(file) {
+  /* iPhone photos are often HEIC with an empty/odd MIME type.
+     createImageBitmap decodes HEIC on Safari and applies EXIF
+     orientation; plain Image is the fallback. */
+  if (typeof createImageBitmap === "function") {
+    try {
+      return await createImageBitmap(file,
+        { imageOrientation: "from-image" });
+    } catch (e) { /* fall through to Image */ }
+  }
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i); i.onerror = reject; i.src = url;
     });
-    let scale = Math.min(1, 900 / Math.max(img.naturalWidth,
-      img.naturalHeight));
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      for (const q of [0.8, 0.7, 0.58, 0.46, 0.36]) {
-        const data = canvas.toDataURL("image/jpeg", q);
-        if (data.length <= CHAT_MEDIA_CAPS.photoChars) return data;
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
+}
+async function compressChatPhoto(file) {
+  const img = await decodeChatPhoto(file);
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) throw new Error("bad-photo");
+  let scale = Math.min(1, 900 / Math.max(iw, ih));
+  for (let attempt = 0; attempt < 9; attempt++) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(iw * scale));
+    canvas.height = Math.max(1, Math.round(ih * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const q of [0.8, 0.7, 0.58, 0.46, 0.36]) {
+      const data = canvas.toDataURL("image/jpeg", q);
+      if (data.length <= CHAT_MEDIA_CAPS.photoChars) {
+        if (img.close) img.close();
+        return data;
       }
-      scale *= 0.78;
     }
-    throw new Error("too-big");
-  } finally { URL.revokeObjectURL(url); }
+    scale *= 0.78;
+  }
+  if (img.close) img.close();
+  throw new Error("too-big");
 }
 function chatVideoDuration(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const v = document.createElement("video");
-    v.preload = "metadata";
+    v.preload = "metadata"; v.muted = true; v.playsInline = true;
+    const done = d => { URL.revokeObjectURL(url); resolve(d); };
     v.onloadedmetadata = () => {
-      const d = v.duration; URL.revokeObjectURL(url); resolve(d);
+      if (isFinite(v.duration) && v.duration > 0) return done(v.duration);
+      /* Some iPhone/recorded files report Infinity until seeked. */
+      v.ontimeupdate = () => {
+        v.ontimeupdate = null;
+        done(isFinite(v.duration) ? v.duration : v.currentTime);
+      };
+      try { v.currentTime = 1e7; } catch (e) { done(NaN); }
+      setTimeout(() => done(isFinite(v.duration) ? v.duration : NaN), 3000);
     };
     v.onerror = () => { URL.revokeObjectURL(url); reject(new Error("bad-video")); };
     v.src = url;
   });
+}
+function chatVideoMime(file) {
+  const t = String(file.type || "").toLowerCase();
+  if (/^video\/(mp4|webm|quicktime)$/.test(t)) return t;
+  if (/\.mov$/i.test(file.name || "")) return "video/quicktime";
+  if (/\.webm$/i.test(file.name || "")) return "video/webm";
+  return "video/mp4";
+}
+/* v26t: a normal 15s iPhone video is 10-40MB, so the old 700KB
+   cap rejected almost every real video. Re-encode on the phone
+   (canvas + MediaRecorder, realtime) down to the message cap.
+   Audio is kept when the browser exposes it via captureStream;
+   otherwise the shrunk video is silent — still sendable. */
+async function compressChatVideo(file, dur, onProgress) {
+  if (typeof MediaRecorder === "undefined")
+    throw new Error("no-recorder");
+  const url = URL.createObjectURL(file);
+  const v = document.createElement("video");
+  v.src = url; v.muted = true; v.playsInline = true;
+  v.preload = "auto";
+  try {
+    await new Promise((resolve, reject) => {
+      v.onloadedmetadata = resolve;
+      v.onerror = () => reject(new Error("bad-video"));
+      setTimeout(() => reject(new Error("bad-video")), 10000);
+    });
+    const scale = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round(v.videoWidth * scale / 2) * 2);
+    canvas.height = Math.max(2, Math.round(v.videoHeight * scale / 2) * 2);
+    if (!canvas.captureStream) throw new Error("no-capture");
+    const ctx = canvas.getContext("2d");
+    const stream = canvas.captureStream(24);
+    try {
+      const vs = v.captureStream ? v.captureStream() :
+        (v.mozCaptureStream ? v.mozCaptureStream() : null);
+      if (vs) vs.getAudioTracks().forEach(tr => stream.addTrack(tr));
+    } catch (e) { /* silent shrunk video */ }
+    const mime = ["video/mp4;codecs=avc1", "video/mp4",
+      "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus",
+      "video/webm"].find(m => {
+        try { return MediaRecorder.isTypeSupported(m); }
+        catch (e) { return false; }
+      }) || "";
+    const budgetBps = Math.floor(660 * 1024 * 8 / Math.max(1, dur));
+    const totalBps = Math.max(240000, Math.min(900000, budgetBps));
+    const rec = new MediaRecorder(stream, {
+      ...(mime ? { mimeType: mime } : {}),
+      videoBitsPerSecond: Math.floor(totalBps * 0.88),
+      audioBitsPerSecond: Math.floor(totalBps * 0.12) });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(resolve => { rec.onstop = resolve; });
+    let raf = 0;
+    const draw = () => {
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      if (onProgress) onProgress(Math.min(99,
+        Math.round(v.currentTime / Math.max(1, dur) * 100)));
+      if (!v.ended && !v.paused) raf = requestAnimationFrame(draw);
+    };
+    rec.start(250);
+    v.currentTime = 0;
+    await v.play();
+    draw();
+    await new Promise(resolve => {
+      v.onended = resolve;
+      setTimeout(resolve, (dur + 3) * 1000);
+    });
+    cancelAnimationFrame(raf);
+    if (rec.state !== "inactive") rec.stop();
+    await stopped;
+    const type = (rec.mimeType || mime || "video/mp4").split(";")[0];
+    const blob = new Blob(chunks, { type });
+    if (!blob.size) throw new Error("empty-video");
+    return blob;
+  } finally {
+    try { v.pause(); } catch (e) {}
+    v.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
 }
 async function handleChatMediaFile(kind, mediaType, file) {
   if (!file) return;
@@ -19162,33 +19285,49 @@ async function handleChatMediaFile(kind, mediaType, file) {
   if (!t || !(await chatMediaGuard(kind, t.target))) return;
   try {
     if (mediaType === "photo") {
-      if (!/^image\//.test(file.type || ""))
+      const type = String(file.type || "");
+      if (!/^image\//.test(type) &&
+          !/\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(file.name || ""))
         return toast("Choose a photo 📷");
       toast("Preparing photo… 📷");
       const data = await compressChatPhoto(file);
       setChatMediaPending(kind, t, "photo", data, 0);
     } else {
-      if (!/^video\/(mp4|webm|quicktime|x-m4v)$/.test(file.type || "") &&
-          !/\.(mp4|webm|mov)$/i.test(file.name || ""))
-        return toast("Choose an MP4, WebM or MOV short video 🎬");
-      if (file.size > CHAT_MEDIA_CAPS.videoBytes)
-        return toast("Video too big — max 700KB and 15 seconds for now 🎬");
+      if (!/^video\//.test(file.type || "") &&
+          !/\.(mp4|webm|mov|m4v)$/i.test(file.name || ""))
+        return toast("Choose a short video 🎬");
+      if (file.size > CHAT_MEDIA_CAPS.videoInputBytes)
+        return toast("Video too big — choose a shorter video 🎬");
       const dur = await chatVideoDuration(file);
-      if (!isFinite(dur) || dur < 1)
+      if (!isFinite(dur) || dur < 0.5)
         return toast("Could not read that video 🎬");
       if (dur > CHAT_MEDIA_CAPS.videoSec + 0.5)
         return toast("Video too long — max 15 seconds 🎬");
-      toast("Preparing video… 🎬");
-      const data = await readFileDataURL(file);
+      let data;
+      if (file.size <= CHAT_MEDIA_CAPS.videoBytes) {
+        data = await readFileDataURL(file);
+        data = data.replace(/^data:[^;,]*/, "data:" + chatVideoMime(file));
+      } else {
+        showChatMediaSheet(kind, `<div class="chat-media-preview">
+          <div class="chat-media-preview-meta">🎬 Shrinking video… <span class="chat-media-shrink-pct">0%</span></div>
+          <p class="chat-media-note">Keep HeyChum open — this takes about as long as the video.</p></div>`);
+        const pct = () => chatMediaSheet(kind) &&
+          chatMediaSheet(kind).querySelector(".chat-media-shrink-pct");
+        const blob = await compressChatVideo(file, dur, p => {
+          const el = pct(); if (el) el.textContent = p + "%";
+        });
+        data = await readFileDataURL(blob);
+      }
       if (data.length > CHAT_MEDIA_CAPS.videoChars)
-        return toast("Video too big — max 700KB and 15 seconds for now 🎬");
+        return toast("Could not shrink that video enough — try a shorter one 🎬");
       setChatMediaPending(kind, t, "video", data,
         Math.max(1, Math.round(dur)));
     }
   } catch (e) {
+    hideChatMediaSheets();
     toast(mediaType === "photo"
       ? "Could not add photo. Try another image 📷"
-      : "Could not add video. Try a smaller short video 🎬");
+      : "Could not add video. Try a shorter video 🎬");
   }
 }
 function setChatMediaPending(kind, t, mediaType, data, duration) {
@@ -19366,28 +19505,24 @@ async function sendChatMedia() {
   toast(CHAT_MEDIA_LABEL[p.mediaType] + " sent ✓");
 }
 function bindChatMediaUI() {
+  if (bindChatMediaUI.done) return;
+  bindChatMediaUI.done = true;
+  /* v26u: one delegated listener for both 📎 clip buttons, so
+     the tap works even if the composer was re-rendered. */
+  document.addEventListener("click", e => {
+    const attach = e.target.closest &&
+      e.target.closest("#room-attach-btn,#pm-attach-btn");
+    if (!attach) return;
+    e.preventDefault();
+    const kind = attach.id === "room-attach-btn" ? "room" : "pm";
+    const sheet = chatMediaSheet(kind);
+    if (sheet && !sheet.classList.contains("hidden") &&
+        !chatMediaPending && !chatMediaRecorder) hideChatMediaSheets();
+    else openChatMediaSheet(kind);
+  });
   ["room", "pm"].forEach(kind => {
-    const attach = $(kind + "-attach-btn");
-    if (attach) attach.addEventListener("click", () => {
-      const sheet = chatMediaSheet(kind);
-      if (sheet && !sheet.classList.contains("hidden") &&
-          !chatMediaPending && !chatMediaRecorder) hideChatMediaSheets();
-      else openChatMediaSheet(kind);
-    });
     const mic = $(kind + "-mic-btn");
     if (mic) mic.addEventListener("click", () => startChatVoice(kind));
-    const photo = $(kind + "-photo-input");
-    if (photo) photo.addEventListener("change", e => {
-      handleChatMediaFile(kind, "photo", e.target.files[0]);
-      e.target.value = "";
-    });
-    ["video", "video-record"].forEach(suffix => {
-      const input = $(kind + "-" + suffix + "-input");
-      if (input) input.addEventListener("change", e => {
-        handleChatMediaFile(kind, "video", e.target.files[0]);
-        e.target.value = "";
-      });
-    });
   });
   const lightbox = $("chat-photo-lightbox");
   if (lightbox) lightbox.addEventListener("click", () => {
@@ -21371,12 +21506,12 @@ function profileHeroHTML(u, isOwn) {
     <div class="profile-cover ${profileCoverClass(u.role)}">${cover
       ? `<img class="profile-cover-photo" loading="lazy" decoding="async" src="${cover}" alt="">`
       : u.role === "founder" ? `<span class="profile-cover-crown">👑</span>` : ""}
-      ${isOwn ? `<button type="button" class="cover-camera" data-photo="cover" aria-label="Change cover photo">📷<span>Cover</span></button>` : ""}
+      ${isOwn ? `<label class="cover-camera" for="cover-photo-input" aria-label="Change cover photo">📷<span>Cover</span></label>` : ""}
     </div>
     <div class="profile-glass">
       <div class="profile-avatar-wrap">
         <div class="avatar-ring">${avatarHTML({ ...u, online: isOwn ? true : !!u.online }, "huge")}</div>
-        ${isOwn ? `<button type="button" class="avatar-camera" data-photo="avatar" aria-label="Change profile photo">📷</button>` : ""}
+        ${isOwn ? `<label class="avatar-camera" for="avatar-photo-input" aria-label="Change profile photo">📷</label>` : ""}
       </div>
       <div class="profile-name">${roomIdNameHTML(u.username || "—", u.role, u.uid, !!u.emailVerified, cyclePointsOf(u.cycle), u)}${roleBadge(u.role, true)}${verifiedBadge(u, true)}${vipBadge(u, true)}${tierBadgeHTML(u)}</div>
       <div class="profile-role-title">${esc(roleTitle)}${u.uplineName ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
@@ -22713,25 +22848,186 @@ async function compressProfilePhoto(file, kind) {
     URL.revokeObjectURL(url);
   }
 }
+/* v26u profile/cover fit editor. Owner: "profile pic and
+   background pic not fit" — old code centre-cropped blindly
+   (dog nose only) and stored cover 16:9 while the banner shows
+   about 2:1, cropping again. Now: exact-shape preview, drag to
+   move, pinch/slider zoom, Fill or Fit whole photo (blurred
+   background fills the gaps), then save. Cover is stored 2:1,
+   matching the banner aspect-ratio in CSS. */
+let photoCrop = null;
+function photoCropRatio(kind) { return kind === "cover" ? 2 : 1; }
+function drawPhotoCrop(ctx, W, H) {
+  const c = photoCrop; if (!c) return;
+  const iw = c.img.naturalWidth || c.img.width;
+  const ih = c.img.naturalHeight || c.img.height;
+  const base = c.mode === "fit"
+    ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih);
+  const scale = base * c.zoom;
+  const dw = iw * scale, dh = ih * scale;
+  /* clamp pan: fill never shows an edge; fit can move a little */
+  const maxX = Math.max(0, (dw - W) / 2), maxY = Math.max(0, (dh - H) / 2);
+  const limX = c.mode === "fit" ? Math.max(maxX, W * 0.18) : maxX;
+  const limY = c.mode === "fit" ? Math.max(maxY, H * 0.18) : maxY;
+  c.x = Math.max(-limX / (W / c.stageW), Math.min(limX / (W / c.stageW), c.x));
+  c.y = Math.max(-limY / (H / c.stageH), Math.min(limY / (H / c.stageH), c.y));
+  const ox = c.x * (W / c.stageW), oy = c.y * (H / c.stageH);
+  ctx.fillStyle = "#101736"; ctx.fillRect(0, 0, W, H);
+  if (dw < W || dh < H) {
+    /* blurred enlarged copy behind a fitted whole photo */
+    const bs = Math.max(W / iw, H / ih) * 1.15;
+    ctx.save();
+    try { ctx.filter = "blur(24px) brightness(.75)"; } catch (e) {}
+    ctx.drawImage(c.img, (W - iw * bs) / 2, (H - ih * bs) / 2,
+      iw * bs, ih * bs);
+    ctx.restore();
+  }
+  ctx.drawImage(c.img, (W - dw) / 2 + ox, (H - dh) / 2 + oy, dw, dh);
+}
+function renderPhotoCrop() {
+  const canvas = $("photo-crop-canvas");
+  if (!canvas || !photoCrop) return;
+  photoCrop.stageW = canvas.width; photoCrop.stageH = canvas.height;
+  drawPhotoCrop(canvas.getContext("2d"), canvas.width, canvas.height);
+}
+function closePhotoCrop() {
+  if (photoCrop && photoCrop.img && photoCrop.img.close)
+    photoCrop.img.close();
+  photoCrop = null;
+  const m = $("photo-crop-modal");
+  if (m) m.classList.add("hidden");
+}
 async function handleProfilePhoto(kind, file) {
   if (!file || !me) return;
-  if (!/^image\//.test(file.type || "")) {
+  if (!/^image\//.test(file.type || "") &&
+      !/\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(file.name || "")) {
     toast("Please choose an image 📷");
     return;
   }
-  toast("Uploading photo… 📷");
   try {
-    const data = await compressProfilePhoto(file, kind);
+    const img = await decodeChatPhoto(file);
+    closePhotoCrop();
+    photoCrop = { kind, img, mode: "fill", zoom: 1, x: 0, y: 0,
+      stageW: 640, stageH: 640, pointers: new Map(), pinch: 0 };
+    const canvas = $("photo-crop-canvas");
+    canvas.width = kind === "cover" ? 960 : 640;
+    canvas.height = kind === "cover" ? 480 : 640;
+    canvas.className = "photo-crop-canvas" +
+      (kind === "cover" ? " cover" : " avatar");
+    $("photo-crop-title").textContent = kind === "cover"
+      ? "🖼️ Fit cover photo" : "📷 Fit profile photo";
+    $("photo-crop-zoom").value = "100";
+    document.querySelectorAll("[data-crop-mode]").forEach(b =>
+      b.classList.toggle("active", b.dataset.cropMode === "fill"));
+    $("photo-crop-modal").classList.remove("hidden");
+    renderPhotoCrop();
+  } catch (e) {
+    toast("Could not open that photo. Try another image 📷");
+  }
+}
+async function savePhotoCrop() {
+  if (!photoCrop || !me) return;
+  const btn = $("photo-crop-save");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const kind = photoCrop.kind;
+    let W = kind === "cover" ? 1200 : 512;
+    let data = "";
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const H = Math.round(W / photoCropRatio(kind));
+      const canvas = document.createElement("canvas");
+      canvas.width = W; canvas.height = H;
+      drawPhotoCrop(canvas.getContext("2d"), W, H);
+      for (const q of [0.8, 0.68, 0.55, 0.42]) {
+        data = canvas.toDataURL("image/jpeg", q);
+        if (data.length < 245000) break;
+      }
+      if (data.length < 245000) break;
+      W = Math.round(W * 0.8);
+    }
     const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
     await db.ref("users/" + myUid).update({ [field]: data });
     me[field] = data;
-    allUsers[myUid] = allUsers[myUid] || {}; allUsers[myUid][field] = data;
-    toast(kind === "cover" ? "Cover photo updated ✓" : "Profile photo updated ✓");
+    allUsers[myUid] = allUsers[myUid] || {};
+    allUsers[myUid][field] = data;
+    closePhotoCrop();
+    toast(kind === "cover" ? "Cover photo updated ✓" :
+      "Profile photo updated ✓");
     renderProfile();
     renderMenuUser();
   } catch (e) {
-    toast("Could not upload photo. Try another image.");
+    toast("Could not save photo. Check connection and try again.");
+  } finally {
+    btn.disabled = false; btn.textContent = "Use this photo ✓";
   }
+}
+function bindPhotoCrop() {
+  const canvas = $("photo-crop-canvas");
+  if (!canvas || bindPhotoCrop.done) return;
+  bindPhotoCrop.done = true;
+  const pos = e => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (canvas.width / r.width),
+             y: (e.clientY - r.top) * (canvas.height / r.height) };
+  };
+  canvas.addEventListener("pointerdown", e => {
+    if (!photoCrop) return;
+    canvas.setPointerCapture(e.pointerId);
+    photoCrop.pointers.set(e.pointerId, pos(e));
+    if (photoCrop.pointers.size === 2) {
+      const p = [...photoCrop.pointers.values()];
+      photoCrop.pinch = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+    }
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (!photoCrop || !photoCrop.pointers.has(e.pointerId)) return;
+    const prev = photoCrop.pointers.get(e.pointerId);
+    const cur = pos(e);
+    photoCrop.pointers.set(e.pointerId, cur);
+    if (photoCrop.pointers.size === 2) {
+      const p = [...photoCrop.pointers.values()];
+      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      if (photoCrop.pinch > 0) {
+        photoCrop.zoom = Math.max(1, Math.min(3,
+          photoCrop.zoom * d / photoCrop.pinch));
+        $("photo-crop-zoom").value = String(Math.round(photoCrop.zoom * 100));
+      }
+      photoCrop.pinch = d;
+    } else {
+      photoCrop.x += cur.x - prev.x;
+      photoCrop.y += cur.y - prev.y;
+    }
+    renderPhotoCrop();
+  });
+  const endPointer = e => {
+    if (photoCrop) { photoCrop.pointers.delete(e.pointerId);
+      photoCrop.pinch = 0; }
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  $("photo-crop-zoom").addEventListener("input", e => {
+    if (!photoCrop) return;
+    photoCrop.zoom = Math.max(1, Math.min(3, Number(e.target.value) / 100));
+    renderPhotoCrop();
+  });
+  document.querySelectorAll("[data-crop-mode]").forEach(b =>
+    b.addEventListener("click", () => {
+      if (!photoCrop) return;
+      photoCrop.mode = b.dataset.cropMode;
+      photoCrop.zoom = 1; photoCrop.x = 0; photoCrop.y = 0;
+      $("photo-crop-zoom").value = "100";
+      document.querySelectorAll("[data-crop-mode]").forEach(x =>
+        x.classList.toggle("active", x === b));
+      renderPhotoCrop();
+    }));
+  $("photo-crop-reset").addEventListener("click", () => {
+    if (!photoCrop) return;
+    photoCrop.zoom = 1; photoCrop.x = 0; photoCrop.y = 0;
+    $("photo-crop-zoom").value = "100";
+    renderPhotoCrop();
+  });
+  $("photo-crop-cancel").addEventListener("click", closePhotoCrop);
+  $("photo-crop-save").addEventListener("click", savePhotoCrop);
 }
 async function removeProfilePhoto(kind) {
   const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
@@ -22793,9 +23089,6 @@ function renderProfile() {
       document.querySelectorAll("[data-color]").forEach(b =>
         b.classList.toggle("selected", b.dataset.color === pickedColor));
     }));
-  document.querySelectorAll("[data-photo]").forEach(btn =>
-    btn.addEventListener("click", () =>
-      $(btn.dataset.photo + "-photo-input").click()));
   $("cover-remove-btn").classList.toggle("hidden", !validPhoto(me.coverPhoto));
   $("avatar-remove-btn").classList.toggle("hidden", !validPhoto(me.avatarPhoto));
   renderYouMayKnow();
@@ -38696,6 +38989,7 @@ function init() {
     if (roomNearBottom()) resetRoomNewPill();
   }, { passive: true });
   bindChatMediaUI();
+  bindPhotoCrop();
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendRoomMessage(); });
   const _reb=$("room-emoji-btn"); if(_reb) _reb.addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));
@@ -39016,17 +39310,15 @@ function init() {
   });
 
   $("profile-save-btn").addEventListener("click", saveProfile);
-  $("cover-photo-btn").addEventListener("click", () =>
-    $("cover-photo-input").click());
-  $("avatar-photo-btn").addEventListener("click", () =>
-    $("avatar-photo-input").click());
   $("cover-photo-input").addEventListener("change", (e) => {
-    handleProfilePhoto("cover", e.target.files[0]);
-    e.target.value = "";
+    const f = e.target.files && e.target.files[0];
+    Promise.resolve(handleProfilePhoto("cover", f))
+      .finally(() => { e.target.value = ""; });
   });
   $("avatar-photo-input").addEventListener("change", (e) => {
-    handleProfilePhoto("avatar", e.target.files[0]);
-    e.target.value = "";
+    const f = e.target.files && e.target.files[0];
+    Promise.resolve(handleProfilePhoto("avatar", f))
+      .finally(() => { e.target.value = ""; });
   });
   $("cover-remove-btn").addEventListener("click", () =>
     removeProfilePhoto("cover"));

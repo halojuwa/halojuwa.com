@@ -1,4 +1,4 @@
-/* HeyChum styles v26s */
+/* HeyChum styles v26u */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5374,3 +5374,38 @@ html[data-theme="light-cream"] .chat-media-sheet{background:#fff3df}
  :is(.entry-bubble,.vip-grand-entry>span:last-child):is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond){padding:6px 17px}
  .vip-grand-entry>span:last-child{max-width:calc(100% - 50px)}
 }
+
+/* v26t iPhone photo/video attach fix: label pickers + inputs that
+   are visually hidden but NOT display:none (iOS picker), and the
+   label styled exactly like the old sheet buttons. */
+.chat-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.chat-media-grid .chat-media-pick{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 4px;color:inherit;font-weight:700;font-size:12.5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:64px;cursor:pointer;text-align:center;box-sizing:border-box}
+.chat-media-grid .chat-media-pick span{font-size:24px}
+.chat-media-grid .chat-media-pick small{color:var(--muted);font-weight:600}
+@media(max-width:380px){.chat-media-grid .chat-media-pick{font-size:11.5px}}
+
+/* v26u clip attach + profile/cover fit editor */
+.chat-media-pick{position:relative;overflow:hidden}
+.chat-pick-input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+.profile-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.photo-pick-label{display:flex;align-items:center;justify-content:center;cursor:pointer;text-align:center}
+.cover-camera,.avatar-camera{cursor:pointer}
+.avatar-camera{z-index:6}
+.profile-cover{height:auto;aspect-ratio:2/1;min-height:118px;max-height:210px}
+.profile-cover-photo{object-position:center}
+.profile-hero .avatar.frame-has-img .frame-img{transform:scale(.7)}
+.profile-avatar-wrap:has(.has-frame){width:124px}
+.photo-crop-card{max-width:min(520px,100%);text-align:center}
+.photo-crop-card h2{margin:4px 0 6px}
+.photo-crop-help{color:var(--muted);font-size:13px;line-height:1.45;margin:0 0 12px}
+.photo-crop-canvas{display:block;width:min(100%,380px);height:auto;margin:0 auto;background:#101736;touch-action:none;cursor:grab;border:2px solid rgba(255,213,77,.55)}
+.photo-crop-canvas.avatar{aspect-ratio:1;border-radius:50%}
+.photo-crop-canvas.cover{width:100%;aspect-ratio:2/1;border-radius:18px}
+.photo-crop-modes{display:flex;gap:8px;margin:14px 0 6px}
+.photo-crop-modes button{flex:1;min-height:44px;border-radius:999px;background:rgba(255,255,255,.09);color:inherit;font-weight:800;font-size:13px;border:1px solid rgba(255,255,255,.16)}
+.photo-crop-modes button.active{background:var(--grad);color:#fff}
+.photo-crop-zoom-row{display:flex;align-items:center;gap:12px;font-weight:800;font-size:13px;margin:8px 2px}
+.photo-crop-zoom-row input{flex:1;min-height:44px}
+.photo-crop-actions{display:flex;gap:10px;margin-top:8px}
+.photo-crop-actions>*{flex:1;min-height:48px}
+@media(max-width:380px){.photo-crop-modes button{font-size:12px;padding:4px}.profile-cover{min-height:104px}}
