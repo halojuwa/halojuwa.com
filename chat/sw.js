@@ -1,17 +1,17 @@
-/* HeyChum service worker v26y.
+/* HeyChum service worker v27a.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v26y";
-const CACHE = "heychum-v26y-" +
+const HC_SW_VERSION = "v27a";
+const CACHE = "heychum-v27a-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261229v26y",
-  "styles.css?v=20261229v26y",
+  "app.js?v=20261229v27a",
+  "styles.css?v=20261229v27a",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -22,11 +22,17 @@ const STATIC = [
   "icons/apple-touch-icon.png",
   "icons/favicon-32.png",
   "icons/logo-mark.png",
-  "gifts/helicopter.webp",
-  "gifts/plane.webp",
+  "gifts/super-bike.webp",
   "gifts/supercar.webp",
+  "gifts/luxury-watch.webp",
+  "gifts/helicopter.webp",
+  "gifts/golden-lion.webp",
   "gifts/yacht.webp",
+  "gifts/royal-castle.webp",
+  "gifts/plane.webp",
+  "gifts/golden-dragon.webp",
   "gifts/private-jet.webp",
+  "gifts/private-island.webp",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"

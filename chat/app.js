@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26y";
+const HC_VERSION = "v27a";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -207,15 +207,21 @@ function validGiftImage(img) {
     return img;
   return "";
 }
-/* v26x premium gift real art: built-in cinematic pictures for
-   the five premium gifts (own generated art, gifts/*.webp).
+/* v27a premium gift real art: built-in cinematic pictures for
+   all eleven premium gifts (own generated art, gifts/*.webp).
    An Owner/Staff uploaded picture still wins over built-in art. */
 const PREMIUM_GIFT_ART = {
-  helicopter: "gifts/helicopter.webp",
-  plane: "gifts/plane.webp",
+  "super-bike": "gifts/super-bike.webp",
   supercar: "gifts/supercar.webp",
+  "luxury-watch": "gifts/luxury-watch.webp",
+  helicopter: "gifts/helicopter.webp",
+  "golden-lion": "gifts/golden-lion.webp",
   yacht: "gifts/yacht.webp",
-  "private-jet": "gifts/private-jet.webp"
+  "royal-castle": "gifts/royal-castle.webp",
+  plane: "gifts/plane.webp",
+  "golden-dragon": "gifts/golden-dragon.webp",
+  "private-jet": "gifts/private-jet.webp",
+  "private-island": "gifts/private-island.webp"
 };
 function giftImageOf(gift) {
   if (!gift) return "";
@@ -267,11 +273,22 @@ const DEFAULT_GIFTS = [
   { id: "i-love-you", emoji: "💘", label: "I LOVE YOU", name: "I Love You", price: 900, special: true },
   { id: "teddy", emoji: "🧸", name: "Teddy", price: 650, popular: true },
   { id: "bouquet", emoji: "💐", name: "Bouquet", price: 550 },
-  { id: "helicopter", emoji: "🚁", name: "Helicopter", price: 50000, premium: true, anim: "fly" },
-  { id: "plane",      emoji: "✈️", name: "Plane",      price: 100000, premium: true, anim: "fly" },
-  { id: "supercar",   emoji: "🏎️", name: "Super Car",  price: 150000, premium: true, anim: "drive" },
+  /* v27a premium ladder, cheapest first (v26z market order
+     kept: super car < helicopter < yacht < plane < private
+     jet). Six new own-art gifts fill the gaps; Super Bike is
+     the new easy entry, Private Island the new top prestige.
+     Every gift moves like itself (drive/shine/roar/rise/flame). */
+  { id: "super-bike", emoji: "🏍️", name: "Super Bike", price: 25000, premium: true, anim: "drive" },
+  { id: "supercar",   emoji: "🏎️", name: "Super Car",  price: 50000, premium: true, anim: "drive" },
+  { id: "luxury-watch", emoji: "⌚", name: "Luxury Watch", price: 75000, premium: true, anim: "shine" },
+  { id: "helicopter", emoji: "🚁", name: "Helicopter", price: 100000, premium: true, anim: "fly" },
+  { id: "golden-lion", emoji: "🦁", name: "Golden Lion", price: 150000, premium: true, anim: "roar" },
   { id: "yacht",      emoji: "🛥️", name: "Yacht",      price: 200000, premium: true, anim: "sail" },
-  { id: "private-jet", emoji: "🛩️", name: "Private Jet", price: 500000, premium: true, anim: "fly" }
+  { id: "royal-castle", emoji: "🏰", name: "Royal Castle", price: 250000, premium: true, anim: "rise" },
+  { id: "plane",      emoji: "✈️", name: "Plane",      price: 300000, premium: true, anim: "fly" },
+  { id: "golden-dragon", emoji: "🐉", name: "Golden Dragon", price: 400000, premium: true, anim: "flame" },
+  { id: "private-jet", emoji: "🛩️", name: "Private Jet", price: 500000, premium: true, anim: "fly" },
+  { id: "private-island", emoji: "🏝️", name: "Private Island", price: 750000, premium: true, anim: "rise" }
 ];
 const FRAME_GRADIENTS = {
   pink: "linear-gradient(135deg,#ff2e7e,#ff7eb0,#ff2e7e)",
