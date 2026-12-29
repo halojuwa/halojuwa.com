@@ -1,4 +1,4 @@
-/* HeyChum styles v26r */
+/* HeyChum styles v26s */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5284,7 +5284,7 @@ html[data-theme="light-cream"] .hc-post-badge{color:#137333}
 @keyframes vipSoundPop{0%{transform:scale(1)}35%{transform:scale(1.07)}70%{transform:scale(.98)}100%{transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.vip-sound-pop{animation:none!important}}
 
-/* v26r chat media photo/voice/short video */
+/* v26s chat media photo/voice/short video */
 .composer-icon{width:38px;height:42px;font-size:20px}
 .chat-media-sheet{background:#0a2e26;border-top:1px solid rgba(255,176,32,.35);padding:10px 12px}
 .chat-media-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -5320,7 +5320,7 @@ html[data-theme="light-cream"] .hc-post-badge{color:#137333}
 html[data-theme="light-cream"] .chat-media-sheet{background:#fff3df}
 @media(prefers-reduced-motion:reduce){.chat-media-rec-dot{animation:none}}
 
-/* v26r owner fix: screenshot chat bubble filled the screen.
+/* v26s owner fix: screenshot chat bubble filled the screen.
    Bubbles are join/leave only; normal room + PM messages stay
    plain, compact and inside the phone width. */
 .msg{max-width:100%;min-width:0}
@@ -5335,3 +5335,42 @@ html[data-theme="light-cream"] .chat-media-sheet{background:#fff3df}
 .chat-media-voice{position:relative;min-width:min(220px,58vw)}
 .chat-media-voice audio{display:block;position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 @media(max-width:380px){.msg-body{max-width:82%}.entry-bubble{max-width:calc(100% - 36px)}}
+
+/* v26s compact chat: owner screenshot still too large.
+   Entry/leave bubbles and normal room + PM messages use
+   smaller type, padding, badges and avatars; VIP grand
+   text is one wrapping block, never flex columns. */
+.messages{padding:10px 10px;gap:8px}
+.msg{gap:6px;max-width:84%}
+.msg .avatar{width:30px;height:30px;font-size:16px}
+.msg .avatar.frame-has-img{margin:7px 9px 7px 5px}
+.msg-body{max-width:min(76%,520px);padding:6px 9px;border-radius:14px 14px 14px 4px}
+.msg.mine .msg-body{border-radius:14px 14px 4px 14px}
+.msg-name{display:flex;align-items:center;flex-wrap:wrap;gap:3px;font-size:11.5px;line-height:1.25;margin-bottom:1px}
+.msg-name .role-badge,.msg-name .vip-badge,.msg-name .level-badge,.msg-name .verified-badge{font-size:9px;line-height:1.35;padding:0 5px;margin-left:0}
+.msg-text{font-size:14.5px;line-height:1.32}
+.msg-time{font-size:9.5px;margin-top:1px}
+.system-msg{font-size:12px;padding:5px 10px}
+.system-msg.entry-bubble-wrap,.vip-grand-entry{padding:3px 6px}
+.entry-bubble,.vip-grand-entry>span:last-child{font-size:11.5px;line-height:1.28;padding:6px 11px;gap:4px;border-radius:18px}
+.entry-bubble{max-width:min(calc(100% - 34px),460px)}
+.entry-bubble .avatar.entry-avatar,.vip-grand-entry .avatar.entry-avatar{width:23px;height:23px;font-size:13px}
+.entry-bubble .avatar.entry-avatar.frame-has-img,.vip-grand-entry .avatar.entry-avatar.frame-has-img{margin:7px 9px 7px 5px}
+.vip-grand-entry{gap:3px}
+.vip-grand-entry>span:last-child{display:inline-block;max-width:min(calc(100% - 58px),460px);text-align:center}
+.vip-grand-text{display:block;min-width:0;overflow-wrap:break-word;word-break:normal}
+:is(.entry-bubble,.vip-grand-entry>span:last-child):is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond){padding:7px 20px;border-width:2px}
+.entry-bubble .bubble-ornament,.vip-grand-entry .bubble-ornament{font-size:16px}
+.entry-bubble .bubble-ornament.left,.vip-grand-entry .bubble-ornament.left{left:-8px}
+.entry-bubble .bubble-ornament.right,.vip-grand-entry .bubble-ornament.right{right:-8px}
+.entry-bubble .bubble-ornament[class*="ornament-style-vip-"],.vip-grand-entry .bubble-ornament[class*="ornament-style-vip-"]{width:28px;height:42px}
+.entry-bubble .bubble-ornament.left[class*="ornament-style-vip-"],.vip-grand-entry .bubble-ornament.left[class*="ornament-style-vip-"]{left:-16px}
+.entry-bubble .bubble-ornament.right[class*="ornament-style-vip-"],.vip-grand-entry .bubble-ornament.right[class*="ornament-style-vip-"]{right:-16px}
+.entry-bubble .vip-bubble-crest,.vip-grand-entry .vip-bubble-crest{top:-15px;width:38px;height:22px}
+.entry-bubble .vip-bubble-gems,.vip-grand-entry .vip-bubble-gems{bottom:-7px;font-size:7px;letter-spacing:4px}
+@media(max-width:380px){
+ .messages{padding:9px 8px;gap:7px}.msg{max-width:88%}.msg-body{max-width:80%;padding:6px 8px}
+ .entry-bubble,.vip-grand-entry>span:last-child{font-size:11px;padding:5px 9px}
+ :is(.entry-bubble,.vip-grand-entry>span:last-child):is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond){padding:6px 17px}
+ .vip-grand-entry>span:last-child{max-width:calc(100% - 50px)}
+}
