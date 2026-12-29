@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27i";
+const HC_VERSION = "v27j";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -20108,7 +20108,7 @@ function playPremiumGiftSound(gift, fromTap) {
   if (!isPremiumGiftSound(gift) || hcPrefs.giftSound === false)
     return false;
   const nowMs = Date.now();
-  if (!fromTap && nowMs - premiumGiftSoundAt < 2500) return false;
+  if (!fromTap && nowMs - premiumGiftSoundAt < 4200) return false;
   const ctx = vipAudioCtx(!!fromTap);
   if (!ctx || (!fromTap && ctx.state !== "running")) return false;
   if (ctx.state === "suspended") ctx.resume();
@@ -20149,54 +20149,117 @@ function playPremiumGiftSound(gift, fromTap) {
       s.connect(fl); fl.connect(g); g.connect(lp);
       s.start(t); s.stop(t + dur + .03);
     };
+    /* v27j longer, more real sounds: engine start + idle +
+       rev, lion roar with growl, yacht horn + waves, castle
+       fireworks. Still own synthesized, premium only. */
+    const amTone = (f0, f1, start, dur, peak, type, amHz, amDepth) => {
+      const t = t0 + start, o = ctx.createOscillator(),
+        g = ctx.createGain(), lfo = ctx.createOscillator(),
+        lg = ctx.createGain();
+      o.type = type || "sawtooth";
+      o.frequency.setValueAtTime(Math.max(f0, 25), t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(f1, 25), t + dur);
+      g.gain.setValueAtTime(.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + Math.min(.25, dur * .25));
+      g.gain.setValueAtTime(peak, t + dur * .72);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      lfo.frequency.value = amHz || 16; lg.gain.value = peak * (amDepth || .55);
+      lfo.connect(lg); lg.connect(g.gain);
+      o.connect(g); g.connect(lp); o.start(t); lfo.start(t);
+      o.stop(t + dur + .03); lfo.stop(t + dur + .03);
+    };
+    const engine = (base, start, dur, peak, revs) => {
+      // starter crank, catch, idle putter, rev up/down
+      for (let i = 0; i < 5; i++)
+        noise(start + i * .11, .06, .10, "bandpass", 900, 700);
+      tone(base * .8, base * 1.7, start + .5, .45, peak, "sawtooth");
+      amTone(base, base * .92, start + .85, dur - .85, peak * .8,
+        "sawtooth", base / 3.2, .6);
+      amTone(base * 2, base * 1.85, start + .85, dur - .85, peak * .32,
+        "square", base / 3.2, .5);
+      (revs || []).forEach(r => {
+        amTone(base, base * r[1], start + r[0], .75, peak,
+          "sawtooth", base * r[1] / 3.2, .45);
+        noise(start + r[0], .8, .06, "bandpass", 500, 1500);
+      });
+      noise(start + .6, dur - .6, .035, "lowpass", 380);
+    };
+    const roar = (base, start, dur, peak) => {
+      // breath in, chest roar with growl, grunt tail
+      noise(start, .35, .05, "bandpass", 600, 350);
+      [1, 1.5, 2.02, 2.94].forEach((m, i) =>
+        amTone(base * m * 1.25, base * m * .82, start + .3, dur - .3,
+          peak * [1, .62, .4, .22][i], i ? "sawtooth" : "triangle",
+          17 + i * 3, .62));
+      noise(start + .3, dur - .35, .10, "bandpass", 420, 240);
+      noise(start + .3, dur - .35, .05, "lowpass", 300);
+      amTone(base * .9, base * .7, start + dur - .45, .45, peak * .5,
+        "triangle", 13, .6);
+    };
+    const waves = (start, dur, peak) => {
+      for (let i = 0; i < 3; i++)
+        noise(start + i * (dur / 3), dur / 2.6, peak,
+          "bandpass", 380 + i * 90, 720);
+    };
+    const firework = (start, big) => {
+      tone(900, 2400, start, .55, .035); // launch whistle
+      noise(start + .58, big ? 1.1 : .7, big ? .30 : .18, "lowpass", 240);
+      noise(start + .58, .25, .16, "bandpass", 900, 300); // boom crack
+      for (let i = 0; i < (big ? 26 : 14); i++) // crackles
+        noise(start + .75 + Math.random() * 1.1, .03, .05,
+          "highpass", 3200);
+    };
     const kind = PREMIUM_GIFT_SOUNDS[gift.id] || "royal";
-    if (kind === "bike") { // engine rev x2
-      [0, .55].forEach(s => { tone(70, 190, s, .5, .20, "sawtooth");
-        tone(140, 380, s, .5, .07, "square"); });
-      noise(.1, 1.1, .05, "bandpass", 500, 1400);
-    } else if (kind === "car") { // deep supercar growl + whoosh
-      tone(52, 150, 0, 1.25, .26, "sawtooth");
-      tone(104, 300, 0, 1.25, .10, "square");
-      noise(.25, 1.2, .09, "bandpass", 400, 1800);
-    } else if (kind === "watch") { // soft ticks + luxury chime
-      for (let i = 0; i < 6; i++)
-        noise(i * .16, .035, .10, "highpass", 3500);
-      [659.25, 987.77].forEach((f, i) =>
-        tone(f, f, 1.0 + i * .18, .8, .10));
-    } else if (kind === "heli") { // rotor chop
-      for (let i = 0; i < 22; i++)
-        noise(i * .082, .07, .13, "lowpass", 420);
-      tone(82, 74, 0, 1.9, .12, "triangle");
-    } else if (kind === "lion") { // deep roar
-      [68, 92, 138].forEach((f, i) =>
-        tone(f * 1.6, f, 0, 1.15, .20 - i * .04,
-          i ? "sawtooth" : "triangle"));
-      noise(0, 1.0, .07, "lowpass", 500);
-    } else if (kind === "yacht") { // horn + sea waves
-      tone(174.61, 174.61, .1, 1.15, .16, "triangle");
-      tone(261.63, 261.63, .1, 1.15, .10, "triangle");
-      noise(0, 1.9, .07, "bandpass", 500, 900);
-    } else if (kind === "castle") { // royal bell + court chord
-      tone(392, 392, 0, 1.7, .18); tone(587.33, 587.33, .05, 1.5, .08);
-      [261.63, 329.63, 392].forEach(f => tone(f, f, .35, 1.4, .07, "triangle"));
-    } else if (kind === "plane") { // big jet fly-by whoosh
-      noise(0, 2.0, .20, "bandpass", 350, 1600);
-      tone(120, 260, 0, 1.8, .06, "sawtooth");
-    } else if (kind === "dragon") { // growl + fire breath
-      [55, 82, 110].forEach((f, i) =>
-        tone(f * 1.8, f, 0, 1.5, .22 - i * .05, "sawtooth"));
-      noise(.35, 1.5, .13, "bandpass", 600, 1800);
-    } else if (kind === "jet") { // turbine take-off rise
-      tone(320, 920, 0, 1.7, .07);
-      noise(0, 1.9, .14, "bandpass", 700, 2400);
-      tone(98, 196, 0, 1.7, .10, "triangle");
-    } else if (kind === "island") { // waves + gentle island notes
-      noise(0, 2.1, .09, "bandpass", 450, 850);
-      [523.25, 659.25, 783.99].forEach((f, i) =>
-        tone(f, f, .35 + i * .32, .75, .09, "triangle"));
+    if (kind === "bike") { // starter + idle + rev x2, ~4.2s
+      engine(62, 0, 4.2, .24, [[1.9, 3.1], [3.0, 2.6]]);
+    } else if (kind === "car") { // V8 start, idle, rev, drive off
+      engine(46, 0, 4.6, .30, [[2.0, 2.9], [3.15, 2.2]]);
+      noise(3.2, 1.4, .10, "bandpass", 450, 1700);
+    } else if (kind === "watch") { // ticks + luxury chime, ~3.2s
+      for (let i = 0; i < 10; i++)
+        noise(i * .17, .035, .10, "highpass", 3500);
+      [659.25, 987.77, 1318.5].forEach((f, i) =>
+        tone(f, f, 1.75 + i * .22, 1.1, .10));
+    } else if (kind === "heli") { // rotor chop + turbine, ~3.8s
+      for (let i = 0; i < 42; i++)
+        noise(i * .088, .075, .13, "lowpass", 420);
+      tone(82, 74, 0, 3.8, .12, "triangle");
+      tone(620, 540, 0, 3.8, .025);
+    } else if (kind === "lion") { // real roar x2, ~4.6s
+      roar(64, 0, 2.3, .30);
+      roar(58, 2.35, 2.25, .26);
+    } else if (kind === "yacht") { // deep horn x2 + sea, ~4.6s
+      waves(0, 4.6, .08);
+      [.25, 2.35].forEach(st => {
+        tone(98, 98, st, 1.55, .20, "triangle");
+        tone(147, 147, st, 1.55, .12, "triangle");
+        tone(196, 196, st, 1.55, .05, "sawtooth");
+      });
+    } else if (kind === "castle") { // fireworks + royal bell
+      firework(0, false); firework(1.15, true); firework(2.5, false);
+      tone(392, 392, .65, 2.6, .13); tone(587.33, 587.33, .7, 2.3, .06);
+      [261.63, 329.63, 392].forEach(f => tone(f, f, 1.5, 2.2, .06, "triangle"));
+    } else if (kind === "plane") { // jet approach, pass, fade ~5s
+      noise(0, 5.0, .22, "bandpass", 300, 1500);
+      tone(180, 85, 1.6, 3.2, .07, "sawtooth"); // doppler drop
+      noise(1.4, 2.2, .16, "lowpass", 500);
+    } else if (kind === "dragon") { // roar + fire breath + wings
+      roar(50, 0, 2.6, .32);
+      noise(1.5, 2.6, .16, "bandpass", 500, 1900);
+      for (let i = 0; i < 4; i++)
+        noise(2.2 + i * .55, .4, .09, "lowpass", 350);
+    } else if (kind === "jet") { // turbine spool + take-off ~5s
+      tone(240, 980, 0, 2.6, .06);
+      noise(.4, 4.4, .18, "bandpass", 600, 2600);
+      tone(88, 150, .8, 3.4, .12, "triangle");
+      noise(3.0, 2.0, .10, "bandpass", 1400, 500);
+    } else if (kind === "island") { // sea waves + island notes ~5s
+      waves(0, 5.0, .11);
+      [523.25, 659.25, 783.99, 659.25].forEach((f, i) =>
+        tone(f, f, .6 + i * .55, 1.0, .08, "triangle"));
     } else { // custom premium gift: royal chime
-      [392, 523.25, 659.25].forEach((f, i) =>
-        tone(f, f, i * .18, 1.1, .11, "triangle"));
+      [392, 523.25, 659.25, 783.99].forEach((f, i) =>
+        tone(f, f, i * .22, 1.6, .11, "triangle"));
     }
     return true;
   } catch (e) { return false; }
@@ -20221,7 +20284,7 @@ function showPremiumGift(gift, fromName, toName) {
   void emojiEl.offsetWidth;
   emojiEl.style.animation = "";
   if (premiumOverlayTimer) clearTimeout(premiumOverlayTimer);
-  premiumOverlayTimer = setTimeout(hidePremiumGift, 3600);
+  premiumOverlayTimer = setTimeout(hidePremiumGift, 4600);
 }
 function hidePremiumGift() {
   const overlay = $("premium-gift-overlay");

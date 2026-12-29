@@ -5688,3 +5688,24 @@ html[data-theme="light-cream"] .vip-name-diamond{background-image:linear-gradien
 @media(max-width:380px){.profile-cover{min-height:0}}
 .contest-settling-note{margin:10px 0 0;padding:9px 11px;border-radius:12px;background:rgba(246,196,83,.14);border:1px solid rgba(246,196,83,.45);font-size:12.5px;font-weight:700;line-height:1.45}
 .presence-grace{font-size:11px;opacity:.85}
+
+/* v27j premium gift art unblocked: gold pedestal ellipse sat
+   ON the art (lion face / yacht hull hidden) and square art
+   centre-cropped. Pedestal is now a thin shadow BEHIND art;
+   each gift crops to its subject. */
+.gift-detail-pedestal{z-index:0;bottom:3px;width:150px;height:14px;opacity:.5}
+.gift-detail-img,.gift-detail-emoji{z-index:2}
+.gift-detail-spark{z-index:3}
+.gift-detail-img.gift-real-art{height:146px;top:2px}
+.gift-real-art.gift-art-golden-lion{object-position:50% 16%}
+.gift-real-art.gift-art-yacht{object-position:50% 60%}
+.gift-real-art.gift-art-golden-dragon{object-position:32% 28%}
+.gift-real-art.gift-art-luxury-watch{object-position:58% 34%}
+.gift-real-art.gift-art-super-bike{object-position:50% 34%}
+.gift-real-art.gift-art-supercar{object-position:50% 52%}
+.gift-real-art.gift-art-helicopter{object-position:50% 38%}
+.gift-real-art.gift-art-plane{object-position:50% 44%}
+.gift-real-art.gift-art-private-jet{object-position:50% 52%}
+.gift-real-art.gift-art-royal-castle{object-position:50% 42%}
+.gift-real-art.gift-art-private-island{object-position:50% 54%}
+@media(max-width:380px){.gift-detail-img.gift-real-art{height:128px}}
