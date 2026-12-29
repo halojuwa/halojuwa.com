@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27a";
+const HC_VERSION = "v27b";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -16295,6 +16295,7 @@ function renderSettings() {
   const set = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
   set("settings-notifications", hcPrefs.notifications);
   set("settings-vip-sound", hcPrefs.sound !== false);
+  set("settings-gift-sound", hcPrefs.giftSound !== false);
   set("settings-friend-online", hcPrefs.friendOnline);
   renderThemePicker();
   set("settings-footprints", hcPrefs.footprints);
@@ -19575,6 +19576,122 @@ function bindChatMediaUI() {
    merged store catalogue. Premium sends post a type:"premiumGift"
    message in room/PM; every client in that chat (sender too, via
    child_added) plays the big flying animation once per message. */
+
+/* v27b premium gift sounds — PREMIUM GIFTS ONLY, own
+   synthesized sound matching each gift (no copied audio,
+   no alarm beeps). Normal gifts stay silent. Plays with
+   the big send overlay in room + PM for sender + everyone
+   watching; Store gift detail has a Hear sound button.
+   Browser rule: one tap in app first unlocks sound.
+   Listener can mute: Settings -> Premium gift sounds. */
+const PREMIUM_GIFT_SOUNDS = {
+  "super-bike": "bike", supercar: "car", "luxury-watch": "watch",
+  helicopter: "heli", "golden-lion": "lion", yacht: "yacht",
+  "royal-castle": "castle", plane: "plane",
+  "golden-dragon": "dragon", "private-jet": "jet",
+  "private-island": "island"
+};
+let premiumGiftSoundAt = 0;
+function isPremiumGiftSound(gift) {
+  return !!(gift && (gift.premium || PREMIUM_GIFT_SOUNDS[gift.id]));
+}
+function playPremiumGiftSound(gift, fromTap) {
+  if (!isPremiumGiftSound(gift) || hcPrefs.giftSound === false)
+    return false;
+  const nowMs = Date.now();
+  if (!fromTap && nowMs - premiumGiftSoundAt < 2500) return false;
+  const ctx = vipAudioCtx(!!fromTap);
+  if (!ctx || (!fromTap && ctx.state !== "running")) return false;
+  if (ctx.state === "suspended") ctx.resume();
+  premiumGiftSoundAt = nowMs;
+  try {
+    const t0 = ctx.currentTime + 0.02;
+    const master = ctx.createGain(); master.gain.value = 0.85;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass"; lp.frequency.value = 3200; lp.Q.value = .4;
+    lp.connect(master); master.connect(ctx.destination);
+    const noiseBuf = secs => {
+      const b = ctx.createBuffer(1,
+        Math.max(1, Math.floor(ctx.sampleRate * secs)), ctx.sampleRate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      return b;
+    };
+    const tone = (f0, f1, start, dur, peak, type) => {
+      const t = t0 + start, o = ctx.createOscillator(),
+        g = ctx.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(Math.max(f0, 25), t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(f1, 25), t + dur);
+      g.gain.setValueAtTime(.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + Math.min(.08, dur * .3));
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      o.connect(g); g.connect(lp); o.start(t); o.stop(t + dur + .03);
+    };
+    const noise = (start, dur, peak, type, f0, f1) => {
+      const t = t0 + start, s = ctx.createBufferSource(),
+        fl = ctx.createBiquadFilter(), g = ctx.createGain();
+      s.buffer = noiseBuf(dur); fl.type = type || "bandpass";
+      fl.frequency.setValueAtTime(f0 || 800, t);
+      if (f1) fl.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + dur * .3);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      s.connect(fl); fl.connect(g); g.connect(lp);
+      s.start(t); s.stop(t + dur + .03);
+    };
+    const kind = PREMIUM_GIFT_SOUNDS[gift.id] || "royal";
+    if (kind === "bike") { // engine rev x2
+      [0, .55].forEach(s => { tone(70, 190, s, .5, .20, "sawtooth");
+        tone(140, 380, s, .5, .07, "square"); });
+      noise(.1, 1.1, .05, "bandpass", 500, 1400);
+    } else if (kind === "car") { // deep supercar growl + whoosh
+      tone(52, 150, 0, 1.25, .26, "sawtooth");
+      tone(104, 300, 0, 1.25, .10, "square");
+      noise(.25, 1.2, .09, "bandpass", 400, 1800);
+    } else if (kind === "watch") { // soft ticks + luxury chime
+      for (let i = 0; i < 6; i++)
+        noise(i * .16, .035, .10, "highpass", 3500);
+      [659.25, 987.77].forEach((f, i) =>
+        tone(f, f, 1.0 + i * .18, .8, .10));
+    } else if (kind === "heli") { // rotor chop
+      for (let i = 0; i < 22; i++)
+        noise(i * .082, .07, .13, "lowpass", 420);
+      tone(82, 74, 0, 1.9, .12, "triangle");
+    } else if (kind === "lion") { // deep roar
+      [68, 92, 138].forEach((f, i) =>
+        tone(f * 1.6, f, 0, 1.15, .20 - i * .04,
+          i ? "sawtooth" : "triangle"));
+      noise(0, 1.0, .07, "lowpass", 500);
+    } else if (kind === "yacht") { // horn + sea waves
+      tone(174.61, 174.61, .1, 1.15, .16, "triangle");
+      tone(261.63, 261.63, .1, 1.15, .10, "triangle");
+      noise(0, 1.9, .07, "bandpass", 500, 900);
+    } else if (kind === "castle") { // royal bell + court chord
+      tone(392, 392, 0, 1.7, .18); tone(587.33, 587.33, .05, 1.5, .08);
+      [261.63, 329.63, 392].forEach(f => tone(f, f, .35, 1.4, .07, "triangle"));
+    } else if (kind === "plane") { // big jet fly-by whoosh
+      noise(0, 2.0, .20, "bandpass", 350, 1600);
+      tone(120, 260, 0, 1.8, .06, "sawtooth");
+    } else if (kind === "dragon") { // growl + fire breath
+      [55, 82, 110].forEach((f, i) =>
+        tone(f * 1.8, f, 0, 1.5, .22 - i * .05, "sawtooth"));
+      noise(.35, 1.5, .13, "bandpass", 600, 1800);
+    } else if (kind === "jet") { // turbine take-off rise
+      tone(320, 920, 0, 1.7, .07);
+      noise(0, 1.9, .14, "bandpass", 700, 2400);
+      tone(98, 196, 0, 1.7, .10, "triangle");
+    } else if (kind === "island") { // waves + gentle island notes
+      noise(0, 2.1, .09, "bandpass", 450, 850);
+      [523.25, 659.25, 783.99].forEach((f, i) =>
+        tone(f, f, .35 + i * .32, .75, .09, "triangle"));
+    } else { // custom premium gift: royal chime
+      [392, 523.25, 659.25].forEach((f, i) =>
+        tone(f, f, i * .18, 1.1, .11, "triangle"));
+    }
+    return true;
+  } catch (e) { return false; }
+}
 function showPremiumGift(gift, fromName, toName) {
   const overlay = $("premium-gift-overlay");
   if (!overlay || !gift) return;
@@ -19588,6 +19705,7 @@ function showPremiumGift(gift, fromName, toName) {
     (fromName || "Someone") + " sent " + (gift.name || "a premium gift") +
     (toName ? " to " + toName : " to the room") + "! 💎";
   overlay.classList.remove("hidden");
+  playPremiumGiftSound(gift, false); // premium only
   // Restart the CSS animation even for back-to-back gifts.
   emojiEl.style.animation = "none";
   void emojiEl.offsetWidth;
@@ -19820,6 +19938,8 @@ function openGiftDetail(gift) {
        ${gift.label ? `<p class="gift-detail-label">${esc(gift.label)}</p>` : ""}
        <p class="gift-detail-gems" aria-label="${tier.gems} gem gift">${"💎".repeat(tier.gems)}${sent ? ` <span>· 🔥 ${fmtCredits(sent)} sent</span>` : ""}</p>
        <div class="gift-detail-price-ribbon">🪙 ${fmtCredits(gift.price)} <small>/ person</small></div>
+       ${isPremiumGiftSound(gift) ? `<button type="button"
+         class="gift-detail-sound-btn" data-gift-sound>🔊 Hear premium sound</button>` : ""}
      </div>
      <div class="gift-detail-rewards">
        <div class="gift-detail-reward receiver">
@@ -19852,6 +19972,10 @@ function openGiftDetail(gift) {
      </div>
      <p class="gift-detail-note">Paste the command in any chatroom.
        Private gift also works in private chat.</p>`;
+  const soundBtn = $("gift-detail-body")
+    .querySelector("[data-gift-sound]");
+  if (soundBtn) soundBtn.addEventListener("click", () =>
+    playPremiumGiftSound(gift, true));
   $("gift-detail-body").querySelectorAll("[data-gift-copy]")
     .forEach(btn => btn.addEventListener("click", async () => {
       const cmd = btn.getAttribute("data-gift-copy") || "";
@@ -38834,6 +38958,11 @@ function init() {
   prefToggle("settings-vip-sound", (on) => {
     hcPrefs.sound = on;
     toast(on ? "🔊 VIP sounds on" : "🔇 VIP sounds off");
+  });
+  prefToggle("settings-gift-sound", (on) => {
+    hcPrefs.giftSound = on;
+    toast(on ? "🔊 Premium gift sounds on"
+      : "🔇 Premium gift sounds off");
   });
   prefToggle("settings-notifications", (on) => {
     hcPrefs.notifications = on; updateNotificationBadges();
