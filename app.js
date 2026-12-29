@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27h";
+const HC_VERSION = "v27i";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -636,14 +636,12 @@ const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
 const RENEWAL_MIN_POINTS = 300;
 const TRAIL_RATE = 0.05;
 const TAG_MS = 30 * 24 * 60 * 60 * 1000;
-/* Role colour tiers (owner direction 2026-12-18): a seller's
-   chatroom ID colour follows cycle points — 300 🟣 Purple,
-   600 🩷 Pink, 1,000 🔴 Red. Below 300 the normal role colour
-   shows (HMT black / MT red / M purple) and the role is at
-   risk: 300 is also the minimum to renew. */
+/* Renewal tiers: 600 🩷 Pink, 1,000 🔴 Red (owner removed
+   the Purple tier 2026-12-29; Merchant purple ID colour is
+   a role colour, not a tier, and stays). 300 pts is still
+   the minimum to renew — points/role rules unchanged. */
 const RENEWAL_TIERS = [
   { key: "starter", icon: "🌱", label: "Starter", min: 0 },
-  { key: "purple",  icon: "🟣", label: "Purple",  min: 300 },
   { key: "pink",    icon: "🩷", label: "Pink",    min: 600 },
   { key: "red",     icon: "🔴", label: "Red",     min: 1000 }
 ];
@@ -725,8 +723,7 @@ function tierColourClass(role, points) {
   const pts = Number(points) || 0;
   if (pts >= 1000) return "id-tier-red";
   if (pts >= 600) return "id-tier-pink";
-  if (pts >= 300) return "id-tier-purple";
-  return "";
+  return ""; // v27i: no Purple tier
 }
 /* Tagging chain: HMT -> Mentor -> Merchant -> blue user, and
    HMT -> Owner/app system. Trail flows UP one level: blue
@@ -3217,15 +3214,39 @@ function applyAvatarPhoto(uid, photo) {
       }
     });
 }
+const AVATAR_WATCHER_CAP = 160;
+function pruneAvatarPhotoWatchers(visible) {
+  // v27i: watchers used to accumulate for every avatar ever
+  // seen (listener + photo data each). Cap them: drop
+  // off-screen oldest first, then oldest overall.
+  const keys = Object.keys(avatarPhotoWatchers);
+  if (keys.length <= AVATAR_WATCHER_CAP) return;
+  const sorted = keys.sort((a, b) =>
+    ((visible && visible.has(a) ? 1 : 0) -
+     (visible && visible.has(b) ? 1 : 0)) ||
+    ((avatarPhotoWatchers[a].at || 0) -
+     (avatarPhotoWatchers[b].at || 0)));
+  sorted.slice(0, keys.length - AVATAR_WATCHER_CAP)
+    .forEach(uid => {
+      const w = avatarPhotoWatchers[uid];
+      try { w.ref.off("value", w.cb); } catch (e) {}
+      delete avatarPhotoWatchers[uid];
+      delete avatarPhotoLive[uid];
+    });
+}
 function watchAvatarPhoto(uid) {
-  if (!uid || avatarPhotoWatchers[uid] || typeof db === "undefined" || !db)
+  if (!uid || typeof db === "undefined" || !db) return;
+  if (avatarPhotoWatchers[uid]) {
+    avatarPhotoWatchers[uid].at = Date.now();
     return;
+  }
   try {
     const ref = db.ref("users/" + uid + "/avatarPhoto");
     const cb = snap => applyAvatarPhoto(uid,
       validPhoto(snap && snap.exists() ? snap.val() : ""));
-    avatarPhotoWatchers[uid] = { ref, cb };
+    avatarPhotoWatchers[uid] = { ref, cb, at: Date.now() };
     ref.on("value", cb, () => {});
+    pruneAvatarPhotoWatchers(null);
   } catch (e) { /* emoji fallback stays */ }
 }
 function clearAvatarPhotoWatchers() {
@@ -3240,8 +3261,13 @@ function hydrateAvatarPhotos() {
   if (avatarHydrateTimer) return;
   avatarHydrateTimer = setTimeout(() => {
     avatarHydrateTimer = null;
+    const visible = new Set();
     document.querySelectorAll(".avatar[data-avatar-uid]")
-      .forEach(el => watchAvatarPhoto(el.dataset.avatarUid));
+      .forEach(el => {
+        visible.add(el.dataset.avatarUid);
+        watchAvatarPhoto(el.dataset.avatarUid);
+      });
+    pruneAvatarPhotoWatchers(visible);
   }, 30);
 }
 if (typeof MutationObserver !== "undefined" && document.body)
@@ -3638,8 +3664,8 @@ const ROLE_INFO = {
   founder:     { icon: "👑", label: "Owner",       short: "O",     rank: 6 },
   staff:       { icon: "🛡️", label: "Staff",       short: "S",     rank: 5 },
   admin:       { icon: "⭐", label: "Admin",       short: "A",     rank: 4 },
-  head_mentor: { icon: "🎓", label: "Head Mentor", short: "HMT",   rank: 3 },
-  mentor:      { icon: "🧭", label: "Mentor",      short: "MT",    rank: 2 },
+  head_mentor: { icon: "🎓", badgeIcon: "♛", label: "Head Mentor", short: "HMT",   rank: 3 },
+  mentor:      { icon: "🧭", badgeIcon: "⚜", label: "Mentor",      short: "MT",    rank: 2 },
   merchant:    { icon: "🏪", label: "Merchant",    short: "M",     rank: 0 }
 };
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
@@ -3829,7 +3855,7 @@ function roleBadge(role, large) {
   if (!info)
     return `<span class="role-badge user${large ? " large" : ""}" title="User">U</span>`;
   return `<span class="role-badge ${role}${large ? " large" : ""}" title="${info.label}">` +
-    `${info.icon} ${info.short}</span>`;
+    `${info.badgeIcon || info.icon} ${info.short}</span>`;
 }
 /* Verified V badge: Owner keeps V; from v19z the Owner can
    also grant/remove V per user (users/{uid}/verified, Owner
@@ -3856,10 +3882,14 @@ const isRoomStaff = (role, uid) => !!(currentRoom &&
   uid && !role && ((isPersonalRoom(currentRoom) &&
     currentRoom.ownerUid === uid) ||
     (currentRoomModerators && currentRoomModerators[uid])));
-const staffBadge = (role, uid) => {
-  if (!currentRoom || !uid) return "";
+const staffBadge = (role, uid, inRoom) => {
+  // v27i: room context only — MOD/ROOM must not leak into
+  // profile/PM/friends/leaderboards via the global room.
+  if (!inRoom || !currentRoom || !uid) return "";
+  // Creator ROOM badge for ANY role (seller/team/VIP too),
+  // beside their real role badge.
   if (isPersonalRoom(currentRoom) &&
-      currentRoom.ownerUid === uid && !role)
+      currentRoom.ownerUid === uid)
     return `<span class="role-badge room-creator" title="Room creator">♛ ROOM</span>`;
   if (currentRoomModerators && currentRoomModerators[uid] &&
       !["founder", "staff", "admin"].includes(role))
@@ -3872,34 +3902,34 @@ function vipBadge(user, large) {
   const vip = vipOf(user);
   return vip ? `<span class="vip-badge vip-${vip.tier}${large ? " large" : ""}" title="HeyChum Star VIP ${vip.label}">${vip.icon} VIP ${vip.label}</span>` : "";
 }
-function vipNameHTML(username, user) {
+function vipNameHTML(username, user, inRoom) {
   // v27f: a real role ID colour always wins (HMT black /
   // Mentor red / Merchant purple / team colours). Only a
   // normal VIP user keeps the sharp tier VIP name; a normal
   // non-VIP user is blue.
   if (user && (ROLE_INFO[user.role] || user.role === ""))
     return roomIdNameHTML(username || "user", user.role,
-      user.uid, user.emailVerified, 0, user);
+      user.uid, user.emailVerified, 0, user, inRoom);
   const vip = vipOf(user);
   return vip && vip.rainbow
     ? `<span class="vip-rainbow-name vip-name-${vip.tier}">${esc(username || "user")}</span>`
     : `<span class="room-id-name id-user">${esc(username || "user")}</span>`;
 }
-const userNameHTML = (u) => u
+const userNameHTML = (u, inRoom) => u
   ? roomIdNameHTML(u.username || "user", u.role || "", u.uid,
-      u.emailVerified, 0, u)
+      u.emailVerified, 0, u, inRoom)
   : `<span class="room-id-name id-user">user</span>`;
 const vipMultNote = (user) => vipOf(user) ? "VIP 2×" : "";
-function roomBadgesHTML(user, uid) {
+function roomBadgesHTML(user, uid, inRoom) {
   const role = user && user.role;
-  const staff = staffBadge(role, uid);
+  const staff = staffBadge(role, uid, inRoom);
   const rolePart = staff.includes("room-mod") && !ROLE_INFO[role]
     ? "" : roleBadge(role);
   // seller moderator: MOD + seller badge; normal MOD replaces U;
   // creator keeps real badge + ♛ ROOM.
   return staff + rolePart + verifiedBadge(user) + vipBadge(user);
 }
-function roomIdClass(role, uid, verified, cyclePoints) {
+function roomIdClass(role, uid, verified, cyclePoints, inRoom) {
   // v27f owner correction: role ID colour NEVER changes by
   // renewal tier points — HMT always black, Mentor always
   // red, Merchant always purple, normal user blue. Tier is
@@ -3907,17 +3937,21 @@ function roomIdClass(role, uid, verified, cyclePoints) {
   if (ROLE_INFO[role]) return "room-id-name id-" + role;
   // v27h: yellow only for an appointed room moderator.
   // The room creator keeps their real ID colour (♛ ROOM badge).
-  if (currentRoom && uid && currentRoomModerators &&
+  if (inRoom && currentRoom && uid && currentRoomModerators &&
       currentRoomModerators[uid])
     return "room-id-name id-room-mod";
   return "room-id-name id-user";
 }
-function roomIdNameHTML(username, role, uid, verified, cyclePoints, user) {
+function roomIdNameHTML(username, role, uid, verified, cyclePoints, user, inRoom) {
   const vip = user ? vipOf(user) : null;
-  // v27f/v27h: VIP name must not hide a role ID colour.
-  if (!ROLE_INFO[role] && vip && vip.rainbow)
+  // v27i: appointed MOD yellow wins over VIP gradient in
+  // their room; VIP badge still shows beside the name.
+  const isMod = inRoom && !ROLE_INFO[role] && uid &&
+    currentRoom && currentRoomModerators &&
+    currentRoomModerators[uid];
+  if (!ROLE_INFO[role] && !isMod && vip && vip.rainbow)
     return `<span class="room-id-name vip-rainbow-name vip-name-${vip.tier}">${esc(username)}</span>`;
-  return `<span class="${roomIdClass(role, uid, verified, cyclePoints)}">${esc(username)}</span>`;
+  return `<span class="${roomIdClass(role, uid, verified, cyclePoints, inRoom)}">${esc(username)}</span>`;
 }
 function scrollBottom(el) { el.scrollTop = el.scrollHeight; }
 const isFounder = () => !!(me && me.role === "founder");
@@ -4786,53 +4820,85 @@ const tierBadgeHTML = (profile) => {
 // An expired cycle is settled first, so points land in the new
 // cycle after a renewal — or nowhere if the role was removed.
 async function awardCycleTask(uid, taskKey, delta) {
+  // v27i: returns true when awarded OR a legit no-op
+  // (non-seller / gone profile), false only on a failed
+  // write, so gift fx can retry instead of marking done.
   try {
-    if (!uid || !delta) return;
+    if (!uid || !delta) return true;
+    // Rules v43 caps one present-counter delta at a plausible
+    // shower (1,000). A bigger shower awards in chunks, so
+    // shower +N still counts every receiver.
+    const step = Math.sign(delta) *
+      Math.min(1000, Math.abs(delta));
+    if (Math.abs(delta) > 1000) {
+      if (!await awardCycleTask(uid, taskKey, step)) return false;
+      return awardCycleTask(uid, taskKey, delta - step);
+    }
     const snap = await db.ref("users/" + uid).once("value");
-    if (!snap.exists()) return;
+    if (!snap.exists()) return true;
     let profile = snap.val();
-    if (!isSellerRole(profile.role)) return;
-    if (!profile.cycle || !profile.cycle.start) {
+    if (!isSellerRole(profile.role)) return true;
+    if (!profile.cycle || !profile.cycle.start ||
+        now() >= profile.cycle.start + CYCLE_MS) {
       await checkSellerRenewal(uid, profile);
       const again = await db.ref("users/" + uid).once("value");
-      if (!again.exists()) return;
+      if (!again.exists()) return true;
       profile = again.val();
-      if (!isSellerRole(profile.role)) return;
-    } else if (now() >= profile.cycle.start + CYCLE_MS) {
-      await checkSellerRenewal(uid, profile);
-      const again = await db.ref("users/" + uid).once("value");
-      if (!again.exists()) return;
-      profile = again.val();
-      if (!isSellerRole(profile.role)) return;
+      if (!isSellerRole(profile.role)) return true;
+      if (!profile.cycle || !profile.cycle.start) return false;
     }
     await db.ref("users/" + uid + "/cycle").once("value")
       .catch(() => null); // prime cache before transaction
-    await db.ref("users/" + uid + "/cycle").transaction(cur => {
-      if (!cur || !cur.start) return cur;
-      const cycle = { ...cur, tasks: { ...(cur.tasks || {}) } };
-      // Migrate legacy counters once, keeping earned points.
-      // Gift tasks are counts now (100,000 gifts = 100 pts);
-      // seed counts from old earned points, never from price.
-      const sentCountSeed = giftsSentCountOf(cycle.tasks);
-      const receivedCountSeed = giftsReceivedCountOf(cycle.tasks);
-      if (cycle.tasks.giftsSentValue == null)
-        cycle.tasks.giftsSentValue = giftsSentValueOf(cycle.tasks);
-      cycle.tasks.giftsSentCount = sentCountSeed;
-      cycle.tasks.giftsReceivedCount = receivedCountSeed;
-      if (cycle.tasks.gamesCount == null)
-        cycle.tasks.gamesCount = gamesCountOf(cycle.tasks);
-      cycle.tasks[taskKey] = (Number(cycle.tasks[taskKey]) || 0) + delta;
-      if (taskKey === "trailCommission")
-        cycle.trailCycle = (Number(cycle.trailCycle) || 0) + delta;
-      cycle.points = renewalTaskPoints(cycle.tasks).total;
-      return cycle;
-    });
+    const tx = await db.ref("users/" + uid + "/cycle")
+      .transaction(cur => {
+        if (!cur || !cur.start) return cur;
+        const cycle = { ...cur, tasks: { ...(cur.tasks || {}) } };
+        // v27i: rewrite ONLY the awarded counter. Other
+        // counters are seeded only when absent (existing
+        // points survive); a present other counter is left
+        // byte-identical, so e.g. a sender awarding the
+        // receiver +1 cannot trip the own/Founder guard on
+        // the receiver's sent count, and a legacy lone sent
+        // count keeps its points via the points calc.
+        const sentWasAbsent =
+          cycle.tasks.giftsSentCount == null;
+        if (sentWasAbsent)
+          cycle.tasks.giftsSentCount =
+            giftsSentCountOf(cycle.tasks);
+        if (cycle.tasks.giftsReceivedCount == null)
+          cycle.tasks.giftsReceivedCount =
+            giftsReceivedCountOf(cycle.tasks);
+        // Never add the value beside a legacy lone sent
+        // count alone: that would turn its seeded points
+        // back into a raw count. It is added when the sent
+        // count itself is seeded/awarded below.
+        if (cycle.tasks.giftsSentValue == null &&
+            (sentWasAbsent || taskKey === "giftsSentCount"))
+          cycle.tasks.giftsSentValue =
+            giftsSentValueOf(cycle.tasks);
+        if (cycle.tasks.gamesCount == null)
+          cycle.tasks.gamesCount = gamesCountOf(cycle.tasks);
+        const base = taskKey === "giftsSentCount"
+          ? giftsSentCountOf(cycle.tasks)
+          : taskKey === "giftsReceivedCount"
+            ? giftsReceivedCountOf(cycle.tasks)
+            : taskKey === "gamesCount"
+              ? gamesCountOf(cycle.tasks)
+              : Number(cycle.tasks[taskKey]) || 0;
+        cycle.tasks[taskKey] = base + delta;
+        if (taskKey === "trailCommission")
+          cycle.trailCycle = (Number(cycle.trailCycle) || 0) + delta;
+        cycle.points = renewalTaskPoints(cycle.tasks).total;
+        return cycle;
+      });
+    if (!tx || !tx.committed) return false;
     if (uid === myUid && me) {
       const s2 = await db.ref("users/" + uid + "/cycle").once("value")
         .catch(() => null);
       if (s2 && s2.exists()) me.cycle = s2.val();
     }
-  } catch (e) { /* best effort */ }
+    return true;
+  } catch (e) { return false; /* caller may retry */ }
 }
 // Write one tag record (tags/{taggedUid}); spending carries
 // over only while the same tagger's tag is active.
@@ -5235,10 +5301,12 @@ async function settleTrailPending(uid) {
             if (!cur || typeof cur !== "object") return cur;
             const cycle = { ...cur,
               tasks: { ...(cur.tasks || {}) } };
-            cycle.tasks.giftsSentCount =
-              giftsSentCountOf(cycle.tasks);
-            cycle.tasks.giftsReceivedCount =
-              giftsReceivedCountOf(cycle.tasks);
+            if (cycle.tasks.giftsSentCount == null)
+              cycle.tasks.giftsSentCount =
+                giftsSentCountOf(cycle.tasks);
+            if (cycle.tasks.giftsReceivedCount == null)
+              cycle.tasks.giftsReceivedCount =
+                giftsReceivedCountOf(cycle.tasks);
             cycle.tasks.trailCommission =
               (Number(cycle.tasks.trailCommission) || 0) + counted;
             cycle.trailCycle =
@@ -5417,9 +5485,16 @@ async function checkSellerRenewal(uid, knownProfile) {
 }
 const checkMyRenewal = () =>
   (me && isSeller()) ? checkSellerRenewal(myUid, me) : Promise.resolve();
+// v27i: system notifications (from HeyChum) are never
+// hidden by blocking the actor who triggered them, and
+// never wear that actor's avatar.
+const isSystemNotif = (n) => !!n &&
+  (!n.fromUid || n.fromName === "HeyChum");
+const notifBlocked = (n) => !isSystemNotif(n) &&
+  blockedByMe(n.fromUid);
 function updateNotificationBadges() {
   const unread = myNotifications.filter(n => !n.read &&
-    !blockedByMe(n.fromUid)).length;
+    !notifBlocked(n)).length;
   [["notifications-badge"]].forEach(([id]) => {
     const badge = $(id);
     if (!badge) return;
@@ -5561,6 +5636,8 @@ function notifDayGroup(ts) {
   return fmtDate(ts);
 }
 function notifAvatarUser(n) {
+  if (isSystemNotif(n))
+    return { avatar: n.icon || "🔔", color: "#2a3460" };
   const live = n.fromUid && allUsers[n.fromUid];
   if (live) return { uid: n.fromUid, ...live };
   if (n.fromUid || n.fromName) return {
@@ -5579,7 +5656,7 @@ function renderNotifications() {
     btn.setAttribute("aria-selected", active ? "true" : "false");
     const tab = btn.dataset.notifTab;
     const unread = myNotifications.filter(n => !n.read &&
-      !blockedByMe(n.fromUid) &&
+      !notifBlocked(n) &&
       (tab === "everything" || notifCategory(n) === tab)).length;
     let badge = btn.querySelector(".notif-tab-count");
     if (unread && !badge) {
@@ -5593,7 +5670,7 @@ function renderNotifications() {
     }
   });
   const visibleNotifs = myNotifications.filter(n =>
-    !blockedByMe(n.fromUid) &&
+    !notifBlocked(n) &&
     (notifTab === "everything" || notifCategory(n) === notifTab));
   if (!visibleNotifs.length) {
     list.innerHTML = `<p class="empty-note">No ${
@@ -7300,6 +7377,8 @@ function leaveApp() {
   if (typeof clearAdBookingDom === "function") clearAdBookingDom(); // v24x
   // v24n: shared device — no composer drafts survive logout.
   if (typeof cancelChatMedia === "function") cancelChatMedia(true);
+  closeChatPhotoLightbox();
+  if (typeof closePhotoCrop === "function") closePhotoCrop();
   Object.keys(chatDrafts).forEach(k => delete chatDrafts[k]);
   Object.keys(commentDrafts).forEach(k => delete commentDrafts[k]);
   ["room-input", "pm-input", "feed-input", "comment-input"]
@@ -7872,7 +7951,9 @@ function createRoomTab(room) {
   });
   const presRef = db.ref("rooms/" + room.id + "/presence");
   tabListen(tab, presRef, "value", (snap) => {
-    tab.users = snap.exists() ? snap.val() : {};
+    const rawUsers = snap.exists() ? snap.val() || {} : {};
+    sweepExpiredRoomPresence(room.id, rawUsers);
+    tab.users = filterRoomPresence(rawUsers);
     Object.keys(tab.users).forEach(uid => {
       if (tab.users[uid]) tab.users[uid] = { uid, ...tab.users[uid] };
     });
@@ -10928,6 +11009,12 @@ function captureReturnView(dest, current) {
    through here so guards/cleanup cannot be bypassed. Premium
    and red overlays are singletons — HIDE, never remove, or the
    next gift/envelope crashes on a missing node. */
+function closeChatPhotoLightbox() {
+  const lb = $("chat-photo-lightbox");
+  if (lb) lb.classList.add("hidden");
+  const full = $("chat-photo-full");
+  if (full) full.removeAttribute("src");
+}
 function closeModalLayer(top) {
   if (!top) return;
   // v24q: keyboard must not stay up over the next view.
@@ -10949,6 +11036,12 @@ function closeModalLayer(top) {
     closeComments(); // detach comment listener
   else if (top.id === "contest-popup" &&
       typeof closeContestPopup === "function") closeContestPopup(false);
+  else if (top.id === "chat-photo-lightbox")
+    closeChatPhotoLightbox();
+  else if (top.classList.contains("chat-media-sheet")) {
+    if (typeof cancelChatMedia === "function") cancelChatMedia();
+    else top.classList.add("hidden");
+  }
   else if (top.classList.contains("share-sheet-backdrop")) top.remove();
   else if (top.classList.contains("premium-gift-overlay") &&
       typeof hidePremiumGift === "function") hidePremiumGift();
@@ -10967,7 +11060,8 @@ document.addEventListener("keydown", (e) => {
   const open = [...document.querySelectorAll(
     ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
     ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
-    ".share-sheet-backdrop:not(.hidden), .premium-gift-overlay:not(.hidden), .red-envelope-overlay:not(.hidden)")];
+    ".share-sheet-backdrop:not(.hidden), .premium-gift-overlay:not(.hidden), .red-envelope-overlay:not(.hidden), " +
+    ".chat-photo-lightbox:not(.hidden), .chat-media-sheet:not(.hidden)")];
   if (!open.length) {
     // Reaction bar is the lowest layer: Escape closes it.
     if (document.querySelector(".post-react-wrap.bar-open") &&
@@ -11014,6 +11108,8 @@ window.addEventListener("popstate", () => {
     ".share-sheet-backdrop:not(.hidden), " +
     ".premium-gift-overlay:not(.hidden), " +
     ".red-envelope-overlay:not(.hidden), " +
+    ".chat-photo-lightbox:not(.hidden), " +
+    ".chat-media-sheet:not(.hidden), " +
     ".post-react-wrap.bar-open")];
   if (open.length) {
     document.dispatchEvent(new KeyboardEvent("keydown",
@@ -11068,6 +11164,8 @@ function closeAllModals() {
   if (typeof hidePremiumGift === "function") hidePremiumGift();
   if (typeof hideRedEnvelopeAnimation === "function")
     hideRedEnvelopeAnimation();
+  closeChatPhotoLightbox();
+  if (typeof cancelChatMedia === "function") cancelChatMedia(true);
   if (typeof closeReactionBars === "function") closeReactionBars();
   // Cancel an in-flight MPIN prompt so its awaiting flow resolves
   // instead of hanging after the modal is hidden by navigation.
@@ -13275,7 +13373,19 @@ function tickContestCountdowns(){
   });
 }
 function startContestCountdownTicker(){if(contestCountdownTimer)return;contestCountdownTimer=setInterval(tickContestCountdowns,1000);}
+function contestSettlingState(c) {
+  // v27i: ended-but-unpaid and paid-but-payout-pending are
+  // settling, not simply Ended/Paid.
+  const phase = contestPhase(c, now());
+  if (phase === "ended" && contestStatus(c) === "approved")
+    return "settling";
+  if (phase === "paid" && c && !c.payoutDone) return "payout";
+  return "";
+}
 function contestPhaseBadge(c) {
+  const settling = contestSettlingState(c);
+  if (settling === "settling") return "⏳ Settling prizes";
+  if (settling === "payout") return "⏳ Payout pending";
   const phase = contestPhase(c, now());
   return { pending: "⏳ Pending approval", approved: "✅ Approved",
     upcoming: "🗓️ Upcoming", live: "🔴 LIVE", ended: "🏁 Ended",
@@ -13288,14 +13398,14 @@ function contestRows(c) {
   return contestRankings[c.id] || [];
 }
 function contestPodiumHTML(c, rows) {
-  if (!rows.length) return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><p class="empty-note">${contestStatus(c)!=="paid"&&contestRankingsState==="loading"?"Loading leaderboard…":contestStatus(c)!=="paid"&&contestRankingsState==="error"?"Leaderboard could not load — tap Retry above.":"No ranking activity yet in this room."}</p></div>`;
+  if (!rows.length) return `<div class="contest-detail-section"><h4>🏆 ${contestSettlingState(c)==="settling"?"Final leaderboard — prizes settling":contestSettlingState(c)==="payout"?"Final results — payout pending":contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><p class="empty-note">${contestStatus(c)!=="paid"&&contestRankingsState==="loading"?"Loading leaderboard…":contestStatus(c)!=="paid"&&contestRankingsState==="error"?"Leaderboard could not load — tap Retry above.":"No ranking activity yet in this room."}</p></div>`;
   const order=[rows[1],rows[0],rows[2]].filter(Boolean);
   const podium=order.map(r=>{const place=r.place||rows.indexOf(r)+1;return `<div class="contest-podium-place place-${place}">
     <div class="contest-podium-crown">${place===1?"👑":""}</div>
     <div class="contest-podium-avatar">${avatarHTML({uid:r.uid,username:r.username,avatar:r.avatar||"🏔️",avatarPhoto:r.avatarPhoto||"",role:r.role||"",online:undefined},place===1?"big":"")}<span>${place}</span></div>
     <b>${esc(r.username||"user")}</b><small>${esc(contestScoreLabel(c,r.score))}</small><i></i></div>`}).join("");
   const rest=rows.slice(3,20).map((r,i)=>`<div class="contest-rank-row"><span class="contest-rank-no">${r.place||i+4}</span>${avatarHTML({uid:r.uid,username:r.username,avatar:r.avatar||"🏔️",avatarPhoto:r.avatarPhoto||"",role:r.role||"",online:undefined})}<span class="contest-rank-main"><b>${esc(r.username||"user")}</b><small>${r.level?"Level "+esc(r.level):esc(c.roomName||"HeyChum contest")}</small></span><b>${esc(contestScoreLabel(c,r.score))}</b></div>`).join("");
-  return `<div class="contest-detail-section"><h4>🏆 ${contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><div class="contest-podium">${podium}</div>${rest?`<div class="contest-rank-list">${rest}</div>`:""}</div>`;
+  return `<div class="contest-detail-section"><h4>🏆 ${contestSettlingState(c)==="settling"?"Final leaderboard — prizes settling":contestSettlingState(c)==="payout"?"Final results — payout pending":contestStatus(c)==="paid"?"Final results":"Live leaderboard"}</h4><div class="contest-podium">${podium}</div>${rest?`<div class="contest-rank-list">${rest}</div>`:""}</div>`;
 }
 function contestRankingHTML(c) { return contestPodiumHTML(c, contestRows(c)); }
 function contestCardHTML(c) {
@@ -13307,13 +13417,14 @@ function contestCardHTML(c) {
   const when=(c.startsAt?fmtDate(c.startsAt)+" "+fmtTime(c.startsAt):"Now")+" → "+(c.endsAt?fmtDate(c.endsAt)+" "+fmtTime(c.endsAt):"");
   return `<article class="hc-post-card contest-card contest-detail${phase==="ended"||phase==="paid"?" ended":""}" id="contest-detail-${esc(c.id)}">
     <div class="contest-hero${banner?" has-photo":""}">${banner?`<img loading="lazy" decoding="async" src="${banner}" alt="">`:`<div class="contest-hero-art"><span>🏔️</span><b>HeyChum Contest</b><small>🏆 ${fmtCredits(pool)} coins</small></div>`}
-      <div class="contest-hero-chips"><span>${contestPhaseBadge(c)}</span><span>${phase==="paid"?"🏁 Final results":phase==="live"?"🔴 Live now":phase==="upcoming"?"🗓️ Upcoming":"🏁 Ended"}</span>${contestCountdownHTML(c,"contest-hero-countdown")}</div></div>
+      <div class="contest-hero-chips"><span>${contestPhaseBadge(c)}</span><span>${contestSettlingState(c)==="settling"?"⏳ Settling prizes":contestSettlingState(c)==="payout"?"⏳ Payout pending":phase==="paid"?"🏁 Final results":phase==="live"?"🔴 Live now":phase==="upcoming"?"🗓️ Upcoming":"🏁 Ended"}</span>${contestCountdownHTML(c,"contest-hero-countdown")}</div></div>
     <div class="contest-detail-body">
       <h3>🎉 ${esc(c.title||"Contest")}</h3><p class="contest-metric">${esc(contestMetricLabel(c))}</p>
       ${c.roomId?`<button type="button" class="contest-room-chip" data-contest-room="${esc(c.roomId)}">💬 ${esc(c.roomName||c.roomId)} ›</button>`:""}
       <div class="contest-timer-box">${contestCountdownHTML(c)}<div class="contest-when-lines">${contestWhenHTML(c)}</div></div>
       <div class="contest-stat-grid"><div><b>🪙 ${fmtCredits(pool)}</b><small>Prize pool</small></div><div><b>${prizes.length}</b><small>Winners</small></div><div><b>${players}</b><small>Players</small></div></div>
       <div class="contest-detail-section"><h4>🏆 Prizes</h4>${prizes.map((v,i)=>`<div class="contest-prize-row"><span class="contest-prize-no place-${i+1}">${i+1}</span><b>🪙 ${fmtCredits(v)} coins</b></div>`).join("")}</div>
+      ${contestSettlingState(c) ? `<p class="contest-settling-note">⏳ ${contestSettlingState(c)==="settling" ? "Contest ended — prizes settle after a short grace period. Winners are notified when paid." : "Prizes are being paid — payout pending, please wait a little."}</p>` : ""}
       ${contestPodiumHTML(c,rows)}
       <div class="contest-detail-section contest-about"><h4>📜 About & rules</h4>
         <p><span>📊 Ranked by</span><b>${esc(contestMetricLabel(c))}</b></p>
@@ -17475,6 +17586,8 @@ async function maybeClaimReferralReward(user) {
     "referral_side_" + actorUid, { amount: 0, xp: 0 })
     .catch(() => "pending");
   if (sideFx !== "claimed") return;
+  if (!await awardCycleTask(referrerUid, "invitesVerified", 1))
+    return; // leave pending for takeover, no notify yet
   await finishLedgerKey(referrerUid, "referral_side_" + actorUid);
   // Notifications both sides (notifyUser skips self, so push mine
   // directly).
@@ -17486,7 +17599,6 @@ async function maybeClaimReferralReward(user) {
     fromUid: referrerUid, fromName: referrerName
   }).catch((err) => hcLogWriteFailure("referral-notification",
     "users/" + actorUid + "/notifications", err));
-  awardCycleTask(referrerUid, "invitesVerified", 1);
   notifyUser(referrerUid, "🎁",
     "Referral reward +" + fmtCredits(amount),
     actorName + " joined with your code and verified email — " +
@@ -17586,12 +17698,56 @@ function allRooms() {
 function allRoomIds() {
   return [...ROOMS.map(r => r.id), ...Object.keys(customRooms)];
 }
+/* v27i room stay after app close: closing/backgrounding the
+   app (socket drop) marks presence disconnectedAt instead of
+   removing it, so the user stays shown in the room for up to
+   5 minutes, then auto-leaves. Explicit leave/logout still
+   removes at once. No server cron on the free plan: expiry
+   is enforced by every online client's render filter +
+   sweep; if nobody is online the stale row sits in the DB
+   but is filtered out on the next client's first render and
+   swept then — it is never shown past 5 minutes. */
+const ROOM_PRESENCE_GRACE_MS = 5 * 60000;
+function roomPresenceLive(u, atTs) {
+  if (!u) return false;
+  const disc = Number(u.disconnectedAt) || 0;
+  if (!disc) return true; // connected / legacy entry
+  return (Number(atTs) || now()) - disc < ROOM_PRESENCE_GRACE_MS;
+}
+function filterRoomPresence(users, atTs) {
+  const out = {};
+  Object.keys(users || {}).forEach(uid => {
+    if (roomPresenceLive(users[uid], atTs)) out[uid] = users[uid];
+  });
+  return out;
+}
+const roomPresenceSweepAt = {};
+function sweepExpiredRoomPresence(roomId, users) {
+  if (!roomId || !users || typeof db === "undefined" || !db)
+    return;
+  const at = now();
+  if (at - (roomPresenceSweepAt[roomId] || 0) < 20000) return;
+  const expired = Object.keys(users).filter(uid =>
+    uid !== myUid && !roomPresenceLive(users[uid], at));
+  if (!expired.length) return;
+  roomPresenceSweepAt[roomId] = at;
+  expired.slice(0, 20).forEach(uid => {
+    // Transaction: remove only if still expired — a user who
+    // reopened the app inside the grace window is untouched.
+    db.ref("rooms/" + roomId + "/presence/" + uid)
+      .transaction(cur => cur && !roomPresenceLive(cur, now())
+        ? null : cur, null, false).catch(() => {});
+  });
+}
 function watchRoomCount(roomId) {
   if (watchedRoomCounts[roomId]) return;
   const ref = db.ref("rooms/" + roomId + "/presence");
   watchedRoomCounts[roomId] = ref;
   ref.on("value", (s) => {
-    roomCounts[roomId] = s.exists() ? Object.keys(s.val()).length : 0;
+    const rawPresence = s.exists() ? s.val() || {} : {};
+    sweepExpiredRoomPresence(roomId, rawPresence);
+    roomCounts[roomId] =
+      Object.keys(filterRoomPresence(rawPresence)).length;
     // A favorited room's card appears twice (Favorites + its home
     // section), so update every count label for this room.
     document.querySelectorAll('[data-room-count="' + roomId + '"]')
@@ -18346,8 +18502,11 @@ function joinRoomPresence(room, force) {
   if (!force && roomPresenceSent[room.id] === sig) return;
   roomPresenceSent[room.id] = sig;
   const ref = db.ref("rooms/" + room.id + "/presence/" + myUid);
-  ref.onDisconnect().remove();
-  ref.set({ ...payload, ts: now() });
+  // v27i: app close/disconnect starts the 5-minute stay
+  // instead of vanishing at once (see ROOM_PRESENCE_GRACE_MS).
+  ref.onDisconnect().update({
+    disconnectedAt: firebase.database.ServerValue.TIMESTAMP });
+  ref.set({ ...payload, ts: now(), disconnectedAt: 0 });
 }
 function leaveRoom() {
   const tab = activeChatTab();
@@ -18367,15 +18526,33 @@ function roomIdleNote() {
 }
 ["pointerdown", "keydown", "touchstart", "wheel"].forEach(ev =>
   document.addEventListener(ev, roomIdleNote, { passive: true }));
+function roomIdleBusy() {
+  // v27i: postpone while anything is in progress — pending /
+  // recording / sending media, an open modal or lightbox or
+  // media sheet, a gift/game in flight, or a running room
+  // game the user is playing in any open room tab.
+  if (typeof chatMediaRecorder !== "undefined" &&
+      (chatMediaRecorder || chatMediaPending || chatMediaBusy ||
+       chatMediaStarting)) return true;
+  if (typeof giftBusy !== "undefined" && giftBusy) return true;
+  if (typeof gameBusy !== "undefined" && gameBusy) return true;
+  if (typeof botBusy !== "undefined" && botBusy) return true;
+  if (document.querySelector(
+      ".modal:not(.hidden), .chat-photo-lightbox:not(.hidden), " +
+      ".chat-media-sheet:not(.hidden)")) return true;
+  return chatTabs.some(t => t.kind === "room" && t.botGame &&
+    t.botGame.phase !== "finished" && t.botGame.players &&
+    t.botGame.players[myUid]);
+}
 function roomIdleCheck() {
   if (!myUid || !chatTabs.some(t => t.kind === "room")) return;
+  // v27i: postponement RESETS the idle clock + warning, so
+  // the user gets a fresh 5 minutes (and a fresh warning)
+  // after the game/modal/recording ends — never an instant
+  // leave the moment it finishes.
+  if (roomIdleBusy()) { roomIdleNote(); return; }
   const idleMs = Date.now() - roomIdleLastAt;
   if (idleMs < ROOM_IDLE_LEAVE_MS - 30000) return;
-  if (typeof chatMediaRecorder !== "undefined" && chatMediaRecorder)
-    return;
-  if (typeof botGame !== "undefined" && botGame &&
-      botGame.phase !== "finished" && botGame.players &&
-      botGame.players[myUid]) return;
   if (idleMs < ROOM_IDLE_LEAVE_MS) {
     if (!roomIdleWarned) {
       roomIdleWarned = true;
@@ -18391,6 +18568,24 @@ function roomIdleCheck() {
     " after 5 minutes idle. Tap a room to join again.");
 }
 setInterval(roomIdleCheck, 15000);
+// v27i: grace expiry has no DB event by itself — tick the
+// visible room's presence filter/sweep every 30s.
+setInterval(() => {
+  if (!myUid) return;
+  chatTabs.filter(t => t.kind === "room").forEach(tab => {
+    const before = Object.keys(tab.users || {}).length;
+    sweepExpiredRoomPresence(tab.room.id, tab.users || {});
+    tab.users = filterRoomPresence(tab.users || {});
+    if (isChatTabVisible(tab) &&
+        Object.keys(tab.users).length !== before) {
+      lastRoomUsers = tab.users;
+      $("room-online").textContent =
+        Object.keys(tab.users).length + " online";
+      renderRoomUsers();
+      renderRoomEntryCard();
+    }
+  });
+}, 30000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) roomIdleCheck();
 });
@@ -18591,7 +18786,7 @@ function renderRoomUsers() {
   html += Object.keys(users).map(uid => {
     const u = { uid, ...users[uid] };
     const chip = `<button class="user-chip" data-user="${esc(uid)}">
-        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints, u)}${roomBadgesHTML(u, uid)} <span class="level-badge">Lv ${Number(u.level) || 1}</span>
+        ${avatarHTML(u)} ${roomIdNameHTML(u.username, u.role, uid, u.emailVerified, u.cyclePoints, u, true)}${roomBadgesHTML(u, uid, true)} <span class="level-badge">Lv ${Number(u.level) || 1}</span>${u.disconnectedAt ? ' <span class="presence-grace" title="App closed — stays up to 5 minutes">💤</span>' : ""}
       </button>`;
     const assignBtn = canAssign && uid !== myUid &&
       !isRoomCreator(currentRoom, uid) &&
@@ -18674,7 +18869,7 @@ function entryBubbleHTML(u, bubble, action) {
       ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") + `>` +
     bubbleOrnamentsHTML(style) + avatarHTML(u, "entry-avatar") +
     `<span class="entry-text">${left ? "👋" : esc(icon)} ${vip ? vip.icon + " " : ""}` +
-    `${userNameHTML(u)} [${Number(u && u.level) || 1}] ` +
+    `${userNameHTML(u, true)} [${Number(u && u.level) || 1}] ` +
     `${left ? "left the room." : "joined the room 🪔"}</span></span>`;
 }
 function equippedBubbleOf(u) {
@@ -18707,7 +18902,7 @@ function renderRoomEntryBubble(u) {
       avatarHTML(u, "entry-avatar") +
       `<span class="entry-text bubble-style-vip-${vip.tier}" data-vip-sound="${vip.tier}" title="Tap: VIP sound">` +
       bubbleOrnamentsHTML("vip-" + vip.tier) +
-      `<span class="vip-grand-text">${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `<span class="vip-grand-text">${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u, true)} ` +
       `[${Number(u.level) || 1}] joined the room 🪔</span></span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
@@ -18749,7 +18944,7 @@ function renderRoomMessage(m, key, animate) {
   div.innerHTML = `
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
-      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
+      <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m, true)}${roomBadgesHTML(m, m.uid, true)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
         : chatMessageBodyHTML(m)}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
@@ -19171,6 +19366,10 @@ let chatMediaPending = null; // {kind,targetId,target,mediaType,data,duration}
 let chatMediaRecorder = null, chatMediaStream = null;
 let chatMediaChunks = [], chatMediaRecStarted = 0, chatMediaRecTimer = null;
 let chatMediaBusy = false, chatMediaLastSentAt = 0;
+// v27i: generation token — cancel / tab switch / logout / a
+// newer pick invalidates every in-flight file/voice prepare,
+// so async work can never resurrect a cancelled sheet.
+let chatMediaGen = 0, chatMediaStarting = false;
 /* v27c receiver fix: iPhone MediaRecorder data URLs can carry
    codec params (audio/mp4;codecs="mp4a.40.2" or, worse,
    video/mp4;codecs=avc1...,mp4a.40.2 — the comma inside codecs
@@ -19367,10 +19566,8 @@ function openChatMediaSheet(kind) {
         .finally(() => { e.target.value = ""; });
     }));
   chatMediaSheet(kind).querySelectorAll("[data-media-pick]")
-    .forEach(btn => btn.addEventListener("click", async () => {
-      if (!(await chatMediaGuard(kind, t.target))) return;
-      startChatVoice(kind, t);
-    }));
+    .forEach(btn => btn.addEventListener("click", () =>
+      startChatVoice(kind, t)));
 }
 async function decodeChatPhoto(file) {
   /* iPhone photos are often HEIC with an empty/odd MIME type.
@@ -19455,6 +19652,7 @@ async function compressChatVideo(file, dur, onProgress) {
   const v = document.createElement("video");
   v.src = url; v.muted = true; v.playsInline = true;
   v.preload = "auto";
+  let captureStream = null;
   try {
     await new Promise((resolve, reject) => {
       v.onloadedmetadata = resolve;
@@ -19468,6 +19666,7 @@ async function compressChatVideo(file, dur, onProgress) {
     if (!canvas.captureStream) throw new Error("no-capture");
     const ctx = canvas.getContext("2d");
     const stream = canvas.captureStream(24);
+    captureStream = stream;
     try {
       const vs = v.captureStream ? v.captureStream() :
         (v.mozCaptureStream ? v.mozCaptureStream() : null);
@@ -19512,14 +19711,22 @@ async function compressChatVideo(file, dur, onProgress) {
     return blob;
   } finally {
     try { v.pause(); } catch (e) {}
+    if (captureStream) captureStream.getTracks()
+      .forEach(tr => { try { tr.stop(); } catch (e) {} });
     v.removeAttribute("src");
     URL.revokeObjectURL(url);
   }
 }
 async function handleChatMediaFile(kind, mediaType, file) {
   if (!file) return;
+  // v27i: capture generation + account + target up front;
+  // cancel/switch/logout/newer pick makes this stale.
+  const gen = ++chatMediaGen, actorUid = myUid;
   const t = chatMediaTarget(kind);
-  if (!t || !(await chatMediaGuard(kind, t.target))) return;
+  const stale = () => gen !== chatMediaGen || actorUid !== myUid ||
+    !chatMediaTarget(kind) || chatMediaTarget(kind).id !== t.id;
+  if (!t || !(await chatMediaGuard(kind, t.target)) || stale())
+    return;
   try {
     if (mediaType === "photo") {
       const type = String(file.type || "");
@@ -19528,6 +19735,7 @@ async function handleChatMediaFile(kind, mediaType, file) {
         return toast("Choose a photo 📷");
       toast("Preparing photo… 📷");
       const data = await compressChatPhoto(file);
+      if (stale()) return;
       setChatMediaPending(kind, t, "photo", data, 0);
     } else {
       if (!/^video\//.test(file.type || "") &&
@@ -19536,6 +19744,7 @@ async function handleChatMediaFile(kind, mediaType, file) {
       if (file.size > CHAT_MEDIA_CAPS.videoInputBytes)
         return toast("Video too big — choose a shorter video 🎬");
       const dur = await chatVideoDuration(file);
+      if (stale()) return;
       if (!isFinite(dur) || dur < 0.5)
         return toast("Could not read that video 🎬");
       if (dur > CHAT_MEDIA_CAPS.videoSec + 0.5)
@@ -19552,16 +19761,20 @@ async function handleChatMediaFile(kind, mediaType, file) {
         const pct = () => chatMediaSheet(kind) &&
           chatMediaSheet(kind).querySelector(".chat-media-shrink-pct");
         const blob = await compressChatVideo(file, dur, p => {
+          if (gen !== chatMediaGen) return;
           const el = pct(); if (el) el.textContent = p + "%";
         });
+        if (stale()) return;
         data = await readFileDataURL(blob);
       }
+      if (stale()) return;
       if (data.length > CHAT_MEDIA_CAPS.videoChars)
         return toast("Could not shrink that video enough — try a shorter one 🎬");
       setChatMediaPending(kind, t, "video", data,
         Math.max(1, Math.round(dur)));
     }
   } catch (e) {
+    if (gen !== chatMediaGen || actorUid !== myUid) return;
     hideChatMediaSheets();
     toast(mediaType === "photo"
       ? "Could not add photo. Try another image 📷"
@@ -19572,7 +19785,7 @@ function setChatMediaPending(kind, t, mediaType, data, duration) {
   data = chatMediaCleanData({ mediaType, mediaData: data,
     mediaDuration: duration }) || data;
   chatMediaPending = { kind, targetId: t.id, target: t.target,
-    mediaType, data, duration };
+    mediaType, data, duration, uid: myUid, gen: chatMediaGen };
   const preview = mediaType === "photo"
     ? `<img class="chat-media-preview-img" src="${data}" alt="Photo preview">`
     : mediaType === "voice"
@@ -19600,6 +19813,8 @@ function stopChatMediaStream() {
   chatMediaRecTimer = null;
 }
 function cancelChatMedia(silent) {
+  chatMediaGen++; // invalidate in-flight prepare/start/send
+  chatMediaStarting = false;
   if (chatMediaRecorder && chatMediaRecorder.state !== "inactive") {
     chatMediaRecorder.onstop = null;
     try { chatMediaRecorder.stop(); } catch (e) {}
@@ -19611,55 +19826,91 @@ function cancelChatMedia(silent) {
   if (!silent) { /* user tapped cancel: no toast needed */ }
 }
 async function startChatVoice(kind, t) {
-  t = t || chatMediaTarget(kind);
-  if (!t || !(await chatMediaGuard(kind, t.target))) return;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
-      typeof MediaRecorder === "undefined")
-    return toast("Voice note is not supported in this browser 🎤");
-  cancelChatMedia(true);
+  // v27i: starting guard is SYNCHRONOUS, before any await —
+  // a double tap can never open two microphones / leak the
+  // first stream's tracks.
+  if (chatMediaStarting || chatMediaRecorder) return;
+  chatMediaStarting = true;
+  const gen = ++chatMediaGen, actorUid = myUid;
+  const stale = () => gen !== chatMediaGen || actorUid !== myUid;
+  let stream = null;
   try {
-    chatMediaStream = await navigator.mediaDevices.getUserMedia(
-      { audio: true });
-  } catch (e) {
-    return toast("Microphone permission needed for voice note 🎤");
-  }
-  const mime = ["audio/mp4", "audio/x-m4a", "audio/webm;codecs=opus",
-    "audio/webm", "audio/ogg;codecs=opus"].find(m => {
-      try { return MediaRecorder.isTypeSupported(m); }
-      catch (e) { return false; }
-    }) || "";
-  chatMediaChunks = [];
-  try {
-    chatMediaRecorder = new MediaRecorder(chatMediaStream,
-      { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 24000 });
-  } catch (e) {
-    stopChatMediaStream();
-    return toast("Voice note is not supported in this browser 🎤");
-  }
-  chatMediaRecStarted = now();
-  chatMediaRecorder.ondataavailable = e => {
-    if (e.data && e.data.size) chatMediaChunks.push(e.data);
-  };
-  chatMediaRecorder.onstop = async () => {
-    const dur = Math.max(1, Math.round((now() - chatMediaRecStarted) / 1000));
-    const rawType = (chatMediaRecorder && chatMediaRecorder.mimeType) ||
-      mime || "audio/webm";
-    const type = rawType.split(";")[0].trim().toLowerCase()
-      .replace("audio/x-m4a", "audio/mp4")
-      .replace("audio/m4a", "audio/mp4");
-    const blob = new Blob(chatMediaChunks, { type });
-    chatMediaRecorder = null; chatMediaChunks = [];
-    stopChatMediaStream();
-    if (dur < 1 || !blob.size) return toast("Voice note too short 🎤");
+    t = t || chatMediaTarget(kind);
+    if (!t || !(await chatMediaGuard(kind, t.target)) || stale())
+      return;
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia ||
+        typeof MediaRecorder === "undefined")
+      return toast("Voice note is not supported in this browser 🎤");
+    chatMediaPending = null;
     try {
-      const data = await readFileDataURL(blob);
-      if (data.length > CHAT_MEDIA_CAPS.voiceChars)
-        return toast("Voice note too big — max 60 seconds 🎤");
-      setChatMediaPending(kind, t, "voice", data,
-        Math.min(CHAT_MEDIA_CAPS.voiceSec, dur));
-    } catch (e) { toast("Could not prepare voice note 🎤"); }
-  };
-  showChatMediaSheet(kind, `
+      stream = await navigator.mediaDevices.getUserMedia(
+        { audio: true });
+    } catch (e) {
+      if (!stale())
+        toast("Microphone permission needed for voice note 🎤");
+      return;
+    }
+    if (stale()) {
+      stream.getTracks().forEach(tr => {
+        try { tr.stop(); } catch (e) {} });
+      return;
+    }
+    chatMediaStream = stream;
+    const mime = ["audio/mp4", "audio/x-m4a",
+      "audio/webm;codecs=opus", "audio/webm",
+      "audio/ogg;codecs=opus"].find(m => {
+        try { return MediaRecorder.isTypeSupported(m); }
+        catch (e) { return false; }
+      }) || "";
+    const chunks = [];
+    chatMediaChunks = chunks;
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream,
+        { ...(mime ? { mimeType: mime } : {}),
+          audioBitsPerSecond: 24000 });
+    } catch (e) {
+      stopChatMediaStream();
+      return toast("Voice note is not supported in this browser 🎤");
+    }
+    chatMediaRecorder = recorder;
+    const startedAt = now();
+    chatMediaRecStarted = startedAt;
+    recorder.ondataavailable = e => {
+      if (e.data && e.data.size) chunks.push(e.data);
+    };
+    recorder.onstop = async () => {
+      const dur = Math.max(1,
+        Math.round((now() - startedAt) / 1000));
+      const rawType = recorder.mimeType || mime || "audio/webm";
+      const type = rawType.split(";")[0].trim().toLowerCase()
+        .replace("audio/x-m4a", "audio/mp4")
+        .replace("audio/m4a", "audio/mp4");
+      const blob = new Blob(chunks, { type });
+      if (chatMediaRecorder === recorder) chatMediaRecorder = null;
+      if (chatMediaChunks === chunks) chatMediaChunks = [];
+      stream.getTracks().forEach(tr => {
+        try { tr.stop(); } catch (e) {} });
+      if (chatMediaStream === stream) chatMediaStream = null;
+      if (chatMediaRecTimer) clearInterval(chatMediaRecTimer);
+      chatMediaRecTimer = null;
+      if (stale()) return; // cancelled while stopping/reading
+      if (!blob.size) return toast("Voice note too short 🎤");
+      try {
+        const data = await readFileDataURL(blob);
+        if (stale()) return;
+        if (data.length > CHAT_MEDIA_CAPS.voiceChars)
+          return toast("Voice note too big — max 60 seconds 🎤");
+        if (!chatMediaTarget(kind) ||
+            chatMediaTarget(kind).id !== t.id) return;
+        setChatMediaPending(kind, t, "voice", data,
+          Math.min(CHAT_MEDIA_CAPS.voiceSec, dur));
+      } catch (e) {
+        if (!stale()) toast("Could not prepare voice note 🎤");
+      }
+    };
+    showChatMediaSheet(kind, `
     <div class="chat-media-recording">
       <span class="chat-media-rec-dot" aria-hidden="true"></span>
       <b>Recording… <span class="chat-media-rec-time">0:00</span></b>
@@ -19667,83 +19918,126 @@ async function startChatVoice(kind, t) {
       <button type="button" class="chat-media-cancel">Cancel</button>
       <button type="button" class="chat-media-stop">Stop ✓</button>
     </div>`);
-  const sheet = chatMediaSheet(kind);
-  sheet.querySelector(".chat-media-cancel")
-    .addEventListener("click", () => cancelChatMedia());
-  sheet.querySelector(".chat-media-stop").addEventListener("click", () => {
-    if (chatMediaRecorder && chatMediaRecorder.state !== "inactive")
-      chatMediaRecorder.stop();
-  });
-  chatMediaRecTimer = setInterval(() => {
-    const sec = Math.floor((now() - chatMediaRecStarted) / 1000);
-    const el = sheet.querySelector(".chat-media-rec-time");
-    if (el) el.textContent = fmtMediaDur(sec);
-    if (sec >= CHAT_MEDIA_CAPS.voiceSec &&
-        chatMediaRecorder && chatMediaRecorder.state !== "inactive")
-      chatMediaRecorder.stop();
-  }, 250);
-  chatMediaRecorder.start(250);
+    const sheet = chatMediaSheet(kind);
+    sheet.querySelector(".chat-media-cancel")
+      .addEventListener("click", () => cancelChatMedia());
+    sheet.querySelector(".chat-media-stop")
+      .addEventListener("click", () => {
+        if (recorder.state !== "inactive") recorder.stop();
+      });
+    chatMediaRecTimer = setInterval(() => {
+      if (stale()) { clearInterval(chatMediaRecTimer); return; }
+      const sec = Math.floor((now() - startedAt) / 1000);
+      const el = sheet.querySelector(".chat-media-rec-time");
+      if (el) el.textContent = fmtMediaDur(sec);
+      if (sec >= CHAT_MEDIA_CAPS.voiceSec &&
+          recorder.state !== "inactive")
+        recorder.stop();
+    }, 250);
+    recorder.start(250);
+  } finally {
+    if (gen === chatMediaGen) chatMediaStarting = false;
+  }
 }
 async function sendChatMedia() {
   const p = chatMediaPending;
   if (!p || chatMediaBusy) return;
   if (now() - chatMediaLastSentAt < 5000)
     return toast("Wait a few seconds before next media 💬");
-  if (!(await chatMediaGuard(p.kind, p.target))) return;
-  const input = $(p.kind + "-input");
-  const caption = input ? input.value.trim().slice(0, 500) : "";
-  if (caption.startsWith("/"))
-    return toast("Caption cannot start with / — remove it or send as command");
-  const text = caption || CHAT_MEDIA_LABEL[p.mediaType];
-  const senderUid = myUid;
-  const base = { uid: myUid, username: me.username, avatar: me.avatar,
-    color: me.color, role: me.role || "",
-    equippedFrame: me.equippedFrame || "",
-    emailVerified: !!me.emailVerified, ...vipSnapshot(me),
-    text, mediaType: p.mediaType, mediaData: p.data,
-    ...(p.duration ? { mediaDuration: p.duration } : {}), ts: now() };
+  // v27i: busy + caption + account + target + sender snapshot
+  // are captured SYNCHRONOUSLY, before any await. A double
+  // tap cannot duplicate, and text typed / a chat switched
+  // during the guard can never leak into this send or be
+  // wiped by it afterwards.
   chatMediaBusy = true;
+  const senderUid = myUid, gen = chatMediaGen;
+  const input = $(p.kind + "-input");
+  const rawCaption = input ? input.value : "";
+  const caption = rawCaption.trim().slice(0, 500);
+  const sender = { username: me && me.username,
+    avatar: me && me.avatar, color: me && me.color,
+    role: (me && me.role) || "",
+    equippedFrame: (me && me.equippedFrame) || "",
+    emailVerified: !!(me && me.emailVerified),
+    xp: Number(me && me.xp) || 0,
+    cycle: me && me.cycle, vip: vipSnapshot(me) };
   const sendBtn = chatMediaSheet(p.kind) &&
     chatMediaSheet(p.kind).querySelector(".chat-media-send");
-  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Sending…"; }
+  if (sendBtn) {
+    sendBtn.disabled = true; sendBtn.textContent = "Sending…";
+  }
+  const fail = (msg) => {
+    chatMediaBusy = false;
+    if (sendBtn && chatMediaPending === p) {
+      sendBtn.disabled = false; sendBtn.textContent = "Send ➤";
+    }
+    if (msg) toast(msg);
+  };
   try {
+    if (p.uid && p.uid !== senderUid)
+      return fail("Account changed — media not sent 💬");
+    if (caption.startsWith("/"))
+      return fail("Caption cannot start with / — remove it or send as command");
+    if (!(await chatMediaGuard(p.kind, p.target)))
+      return fail("");
+    // Recheck pending identity after the await: cancel, a
+    // newer pick, a tab/account switch all abort this send.
+    if (chatMediaPending !== p || gen !== chatMediaGen ||
+        senderUid !== myUid)
+      return fail("");
+    const text = caption || CHAT_MEDIA_LABEL[p.mediaType];
+    const base = { uid: senderUid, username: sender.username,
+      avatar: sender.avatar, color: sender.color,
+      role: sender.role, equippedFrame: sender.equippedFrame,
+      emailVerified: sender.emailVerified, ...sender.vip,
+      text, mediaType: p.mediaType, mediaData: p.data,
+      ...(p.duration ? { mediaDuration: p.duration } : {}),
+      ts: now() };
     if (p.kind === "room") {
       await db.ref("rooms/" + p.target.id + "/messages").push({
-        ...base, level: levelFromXP(me.xp),
-        cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0 });
+        ...base, level: levelFromXP(sender.xp),
+        cyclePoints: isSellerRole(sender.role)
+          ? cyclePointsOf(sender.cycle) : 0 });
       if (caption) notifyMentions(caption,
-        { roomId: p.target.id, roomName: p.target.name }).catch(() => {});
+        { roomId: p.target.id,
+          roomName: p.target.name }).catch(() => {});
       recordRewardActivity("message", 0, { uid: senderUid });
-      addXP(5, p.target.id);
+      if (senderUid === myUid) addXP(5, p.target.id);
     } else {
-      await db.ref("pm/" + pmKey(myUid, p.target.uid) + "/messages")
-        .push(base);
-      const last = caption ? CHAT_MEDIA_LABEL[p.mediaType] + ": " + caption
+      await db.ref("pm/" + pmKey(senderUid, p.target.uid) +
+        "/messages").push(base);
+      const last = caption
+        ? CHAT_MEDIA_LABEL[p.mediaType] + ": " + caption
         : CHAT_MEDIA_LABEL[p.mediaType];
-      db.ref("pmThreads/" + myUid + "/" + p.target.uid).set({
+      db.ref("pmThreads/" + senderUid + "/" + p.target.uid).set({
         username: p.target.username, avatar: p.target.avatar,
         color: p.target.color, role: p.target.role || "",
         last: "You: " + last, ts: now() }).catch(() => {});
-      db.ref("pmThreads/" + p.target.uid + "/" + myUid).set({
-        username: me.username, avatar: me.avatar, color: me.color,
-        role: me.role || "", emailVerified: !!me.emailVerified,
+      db.ref("pmThreads/" + p.target.uid + "/" + senderUid).set({
+        username: sender.username, avatar: sender.avatar,
+        color: sender.color, role: sender.role,
+        emailVerified: sender.emailVerified,
         last, ts: now() }).catch(() => {});
       if (now() - (pmNotifyAt[p.target.uid] || 0) > 5 * 60 * 1000) {
         pmNotifyAt[p.target.uid] = now();
         notifyUser(p.target.uid, "💬", "New message",
-          me.username + ": " + last.slice(0, 80), "pm");
+          sender.username + ": " + last.slice(0, 80), "pm",
+          { fromUid: senderUid, fromName: sender.username });
       }
       recordRewardActivity("message", 0, { uid: senderUid });
-      addXP(2);
+      if (senderUid === myUid) addXP(2);
     }
   } catch (e) {
-    chatMediaBusy = false;
-    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send ➤"; }
-    return toast("Could not send media — check connection and try again 💬");
+    return fail(gen === chatMediaGen && senderUid === myUid
+      ? "Could not send media — check connection and try again 💬"
+      : "");
   }
   chatMediaBusy = false;
   chatMediaLastSentAt = now();
-  if (input && caption) input.value = "";
+  if (gen !== chatMediaGen || senderUid !== myUid) return;
+  // Clear only the exact caption that was sent.
+  if (input && caption && input.value === rawCaption)
+    input.value = "";
   cancelChatMedia(true);
   toast(CHAT_MEDIA_LABEL[p.mediaType] + " sent ✓");
 }
@@ -19774,10 +20068,8 @@ function bindChatMediaUI() {
     if (mic) mic.addEventListener("click", () => startChatVoice(kind));
   });
   const lightbox = $("chat-photo-lightbox");
-  if (lightbox) lightbox.addEventListener("click", () => {
-    lightbox.classList.add("hidden");
-    $("chat-photo-full").removeAttribute("src");
-  });
+  if (lightbox) lightbox.addEventListener("click",
+    closeChatPhotoLightbox);
 }
 
 /* ---------------- Gifts + premium animation ----------------
@@ -19802,7 +20094,15 @@ const PREMIUM_GIFT_SOUNDS = {
 };
 let premiumGiftSoundAt = 0;
 function isPremiumGiftSound(gift) {
-  return !!(gift && (gift.premium || PREMIUM_GIFT_SOUNDS[gift.id]));
+  // v27i premium sound only: the premium flag decides, a
+  // built-in sound name alone never makes a normal gift sing.
+  return !!(gift && gift.premium === true);
+}
+const PREMIUM_GIFT_ANIMS = ["bounce", "drive", "flame", "fly",
+  "rise", "roar", "sail", "shine"];
+function premiumGiftAnim(gift) {
+  return gift && PREMIUM_GIFT_ANIMS.includes(gift.anim)
+    ? gift.anim : "bounce";
 }
 function playPremiumGiftSound(gift, fromTap) {
   if (!isPremiumGiftSound(gift) || hcPrefs.giftSound === false)
@@ -19903,13 +20203,14 @@ function playPremiumGiftSound(gift, fromTap) {
 }
 function showPremiumGift(gift, fromName, toName) {
   const overlay = $("premium-gift-overlay");
-  if (!overlay || !gift) return;
+  // v27i: full-screen overlay is premium only — a normal
+  // gift (incl. First Gift Crown) never takes the screen.
+  if (!overlay || !gift || gift.premium !== true) return;
   const emojiEl = $("premium-gift-emoji");
   if (giftImageOf(gift)) emojiEl.innerHTML = giftImgHTML(gift, "premium-gift-img");
   else emojiEl.textContent = gift.emoji || "🎁";
   emojiEl.className = "premium-gift-emoji anim-" +
-    (["fly", "drive", "sail", "bounce"].includes(gift.anim)
-      ? gift.anim : "bounce") + giftArtClass(gift);
+    premiumGiftAnim(gift) + giftArtClass(gift);
   $("premium-gift-caption").textContent =
     (fromName || "Someone") + " sent " + (gift.name || "a premium gift") +
     (toName ? " to " + toName : " to the room") + "! 💎";
@@ -19933,7 +20234,7 @@ function hidePremiumGift() {
 // replay on open must not animate old premium gifts).
 function maybeAnimatePremium(m, key, freshAfter) {
   if (!m || !["premiumGift", "giftShower", "giftPrivate"].includes(m.type) ||
-      !m.premiumGift) return;
+      !m.premiumGift || m.premiumGift.premium !== true) return;
   if (key && premiumSeen[key]) return;
   if (key) premiumSeen[key] = true;
   if ((Number(m.ts) || 0) < (freshAfter || 0)) return;
@@ -20017,6 +20318,10 @@ async function showerRecipients(room) {
   const out = [];
   for (const uid of Object.keys(presence || {})) {
     if (uid === myUid || banned[uid] || blockedByMe(uid)) continue;
+    // v27i: app-closed grace users stay shown, but a shower
+    // only goes to people actually connected now.
+    if (!roomPresenceLive(presence[uid]) ||
+        (presence[uid] && presence[uid].disconnectedAt)) continue;
     const u = presence[uid] || {};
     // Reverse block + account ban check from profile when known.
     const prof = allUsers[uid];
@@ -20122,7 +20427,7 @@ function openGiftDetail(gift) {
   const reward = giftReward(gift.price, true);
   const tier = giftDetailTier(gift);
   const sent = giftSentCount(gift);
-  const anim = "premium-anim anim-" + esc(gift.anim || "bounce");
+  const anim = "premium-anim anim-" + premiumGiftAnim(gift);
   const showerCmd = "/gift all " + gift.name;
   const privateCmd = "/gift username " + gift.name;
   $("gift-detail-body").innerHTML =
@@ -20183,8 +20488,14 @@ function openGiftDetail(gift) {
        Private gift also works in private chat.</p>`;
   const soundBtn = $("gift-detail-body")
     .querySelector("[data-gift-sound]");
-  if (soundBtn) soundBtn.addEventListener("click", () =>
-    playPremiumGiftSound(gift, true));
+  if (soundBtn) soundBtn.addEventListener("click", () => {
+    if (hcPrefs.giftSound === false) {
+      toast("🔇 Premium gift sounds are off in Settings 🔊");
+      return;
+    }
+    if (!playPremiumGiftSound(gift, true))
+      toast("🔊 Sound could not play — tap Hear again.");
+  });
   $("gift-detail-body").querySelectorAll("[data-gift-copy]")
     .forEach(btn => btn.addEventListener("click", async () => {
       const cmd = btn.getAttribute("data-gift-copy") || "";
@@ -20356,14 +20667,21 @@ async function processPendingGiftRewards() {
       if (!credited) continue;
       const fx = await claimLedgerKey(actorUid, entry.id + "_fx",
         { amount: 0, xp: 0 }).catch(() => "pending");
+      // v27i: queue entry survives until fx is done — a
+      // pending claim or failed award must not lose the
+      // receiver +1 count (retry/takeover completes it).
+      let fxDone = fx === "done";
       if (fx === "claimed") {
         await db.ref("users/" + actorUid + "/giftsReceived")
           .transaction(v => (v || 0) + 1).catch(() => {});
         await db.ref("users/" + actorUid + "/giftsReceivedValue")
           .transaction(v => (v || 0) + entry.gift.price)
           .catch(() => {});
-        await awardCycleTask(actorUid, "giftsReceivedCount", 1);
-        await finishLedgerKey(actorUid, entry.id + "_fx");
+        if (await awardCycleTask(actorUid,
+            "giftsReceivedCount", 1)) {
+          await finishLedgerKey(actorUid, entry.id + "_fx");
+          fxDone = true;
+        }
       }
       if (actorUid !== myUid) return done;
       const logged = await writeUserLogOnce(actorUid, "giftLog", entry.id, {
@@ -20375,7 +20693,7 @@ async function processPendingGiftRewards() {
           shower: entry.kind === "shower", ts: entry.ts || now() });
       const notified = await notifyGiftOnce(actorUid, entry, reward);
       if (actorUid !== myUid) return done;
-      if (logged && notified) {
+      if (logged && notified && fxDone) {
         await db.ref("users/" + actorUid + "/pendingGiftRewards/" +
           entry.id).remove().catch(() => {});
         done++;
@@ -20581,13 +20899,16 @@ async function executeGiftCommandInner(plan) {
       }
       const fx = await claimLedgerKey(r.uid, plan.id + "_fx",
         { amount: 0, xp: 0 }).catch(() => "pending");
+      let fxDone = fx === "done";
       if (fx === "claimed") {
         await db.ref("users/" + r.uid + "/giftsReceived")
           .transaction(v => (v || 0) + 1).catch(() => {});
         await db.ref("users/" + r.uid + "/giftsReceivedValue")
           .transaction(v => (v || 0) + gift.price).catch(() => {});
-        await awardCycleTask(r.uid, "giftsReceivedCount", 1);
-        await finishLedgerKey(r.uid, plan.id + "_fx");
+        if (await awardCycleTask(r.uid, "giftsReceivedCount", 1)) {
+          await finishLedgerKey(r.uid, plan.id + "_fx");
+          fxDone = true;
+        }
       }
       const logged = await writeUserLogOnce(r.uid, "giftLog", plan.id, {
           fromUid: giftActorUid,
@@ -20598,7 +20919,7 @@ async function executeGiftCommandInner(plan) {
           premium: !!gift.premium, shower: plan.kind === "shower",
           ts: now() });
       const notified = await notifyGiftOnce(r.uid, plan, reward);
-      if (!logged || !notified) {
+      if (!logged || !notified || !fxDone) {
         const q = await queuePendingGiftReward(r.uid, plan, reward);
         if (q) pendingRewards++; else giftQueueFailed++;
       } else {
@@ -20639,9 +20960,13 @@ async function executeGiftCommandInner(plan) {
       recordGiftSentValue(total, giftActorUid); // v25j explicit
       // v25h Rewards: shower = 1 gift action, value = total.
       recordRewardActivity("gift", total, { uid: giftActorUid });
-      awardCycleTask(giftActorUid, "giftsSentCount", n);
-      if (gift.premium)
-        awardCycleTask(giftActorUid, "premiumSentCount", n);
+      // v27i: await sender awards (shower +N) before the
+      // sfx ledger key is finished below.
+      const sentAwarded = await awardCycleTask(giftActorUid,
+        "giftsSentCount", n);
+      const premiumAwarded = gift.premium
+        ? await awardCycleTask(giftActorUid, "premiumSentCount", n)
+        : true;
       db.ref("giftStats/" + gift.id + "/sentCount")
         .transaction(v => (Number(v) || 0) + n).catch(() => {});
       if (plan.roomId)
@@ -20654,7 +20979,10 @@ async function executeGiftCommandInner(plan) {
           role: giftActor.role,
           uplineUid: (me && giftActorUid === myUid &&
             me.uplineUid) || giftActor.uplineUid || "" });
-      await finishLedgerKey(giftActorUid, plan.id + "_sfx");
+      // Only finish when awards landed; otherwise the claim
+      // stays pending for takeover instead of faking done.
+      if (sentAwarded && premiumAwarded)
+        await finishLedgerKey(giftActorUid, plan.id + "_sfx");
     }
     await creditUserOnce(giftActorUid, 0, reward.senderXP,
       plan.id + "_senderxp", null);
@@ -20662,7 +20990,7 @@ async function executeGiftCommandInner(plan) {
       me.xp = (Number(me.xp) || 0); // listener refreshes XP
     const anim = { id: gift.id, emoji: gift.emoji, name: gift.name,
       price: gift.price, premium: !!gift.premium,
-      anim: gift.anim || "bounce",
+      anim: premiumGiftAnim(gift),
       ...(gift.image ? { image: gift.image } : {}) };
     const senderLevel = levelFromXP(giftActor.xp);
     if (plan.kind === "shower") {
@@ -21079,7 +21407,7 @@ function renderFriends() {
     const ids = Object.keys(reqs).filter(uid => !blockedByMe(uid));
     $("requests-list").innerHTML = ids.length ? ids.map(uid => `
       <div class="card-row">
-        ${avatarHTML(reqs[uid])}
+        ${avatarHTML({ ...reqs[uid], uid })}
         <span class="card-info">
           <span class="card-name">${userNameHTML(reqs[uid])}${roleBadge(reqs[uid].role)}${verifiedBadge(reqs[uid])}</span>
           <span class="card-sub">wants to be your friend</span>
@@ -21103,7 +21431,8 @@ function renderFriends() {
     allUsers = snap.exists() ? snap.val() : {};
     const friendIds = Object.keys(me.friends || {});
     $("friends-list").innerHTML = friendIds.length ? friendIds.map(uid => {
-      const u = allUsers[uid] || { username: "…", avatar: "😀" };
+      const u = { ...(allUsers[uid] ||
+        { username: "…", avatar: "😀" }), uid };
       return `<button class="card-row" data-pm="${uid}">
         ${avatarHTML(u)}
         <span class="card-info">
@@ -21126,7 +21455,7 @@ function renderFriends() {
       .sort((a, b) => (threads[b].ts || 0) - (threads[a].ts || 0));
     $("pm-threads").innerHTML = ids.length ? ids.map(uid => `
       <button class="card-row pm-thread-row" data-pm="${uid}">
-        ${avatarHTML(threads[uid])}
+        ${avatarHTML({ ...threads[uid], uid })}
         <span class="card-info pm-thread-info">
           <span class="card-name pm-thread-name">${userNameHTML(threads[uid])}${roleBadge(threads[uid].role)}${verifiedBadge(threads[uid])}</span>
           <span class="card-sub pm-thread-preview">${esc(threads[uid].last || "")}</span>
@@ -21955,6 +22284,18 @@ function profileAchievementsHTML(u) {
   return `<div class="profile-achievements">${chips.map(c =>
     `<span class="achievement-chip">${esc(c)}</span>`).join("")}</div>`;
 }
+// v27i Mentor upline privacy: a Mentor's upline (their HMT)
+// is not shown publicly / to normal users — only the Mentor
+// themself, that upline, Owner and Staff see it. Other
+// sellers' upline display is unchanged. (UI hide only: the
+// users node is still readable by signed-in users until the
+// privacy-split decision — see audit.)
+function canSeeUpline(u, isOwn) {
+  if (!u || u.role !== "mentor") return true;
+  if (isOwn || (u.uid && u.uid === myUid)) return true;
+  if (u.uplineUid && u.uplineUid === myUid) return true;
+  return !!(me && ["founder", "staff"].includes(me.role));
+}
 function profileHeroHTML(u, isOwn) {
   const lvl = levelFromXP(u.xp);
   const xp = Number(u.xp) || 0;
@@ -21977,7 +22318,7 @@ function profileHeroHTML(u, isOwn) {
         ${isOwn ? `<label class="avatar-camera" for="avatar-photo-input" aria-label="Change profile photo">📷</label>` : ""}
       </div>
       <div class="profile-name">${roomIdNameHTML(u.username || "—", u.role, u.uid, !!u.emailVerified, cyclePointsOf(u.cycle), u)}${roleBadge(u.role, true)}${verifiedBadge(u, true)}${vipBadge(u, true)}${tierBadgeHTML(u)}</div>
-      <div class="profile-role-title">${esc(roleTitle)}${u.uplineName ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
+      <div class="profile-role-title">${esc(roleTitle)}${u.uplineName && canSeeUpline(u, isOwn) ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
       ${u.status ? `<div class="profile-status-line">${esc(u.status)}</div>` : ""}
       <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
       <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
@@ -23362,6 +23703,7 @@ function closePhotoCrop() {
 }
 async function handleProfilePhoto(kind, file) {
   if (!file || !me) return;
+  const actorUid = myUid; // v27i capture before decode await
   if (!/^image\//.test(file.type || "") &&
       !/\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(file.name || "")) {
     toast("Please choose an image 📷");
@@ -23369,8 +23711,13 @@ async function handleProfilePhoto(kind, file) {
   }
   try {
     const img = await decodeChatPhoto(file);
+    if (actorUid !== myUid) {
+      if (img && img.close) img.close();
+      return;
+    }
     closePhotoCrop();
-    photoCrop = { kind, img, mode: "fill", zoom: 1, x: 0, y: 0,
+    photoCrop = { kind, img, uid: actorUid, mode: "fill",
+      zoom: 1, x: 0, y: 0,
       stageW: 640, stageH: 640, pointers: new Map(), pinch: 0 };
     const canvas = $("photo-crop-canvas");
     canvas.width = kind === "cover" ? 960 : 640;
@@ -23385,11 +23732,16 @@ async function handleProfilePhoto(kind, file) {
     $("photo-crop-modal").classList.remove("hidden");
     renderPhotoCrop();
   } catch (e) {
-    toast("Could not open that photo. Try another image 📷");
+    if (actorUid === myUid)
+      toast("Could not open that photo. Try another image 📷");
   }
 }
+let photoCropSaving = false;
 async function savePhotoCrop() {
-  if (!photoCrop || !me) return;
+  if (!photoCrop || !me || photoCropSaving) return;
+  const actorUid = photoCrop.uid || myUid;
+  if (actorUid !== myUid) { closePhotoCrop(); return; }
+  photoCropSaving = true;
   const btn = $("photo-crop-save");
   btn.disabled = true; btn.textContent = "Saving…";
   try {
@@ -23409,12 +23761,13 @@ async function savePhotoCrop() {
       W = Math.round(W * 0.8);
     }
     const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
-    await db.ref("users/" + myUid).update({ [field]: data });
+    await db.ref("users/" + actorUid).update({ [field]: data });
+    if (actorUid !== myUid) return; // saved for actor only
     me[field] = data;
-    allUsers[myUid] = allUsers[myUid] || {};
-    allUsers[myUid][field] = data;
+    allUsers[actorUid] = allUsers[actorUid] || {};
+    allUsers[actorUid][field] = data;
     if (field === "avatarPhoto") {
-      applyAvatarPhoto(myUid, data);
+      applyAvatarPhoto(actorUid, data);
       chatTabs.filter(t => t.kind === "room")
         .forEach(t => joinRoomPresence(t.room, true));
     }
@@ -23424,8 +23777,10 @@ async function savePhotoCrop() {
     renderProfile();
     renderMenuUser();
   } catch (e) {
-    toast("Could not save photo. Check connection and try again.");
+    if (actorUid === myUid)
+      toast("Could not save photo. Check connection and try again.");
   } finally {
+    photoCropSaving = false;
     btn.disabled = false; btn.textContent = "Use this photo ✓";
   }
 }
@@ -23498,17 +23853,21 @@ function bindPhotoCrop() {
   $("photo-crop-save").addEventListener("click", savePhotoCrop);
 }
 async function removeProfilePhoto(kind) {
+  const actorUid = myUid; // v27i capture before await
+  if (!actorUid) return;
   const field = kind === "cover" ? "coverPhoto" : "avatarPhoto";
   try {
-    await db.ref("users/" + myUid).update({ [field]: null });
+    await db.ref("users/" + actorUid).update({ [field]: null });
+    if (actorUid !== myUid) return; // removed for actor only
     me[field] = null;
-    allUsers[myUid] = allUsers[myUid] || {}; allUsers[myUid][field] = null;
-    if (field === "avatarPhoto") applyAvatarPhoto(myUid, "");
+    allUsers[actorUid] = allUsers[actorUid] || {};
+    allUsers[actorUid][field] = null;
+    if (field === "avatarPhoto") applyAvatarPhoto(actorUid, "");
     toast("Photo removed ✓");
     renderProfile();
     renderMenuUser();
   } catch (e) {
-    toast("Could not remove photo.");
+    if (actorUid === myUid) toast("Could not remove photo.");
   }
 }
 function bindProfileTabs(attr, prefix) {
@@ -24686,12 +25045,12 @@ function openGames() {
     note.classList.add("hidden");
   }
   renderGameSelections();
-  renderBotGames();
+  $("games-modal").classList.remove("hidden");
+  renderBotGames(true);
   const running = botGame && botGame.phase !== "finished"
     ? botUiType(botGame.type) : null;
   selectGameTab(running && enabled.includes(running)
     ? running : (enabled[0] || "lowcard"));
-  $("games-modal").classList.remove("hidden");
 }
 async function announceGame(roomId, text) {
   await db.ref("rooms/" + roomId + "/messages").push({
@@ -24858,7 +25217,7 @@ async function playGameInner(game, animate, outcomeFn) {
     if (outcomeRecorded) await animate(outcome);
     // v24w: cycle/trail/games-played only after outcome is
     // known, so an interrupted refunded bet cannot farm them.
-    awardCycleTask(soloUid, "gamesCount", 1);
+    await awardCycleTask(soloUid, "gamesCount", 1);
     if (soloUid === myUid) {
       recordGamePlayed(game);
       if (outcome.payout > bet)
@@ -29659,7 +30018,7 @@ function maybeCountRewardFinishedGame(game, roomId) {
       { amount: 0, xp: 0 })
     .then(async (claim) => {
       if (claim !== "claimed") return;
-      awardCycleTask(fxUid, "gamesCount", 1);
+      if (!await awardCycleTask(fxUid, "gamesCount", 1)) return;
       if (fxUid === myUid) recordGamePlayed(fxType);
       await payTrailCommission(bet, "placed a game bet",
         fxActor).catch(() => {});
@@ -30414,7 +30773,23 @@ async function cardGameAction(action, payload) {
   }
 }
 
-function renderBotGames() {
+let botGamesRenderSig = "";
+function renderBotGames(force) {
+  // v27i: no rebuild while the games modal is closed, and
+  // no identical rebuild while it is open (countdown second
+  // is part of the signature, so timers still tick).
+  const gamesModal = $("games-modal");
+  if (!force && gamesModal &&
+      gamesModal.classList.contains("hidden")) return;
+  const phaseEnds = botGame && Number(botGame.phaseEndsAt) || 0;
+  const sig = [botGameRoomId || "", myUid || "",
+    botBusy ? 1 : 0, gameBusy ? 1 : 0,
+    typeof pattiBet !== "undefined" ? pattiBet : "",
+    me ? Number(me.credits) || 0 : 0,
+    phaseEnds > now() ? Math.ceil((phaseEnds - now()) / 1000) : 0,
+    JSON.stringify(botGame || null)].join("|");
+  if (!force && sig === botGamesRenderSig) return;
+  botGamesRenderSig = sig;
   const lowStatus = $("lowcard-status");
   const cricketStatus = $("cricketbot-status");
   const ludoStatus = $("ludo-status");
