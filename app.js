@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26u";
+const HC_VERSION = "v26x";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -207,6 +207,16 @@ function validGiftImage(img) {
     return img;
   return "";
 }
+/* v26x premium gift real art: built-in cinematic pictures for
+   the five premium gifts (own generated art, gifts/*.webp).
+   An Owner/Staff uploaded picture still wins over built-in art. */
+const PREMIUM_GIFT_ART = {
+  helicopter: "gifts/helicopter.webp",
+  plane: "gifts/plane.webp",
+  supercar: "gifts/supercar.webp",
+  yacht: "gifts/yacht.webp",
+  "private-jet": "gifts/private-jet.webp"
+};
 function giftImageOf(gift) {
   if (!gift) return "";
   const own = validGiftImage(gift.image);
@@ -214,12 +224,18 @@ function giftImageOf(gift) {
   // Chat snapshot may predate the picture; look it up live.
   const live = gift.id && typeof giftById === "function"
     ? giftById(gift.id) : null;
-  return live ? validGiftImage(live.image) : "";
+  const liveImg = live ? validGiftImage(live.image) : "";
+  if (liveImg) return liveImg;
+  return PREMIUM_GIFT_ART[gift.id] || "";
+}
+function giftArtClass(gift) {
+  return gift && PREMIUM_GIFT_ART[gift.id]
+    ? " gift-real-art gift-art-" + gift.id : "";
 }
 function giftImgHTML(gift, cls) {
   const img = giftImageOf(gift);
   if (!img) return "";
-  return `<img class="${cls}" src="${esc(img)}" alt="${esc((gift && gift.name) || "Gift")}" loading="lazy">`;
+  return `<img class="${cls}${giftArtClass(gift)}" src="${esc(img)}" alt="${esc((gift && gift.name) || "Gift")}" loading="lazy">`;
 }
 const DEFAULT_GIFTS = [
   { id: "rose",    emoji: "🌹", name: "Rose",    price: 10, popular: true },
@@ -18591,7 +18607,7 @@ function renderRoomMessage(m, key, animate) {
 function roomRulesHTML() {
   const giftRows = storeGifts().map(g =>
     `<div class="room-cmd-row"><code>/gift all ${esc(g.name)}</code>` +
-    `<span>${g.image ? giftImgHTML(g, "gift-cmd-thumb") : esc(g.emoji)} 🪙 ${fmtCredits(g.price)} / person</span></div>`).join("");
+    `<span>${giftImageOf(g) ? giftImgHTML(g, "gift-cmd-thumb") : esc(g.emoji)} 🪙 ${fmtCredits(g.price)} / person</span></div>`).join("");
   return `<div class="room-rules-text">
     <p><b>Room rules:</b> 18+ only · be kind · no spam, scams,
     harassment or private info.
@@ -19514,6 +19530,12 @@ function bindChatMediaUI() {
       e.target.closest("#room-attach-btn,#pm-attach-btn");
     if (!attach) return;
     e.preventDefault();
+    /* v26v ROOT CAUSE of dead clip: the outside-tap handler
+       registered later in init() called closeChatPanels() on
+       this same click (clip + media sheet were not in its
+       exclusion list), so the sheet opened and closed in one
+       tap. Stop the click here AND exclude below. */
+    e.stopPropagation();
     const kind = attach.id === "room-attach-btn" ? "room" : "pm";
     const sheet = chatMediaSheet(kind);
     if (sheet && !sheet.classList.contains("hidden") &&
@@ -19544,7 +19566,7 @@ function showPremiumGift(gift, fromName, toName) {
   else emojiEl.textContent = gift.emoji || "🎁";
   emojiEl.className = "premium-gift-emoji anim-" +
     (["fly", "drive", "sail", "bounce"].includes(gift.anim)
-      ? gift.anim : "bounce");
+      ? gift.anim : "bounce") + giftArtClass(gift);
   $("premium-gift-caption").textContent =
     (fromName || "Someone") + " sent " + (gift.name || "a premium gift") +
     (toName ? " to " + toName : " to the room") + "! 💎";
@@ -19710,11 +19732,12 @@ function openGiftConfirm(plan) {
   pendingGiftCommand = plan;
   const gift = plan.gift, n = plan.recipients.length;
   const total = gift.price * n;
+  const reward = giftReward(gift.price, true);
   plan.balanceBefore = Number(me.credits) || 0;
   $("gift-title").textContent = plan.kind === "shower"
     ? "🎁 Gift shower" : "🎁 Private gift";
   $("gift-confirm-body").innerHTML =
-    `<div class="gift-confirm-hero">${gift.image
+    `<div class="gift-confirm-hero">${giftImageOf(gift)
       ? giftImgHTML(gift, "gift-confirm-img") : esc(gift.emoji)}</div>
      <p class="gift-confirm-main">${esc(gift.emoji)} <b>${esc(gift.name)}</b>
      ${plan.kind === "shower"
@@ -19722,6 +19745,9 @@ function openGiftConfirm(plan) {
        : "to <b>@" + esc(plan.recipients[0].username) + "</b>"}</p>
      <div class="gift-confirm-rows">
        <div><span>People</span><b>${n}</b></div>
+       <div><span>${plan.kind === "shower" ? "Each receiver gets" : "Receiver gets"}</span>
+         <b>🪙 ${fmtCredits(reward.coins)} + ${reward.receiverXP} XP</b></div>
+       <div><span>You get</span><b>${reward.senderXP} XP</b></div>
        <div class="gift-confirm-total"><span>You pay total</span>
          <b>🪙 ${fmtCredits(total)}</b></div>
        <div><span>Your balance</span><b>${myCreditsLabel()}</b></div>
@@ -19734,6 +19760,90 @@ function openGiftConfirm(plan) {
   btn.disabled = (me.credits || 0) < total;
   btn.textContent = "Send · 🪙 " + fmtCredits(total);
   $("gift-modal").classList.remove("hidden");
+}
+/* v26w gift detail: HeyChum Night Bazaar stall stage.
+   Big animated gift under lantern lights, price ribbon,
+   receiver/sender reward cards, shower example and tap-to-copy
+   command tickets. Amounts only, no house percentage. */
+function giftDetailTier(gift) {
+  const price = Number(gift && gift.price) || 0;
+  if (price >= 200000) return { label: "👑 Royal Crown Gift", gems: 5, cls: "royal" };
+  if (gift && gift.premium) return { label: "💎 Premium Bazaar Gift", gems: 4, cls: "premium" };
+  if (gift && gift.special) return { label: "🏮 Special Lantern Gift", gems: 3, cls: "special" };
+  if (gift && gift.popular) return { label: "🔥 Crowd Favourite", gems: 2, cls: "popular" };
+  return { label: "✨ Night Bazaar Gift", gems: 1, cls: "classic" };
+}
+function openGiftDetail(gift) {
+  if (!gift) return;
+  const reward = giftReward(gift.price, true);
+  const tier = giftDetailTier(gift);
+  const sent = giftSentCount(gift);
+  const anim = "premium-anim anim-" + esc(gift.anim || "bounce");
+  const showerCmd = "/gift all " + gift.name;
+  const privateCmd = "/gift username " + gift.name;
+  $("gift-detail-body").innerHTML =
+    `<div class="gift-detail-stall tier-${tier.cls}">
+       <div class="gift-detail-awning" aria-hidden="true"></div>
+       <div class="gift-detail-lights" aria-hidden="true">
+         <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+       </div>
+       <span class="gift-detail-tier">${tier.label}</span>
+       <div class="gift-detail-stage" aria-hidden="true">
+         <span class="gift-detail-rays"></span>
+         <span class="gift-detail-spark s1">✦</span>
+         <span class="gift-detail-spark s2">✦</span>
+         <span class="gift-detail-spark s3">✧</span>
+         <span class="gift-detail-spark s4">✧</span>
+         ${giftImageOf(gift)
+           ? giftImgHTML(gift, "gift-detail-img " + anim)
+           : `<span class="gift-detail-emoji ${anim}">${esc(gift.emoji)}</span>`}
+         <span class="gift-detail-pedestal"></span>
+       </div>
+       <h4 class="gift-detail-name">${esc(gift.name)}</h4>
+       ${gift.label ? `<p class="gift-detail-label">${esc(gift.label)}</p>` : ""}
+       <p class="gift-detail-gems" aria-label="${tier.gems} gem gift">${"💎".repeat(tier.gems)}${sent ? ` <span>· 🔥 ${fmtCredits(sent)} sent</span>` : ""}</p>
+       <div class="gift-detail-price-ribbon">🪙 ${fmtCredits(gift.price)} <small>/ person</small></div>
+     </div>
+     <div class="gift-detail-rewards">
+       <div class="gift-detail-reward receiver">
+         <span class="gift-detail-reward-icon">🎁</span>
+         <span><small>Receiver gets</small>
+           <b>🪙 ${fmtCredits(reward.coins)} coins</b></span>
+         <span class="gift-detail-xp">+${reward.receiverXP} XP</span>
+       </div>
+       <div class="gift-detail-reward sender">
+         <span class="gift-detail-reward-icon">⭐</span>
+         <span><small>You earn</small>
+           <b>+${reward.senderXP} XP</b></span>
+         <span class="gift-detail-xp">sender</span>
+       </div>
+     </div>
+     <p class="gift-detail-shower-math">🌧️ Shower example: <b>10 people</b> =
+       🪙 <b>${fmtCredits(gift.price * 10)}</b> total ·
+       every receiver gets 🪙 ${fmtCredits(reward.coins)} + ${reward.receiverXP} XP</p>
+     <div class="gift-detail-tickets">
+       <button type="button" class="gift-detail-ticket shower"
+         data-gift-copy="${esc(showerCmd)}">
+         <span>🌧️ Shower everyone</span><b>${esc(showerCmd)}</b>
+         <small>Tap to copy</small>
+       </button>
+       <button type="button" class="gift-detail-ticket private"
+         data-gift-copy="${esc(privateCmd)}">
+         <span>💌 One person</span><b>${esc(privateCmd)}</b>
+         <small>Tap to copy · change username</small>
+       </button>
+     </div>
+     <p class="gift-detail-note">Paste the command in any chatroom.
+       Private gift also works in private chat.</p>`;
+  $("gift-detail-body").querySelectorAll("[data-gift-copy]")
+    .forEach(btn => btn.addEventListener("click", async () => {
+      const cmd = btn.getAttribute("data-gift-copy") || "";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        toast("📋 Copied: " + cmd);
+      } catch (e) { toast("🎁 Type in chat: " + cmd, 5000); }
+    }));
+  $("gift-detail-modal").classList.remove("hidden");
 }
 async function handleGiftCommand(text, context) {
   await ensureStoreCatalogue();
@@ -22804,7 +22914,7 @@ function renderGiftWall(prefix, gifts) {
     <div class="gift-wall-row">${top.map(v => {
       const cat = storeGifts().find(g =>
         normalizeGiftName(g.name) === normalizeGiftName(v.name));
-      const art = cat && cat.image
+      const art = cat && giftImageOf(cat)
         ? giftImgHTML(cat, "gift-wall-img") : esc(v.emoji);
       return `<span class="gift-wall-item" title="${esc(v.name)} 🪙 ${fmtCredits(v.value)}">${art}${v.count > 1 ? `<small>×${v.count}</small>` : ""}</span>`;
     }).join("")}</div>
@@ -23334,9 +23444,9 @@ function storeGiftCardHTML(g) {
   return `<div class="store-gift-card${g.premium ? " premium" : ""}">
       ${g.premium ? `<span class="store-diamond-badge" title="Premium">💎</span>` : ""}
       <button type="button" class="store-gift-tap" data-store-send="${esc(g.id)}"
-        aria-label="Gift command for ${esc(g.name)}">
+        aria-label="Gift details for ${esc(g.name)}">
         <span class="store-gift-tile">
-          ${g.image
+          ${giftImageOf(g)
             ? giftImgHTML(g, "store-gift-img" + (g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""))
             : `<span class="store-card-emoji${g.premium ? " premium-anim anim-" + esc(g.anim || "bounce") : ""}">${esc(g.emoji)}</span>`}
           ${g.label ? `<span class="store-gift-label">${esc(g.label)}</span>` : ""}
@@ -23519,9 +23629,7 @@ function renderStore() {
   document.querySelectorAll("[data-store-send]").forEach(el =>
     el.addEventListener("click", () => {
       const gift = giftById(el.dataset.storeSend);
-      if (gift) toast("🎁 In chat type: /gift all " + gift.name +
-        "  (shower)  or  /gift username " + gift.name +
-        "  (private) · 🪙 " + fmtCredits(gift.price) + " / person", 6000);
+      if (gift) openGiftDetail(gift);
     }));
   document.querySelectorAll("[data-frame-buy]").forEach(el =>
     el.addEventListener("click", () => buyFrame(el.dataset.frameBuy)));
@@ -39221,7 +39329,7 @@ function init() {
   });
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn"))
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, .chat-media-sheet, #room-attach-btn, #pm-attach-btn, #room-mic-btn, #pm-mic-btn, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn"))
       closeChatPanels();
   });
 

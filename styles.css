@@ -1,4 +1,4 @@
-/* HeyChum styles v26u */
+/* HeyChum styles v26x */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5409,3 +5409,109 @@ html[data-theme="light-cream"] .chat-media-sheet{background:#fff3df}
 .photo-crop-actions{display:flex;gap:10px;margin-top:8px}
 .photo-crop-actions>*{flex:1;min-height:48px}
 @media(max-width:380px){.photo-crop-modes button{font-size:12px;padding:4px}.profile-cover{min-height:104px}}
+
+/* v26v clip dead-button fix + gift detail sheet.
+   Composer + media sheet sit above messages/action bar so no
+   absolute pill or message overflow can swallow the tap. */
+#view-room .composer,#view-pm .composer{position:relative;z-index:55;flex:none}
+#view-room .composer .icon-btn,#view-pm .composer .icon-btn{position:relative;z-index:2;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent;cursor:pointer}
+.chat-media-sheet{position:relative;z-index:56;flex:none}
+.gift-detail-sheet{background:linear-gradient(165deg,#0a3d31,#06231d 72%);border:1px solid rgba(255,176,32,.45)}
+.gift-detail-hero{text-align:center;line-height:1.15}
+.gift-detail-emoji{font-size:72px;display:inline-block;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5))}
+.gift-detail-rows{border:1px solid rgba(255,176,32,.35)}
+.gift-detail-rows b{color:#ffd54d}
+.gift-detail-note{color:var(--muted);font-size:13.5px;line-height:1.55;text-align:center;margin-top:12px;overflow-wrap:anywhere}
+.gift-detail-note b{color:var(--text)}
+html[data-theme="light-cream"] .gift-detail-sheet{background:linear-gradient(165deg,#fff7e8,#ffedd0)}
+html[data-theme="light-cream"] .gift-detail-rows b{color:#8a5a00}
+
+/* v26x premium gift detail — HeyChum Night Bazaar stall.
+   Own face: marigold/pink awning, string lights, arched stage,
+   rotating rays, pedestal, price ribbon, reward lantern cards
+   and bazaar command tickets. Not a copy of any other store. */
+.gift-detail-sheet{padding-top:20px;background:radial-gradient(circle at 50% -10%,rgba(255,176,32,.34),transparent 42%),linear-gradient(170deg,#073b30,#041f1b 58%,#07142e);border:1px solid rgba(255,176,32,.65);box-shadow:0 -18px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.18)}
+.gift-detail-heading{letter-spacing:.02em;color:#ffe3a3;text-shadow:0 2px 14px rgba(255,176,32,.45)}
+.gift-detail-stall{position:relative;overflow:hidden;border-radius:26px;padding:34px 14px 18px;margin-top:10px;background:radial-gradient(circle at 50% 38%,rgba(255,209,77,.28),rgba(255,46,126,.13) 42%,rgba(0,0,0,.18) 74%),linear-gradient(165deg,#0a4a3a,#052e27 62%,#101b45);border:1px solid rgba(255,209,77,.55);box-shadow:inset 0 0 0 4px rgba(0,0,0,.16),inset 0 0 42px rgba(255,176,32,.16)}
+.gift-detail-stall.tier-royal{background:radial-gradient(circle at 50% 36%,rgba(255,209,77,.42),rgba(124,58,237,.28) 46%,rgba(0,0,0,.22) 76%),linear-gradient(165deg,#123f35,#17104a 68%,#2a0a3d)}
+.gift-detail-stall.tier-premium{background:radial-gradient(circle at 50% 36%,rgba(56,189,248,.30),rgba(255,46,126,.16) 48%,rgba(0,0,0,.18) 76%),linear-gradient(165deg,#073b30,#0b1e4d 72%)}
+.gift-detail-awning{position:absolute;top:0;left:0;right:0;height:24px;background:repeating-linear-gradient(90deg,#ff2e7e 0 34px,#ffb020 34px 68px,#0e7a66 68px 102px);border-bottom:3px solid rgba(255,227,163,.8)}
+.gift-detail-awning::after{content:"";position:absolute;left:0;right:0;bottom:-13px;height:14px;background:radial-gradient(circle at 17px 0,#ff2e7e 16px,transparent 17px),radial-gradient(circle at 51px 0,#ffb020 16px,transparent 17px),radial-gradient(circle at 85px 0,#0e7a66 16px,transparent 17px);background-size:102px 14px;background-repeat:repeat-x}
+.gift-detail-lights{position:absolute;top:30px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none}
+.gift-detail-lights i{width:9px;height:9px;border-radius:50%;background:#ffd54d;box-shadow:0 0 14px 4px rgba(255,176,32,.75);animation:giftLightTwinkle 1.6s ease-in-out infinite alternate}
+.gift-detail-lights i:nth-child(2n){background:#ff7eb0;box-shadow:0 0 14px 4px rgba(255,46,126,.65);animation-delay:.35s}
+.gift-detail-lights i:nth-child(3n){background:#67e8f9;box-shadow:0 0 14px 4px rgba(56,189,248,.6);animation-delay:.7s}
+@keyframes giftLightTwinkle{from{opacity:.55;transform:translateY(0)}to{opacity:1;transform:translateY(3px)}}
+.gift-detail-tier{display:inline-block;position:relative;z-index:2;margin-top:8px;padding:6px 13px;border-radius:999px;background:linear-gradient(90deg,#7c2d12,#b45309,#f59e0b);color:#fff7db;font-size:12px;font-weight:1000;letter-spacing:.05em;text-transform:uppercase;box-shadow:0 6px 18px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.5)}
+.gift-detail-stage{position:relative;height:205px;margin:12px auto 2px;max-width:340px;border-radius:170px 170px 28px 28px;overflow:hidden;background:radial-gradient(circle at 50% 58%,rgba(255,243,176,.5),rgba(255,176,32,.16) 38%,transparent 68%),linear-gradient(180deg,rgba(255,255,255,.10),rgba(0,0,0,.20));border:2px solid rgba(255,227,163,.65);box-shadow:inset 0 0 38px rgba(255,176,32,.28),0 16px 34px rgba(0,0,0,.32)}
+.gift-detail-rays{position:absolute;inset:-55%;background:repeating-conic-gradient(from 0deg at 50% 58%,rgba(255,227,163,.20) 0 9deg,transparent 9deg 22deg);animation:giftRaysSpin 26s linear infinite}
+@keyframes giftRaysSpin{to{transform:rotate(360deg)}}
+.gift-detail-emoji{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:118px;line-height:1;filter:drop-shadow(0 20px 22px rgba(0,0,0,.55)) drop-shadow(0 0 26px rgba(255,209,77,.45))}
+.gift-detail-img{position:absolute;left:50%;margin-left:-84px;top:8px;width:168px;height:168px;object-fit:contain;filter:drop-shadow(0 20px 22px rgba(0,0,0,.55))}
+.gift-detail-spark{position:absolute;color:#ffe3a3;font-size:22px;text-shadow:0 0 14px #ffb020;animation:giftSparkle 1.8s ease-in-out infinite alternate;z-index:2}
+.gift-detail-spark.s1{left:34px;top:42px}.gift-detail-spark.s2{right:38px;top:58px;animation-delay:.4s}
+.gift-detail-spark.s3{left:58px;bottom:52px;font-size:17px;animation-delay:.8s}.gift-detail-spark.s4{right:60px;bottom:66px;font-size:17px;animation-delay:1.1s}
+@keyframes giftSparkle{from{opacity:.35;transform:scale(.75) rotate(0)}to{opacity:1;transform:scale(1.2) rotate(24deg)}}
+.gift-detail-pedestal{position:absolute;left:50%;bottom:22px;width:168px;height:30px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse at center,#ffe3a3 0,#b45309 48%,#451a03 78%);box-shadow:0 12px 22px rgba(0,0,0,.5),inset 0 3px 5px rgba(255,255,255,.65)}
+.gift-detail-name{position:relative;z-index:2;font-size:30px;line-height:1.12;margin-top:10px;color:#fff;text-shadow:0 3px 16px rgba(0,0,0,.55);overflow-wrap:anywhere}
+.gift-detail-label{margin-top:3px;color:#ffb4d5;font-size:12px;font-weight:1000;letter-spacing:.14em}
+.gift-detail-gems{margin-top:6px;font-size:15px;letter-spacing:3px}
+.gift-detail-gems span{letter-spacing:0;color:#ffe3a3;font-size:12.5px;font-weight:850}
+.gift-detail-price-ribbon{position:relative;z-index:2;display:inline-block;margin-top:11px;padding:10px 22px;border-radius:999px;background:linear-gradient(90deg,#92400e,#f59e0b 48%,#fde68a 52%,#b45309);color:#2b1600;font-size:21px;font-weight:1000;box-shadow:0 10px 24px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.75)}
+.gift-detail-price-ribbon small{font-size:12.5px;font-weight:900}
+.gift-detail-rewards{display:grid;grid-template-columns:1.35fr 1fr;gap:10px;margin-top:14px;text-align:left}
+.gift-detail-reward{display:flex;align-items:center;gap:10px;min-width:0;padding:13px 12px;border-radius:18px;background:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.045));border:1px solid rgba(255,227,163,.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.gift-detail-reward.receiver{border-color:rgba(103,232,249,.55)}
+.gift-detail-reward-icon{font-size:27px;flex:none;filter:drop-shadow(0 5px 8px rgba(0,0,0,.4))}
+.gift-detail-reward small{display:block;color:#b9f3e4;font-size:11px;font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+.gift-detail-reward b{display:block;margin-top:2px;color:#fff;font-size:16.5px;line-height:1.25;overflow-wrap:anywhere}
+.gift-detail-xp{margin-left:auto;flex:none;padding:5px 8px;border-radius:999px;background:rgba(255,176,32,.2);color:#ffd54d;font-size:12px;font-weight:1000;white-space:nowrap}
+.gift-detail-shower-math{margin-top:11px;padding:11px 13px;border-radius:16px;background:rgba(56,189,248,.12);border:1px dashed rgba(103,232,249,.55);color:#dff6ff;font-size:13.5px;line-height:1.5}
+.gift-detail-shower-math b{color:#ffe3a3}
+.gift-detail-tickets{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:11px}
+.gift-detail-ticket{position:relative;text-align:left;padding:13px 12px 11px;border-radius:16px;color:#fff;background:linear-gradient(150deg,#0e7a66,#064e3b);border:1px solid rgba(110,231,183,.55);box-shadow:0 10px 22px rgba(0,0,0,.3)}
+.gift-detail-ticket.private{background:linear-gradient(150deg,#9d174d,#500f35);border-color:rgba(255,180,213,.55)}
+.gift-detail-ticket::before,.gift-detail-ticket::after{content:"";position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:#041f1b;transform:translateY(-50%)}
+.gift-detail-ticket::before{left:-9px}.gift-detail-ticket::after{right:-9px}
+.gift-detail-ticket span{display:block;font-size:12px;font-weight:1000;letter-spacing:.04em;text-transform:uppercase;color:#ffe3a3}
+.gift-detail-ticket b{display:block;margin-top:5px;font-size:14.5px;line-height:1.35;overflow-wrap:anywhere}
+.gift-detail-ticket small{display:block;margin-top:5px;color:rgba(255,255,255,.78);font-size:11.5px;font-weight:750}
+.gift-detail-ticket:active{transform:scale(.98)}
+.gift-detail-note{color:#b9d8d2}
+.gift-detail-done{background:linear-gradient(90deg,#0e7a66,#14b8a6,#f59e0b)!important;color:#fff!important}
+html[data-theme="light-cream"] .gift-detail-sheet{background:radial-gradient(circle at 50% -10%,rgba(255,176,32,.4),transparent 42%),linear-gradient(170deg,#fff7e8,#ffedd0)}
+html[data-theme="light-cream"] .gift-detail-heading{color:#7c4a00;text-shadow:none}
+html[data-theme="light-cream"] .gift-detail-reward{background:linear-gradient(150deg,#fff,#fff3d6);border-color:rgba(180,83,9,.4)}
+html[data-theme="light-cream"] .gift-detail-reward small{color:#0e7a66}
+html[data-theme="light-cream"] .gift-detail-reward b{color:#3d2c00}
+html[data-theme="light-cream"] .gift-detail-xp{color:#8a5a00}
+html[data-theme="light-cream"] .gift-detail-shower-math{background:#e0f2fe;color:#164e63}
+html[data-theme="light-cream"] .gift-detail-shower-math b{color:#7c4a00}
+html[data-theme="light-cream"] .gift-detail-ticket::before,html[data-theme="light-cream"] .gift-detail-ticket::after{background:#ffedd0}
+html[data-theme="light-cream"] .gift-detail-note{color:#6b5a3e}
+@media(max-width:380px){.gift-detail-stage{height:178px}.gift-detail-emoji{font-size:96px}.gift-detail-img{width:142px;height:142px;margin-left:-71px}.gift-detail-name{font-size:25px}.gift-detail-rewards{grid-template-columns:1fr}.gift-detail-tickets{grid-template-columns:1fr}.gift-detail-price-ribbon{font-size:18px}}
+@media(prefers-reduced-motion:reduce){.gift-detail-lights i,.gift-detail-rays,.gift-detail-spark,.gift-detail-emoji,.gift-detail-img{animation:none!important}}
+
+/* v26x premium gift real art — cinematic pictures, movable.
+   Each premium gift moves like itself: helicopter hovers,
+   plane glides, super car drives, yacht sails, jet takes off.
+   Shown in Store tile, gift detail stall, confirm sheet,
+   chat line and the big send overlay. */
+.store-gift-card.premium .store-gift-tile{padding:0;background:#07142e}
+.store-gift-card.premium .store-gift-img{width:100%;height:100%;object-fit:cover;border-radius:14px}
+.gift-detail-img.gift-real-art{width:216px;height:196px;margin-left:-108px;top:4px;object-fit:cover;border-radius:22px;border:2px solid rgba(255,227,163,.75);box-shadow:0 22px 36px rgba(0,0,0,.6),0 0 34px rgba(255,176,32,.4)}
+.gift-confirm-img.gift-real-art{width:190px;height:170px;object-fit:cover;border:2px solid rgba(255,227,163,.7);box-shadow:0 16px 30px rgba(0,0,0,.5)}
+.premium-gift-img.gift-real-art{width:min(72vw,300px);height:min(64vw,268px);object-fit:cover;border:3px solid rgba(255,227,163,.85);box-shadow:0 26px 54px rgba(0,0,0,.65),0 0 44px rgba(255,176,32,.5)}
+.gift-chat-img.gift-real-art{width:190px;height:160px;border-color:rgba(255,209,77,.75)}
+@keyframes giftArtHover{0%,100%{transform:translateY(3px) rotate(-1.6deg) scale(1.03)}50%{transform:translateY(-7px) rotate(1.6deg) scale(1.07)}}
+@keyframes giftArtGlide{0%,100%{transform:translate(-7px,3px) rotate(-1.2deg) scale(1.04)}50%{transform:translate(7px,-7px) rotate(1.4deg) scale(1.08)}}
+@keyframes giftArtDrive{0%,100%{transform:translateX(-6px) translateY(0) scale(1.05)}25%{transform:translateX(0) translateY(-2px) scale(1.08)}50%{transform:translateX(6px) translateY(0) scale(1.1)}75%{transform:translateX(0) translateY(-2px) scale(1.08)}}
+@keyframes giftArtSail{0%,100%{transform:translateY(3px) rotate(-1.8deg) scale(1.04)}50%{transform:translateY(-6px) rotate(1.8deg) scale(1.08)}}
+@keyframes giftArtTakeoff{0%,100%{transform:translate(-6px,4px) rotate(-1deg) scale(1.04)}50%{transform:translate(7px,-8px) rotate(2deg) scale(1.09)}}
+.gift-real-art.gift-art-helicopter{animation:giftArtHover 2.4s ease-in-out infinite}
+.gift-real-art.gift-art-plane{animation:giftArtGlide 3s ease-in-out infinite}
+.gift-real-art.gift-art-supercar{animation:giftArtDrive 1.7s ease-in-out infinite}
+.gift-real-art.gift-art-yacht{animation:giftArtSail 3.2s ease-in-out infinite}
+.gift-real-art.gift-art-private-jet{animation:giftArtTakeoff 2.8s ease-in-out infinite}
+@media(max-width:380px){.gift-detail-img.gift-real-art{width:184px;height:168px;margin-left:-92px}.gift-chat-img.gift-real-art{width:160px;height:138px}}
+@media(prefers-reduced-motion:reduce){.gift-real-art{animation:none!important}}
