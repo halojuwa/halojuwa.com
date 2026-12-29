@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27j";
+const HC_VERSION = "v27n";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -346,33 +346,33 @@ const DEFAULT_FRAMES = [
   { id: "frame-phoenix-flame", name: "Phoenix Flame Crown", gradient: "sunRoyal", price: 200000, effect: "royal", category: "Flame", image: "frames/phoenix-flame.webp" },
   { id: "frame-kingmaker", name: "Lion Throne Crown", gradient: "lion", price: 150000, effect: "royal", category: "Royal" , image: "frames/lion-throne.webp" },
   { id: "frame-royal", name: "Midnight Wing Crown", gradient: "midnight", price: 200000, effect: "royal", category: "Wings" , image: "frames/purple-wing.webp" },
-  { id: "frame-gold", name: "Imperial Laurel Crown", gradient: "imperial", price: 75000, effect: "royal", category: "Royal" },
+  { id: "frame-gold", name: "Imperial Laurel Crown", gradient: "imperial", price: 75000, effect: "royal", category: "Royal", image: "frames/imperial-laurel.webp" },
   { id: "frame-silver-halo", name: "Platinum Wing Crown", gradient: "platinum", price: 75000, effect: "glow", category: "Wings" , image: "frames/platinum-wing.webp" },
-  { id: "frame-violet-flame", name: "Violet Flame Crown", gradient: "violetflame", price: 120000, effect: "glow", category: "Flame" },
-  { id: "frame-bow-heart", name: "Pink Bow Heart", gradient: "bowpink", price: 50000, effect: "glow", category: "Heart" },
-  { id: "frame-sakura", name: "Sakura Crown", gradient: "sakura", price: 50000, effect: "sparkle", category: "Sakura" , image: "frames/sakura-crown.webp" },
-  { id: "frame-garden", name: "Garden Butterfly", gradient: "garden", price: 50000, effect: "sparkle", category: "Garden" },
-  { id: "frame-starlight", name: "Moon Star Crown", gradient: "moonstar", price: 100000, effect: "sparkle", category: "Moon" },
-  { id: "frame-pink", name: "Neon Heart Bow", gradient: "neonheart", price: 75000, effect: "glow", category: "Heart" , image: "frames/neon-heart.webp" },
+  { id: "frame-violet-flame", name: "Violet Flame Crown", gradient: "violetflame", price: 120000, effect: "glow", category: "Flame", image: "frames/violet-flame.webp" },
+  { id: "frame-bow-heart", name: "Rose Quartz Royal Crown", gradient: "bowpink", price: 50000, effect: "glow", category: "Heart", image: "frames/rose-quartz-crown.webp" },
+  { id: "frame-sakura", name: "Sakura Royal Crown", gradient: "sakura", price: 50000, effect: "sparkle", category: "Sakura" , image: "frames/sakura-crown.webp" },
+  { id: "frame-garden", name: "Emerald Garden Crown", gradient: "garden", price: 50000, effect: "sparkle", category: "Garden", image: "frames/emerald-garden.webp" },
+  { id: "frame-starlight", name: "Moon Star Crown", gradient: "moonstar", price: 100000, effect: "sparkle", category: "Moon", image: "frames/moon-star.webp" },
+  { id: "frame-pink", name: "Neon Heart Royal Crown", gradient: "neonheart", price: 75000, effect: "glow", category: "Heart" , image: "frames/neon-heart.webp" },
   { id: "frame-demon", name: "Demon Dragon Crown", gradient: "demon", price: 150000, effect: "royal", category: "Demon" , image: "frames/demon-dragon.webp" },
-  { id: "frame-ruby", name: "Ruby Laurel Crown", gradient: "rubyLaurel", price: 100000, effect: "royal", category: "Royal" },
-  { id: "frame-sapphire", name: "Ice Crystal Crown", gradient: "icecrown", price: 100000, effect: "sparkle", category: "Ice" },
-  { id: "frame-purple-wing", name: "Purple Wing Gem", gradient: "purplewing", price: 150000, effect: "royal", category: "Wings" },
-  { id: "frame-champion", name: "Champion Laurel", gradient: "champion", price: 75000, effect: "royal", category: "Royal" },
-  { id: "frame-diamond", name: "Galaxy Astronaut", gradient: "galaxy2", price: 120000, effect: "sparkle", category: "Galaxy" , image: "frames/galaxy-astronaut.webp" },
+  { id: "frame-ruby", name: "Ruby Laurel Crown", gradient: "rubyLaurel", price: 100000, effect: "royal", category: "Royal", image: "frames/ruby-laurel.webp" },
+  { id: "frame-sapphire", name: "Ice Crystal Crown", gradient: "icecrown", price: 100000, effect: "sparkle", category: "Ice", image: "frames/ice-crystal.webp" },
+  { id: "frame-purple-wing", name: "Purple Wing Gem", gradient: "purplewing", price: 150000, effect: "royal", category: "Wings", image: "frames/purple-wing-gem.webp" },
+  { id: "frame-champion", name: "Champion Laurel", gradient: "champion", price: 75000, effect: "royal", category: "Royal", image: "frames/champion-laurel.webp" },
+  { id: "frame-diamond", name: "Galaxy Royal Crown", gradient: "galaxy2", price: 120000, effect: "sparkle", category: "Galaxy" , image: "frames/galaxy-astronaut.webp" },
   { id: "frame-rose-gold", name: "Rose Gold Garden", gradient: "roseGold", price: 75000, effect: "glow", category: "Rose" , image: "frames/rose-garden.webp" },
-  { id: "frame-geometric", name: "Geometric Crown", gradient: "geometric", price: 100000, effect: "royal", category: "Royal" },
+  { id: "frame-geometric", name: "Geometric Crown", gradient: "geometric", price: 100000, effect: "royal", category: "Royal", image: "frames/geometric-crown.webp" },
   { id: "frame-angel", name: "Angel Halo Wings", gradient: "angel", price: 150000, effect: "glow", category: "Angel" , image: "frames/angel-halo.webp" },
-  { id: "frame-neon-gamer", name: "Neon Gamer Ring", gradient: "neonGamer", price: 75000, effect: "glow", category: "Neon" },
-  { id: "frame-sparkle-gold", name: "Royal Sun Crown", gradient: "sunRoyal", price: 150000, effect: "royal", category: "Flame" },
+  { id: "frame-neon-gamer", name: "Obsidian Neon Crown", gradient: "neonGamer", price: 75000, effect: "glow", category: "Neon", image: "frames/obsidian-neon.webp" },
+  { id: "frame-sparkle-gold", name: "Royal Sun Crown", gradient: "sunRoyal", price: 150000, effect: "royal", category: "Flame", image: "frames/royal-sun.webp" },
   { id: "frame-neon-cyan", name: "Cyber Neon Ring", gradient: "cyber", price: 75000, effect: "glow", category: "Neon" , image: "frames/cyber-neon.webp" },
-  { id: "frame-frost", name: "Frost Crystal Crown", gradient: "icecrown", price: 120000, effect: "sparkle", category: "Ice" },
+  { id: "frame-frost", name: "Frost Crystal Crown", gradient: "icecrown", price: 120000, effect: "sparkle", category: "Ice", image: "frames/frost-crystal.webp" },
   { id: "frame-vip-silver", name: "VIP Moon Platinum", gradient: "vipSilver2", price: 0, effect: "glow", vipTier: "silver", category: "VIP" , image: "frames/vip-silver.webp" },
   { id: "frame-vip-gold", name: "VIP Sun Crown", gradient: "vipGold2", price: 0, effect: "royal", vipTier: "gold", category: "VIP" , image: "frames/vip-gold.webp" },
   { id: "frame-vip-diamond", name: "VIP Ice Crystal", gradient: "vipDiamond2", price: 0, effect: "royal", vipTier: "diamond", category: "VIP" , image: "frames/vip-diamond.webp" },
   { id: "frame-christmas-wreath", name: "Winter Garden Wreath", gradient: "wreath",
     price: 25000, effect: "sparkle", seasonal: true, days: 30,
-    saleUntil: "12-31", category: "Seasonal" }
+    saleUntil: "12-31", category: "Seasonal", image: "frames/winter-wreath.webp" }
 ];
 const BUBBLE_STYLES = ["imperial","sapphire","neonheart","ice","sun","sakura","neon","lion","emerald","ruby","purple","angel","demon","rose","moon","cyber","vip-silver","vip-gold","vip-diamond",
   "gradient","ocean","hearts","sparkle","party","gold","midnightflame","phoenix"];
@@ -20108,7 +20108,7 @@ function playPremiumGiftSound(gift, fromTap) {
   if (!isPremiumGiftSound(gift) || hcPrefs.giftSound === false)
     return false;
   const nowMs = Date.now();
-  if (!fromTap && nowMs - premiumGiftSoundAt < 4200) return false;
+  if (!fromTap && nowMs - premiumGiftSoundAt < 5400) return false;
   const ctx = vipAudioCtx(!!fromTap);
   if (!ctx || (!fromTap && ctx.state !== "running")) return false;
   if (ctx.state === "suspended") ctx.resume();
@@ -20149,9 +20149,10 @@ function playPremiumGiftSound(gift, fromTap) {
       s.connect(fl); fl.connect(g); g.connect(lp);
       s.start(t); s.stop(t + dur + .03);
     };
-    /* v27j longer, more real sounds: engine start + idle +
-       rev, lion roar with growl, yacht horn + waves, castle
-       fireworks. Still own synthesized, premium only. */
+    /* v27k longer, more real sounds: engine start + idle +
+       rev, yacht horn + waves, castle fireworks. v27k splits
+       lion/dragon into separate recipes below. Still own
+       synthesized, premium only. */
     const amTone = (f0, f1, start, dur, peak, type, amHz, amDepth) => {
       const t = t0 + start, o = ctx.createOscillator(),
         g = ctx.createGain(), lfo = ctx.createOscillator(),
@@ -20184,17 +20185,81 @@ function playPremiumGiftSound(gift, fromTap) {
       });
       noise(start + .6, dur - .6, .035, "lowpass", 380);
     };
-    const roar = (base, start, dur, peak) => {
-      // breath in, chest roar with growl, grunt tail
-      noise(start, .35, .05, "bandpass", 600, 350);
-      [1, 1.5, 2.02, 2.94].forEach((m, i) =>
-        amTone(base * m * 1.25, base * m * .82, start + .3, dur - .3,
-          peak * [1, .62, .4, .22][i], i ? "sawtooth" : "triangle",
-          17 + i * 3, .62));
-      noise(start + .3, dur - .35, .10, "bandpass", 420, 240);
-      noise(start + .3, dur - .35, .05, "lowpass", 300);
-      amTone(base * .9, base * .7, start + dur - .45, .45, peak * .5,
-        "triangle", 13, .6);
+    /* v27m lion/dragon real-creature recipes, own created
+       sound (no recording copied). Lion = animal chest roar:
+       breath, deep falling pitch, irregular grunt pulses that
+       slow down, throat formants, grunt series, second roar.
+       Dragon = fantasy: wing whoosh, inhale, inharmonic
+       sub-growl rising then falling, screech, fire + crackle,
+       closing wing flaps. Distortion = rough throat edge. */
+    const rough = (() => {
+      const sh = ctx.createWaveShaper(), curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) {
+        const x = i / 128 - 1; curve[i] = Math.tanh(2.4 * x);
+      }
+      sh.curve = curve; sh.connect(lp); return sh;
+    })();
+    const amRough = (f0, f1, start, dur, peak, type, amHz, amDepth) => {
+      const t = t0 + start, o = ctx.createOscillator(),
+        g = ctx.createGain(), lfo = ctx.createOscillator(),
+        lg = ctx.createGain();
+      o.type = type || "sawtooth";
+      o.frequency.setValueAtTime(Math.max(f0, 25), t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(f1, 25), t + dur);
+      g.gain.setValueAtTime(.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + Math.min(.18, dur * .25));
+      g.gain.setValueAtTime(peak, t + dur * .7);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      lfo.frequency.setValueAtTime(amHz || 11, t);
+      lfo.frequency.exponentialRampToValueAtTime((amHz || 11) * .58, t + dur);
+      lg.gain.value = peak * (amDepth || .8);
+      lfo.connect(lg); lg.connect(g.gain);
+      o.connect(g); g.connect(rough); o.start(t); lfo.start(t);
+      o.stop(t + dur + .03); lfo.stop(t + dur + .03);
+    };
+    const lionRoar = (start, dur, peak, pitch) => {
+      noise(start, .35, .05, "bandpass", 620, 320); // breath in
+      [1, 2, 3, 4, 5, 6, 8, 10].forEach((m, i) =>
+        amRough(pitch * m, pitch * m * .66, start + .18, dur - .18,
+          peak * [1, .72, .58, .44, .34, .24, .15, .09][i],
+          i ? "sawtooth" : "triangle", 12, .82));
+      // throat formants, the animal "uh-uh" body of the roar
+      amRough(325, 215, start + .18, dur - .25, peak * .4,
+        "sawtooth", 11, .78);
+      amRough(715, 470, start + .2, dur - .32, peak * .18,
+        "sawtooth", 10, .7);
+      noise(start + .18, dur - .2, .15, "bandpass", 720, 300);
+      noise(start + .18, dur - .2, .07, "lowpass", 240);
+    };
+    const lionGrunts = start => {
+      [0, .32, .64, .96].forEach((off, i) =>
+        lionRoar(start + off, .3, .17 - i * .02, 68 - i * 4));
+    };
+    const dragonRoar = () => {
+      // wings first, so it never starts like the lion
+      noise(0, .62, .18, "lowpass", 950, 230);
+      noise(.55, .6, .14, "lowpass", 840, 210);
+      noise(.78, .75, .08, "bandpass", 420, 1750); // inhale
+      // inharmonic sub-growl: rises, then falls away huge
+      [1, 1.41, 2.76, 4.19, 5.63, 7.9].forEach((m, i) => {
+        const p = .32 * [1, .7, .45, .26, .15, .08][i];
+        amRough(34 * m, 54 * m, 1.25, 1.05, p,
+          i ? "sawtooth" : "triangle", 21, .5);
+        amRough(54 * m, 30 * m, 2.25, 2.05, p * .94,
+          i ? "sawtooth" : "triangle", 17, .54);
+      });
+      // screech edge over the growl, then dropping away
+      amTone(650, 1380, 1.35, 1.0, .042, "sawtooth", 29, .45);
+      amTone(1380, 480, 2.3, 1.8, .034, "sawtooth", 25, .48);
+      // fire breath is the loud front layer, with crackles
+      noise(1.6, 3.0, .24, "bandpass", 400, 2550);
+      noise(1.6, 3.0, .11, "lowpass", 200);
+      for (let i = 0; i < 42; i++)
+        noise(1.8 + Math.random() * 2.6, .035, .06,
+          "highpass", 2900);
+      // closing wing flaps
+      noise(4.35, .6, .16, "lowpass", 900, 220);
+      noise(4.85, .62, .13, "lowpass", 780, 200);
     };
     const waves = (start, dur, peak) => {
       for (let i = 0; i < 3; i++)
@@ -20225,9 +20290,10 @@ function playPremiumGiftSound(gift, fromTap) {
         noise(i * .088, .075, .13, "lowpass", 420);
       tone(82, 74, 0, 3.8, .12, "triangle");
       tone(620, 540, 0, 3.8, .025);
-    } else if (kind === "lion") { // real roar x2, ~4.6s
-      roar(64, 0, 2.3, .30);
-      roar(58, 2.35, 2.25, .26);
+    } else if (kind === "lion") { // roar, grunt series, roar
+      lionRoar(0, 2.25, .27, 84);
+      lionGrunts(2.42);
+      lionRoar(3.78, 1.35, .23, 76);
     } else if (kind === "yacht") { // deep horn x2 + sea, ~4.6s
       waves(0, 4.6, .08);
       [.25, 2.35].forEach(st => {
@@ -20243,11 +20309,8 @@ function playPremiumGiftSound(gift, fromTap) {
       noise(0, 5.0, .22, "bandpass", 300, 1500);
       tone(180, 85, 1.6, 3.2, .07, "sawtooth"); // doppler drop
       noise(1.4, 2.2, .16, "lowpass", 500);
-    } else if (kind === "dragon") { // roar + fire breath + wings
-      roar(50, 0, 2.6, .32);
-      noise(1.5, 2.6, .16, "bandpass", 500, 1900);
-      for (let i = 0; i < 4; i++)
-        noise(2.2 + i * .55, .4, .09, "lowpass", 350);
+    } else if (kind === "dragon") { // wings + screech-growl + fire
+      dragonRoar();
     } else if (kind === "jet") { // turbine spool + take-off ~5s
       tone(240, 980, 0, 2.6, .06);
       noise(.4, 4.4, .18, "bandpass", 600, 2600);
@@ -20284,7 +20347,7 @@ function showPremiumGift(gift, fromName, toName) {
   void emojiEl.offsetWidth;
   emojiEl.style.animation = "";
   if (premiumOverlayTimer) clearTimeout(premiumOverlayTimer);
-  premiumOverlayTimer = setTimeout(hidePremiumGift, 4600);
+  premiumOverlayTimer = setTimeout(hidePremiumGift, 5600);
 }
 function hidePremiumGift() {
   const overlay = $("premium-gift-overlay");
