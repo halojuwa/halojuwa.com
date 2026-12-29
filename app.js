@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27b";
+const HC_VERSION = "v27c";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -7527,6 +7527,7 @@ function restoreChatDraft(tab) {
   if (input) input.value = chatDrafts[tab.key] || "";
 }
 function activateChatTab(key, opts) {
+  if (typeof roomIdleNote === "function") roomIdleNote();
   if (typeof cancelChatMedia === "function") cancelChatMedia(true);
   hideThemeToast(); // opening/switching a chat tab: no theme toast
   const tab = findChatTab(key);
@@ -18232,6 +18233,47 @@ function leaveRoom() {
   if (tab && tab.kind === "room") closeChatTab(tab.key);
 }
 
+/* v27c idle auto-leave (owner 2026-12-29): no tap/key/scroll
+   for 5 minutes while in a room -> leave the room(s), so idle
+   phones do not sit in rooms forever. PM chats stay open.
+   Warning toast at 4:30. Postponed while recording a voice
+   note or while the user is a player in a running room game
+   (their bet/turn must not be abandoned mid-game). */
+const ROOM_IDLE_LEAVE_MS = 5 * 60000;
+let roomIdleLastAt = Date.now(), roomIdleWarned = false;
+function roomIdleNote() {
+  roomIdleLastAt = Date.now(); roomIdleWarned = false;
+}
+["pointerdown", "keydown", "touchstart", "wheel"].forEach(ev =>
+  document.addEventListener(ev, roomIdleNote, { passive: true }));
+function roomIdleCheck() {
+  if (!myUid || !chatTabs.some(t => t.kind === "room")) return;
+  const idleMs = Date.now() - roomIdleLastAt;
+  if (idleMs < ROOM_IDLE_LEAVE_MS - 30000) return;
+  if (typeof chatMediaRecorder !== "undefined" && chatMediaRecorder)
+    return;
+  if (typeof botGame !== "undefined" && botGame &&
+      botGame.phase !== "finished" && botGame.players &&
+      botGame.players[myUid]) return;
+  if (idleMs < ROOM_IDLE_LEAVE_MS) {
+    if (!roomIdleWarned) {
+      roomIdleWarned = true;
+      toast("💤 Still there? You will leave the room in 30 seconds if idle.");
+    }
+    return;
+  }
+  const rooms = chatTabs.filter(t => t.kind === "room");
+  rooms.forEach(t => closeChatTab(t.key));
+  roomIdleNote();
+  toast("💤 You left " +
+    (rooms.length === 1 ? rooms[0].room.name : rooms.length + " rooms") +
+    " after 5 minutes idle. Tap a room to join again.");
+}
+setInterval(roomIdleCheck, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) roomIdleCheck();
+});
+
 
 /* Room entry model (v20m): pill + online bar on top, then a
    styled welcome card (welcome/topic, created by, who is here,
@@ -18595,12 +18637,13 @@ function renderRoomMessage(m, key, animate) {
   bindUserRows(div);
   bindChatMedia(div);
   const repBtn = div.querySelector("[data-report-message]");
-  if (repBtn) repBtn.addEventListener("click", () =>
+  if (repBtn) repBtn.addEventListener("click", e => {
+    e.stopPropagation();
     openSafetyReport({ kind: "message", targetUid: m.uid,
       targetUsername: m.username || "", targetRole: m.role || "",
       messageId: key || "", roomId: currentRoom ? currentRoom.id : "",
       roomName: currentRoom ? currentRoom.name : "",
-      evidence: m.text || "" }));
+      evidence: m.text || "" }); });
   const redBtn = div.querySelector("[data-red-grab]");
   if (redBtn) {
     redBtn.addEventListener("click", () =>
@@ -19007,21 +19050,40 @@ let chatMediaPending = null; // {kind,targetId,target,mediaType,data,duration}
 let chatMediaRecorder = null, chatMediaStream = null;
 let chatMediaChunks = [], chatMediaRecStarted = 0, chatMediaRecTimer = null;
 let chatMediaBusy = false, chatMediaLastSentAt = 0;
-function chatMediaDataOK(m) {
-  if (!m || !["photo", "voice", "video"].includes(m.mediaType)) return false;
+/* v27c receiver fix: iPhone MediaRecorder data URLs can carry
+   codec params (audio/mp4;codecs="mp4a.40.2" or, worse,
+   video/mp4;codecs=avc1...,mp4a.40.2 — the comma inside codecs
+   breaks data-URL parsing on Android, so the receiver saw a
+   broken video and a plain-text voice note with no play button).
+   Repair at render: keep only container + base64 payload. This
+   also fixes media already sent. Send side strips params too. */
+function chatMediaCleanData(m) {
+  if (!m || !["photo", "voice", "video"].includes(m.mediaType)) return "";
   const d = String(m.mediaData || "");
+  const i = d.indexOf(";base64,");
+  if (i < 0) return "";
+  const head = d.slice(0, i).toLowerCase();
+  const payload = d.slice(i + 8).replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/=]+$/.test(payload)) return "";
   const dur = Number(m.mediaDuration) || 0;
-  if (m.mediaType === "photo")
-    return d.length <= CHAT_MEDIA_CAPS.photoChars &&
-      /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d);
-  if (m.mediaType === "voice")
-    return d.length <= CHAT_MEDIA_CAPS.voiceChars && dur >= 1 &&
-      dur <= CHAT_MEDIA_CAPS.voiceSec &&
-      /^data:audio\/(webm|mp4|mpeg|ogg|x-m4a)(;codecs=[^;,]+)?;base64,[A-Za-z0-9+/=]+$/.test(d);
-  return d.length <= CHAT_MEDIA_CAPS.videoChars && dur >= 1 &&
-    dur <= CHAT_MEDIA_CAPS.videoSec &&
-    /^data:video\/(mp4|webm|quicktime)(;codecs=[^;,]+)?;base64,[A-Za-z0-9+/=]+$/.test(d);
+  const map = { "audio/m4a": "audio/mp4", "audio/x-m4a": "audio/mp4",
+    "audio/aac": "audio/mp4", "video/x-m4v": "video/mp4",
+    "video/3gpp": "video/mp4", "audio/3gpp": "audio/mp4" };
+  let mime = (head.match(/^data:([a-z]+\/[a-z0-9.+-]+)/) || [])[1] || "";
+  mime = map[mime] || mime;
+  if (m.mediaType === "photo") {
+    if (mime !== "image/jpeg" ||
+        d.length > CHAT_MEDIA_CAPS.photoChars) return "";
+  } else if (m.mediaType === "voice") {
+    if (!["audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg"]
+        .includes(mime) || d.length > CHAT_MEDIA_CAPS.voiceChars ||
+        dur > CHAT_MEDIA_CAPS.voiceSec + 1) return "";
+  } else if (!["video/mp4", "video/webm", "video/quicktime"]
+      .includes(mime) || d.length > CHAT_MEDIA_CAPS.videoChars ||
+      dur > CHAT_MEDIA_CAPS.videoSec + 1) return "";
+  return "data:" + mime + ";base64," + payload;
 }
+function chatMediaDataOK(m) { return !!chatMediaCleanData(m); }
 function fmtMediaDur(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -19029,26 +19091,28 @@ function fmtMediaDur(sec) {
 function chatMessageBodyHTML(m) {
   const giftImg = m.type === "giftPrivate" && giftImageOf(m.premiumGift)
     ? `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>` : "";
-  if (!chatMediaDataOK(m))
+  const cleanSrc = chatMediaCleanData(m);
+  if (!cleanSrc)
     return `<div class="msg-text">${esc(m.text)}${giftImg}</div>`;
   const caption = m.text && m.text !== CHAT_MEDIA_LABEL[m.mediaType]
     ? `<div class="msg-text chat-media-caption">${esc(m.text)}</div>` : "";
   let media = "";
   if (m.mediaType === "photo")
-    media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${m.mediaData}" alt="Chat photo" loading="eager" decoding="async"></button>`;
+    media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${cleanSrc}" alt="Chat photo" loading="eager" decoding="async"></button>`;
   else if (m.mediaType === "voice") {
     const bars = Array.from({ length: 18 }, (_, i) =>
       `<i style="height:${6 + ((i * 7 + (Number(m.ts) || 0)) % 15)}px"></i>`).join("");
-    media = `<div class="chat-media-voice"><button type="button" class="chat-voice-play" data-chat-voice aria-label="Play voice note">▶</button><span class="chat-voice-bars" aria-hidden="true">${bars}</span><b>${fmtMediaDur(m.mediaDuration)}</b><audio preload="metadata" playsinline src="${m.mediaData}"></audio></div>`;
+    media = `<button type="button" class="chat-media-voice" data-chat-voice aria-label="Play voice note"><span class="chat-voice-play">▶</span><span class="chat-voice-bars" aria-hidden="true">${bars}</span><b>${fmtMediaDur(m.mediaDuration)}</b><audio preload="metadata" playsinline src="${cleanSrc}"></audio></button>`;
   } else
-    media = `<video class="chat-media-video" controls playsinline preload="metadata" src="${m.mediaData}"></video><div class="chat-media-dur">🎬 ${fmtMediaDur(m.mediaDuration)}</div>`;
+    media = `<span class="chat-media-video-wrap"><video class="chat-media-video" controls playsinline preload="metadata" src="${cleanSrc}"></video><button type="button" class="chat-video-play" data-chat-video aria-label="Play video">▶</button></span><div class="chat-media-dur">🎬 ${fmtMediaDur(m.mediaDuration)}</div>`;
   return `<div class="chat-media">${media}${caption}</div>`;
 }
 function bindChatMedia(div) {
   if (!div || div.dataset.chatMediaBound) return;
   div.dataset.chatMediaBound = "1";
   const photo = div.querySelector("[data-chat-photo]");
-  if (photo) photo.addEventListener("click", () => {
+  if (photo) photo.addEventListener("click", e => {
+    e.stopPropagation();
     const img = photo.querySelector("img");
     if (!img) return;
     $("chat-photo-full").src = img.src;
@@ -19057,7 +19121,9 @@ function bindChatMedia(div) {
   const voiceBtn = div.querySelector("[data-chat-voice]");
   if (voiceBtn) {
     const audio = div.querySelector(".chat-media-voice audio");
-    voiceBtn.addEventListener("click", async () => {
+    const voiceIcon = voiceBtn.querySelector(".chat-voice-play");
+    voiceBtn.addEventListener("click", async e => {
+      e.stopPropagation();
       if (!audio) return;
       document.querySelectorAll(".chat-media-voice audio").forEach(a => {
         if (a !== audio && !a.paused) a.pause();
@@ -19067,18 +19133,34 @@ function bindChatMedia(div) {
         if (audio.readyState === 0) audio.load();
         await audio.play();
       } catch (e) {
-        voiceBtn.textContent = "▶";
+        if (voiceIcon) voiceIcon.textContent = "▶";
         toast("Could not play this voice note on this phone 🎤");
       }
     });
     if (audio) {
-      audio.addEventListener("play", () => voiceBtn.textContent = "⏸");
-      audio.addEventListener("pause", () => voiceBtn.textContent = "▶");
-      audio.addEventListener("ended", () => voiceBtn.textContent = "▶");
+      audio.addEventListener("play", () => { if (voiceIcon) voiceIcon.textContent = "⏸"; });
+      audio.addEventListener("pause", () => { if (voiceIcon) voiceIcon.textContent = "▶"; });
+      audio.addEventListener("ended", () => { if (voiceIcon) voiceIcon.textContent = "▶"; });
       audio.addEventListener("error", () => {
-        voiceBtn.textContent = "▶";
+        if (voiceIcon) voiceIcon.textContent = "▶";
       });
     }
+  }
+  const videoBtn = div.querySelector("[data-chat-video]");
+  const video = div.querySelector(".chat-media-video");
+  if (videoBtn && video) {
+    videoBtn.addEventListener("click", async e => {
+      e.stopPropagation();
+      try { await video.play(); }
+      catch (err) { toast("Could not play this video on this phone 🎬"); }
+    });
+    video.addEventListener("play", () =>
+      videoBtn.classList.add("hidden"));
+    video.addEventListener("pause", () =>
+      videoBtn.classList.remove("hidden"));
+    video.addEventListener("ended", () =>
+      videoBtn.classList.remove("hidden"));
+    video.addEventListener("click", e => e.stopPropagation());
   }
 }
 function chatMediaTarget(kind) {
@@ -19338,7 +19420,8 @@ async function handleChatMediaFile(kind, mediaType, file) {
       if (dur > CHAT_MEDIA_CAPS.videoSec + 0.5)
         return toast("Video too long — max 15 seconds 🎬");
       let data;
-      if (file.size <= CHAT_MEDIA_CAPS.videoBytes) {
+      if (file.size <= CHAT_MEDIA_CAPS.videoBytes &&
+          chatVideoMime(file) === "video/mp4") {
         data = await readFileDataURL(file);
         data = data.replace(/^data:[^;,]*/, "data:" + chatVideoMime(file));
       } else {
@@ -19365,6 +19448,8 @@ async function handleChatMediaFile(kind, mediaType, file) {
   }
 }
 function setChatMediaPending(kind, t, mediaType, data, duration) {
+  data = chatMediaCleanData({ mediaType, mediaData: data,
+    mediaDuration: duration }) || data;
   chatMediaPending = { kind, targetId: t.id, target: t.target,
     mediaType, data, duration };
   const preview = mediaType === "photo"
@@ -19436,8 +19521,11 @@ async function startChatVoice(kind, t) {
   };
   chatMediaRecorder.onstop = async () => {
     const dur = Math.max(1, Math.round((now() - chatMediaRecStarted) / 1000));
-    const type = (chatMediaRecorder && chatMediaRecorder.mimeType) ||
+    const rawType = (chatMediaRecorder && chatMediaRecorder.mimeType) ||
       mime || "audio/webm";
+    const type = rawType.split(";")[0].trim().toLowerCase()
+      .replace("audio/x-m4a", "audio/mp4")
+      .replace("audio/m4a", "audio/mp4");
     const blob = new Blob(chatMediaChunks, { type });
     chatMediaRecorder = null; chatMediaChunks = [];
     stopChatMediaStream();
@@ -20979,10 +21067,11 @@ function renderPMMessage(m, key, animate) {
     refreshRedEnvelopeCard(redBtn.dataset.redGrab);
   }
   const repBtn = div.querySelector("[data-report-pm-message]");
-  if (repBtn) repBtn.addEventListener("click", () =>
+  if (repBtn) repBtn.addEventListener("click", e => {
+    e.stopPropagation();
     openSafetyReport({ kind: "message", targetUid: m.uid,
       targetUsername: m.username || "", targetRole: m.role || "",
-      messageId: key || "", evidence: m.text || "" }));
+      messageId: key || "", evidence: m.text || "" }); });
   bindChatMedia(div);
   $("pm-messages").appendChild(div);
 }
