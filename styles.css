@@ -5515,3 +5515,48 @@ html[data-theme="light-cream"] .gift-detail-note{color:#6b5a3e}
 .gift-real-art.gift-art-private-jet{animation:giftArtTakeoff 2.8s ease-in-out infinite}
 @media(max-width:380px){.gift-detail-img.gift-real-art{width:184px;height:168px;margin-left:-92px}.gift-chat-img.gift-real-art{width:160px;height:138px}}
 @media(prefers-reduced-motion:reduce){.gift-real-art{animation:none!important}}
+
+/* v26y gift detail screen-fit: whole stall fits one phone
+   screen, art visible first, nothing spills sideways.
+   Owner screenshot: stage scrolled off top, reward XP pills
+   overlapped and sender card cut at right edge. */
+#gift-detail-modal .gift-detail-sheet{width:min(430px,100%);max-height:calc(100dvh - 96px);overflow-y:auto;overflow-x:hidden;padding:14px 14px 16px;scrollbar-width:none}
+#gift-detail-modal .gift-detail-sheet::-webkit-scrollbar{display:none}
+.gift-detail-heading{font-size:19px;margin:0 44px 2px}
+.gift-detail-stall{padding:30px 10px 12px;margin-top:6px;border-radius:22px}
+.gift-detail-tier{margin-top:2px;padding:4px 11px;font-size:11px}
+.gift-detail-stage{height:150px;margin:8px auto 0;max-width:300px;border-radius:120px 120px 22px 22px}
+.gift-detail-emoji{font-size:86px}
+.gift-detail-img{width:128px;height:128px;margin-left:-64px;top:6px}
+.gift-detail-img.gift-real-art{width:min(190px,72vw);height:138px;margin-left:calc(min(190px,72vw) / -2);top:5px;border-radius:18px}
+.gift-detail-pedestal{width:128px;height:22px;bottom:12px}
+.gift-detail-name{font-size:24px;margin-top:6px}
+.gift-detail-gems{margin-top:3px;font-size:13px}
+.gift-detail-price-ribbon{margin-top:7px;padding:7px 18px;font-size:18px}
+.gift-detail-rewards{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px;margin-top:10px}
+.gift-detail-reward{flex-wrap:wrap;gap:4px 8px;padding:10px;min-width:0}
+.gift-detail-reward-icon{font-size:20px}
+.gift-detail-reward b{font-size:14.5px}
+.gift-detail-xp{margin-left:0}
+.gift-detail-shower-math{margin-top:8px;padding:8px 10px;font-size:12.5px;line-height:1.45}
+.gift-detail-tickets{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:8px}
+.gift-detail-ticket{padding:10px 10px 9px;min-width:0}
+.gift-detail-ticket span{font-size:11px}
+.gift-detail-ticket b{font-size:13px}
+.gift-detail-ticket small{font-size:11px}
+.gift-detail-note{margin-top:8px;font-size:12px}
+.gift-detail-done{padding:12px}
+@media(max-width:380px){
+.gift-detail-stage{height:132px}
+.gift-detail-emoji{font-size:74px}
+.gift-detail-img.gift-real-art{height:120px}
+.gift-detail-name{font-size:22px}
+.gift-detail-rewards{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.gift-detail-tickets{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.gift-detail-price-ribbon{font-size:16.5px}
+}
+/* v26y other-screen fit sweep: long sheets/cards cannot push
+   past the rail-side screen edge on small phones. */
+.modal-card,.admin-card{overflow-x:hidden}
+.gift-confirm-body img,.premium-gift-img{max-width:100%}
+.store-gift-card,.frame-card,.bubble-card{min-width:0}

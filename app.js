@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26x";
+const HC_VERSION = "v26y";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -19843,7 +19843,10 @@ function openGiftDetail(gift) {
         toast("📋 Copied: " + cmd);
       } catch (e) { toast("🎁 Type in chat: " + cmd, 5000); }
     }));
-  $("gift-detail-modal").classList.remove("hidden");
+  const gdModal = $("gift-detail-modal");
+  gdModal.classList.remove("hidden");
+  const gdCard = gdModal.querySelector(".gift-detail-sheet");
+  if (gdCard) gdCard.scrollTop = 0;
 }
 async function handleGiftCommand(text, context) {
   await ensureStoreCatalogue();
