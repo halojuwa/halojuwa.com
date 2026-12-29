@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26i";
+const HC_VERSION = "v26q";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -344,54 +344,61 @@ const DEFAULT_FRAMES = [
 const BUBBLE_STYLES = ["imperial","sapphire","neonheart","ice","sun","sakura","neon","lion","emerald","ruby","purple","angel","demon","rose","moon","cyber","vip-silver","vip-gold","vip-diamond",
   "gradient","ocean","hearts","sparkle","party","gold","midnightflame","phoenix"];
 const DEFAULT_BUBBLES = [
-  { id: "bubble-gradient-pill", name: "Imperial Black Gold", icon: "👑", style: "imperial", price: 25000, category: "Royal" },
-  { id: "bubble-royal-gold", name: "Lion Throne Velvet", icon: "🦁", style: "lion", price: 75000, category: "Royal" },
-  { id: "bubble-emerald", name: "Emerald Velvet", icon: "💚", style: "emerald", price: 35000, category: "Royal" },
-  { id: "bubble-ruby", name: "Ruby Velvet", icon: "❤️", style: "ruby", price: 35000, category: "Royal" },
-  { id: "bubble-purple", name: "Purple Wing Velvet", icon: "💜", style: "purple", price: 50000, category: "Wings" },
-  { id: "bubble-sparkle", name: "Royal Sun Velvet", icon: "☀️", style: "sun", price: 50000, category: "Flame" },
-  { id: "bubble-ocean-wave", name: "Sapphire Velvet", icon: "💙", style: "sapphire", price: 25000, category: "Royal" },
-  { id: "bubble-ice", name: "Ice Crystal Velvet", icon: "❄️", style: "ice", price: 35000, category: "Ice" },
-  { id: "bubble-hearts", name: "Neon Heart Velvet", icon: "💖", style: "neonheart", price: 35000, category: "Heart" },
-  { id: "bubble-sakura", name: "Sakura Silk", icon: "🌸", style: "sakura", price: 35000, category: "Sakura" },
-  { id: "bubble-rose", name: "Rose Gold Silk", icon: "🌹", style: "rose", price: 35000, category: "Rose" },
-  { id: "bubble-moon", name: "Moon Star Velvet", icon: "🌙", style: "moon", price: 50000, category: "Moon" },
-  { id: "bubble-angel", name: "Angel Ivory Silk", icon: "🪽", style: "angel", price: 50000, category: "Angel" },
-  { id: "bubble-demon", name: "Demon Dragon Velvet", icon: "🐉", style: "demon", price: 75000, category: "Demon" },
-  { id: "bubble-midnight-flame", name: "Midnight Flame Velvet", icon: "🔥", style: "midnightflame", price: 75000, category: "Flame" },
-  { id: "bubble-phoenix", name: "Phoenix Flame Velvet", icon: "🦅", style: "phoenix", price: 75000, category: "Flame" },
+  { id: "bubble-gradient-pill", name: "Imperial Crown Plaque", icon: "👑", style: "imperial", price: 25000, category: "Royal" },
+  { id: "bubble-royal-gold", name: "Lion Mane Throne", icon: "🦁", style: "lion", price: 75000, category: "Royal" },
+  { id: "bubble-emerald", name: "Emerald Facet", icon: "💚", style: "emerald", price: 35000, category: "Royal" },
+  { id: "bubble-ruby", name: "Ruby Heart Gem", icon: "❤️", style: "ruby", price: 35000, category: "Royal" },
+  { id: "bubble-purple", name: "Purple Wing Sweep", icon: "💜", style: "purple", price: 50000, category: "Wings" },
+  { id: "bubble-sparkle", name: "Royal Sun Rays", icon: "☀️", style: "sun", price: 50000, category: "Flame" },
+  { id: "bubble-ocean-wave", name: "Sapphire Wave", icon: "💙", style: "sapphire", price: 25000, category: "Royal" },
+  { id: "bubble-ice", name: "Ice Crystal Shard", icon: "❄️", style: "ice", price: 35000, category: "Ice" },
+  { id: "bubble-hearts", name: "Neon Heart Pulse", icon: "💖", style: "neonheart", price: 35000, category: "Heart" },
+  { id: "bubble-sakura", name: "Sakura Petal Silk", icon: "🌸", style: "sakura", price: 35000, category: "Sakura" },
+  { id: "bubble-rose", name: "Rose Garden Vine", icon: "🌹", style: "rose", price: 35000, category: "Rose" },
+  { id: "bubble-moon", name: "Moon Star Crescent", icon: "🌙", style: "moon", price: 50000, category: "Moon" },
+  { id: "bubble-angel", name: "Angel Cloud Wing", icon: "🪽", style: "angel", price: 50000, category: "Angel" },
+  { id: "bubble-demon", name: "Demon Dragon Claw", icon: "🐉", style: "demon", price: 75000, category: "Demon" },
+  { id: "bubble-midnight-flame", name: "Midnight Flame", icon: "🔥", style: "midnightflame", price: 75000, category: "Flame" },
+  { id: "bubble-phoenix", name: "Phoenix Feather Flame", icon: "🦅", style: "phoenix", price: 75000, category: "Flame" },
   { id: "bubble-neon-party", name: "Neon Galaxy", icon: "🌌", style: "neon", price: 50000, category: "Neon" },
   { id: "bubble-cyber", name: "Cyber Neon", icon: "🎮", style: "cyber", price: 50000, category: "Neon" },
   { id: "bubble-vip-silver", name: "VIP Moon Platinum", icon: "🌙", style: "vip-silver", price: 0, vipTier: "silver", category: "VIP" },
   { id: "bubble-vip-gold", name: "VIP Sun Crown", icon: "☀️", style: "vip-gold", price: 0, vipTier: "gold", category: "VIP" },
   { id: "bubble-vip-diamond", name: "VIP Ice Crystal", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond", category: "VIP" }
 ];
-/* v26b movable royal bubbles: side ornaments move in room
-   entry, chat and Store. Lion gets a roar burst + tap sound. */
+/* v26k name-matching movable bubbles: every side ornament
+   looks like its name (lion=lion, sakura=sakura) and moves
+   in its own way. Lion roar burst + tap sound kept. */
 const BUBBLE_ORNAMENTS = {
-  imperial:["🌿","👑"], lion:["🦁","🦁"], emerald:["🌿","💚"],
-  ruby:["🌹","❤️"], purple:["🪽","💜"], sun:["🔥","☀️"],
-  sapphire:["💎","💙"], ice:["❄️","💎"], neonheart:["💖","✨"],
+  imperial:["👑","👑"], lion:["🦁","🦁"], emerald:["💎","💚"],
+  ruby:["❤️","💎"], purple:["🪽","🪽"], sun:["☀️","☀️"],
+  sapphire:["🌊","💙"], ice:["❄️","❄️"], neonheart:["💖","💖"],
   sakura:["🌸","🌸"], rose:["🌹","🌹"], moon:["🌙","⭐"],
-  angel:["🪽","🪽"], demon:["🐉","🔥"], midnightflame:["🔥","🔥"],
-  phoenix:["🔥","🦅"], neon:["✨","🌌"], cyber:["💠","🎮"],
-  "vip-silver":["🌙","🪽"], "vip-gold":["🔥","☀️"],
-  "vip-diamond":["💎","❄️"], gradient:["✨","👑"],
-  ocean:["🌊","💎"], hearts:["💖","💖"], sparkle:["✨","☀️"],
-  party:["🎉","✨"], gold:["👑","✨"]
+  angel:["🪽","😇"], demon:["🐉","🔥"], midnightflame:["🔥","🔥"],
+  phoenix:["🦅","🔥"], neon:["🌌","✨"], cyber:["🎮","💠"],
+  "vip-silver":["🌙","⭐"], "vip-gold":["👑","☀️"],
+  "vip-diamond":["💎","💎"], gradient:["✨","✨"],
+  ocean:["🌊","🌊"], hearts:["💖","💖"], sparkle:["✨","⭐"],
+  party:["🎉","🎉"], gold:["👑","✨"]
 };
 function bubbleOrnamentsHTML(style) {
   const pair = BUBBLE_ORNAMENTS[style] || ["✨","✨"];
   return `<span class="bubble-ornament left ornament-style-${style}" aria-hidden="true">${pair[0]}</span>` +
     `<span class="bubble-ornament right ornament-style-${style}" aria-hidden="true">${pair[1]}</span>` +
     (style === "lion"
-      ? `<span class="bubble-roar" aria-hidden="true">ROAR!</span>` : "");
+      ? `<span class="bubble-roar" aria-hidden="true">ROAR!</span>` : "") +
+    (style.startsWith("vip-")
+      ? `<span class="vip-bubble-crest crest-${style}" aria-hidden="true"></span>` +
+        `<span class="vip-bubble-shine" aria-hidden="true"></span>` +
+        `<span class="vip-bubble-gems" aria-hidden="true">◆ ◆ ◆</span>` : "");
 }
 function bubbleChatSampleHTML(bubble) {
   const style = bubble && BUBBLE_STYLES.includes(bubble.style)
     ? bubble.style : "gradient";
   return `<span class="bubble-chat-sample bubble-style-${style}"` +
     (style === "lion" ? ` data-lion-roar="1" title="Tap: lion roar"` : "") +
+    (style.startsWith("vip-")
+      ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") +
     `>${bubbleOrnamentsHTML(style)}<span class="bubble-sample-text">Hello bro ✨</span></span>`;
 }
 const DEFAULT_EMOJI_PACKS = [
@@ -1308,6 +1315,8 @@ function vipOf(user, atTs) {
       : user.vipQuiet === true,
     grandEntrance: raw ? prefs.grandEntrance !== false
       : user.vipGrand !== false,
+    entrySound: raw ? prefs.entrySound !== false
+      : user.vipSound !== false,
     daysLeft: Math.max(1, Math.ceil((expiresAt - at) / 86400000)) };
 }
 const vipPriceOf = (tierKey, settings) => {
@@ -1397,10 +1406,11 @@ const vipTransferMultiplier = (user, atTs) =>
 function vipSnapshot(user, atTs) {
   const vip = vipOf(user, atTs);
   if (!vip) return { vipTier: "", vipExpiresAt: 0,
-    vipRainbow: false, vipQuiet: false, vipGrand: false };
+    vipRainbow: false, vipQuiet: false, vipGrand: false,
+    vipSound: false };
   return { vipTier: vip.tier, vipExpiresAt: vip.expiresAt,
     vipRainbow: vip.rainbow, vipQuiet: vip.quietEntry,
-    vipGrand: vip.grandEntrance };
+    vipGrand: vip.grandEntrance, vipSound: vip.entrySound };
 }
 // VIP_PURE_END
 
@@ -4350,7 +4360,8 @@ async function notifyMentions(text, context) {
     if (target.blockedUsers && target.blockedUsers[myUid]) continue;
     const where = context && context.roomName
       ? " in " + context.roomName
-      : context && context.postId ? " in a comment" : " in a post";
+      : context && context.kind === "comment" ? " in a comment"
+      : " in a post";
     await notifyUser(target.uid, "💬", "You were mentioned",
       me.username + " mentioned you" + where + ": " +
       String(text).slice(0, 100), "mention", context || {});
@@ -7067,6 +7078,17 @@ async function enterApp(user) {
   // Daily streak: counts today's open (local date); milestone
   // bonus auto-claims with popup. After restore so showView's
   // closeAllModals cannot hide the popup.
+  // v26p: shared post link ?post=ID opens that post's comments
+  // (visibility checked inside openComments), then cleans URL.
+  try {
+    const postParam = new URLSearchParams(window.location.search)
+      .get("post");
+    if (postParam && /^[A-Za-z0-9_-]{1,128}$/.test(postParam)) {
+      history.replaceState(null, "", window.location.pathname);
+      showView("feed");
+      openComments(postParam).catch(() => {});
+    }
+  } catch (e) { /* no post param */ }
   deferNoncriticalListeners();
   if (!staleEnter()) {
     startRewardHeartbeat(enterUid); // v25h daily missions
@@ -7143,6 +7165,7 @@ function leaveApp() {
   if (typeof clearAdManagerDom === "function") clearAdManagerDom(); // v24u
   if (typeof clearAdBookingDom === "function") clearAdBookingDom(); // v24x
   // v24n: shared device — no composer drafts survive logout.
+  if (typeof cancelChatMedia === "function") cancelChatMedia(true);
   Object.keys(chatDrafts).forEach(k => delete chatDrafts[k]);
   Object.keys(commentDrafts).forEach(k => delete commentDrafts[k]);
   ["room-input", "pm-input", "feed-input", "comment-input"]
@@ -7486,6 +7509,7 @@ function restoreChatDraft(tab) {
   if (input) input.value = chatDrafts[tab.key] || "";
 }
 function activateChatTab(key, opts) {
+  if (typeof cancelChatMedia === "function") cancelChatMedia(true);
   hideThemeToast(); // opening/switching a chat tab: no theme toast
   const tab = findChatTab(key);
   if (!tab || !me) return false;
@@ -7729,6 +7753,7 @@ function createRoomTab(room) {
     if (isChatTabVisible(tab)) {
       const stick = roomNearBottom();
       renderRoomEntryBubble(u);
+      maybePlayVipEntrySound(u);
       roomAfterAppend(stick, false);
     }
   });
@@ -11570,8 +11595,8 @@ function filterMenuSearch() {
       if (sec) sec.classList.remove("hidden");
     }
   }
-  [["menu-user-card", "profile my account user level friends notifications rooms"],
-   ["menu-coin-card", "coins balance buy seller store wallet transfer vip lucky gift send"],
+  [["menu-user-card", "profile my account user level"],
+   ["menu-coin-card", "coins balance buy seller store wallet"],
    ["menu-status-row", "status online busy away offline"]]
     .forEach(([id, words]) => {
       const el = $(id); if (!el) return;
@@ -14116,6 +14141,7 @@ function vipBenefitsHTML() {
     ["🏮", "Lantern Court VIP room", "VIP-only lounge room — normal users cannot enter"],
     ["🏷️", "Store discount", "Silver 10% · Gold 15% · Diamond 20% off frames, bubbles & emoji packs"],
     ["🏠", "More personal rooms", "Silver 8 · Gold 12 · Diamond 20 rooms (normal 5)"],
+    ["🔊", "VIP bubble sound", "One Hey-Chum call, three worlds: Silver Moon River flute · Gold Sun Court madal + conch · Diamond Ice Crown bowl — tap the bubble, and it plays on room entry (VIP only)"],
     ["🚀", "Feed Star Boost", "VIP posts are shown to every user, with a boost badge"],
     ["💸", "2× seller transfer limits", "Daily/monthly/per-transfer seller limits double"],
     ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"],
@@ -14182,8 +14208,9 @@ function renderVip() {
         <label><input type="checkbox" data-vip-pref="rainbowName" ${prefs.rainbowName !== false ? "checked" : ""}> 🌈 Gradient name</label>
         <label><input type="checkbox" data-vip-pref="grandEntrance" ${prefs.grandEntrance !== false ? "checked" : ""}> 🚩 Grand entrance</label>
         <label><input type="checkbox" data-vip-pref="quietEntry" ${prefs.quietEntry ? "checked" : ""}> 🤫 Quiet room entry</label>
+        <label><input type="checkbox" data-vip-pref="entrySound" ${prefs.entrySound !== false ? "checked" : ""}> 🔊 VIP entry sound</label>
       </div>
-      <p class="auth-sub">Quiet entry hides your entry announcement. Grand entrance shows when quiet is off.</p>
+      <p class="auth-sub">Quiet entry hides your entry announcement. Entry sound plays your VIP bubble sound when you enter a room. Tap a VIP bubble below to hear it.</p>
     </div>` : `<div class="vip-status-card"><b>Not VIP yet</b>
       <span>Tap Contact Owner / Staff below. VIP cannot be bought with coins.</span></div>`}
     <h3 class="section-title">👑 VIP Lounge — rewards &amp; services</h3>
@@ -14336,6 +14363,200 @@ function bindLionRoar(scope) {
     el.dataset.roarBound = "1";
     el.addEventListener("click", () => playLionRoar(el));
   });
+}
+
+/* v26p VIP bubble sounds — VIP ONLY, own synthesized sounds,
+   no copied audio. UNIQUE signature after owner asked ajhai
+   unique: ONE memorable "Hey-Chum" two-note call (lantern
+   knock, then A -> E with a slide) in every tier, so people
+   recognise HeyChum VIP instantly. Each tier = own world:
+   Silver = Moon River (breathy flute slide, water drops,
+   silver shimmer), Gold = Sun Court (madal drum heartbeat,
+   conch swell, soft coin rain), Diamond = Ice Crown
+   (singing bowl, ice crackle, glass call). No alarm beeps:
+   fundamentals under 1000 Hz, slides + breath + drums.
+   Tap a VIP bubble to hear it; room entry plays it for
+   people already in the room. Browser rule: sound needs one
+   tap in the app first. Listener can mute in Settings; the
+   VIP can turn their own entry sound off in the VIP tab.
+   Voice plan mirrors tools/make-vip-sounds-v26p.py samples. */
+const VIP_SOUND_KINDS = {
+  pad:    { harms: [[1,1],[2,.40],[3,.18],[4,.08]], attack: .40, detune: 5, vib: 0 },
+  flute:  { harms: [[1,1],[2,.22],[3,.06]], attack: .09, detune: 0, vib: 5.1 },
+  string: { harms: [[1,1],[2,.55],[3,.30],[4,.16],[5,.08],[6,.04]], attack: .03, detune: 3, vib: 0 },
+  conch:  { harms: [[1,1],[2,.62],[3,.38],[4,.20],[5,.10],[6,.05],[7,.02]], attack: .22, detune: 4, vib: 5.1 },
+  bowl:   { harms: [[1,1],[2.02,.55],[2.94,.32],[4.20,.14],[5.43,.06]], attack: .004, detune: 0, vib: 0 },
+  glass:  { harms: [[1,1],[2,.14],[2.76,.05]], attack: .18, detune: 6, vib: 0 },
+  drop:   { harms: [[1,1],[2,.18]], attack: .006, detune: 0, vib: 0 },
+  bass:   { harms: [[1,1],[2,.30],[3,.08]], attack: .04, detune: 0, vib: 0 }
+};
+/* voices: [freq, start, dur, gain, kind, endFreq?] — the
+   Hey (440) -> Chum (659) call slides, same in all tiers.
+   fx: [name, start, gain] knock/madal/shimmer/breath/coins/crackle */
+const VIP_BUBBLE_SOUNDS = {
+  silver: { lp: 2800, voices: [
+    [164.81,0,2.6,.13,"pad"],[246.94,0,2.6,.10,"pad"],
+    [440.00,.18,.85,.30,"flute",466.16],
+    [659.25,.78,1.25,.30,"flute",622.25],
+    [880.00,1.55,.55,.10,"drop",587.33],
+    [739.99,1.95,.50,.08,"drop",493.88],
+    [329.63,1.30,1.3,.10,"string"] ],
+    fx: [["knock",.02,.20],["shimmer",1.45,.05],["breath",.15,.05]] },
+  gold: { lp: 1900, voices: [
+    [110.00,0,2.7,.20,"bass"],[164.81,0,2.7,.12,"pad"],
+    [220.00,.30,1.05,.26,"conch",233.08],
+    [329.63,.95,1.45,.28,"conch",311.13],
+    [440.00,.32,.80,.16,"string",466.16],
+    [659.25,.98,1.15,.15,"string",622.25],
+    [523.25,1.85,.95,.12,"conch"] ],
+    fx: [["knock",.02,.22],["madal",.28,.34],["madal",.62,.26],
+         ["madal",.95,.38],["coins",1.80,.045]] },
+  diamond: { lp: 3200, voices: [
+    [130.81,0,2.9,.14,"pad"],[196.00,0,2.9,.10,"pad"],
+    [261.63,.10,2.7,.26,"bowl"],
+    [440.00,.55,.80,.22,"glass",466.16],
+    [659.25,1.10,1.35,.24,"glass",622.25],
+    [783.99,1.95,.90,.10,"glass"],
+    [392.00,1.60,1.2,.09,"string"] ],
+    fx: [["knock",.02,.18],["crackle",.35,.05],["shimmer",1.85,.04]] }
+};
+let vipSoundCtx = null, vipSoundAt = 0, vipSoundUnlockBound = false;
+function vipAudioCtx(create) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!vipSoundCtx && create) vipSoundCtx = new AC();
+  return vipSoundCtx;
+}
+function unlockVipSound() {
+  if (vipSoundUnlockBound) return;
+  vipSoundUnlockBound = true;
+  document.addEventListener("pointerdown", () => {
+    const ctx = vipAudioCtx(true);
+    if (ctx && ctx.state === "suspended") ctx.resume();
+  }, { passive: true });
+  document.addEventListener("click", (e) => {
+    const el = e.target && e.target.closest
+      ? e.target.closest("[data-vip-sound]") : null;
+    if (el) { playVipBubbleSound(el.dataset.vipSound, el, true); return; }
+    const chat = e.target && e.target.closest
+      ? e.target.closest(".msg-body.chat-bubble") : null;
+    if (!chat) return;
+    const m = /bubble-style-vip-(silver|gold|diamond)/
+      .exec(chat.className || "");
+    if (m) playVipBubbleSound(m[1], chat, true);
+  });
+}
+function playVipBubbleSound(tier, el, fromTap) {
+  const spec = VIP_BUBBLE_SOUNDS[tier];
+  if (!spec || hcPrefs.sound === false) return false;
+  const nowMs = Date.now();
+  if (nowMs - vipSoundAt < 2100) return false; // no spam stack
+  const ctx = vipAudioCtx(!!fromTap);
+  if (!ctx || (!fromTap && ctx.state !== "running")) return false;
+  if (ctx.state === "suspended") ctx.resume();
+  vipSoundAt = nowMs;
+  if (el) {
+    el.classList.remove("vip-sound-pop");
+    void el.offsetWidth;
+    el.classList.add("vip-sound-pop");
+    setTimeout(() => el.classList.remove("vip-sound-pop"), 700);
+  }
+  try {
+    const t0 = ctx.currentTime + 0.02;
+    /* master: warm lowpass -> gentle hall reverb -> out.
+       Nothing bright/harsh survives = no alarm feel. */
+    const master = ctx.createGain(); master.gain.value = 0.9;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass"; lp.frequency.value = spec.lp; lp.Q.value = 0.4;
+    lp.connect(master); master.connect(ctx.destination);
+    const verb = ctx.createConvolver();
+    const irLen = Math.floor(ctx.sampleRate * 1.7);
+    const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < irLen; i++)
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.6);
+    }
+    verb.buffer = ir;
+    const wet = ctx.createGain(); wet.gain.value = 0.38;
+    lp.connect(verb); verb.connect(wet); wet.connect(master);
+    spec.voices.forEach(([freq, start, dur, gain, kind, endFreq]) => {
+      const k = VIP_SOUND_KINDS[kind], t = t0 + start;
+      const harmSum = k.harms.reduce((a, h) => a + h[1], 0);
+      const cents = k.detune ? [-k.detune, k.detune] : [0];
+      cents.forEach(c => {
+        const f = freq * Math.pow(2, c / 1200);
+        k.harms.forEach(([mult, amp]) => {
+          const osc = ctx.createOscillator(), g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(f * mult, t);
+          if (endFreq && endFreq !== freq) { // Hey-Chum slide (meend)
+            const fe = endFreq * Math.pow(2, c / 1200) * mult;
+            osc.frequency.setValueAtTime(f * mult, t + dur * .55);
+            osc.frequency.exponentialRampToValueAtTime(fe, t + dur);
+          }
+          if (k.vib) { // breathy living vibrato, not a beep
+            const lfo = ctx.createOscillator(), lg = ctx.createGain();
+            lfo.frequency.value = k.vib; lg.gain.value = f * mult * .006;
+            lfo.connect(lg); lg.connect(osc.frequency);
+            lfo.start(t); lfo.stop(t + dur + .05);
+          }
+          const peak = gain * amp / harmSum / cents.length * 2.2;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t + k.attack);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+          osc.connect(g); g.connect(lp);
+          osc.start(t); osc.stop(t + dur + 0.05);
+        });
+      });
+    });
+    (spec.fx || []).forEach(([name, start, gain]) => {
+      const t = t0 + start;
+      const noiseBuf = (secs) => {
+        const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * secs), ctx.sampleRate);
+        const d = b.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        return b;
+      };
+      const burst = (secs, type, freq, peak, decay, dt) => { const tt = t + (dt || 0);
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf(secs);
+        const flt = ctx.createBiquadFilter(); flt.type = type; flt.frequency.value = freq;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(peak, tt);
+        g.gain.exponentialRampToValueAtTime(.0001, tt + decay);
+        src.connect(flt); flt.connect(g); g.connect(lp);
+        src.start(tt); src.stop(tt + secs);
+      };
+      const tone = (f0, f1, secs, peak, dt) => { const tt = t + (dt || 0);
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(f0, tt);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(f1, 30), tt + secs);
+        g.gain.setValueAtTime(peak, tt);
+        g.gain.exponentialRampToValueAtTime(.0001, tt + secs);
+        osc.connect(g); g.connect(lp); osc.start(tt); osc.stop(tt + secs + .02);
+      };
+      if (name === "knock") { tone(620, 300, .09, gain); burst(.06, "bandpass", 1400, gain * .5, .05); }
+      else if (name === "madal") { tone(237, 90, .38, gain); burst(.08, "bandpass", 900, gain * .45, .07); }
+      else if (name === "shimmer") burst(1.1, "highpass", 5200, gain * .55, 1.05);
+      else if (name === "breath") burst(1.9, "bandpass", 1100, gain * .8, 1.85);
+      else if (name === "coins") for (let i = 0; i < 9; i++)
+        tone(2600 + Math.random() * 900, 2400, .14, gain * .5, i * .09 + Math.random() * .04);
+      else if (name === "crackle") for (let i = 0; i < 14; i++)
+        burst(.03, "highpass", 3000, gain * (.3 + Math.random() * .4), .025, Math.random() * 1.7);
+    });
+    return true;
+  } catch (e) { return false; }
+}
+function maybePlayVipEntrySound(u) {
+  const vip = vipOf(u);
+  if (!vip || vip.quietEntry || !vip.entrySound) return;
+  const bubble = u && u.equippedBubble
+    ? bubbleById(u.equippedBubble) : null;
+  const wearingVipBubble = !!(bubble && bubble.style &&
+    bubble.style.startsWith("vip-"));
+  if (!wearingVipBubble && !vip.grandEntrance) return;
+  playVipBubbleSound(vip.tier, null, false);
 }
 async function claimVipDaily() {
   if (!me || vipBusy || me.banned) return; // v24l banned check
@@ -16061,6 +16282,7 @@ function renderSettings() {
   renderStatusPills();
   const set = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
   set("settings-notifications", hcPrefs.notifications);
+  set("settings-vip-sound", hcPrefs.sound !== false);
   set("settings-friend-online", hcPrefs.friendOnline);
   renderThemePicker();
   set("settings-footprints", hcPrefs.footprints);
@@ -18121,7 +18343,7 @@ async function openRoom(room) {
   if (room.kind === "vip" && !vipOf(me) &&
       !["founder","staff","admin"].includes(me.role)) {
     toast("👑 Lantern Court is VIP only — Silver $5 · Gold $10 · Diamond $15");
-    openVip("rooms"); return;
+    openVip("chatrooms"); return;
   }
   watchRoomCount(room.id);
   const existing = findChatTab(chatTabKeyOf("room", room.id));
@@ -18270,7 +18492,9 @@ function entryBubbleHTML(u, bubble) {
   const icon = bubble ? bubble.icon : "⭐";
   const vip = vipOf(u);
   return `<span class="entry-bubble bubble-style-${style}"` +
-    (style === "lion" ? ` data-lion-roar="1" title="Lion roar"` : "") + `>` +
+    (style === "lion" ? ` data-lion-roar="1" title="Lion roar"` : "") +
+    (style.startsWith("vip-")
+      ? ` data-vip-sound="${style.slice(4)}" title="Tap: VIP sound"` : "") + `>` +
     bubbleOrnamentsHTML(style) + avatarHTML(u, "entry-avatar") +
     `<span class="entry-text">${esc(icon)} ${vip ? vip.icon + " " : ""}` +
     `${esc((u && u.username) || "user")} [${Number(u && u.level) || 1}] ` +
@@ -18302,7 +18526,7 @@ function renderRoomEntryBubble(u) {
     div.className = "system-msg vip-grand-entry vip-grand-" + vip.tier;
     div.innerHTML = `<span class="vip-grand-flags"><i></i><i></i><i></i><i></i><i></i></span>` +
       avatarHTML(u, "entry-avatar") +
-      `<span class="entry-text bubble-style-vip-${vip.tier}">` +
+      `<span class="entry-text bubble-style-vip-${vip.tier}" data-vip-sound="${vip.tier}" title="Tap: VIP sound">` +
       bubbleOrnamentsHTML("vip-" + vip.tier) +
       `${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
       `[${Number(u.level) || 1}] joined the room 🪔</span>`;
@@ -18348,7 +18572,7 @@ function renderRoomMessage(m, key, animate) {
     <div class="msg-body${chatBubbleClassOf(m)}">
       <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m)}${roomBadgesHTML(m, m.uid)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
-        : `<div class="msg-text">${esc(m.text)}</div>`}
+        : chatMessageBodyHTML(m)}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
@@ -18743,6 +18967,440 @@ async function sendRoomMessage() {
   if (text.length >= 2)
     recordRewardActivity("message", 0, { uid: senderUid });
   addXP(5, roomTarget.id);
+}
+
+
+/* ---------------- v26q chat media: photo / voice / short video ----
+   Owner asked 2026-12-29 (voice+photo were "last", now opened).
+   No Firebase Storage on the free Spark plan, so media rides as a
+   small data URL inside the message, like profile/post photos.
+   Caps keep RTDB + PM history (last 80) + backups sane:
+   photo <=160k chars after JPEG compress, voice <=60s at 24kbps,
+   short video <=15s AND <=700KB file. Bigger video needs Storage/
+   Blaze later — the UI says so plainly instead of failing silently.
+   text = caption or a plain label, so old clients, thread preview,
+   notifications and reports still read sensibly. Rules v41 validate
+   mediaType/mediaData/duration + uid=auth.uid on media messages. */
+const CHAT_MEDIA_CAPS = { photoChars: 160000, voiceSec: 60,
+  voiceChars: 600000, videoSec: 15, videoBytes: 700 * 1024,
+  videoChars: 1000000 };
+const CHAT_MEDIA_LABEL = { photo: "📷 Photo", voice: "🎤 Voice note",
+  video: "🎬 Short video" };
+let chatMediaPending = null; // {kind,targetId,target,mediaType,data,duration}
+let chatMediaRecorder = null, chatMediaStream = null;
+let chatMediaChunks = [], chatMediaRecStarted = 0, chatMediaRecTimer = null;
+let chatMediaBusy = false, chatMediaLastSentAt = 0;
+function chatMediaDataOK(m) {
+  if (!m || !["photo", "voice", "video"].includes(m.mediaType)) return false;
+  const d = String(m.mediaData || "");
+  const dur = Number(m.mediaDuration) || 0;
+  if (m.mediaType === "photo")
+    return d.length <= CHAT_MEDIA_CAPS.photoChars &&
+      /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d);
+  if (m.mediaType === "voice")
+    return d.length <= CHAT_MEDIA_CAPS.voiceChars && dur >= 1 &&
+      dur <= CHAT_MEDIA_CAPS.voiceSec &&
+      /^data:audio\/(webm|mp4|mpeg|ogg|x-m4a)(;codecs=[^;,]+)?;base64,[A-Za-z0-9+/=]+$/.test(d);
+  return d.length <= CHAT_MEDIA_CAPS.videoChars && dur >= 1 &&
+    dur <= CHAT_MEDIA_CAPS.videoSec &&
+    /^data:video\/(mp4|webm|quicktime)(;codecs=[^;,]+)?;base64,[A-Za-z0-9+/=]+$/.test(d);
+}
+function fmtMediaDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function chatMessageBodyHTML(m) {
+  const giftImg = m.type === "giftPrivate" && giftImageOf(m.premiumGift)
+    ? `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>` : "";
+  if (!chatMediaDataOK(m))
+    return `<div class="msg-text">${esc(m.text)}${giftImg}</div>`;
+  const caption = m.text && m.text !== CHAT_MEDIA_LABEL[m.mediaType]
+    ? `<div class="msg-text chat-media-caption">${esc(m.text)}</div>` : "";
+  let media = "";
+  if (m.mediaType === "photo")
+    media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${m.mediaData}" alt="Chat photo" loading="lazy"></button>`;
+  else if (m.mediaType === "voice") {
+    const bars = Array.from({ length: 18 }, (_, i) =>
+      `<i style="height:${6 + ((i * 7 + (Number(m.ts) || 0)) % 15)}px"></i>`).join("");
+    media = `<div class="chat-media-voice"><button type="button" class="chat-voice-play" data-chat-voice aria-label="Play voice note">▶</button><span class="chat-voice-bars" aria-hidden="true">${bars}</span><b>${fmtMediaDur(m.mediaDuration)}</b><audio preload="none" src="${m.mediaData}"></audio></div>`;
+  } else
+    media = `<video class="chat-media-video" controls playsinline preload="metadata" src="${m.mediaData}"></video><div class="chat-media-dur">🎬 ${fmtMediaDur(m.mediaDuration)}</div>`;
+  return `<div class="chat-media">${media}${caption}</div>`;
+}
+function bindChatMedia(div) {
+  const photo = div.querySelector("[data-chat-photo]");
+  if (photo) photo.addEventListener("click", () => {
+    const img = photo.querySelector("img");
+    if (!img) return;
+    $("chat-photo-full").src = img.src;
+    $("chat-photo-lightbox").classList.remove("hidden");
+  });
+  const voiceBtn = div.querySelector("[data-chat-voice]");
+  if (voiceBtn) {
+    const audio = div.querySelector(".chat-media-voice audio");
+    voiceBtn.addEventListener("click", () => {
+      if (!audio) return;
+      document.querySelectorAll(".chat-media-voice audio").forEach(a => {
+        if (a !== audio && !a.paused) a.pause();
+      });
+      if (audio.paused) audio.play().catch(() =>
+        toast("Could not play voice note 🎤"));
+      else audio.pause();
+    });
+    if (audio) {
+      audio.addEventListener("play", () => voiceBtn.textContent = "⏸");
+      audio.addEventListener("pause", () => voiceBtn.textContent = "▶");
+      audio.addEventListener("ended", () => voiceBtn.textContent = "▶");
+    }
+  }
+}
+function chatMediaTarget(kind) {
+  if (kind === "room")
+    return currentRoom ? { kind, id: currentRoom.id,
+      target: { ...currentRoom } } : null;
+  return currentPM ? { kind, id: currentPM.uid,
+    target: { ...currentPM } } : null;
+}
+async function chatMediaGuard(kind, target) {
+  if (!me || !ensureNotBanned() || !target) return false;
+  if (kind === "room") {
+    if (!currentRoom || currentRoom.id !== target.id) {
+      toast("Open that room again to send media 💬"); return false;
+    }
+    if (!roomChatAllowed(target, currentRoomSilenced, me.role,
+        myUid, currentRoomModerators)) {
+      toast("🔇 This room is silenced. Only the creator, moderators " +
+        "and Owner/Staff/Admin can chat.");
+      return false;
+    }
+    const tab = activeChatTab();
+    if (tab && tab.kind === "room" && tab.locked &&
+        !roomEntryAllowed(target, true, me.role, myUid,
+          currentRoomModerators)) {
+      toast("🔒 This room is locked."); return false;
+    }
+    if (currentMutedUntil > now() && me.role !== "founder") {
+      toast("🔇 You are muted in this room. " +
+        minutesLeft(currentMutedUntil, now()) + " min left.");
+      return false;
+    }
+    return true;
+  }
+  if (!currentPM || currentPM.uid !== target.uid) {
+    toast("Open that chat again to send media 💬"); return false;
+  }
+  return ensureNotBlockedWith(target, "message");
+}
+function chatMediaSheet(kind) { return $(kind + "-media-sheet"); }
+function showChatMediaSheet(kind, html) {
+  const sheet = chatMediaSheet(kind);
+  if (!sheet) return;
+  sheet.innerHTML = html;
+  sheet.classList.remove("hidden");
+}
+function hideChatMediaSheets() {
+  ["room", "pm"].forEach(k => {
+    const s = chatMediaSheet(k);
+    if (s) { s.classList.add("hidden"); s.innerHTML = ""; }
+  });
+}
+function openChatMediaSheet(kind) {
+  const t = chatMediaTarget(kind);
+  if (!t) return;
+  closeChatPanels();
+  showChatMediaSheet(kind, `
+    <div class="chat-media-grid">
+      <button type="button" data-media-pick="photo"><span>📷</span>Photo</button>
+      <button type="button" data-media-pick="video"><span>🎬</span>Short video<small>max 15s</small></button>
+      <button type="button" data-media-pick="video-record"><span>📹</span>Record video<small>max 15s</small></button>
+      <button type="button" data-media-pick="voice"><span>🎤</span>Voice note<small>max 60s</small></button>
+    </div>
+    <p class="chat-media-note">Type a caption first if you want. Big videos need server storage later — short small video only for now.</p>`);
+  chatMediaSheet(kind).querySelectorAll("[data-media-pick]")
+    .forEach(btn => btn.addEventListener("click", async () => {
+      const pick = btn.dataset.mediaPick;
+      if (!(await chatMediaGuard(kind, t.target))) return;
+      if (pick === "voice") return startChatVoice(kind, t);
+      const input = $(kind + "-" + pick + "-input");
+      if (input) input.click();
+    }));
+}
+async function compressChatPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i); i.onerror = reject; i.src = url;
+    });
+    let scale = Math.min(1, 900 / Math.max(img.naturalWidth,
+      img.naturalHeight));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      for (const q of [0.8, 0.7, 0.58, 0.46, 0.36]) {
+        const data = canvas.toDataURL("image/jpeg", q);
+        if (data.length <= CHAT_MEDIA_CAPS.photoChars) return data;
+      }
+      scale *= 0.78;
+    }
+    throw new Error("too-big");
+  } finally { URL.revokeObjectURL(url); }
+}
+function chatVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.onloadedmetadata = () => {
+      const d = v.duration; URL.revokeObjectURL(url); resolve(d);
+    };
+    v.onerror = () => { URL.revokeObjectURL(url); reject(new Error("bad-video")); };
+    v.src = url;
+  });
+}
+async function handleChatMediaFile(kind, mediaType, file) {
+  if (!file) return;
+  const t = chatMediaTarget(kind);
+  if (!t || !(await chatMediaGuard(kind, t.target))) return;
+  try {
+    if (mediaType === "photo") {
+      if (!/^image\//.test(file.type || ""))
+        return toast("Choose a photo 📷");
+      toast("Preparing photo… 📷");
+      const data = await compressChatPhoto(file);
+      setChatMediaPending(kind, t, "photo", data, 0);
+    } else {
+      if (!/^video\/(mp4|webm|quicktime|x-m4v)$/.test(file.type || "") &&
+          !/\.(mp4|webm|mov)$/i.test(file.name || ""))
+        return toast("Choose an MP4, WebM or MOV short video 🎬");
+      if (file.size > CHAT_MEDIA_CAPS.videoBytes)
+        return toast("Video too big — max 700KB and 15 seconds for now 🎬");
+      const dur = await chatVideoDuration(file);
+      if (!isFinite(dur) || dur < 1)
+        return toast("Could not read that video 🎬");
+      if (dur > CHAT_MEDIA_CAPS.videoSec + 0.5)
+        return toast("Video too long — max 15 seconds 🎬");
+      toast("Preparing video… 🎬");
+      const data = await readFileDataURL(file);
+      if (data.length > CHAT_MEDIA_CAPS.videoChars)
+        return toast("Video too big — max 700KB and 15 seconds for now 🎬");
+      setChatMediaPending(kind, t, "video", data,
+        Math.max(1, Math.round(dur)));
+    }
+  } catch (e) {
+    toast(mediaType === "photo"
+      ? "Could not add photo. Try another image 📷"
+      : "Could not add video. Try a smaller short video 🎬");
+  }
+}
+function setChatMediaPending(kind, t, mediaType, data, duration) {
+  chatMediaPending = { kind, targetId: t.id, target: t.target,
+    mediaType, data, duration };
+  const preview = mediaType === "photo"
+    ? `<img class="chat-media-preview-img" src="${data}" alt="Photo preview">`
+    : mediaType === "voice"
+      ? `<audio class="chat-media-preview-audio" controls preload="metadata" src="${data}"></audio>`
+      : `<video class="chat-media-preview-video" controls playsinline preload="metadata" src="${data}"></video>`;
+  showChatMediaSheet(kind, `
+    <div class="chat-media-preview">${preview}
+      <div class="chat-media-preview-meta">${CHAT_MEDIA_LABEL[mediaType]}${duration ? " · " + fmtMediaDur(duration) : ""} — caption = text in the box</div>
+      <div class="chat-media-preview-actions">
+        <button type="button" class="chat-media-cancel">Cancel</button>
+        <button type="button" class="chat-media-send">Send ➤</button>
+      </div>
+    </div>`);
+  const sheet = chatMediaSheet(kind);
+  sheet.querySelector(".chat-media-cancel")
+    .addEventListener("click", () => cancelChatMedia());
+  sheet.querySelector(".chat-media-send")
+    .addEventListener("click", sendChatMedia);
+}
+function stopChatMediaStream() {
+  if (chatMediaStream) chatMediaStream.getTracks()
+    .forEach(tr => { try { tr.stop(); } catch (e) {} });
+  chatMediaStream = null;
+  if (chatMediaRecTimer) clearInterval(chatMediaRecTimer);
+  chatMediaRecTimer = null;
+}
+function cancelChatMedia(silent) {
+  if (chatMediaRecorder && chatMediaRecorder.state !== "inactive") {
+    chatMediaRecorder.onstop = null;
+    try { chatMediaRecorder.stop(); } catch (e) {}
+  }
+  chatMediaRecorder = null; chatMediaChunks = [];
+  stopChatMediaStream();
+  chatMediaPending = null;
+  hideChatMediaSheets();
+  if (!silent) { /* user tapped cancel: no toast needed */ }
+}
+async function startChatVoice(kind, t) {
+  t = t || chatMediaTarget(kind);
+  if (!t || !(await chatMediaGuard(kind, t.target))) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === "undefined")
+    return toast("Voice note is not supported in this browser 🎤");
+  cancelChatMedia(true);
+  try {
+    chatMediaStream = await navigator.mediaDevices.getUserMedia(
+      { audio: true });
+  } catch (e) {
+    return toast("Microphone permission needed for voice note 🎤");
+  }
+  const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm",
+    "audio/ogg;codecs=opus"].find(m => {
+      try { return MediaRecorder.isTypeSupported(m); }
+      catch (e) { return false; }
+    }) || "";
+  chatMediaChunks = [];
+  try {
+    chatMediaRecorder = new MediaRecorder(chatMediaStream,
+      { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 24000 });
+  } catch (e) {
+    stopChatMediaStream();
+    return toast("Voice note is not supported in this browser 🎤");
+  }
+  chatMediaRecStarted = now();
+  chatMediaRecorder.ondataavailable = e => {
+    if (e.data && e.data.size) chatMediaChunks.push(e.data);
+  };
+  chatMediaRecorder.onstop = async () => {
+    const dur = Math.max(1, Math.round((now() - chatMediaRecStarted) / 1000));
+    const type = (chatMediaRecorder && chatMediaRecorder.mimeType) ||
+      mime || "audio/webm";
+    const blob = new Blob(chatMediaChunks, { type });
+    chatMediaRecorder = null; chatMediaChunks = [];
+    stopChatMediaStream();
+    if (dur < 1 || !blob.size) return toast("Voice note too short 🎤");
+    try {
+      const data = await readFileDataURL(blob);
+      if (data.length > CHAT_MEDIA_CAPS.voiceChars)
+        return toast("Voice note too big — max 60 seconds 🎤");
+      setChatMediaPending(kind, t, "voice", data,
+        Math.min(CHAT_MEDIA_CAPS.voiceSec, dur));
+    } catch (e) { toast("Could not prepare voice note 🎤"); }
+  };
+  showChatMediaSheet(kind, `
+    <div class="chat-media-recording">
+      <span class="chat-media-rec-dot" aria-hidden="true"></span>
+      <b>Recording… <span class="chat-media-rec-time">0:00</span></b>
+      <span>max 1:00</span>
+      <button type="button" class="chat-media-cancel">Cancel</button>
+      <button type="button" class="chat-media-stop">Stop ✓</button>
+    </div>`);
+  const sheet = chatMediaSheet(kind);
+  sheet.querySelector(".chat-media-cancel")
+    .addEventListener("click", () => cancelChatMedia());
+  sheet.querySelector(".chat-media-stop").addEventListener("click", () => {
+    if (chatMediaRecorder && chatMediaRecorder.state !== "inactive")
+      chatMediaRecorder.stop();
+  });
+  chatMediaRecTimer = setInterval(() => {
+    const sec = Math.floor((now() - chatMediaRecStarted) / 1000);
+    const el = sheet.querySelector(".chat-media-rec-time");
+    if (el) el.textContent = fmtMediaDur(sec);
+    if (sec >= CHAT_MEDIA_CAPS.voiceSec &&
+        chatMediaRecorder && chatMediaRecorder.state !== "inactive")
+      chatMediaRecorder.stop();
+  }, 250);
+  chatMediaRecorder.start(250);
+}
+async function sendChatMedia() {
+  const p = chatMediaPending;
+  if (!p || chatMediaBusy) return;
+  if (now() - chatMediaLastSentAt < 5000)
+    return toast("Wait a few seconds before next media 💬");
+  if (!(await chatMediaGuard(p.kind, p.target))) return;
+  const input = $(p.kind + "-input");
+  const caption = input ? input.value.trim().slice(0, 500) : "";
+  if (caption.startsWith("/"))
+    return toast("Caption cannot start with / — remove it or send as command");
+  const text = caption || CHAT_MEDIA_LABEL[p.mediaType];
+  const senderUid = myUid;
+  const base = { uid: myUid, username: me.username, avatar: me.avatar,
+    color: me.color, role: me.role || "",
+    equippedFrame: me.equippedFrame || "",
+    emailVerified: !!me.emailVerified, ...vipSnapshot(me),
+    text, mediaType: p.mediaType, mediaData: p.data,
+    ...(p.duration ? { mediaDuration: p.duration } : {}), ts: now() };
+  chatMediaBusy = true;
+  const sendBtn = chatMediaSheet(p.kind) &&
+    chatMediaSheet(p.kind).querySelector(".chat-media-send");
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Sending…"; }
+  try {
+    if (p.kind === "room") {
+      await db.ref("rooms/" + p.target.id + "/messages").push({
+        ...base, level: levelFromXP(me.xp),
+        cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0 });
+      if (caption) notifyMentions(caption,
+        { roomId: p.target.id, roomName: p.target.name }).catch(() => {});
+      recordRewardActivity("message", 0, { uid: senderUid });
+      addXP(5, p.target.id);
+    } else {
+      await db.ref("pm/" + pmKey(myUid, p.target.uid) + "/messages")
+        .push(base);
+      const last = caption ? CHAT_MEDIA_LABEL[p.mediaType] + ": " + caption
+        : CHAT_MEDIA_LABEL[p.mediaType];
+      db.ref("pmThreads/" + myUid + "/" + p.target.uid).set({
+        username: p.target.username, avatar: p.target.avatar,
+        color: p.target.color, role: p.target.role || "",
+        last: "You: " + last, ts: now() }).catch(() => {});
+      db.ref("pmThreads/" + p.target.uid + "/" + myUid).set({
+        username: me.username, avatar: me.avatar, color: me.color,
+        role: me.role || "", emailVerified: !!me.emailVerified,
+        last, ts: now() }).catch(() => {});
+      if (now() - (pmNotifyAt[p.target.uid] || 0) > 5 * 60 * 1000) {
+        pmNotifyAt[p.target.uid] = now();
+        notifyUser(p.target.uid, "💬", "New message",
+          me.username + ": " + last.slice(0, 80), "pm");
+      }
+      recordRewardActivity("message", 0, { uid: senderUid });
+      addXP(2);
+    }
+  } catch (e) {
+    chatMediaBusy = false;
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send ➤"; }
+    return toast("Could not send media — check connection and try again 💬");
+  }
+  chatMediaBusy = false;
+  chatMediaLastSentAt = now();
+  if (input && caption) input.value = "";
+  cancelChatMedia(true);
+  toast(CHAT_MEDIA_LABEL[p.mediaType] + " sent ✓");
+}
+function bindChatMediaUI() {
+  ["room", "pm"].forEach(kind => {
+    const attach = $(kind + "-attach-btn");
+    if (attach) attach.addEventListener("click", () => {
+      const sheet = chatMediaSheet(kind);
+      if (sheet && !sheet.classList.contains("hidden") &&
+          !chatMediaPending && !chatMediaRecorder) hideChatMediaSheets();
+      else openChatMediaSheet(kind);
+    });
+    const mic = $(kind + "-mic-btn");
+    if (mic) mic.addEventListener("click", () => startChatVoice(kind));
+    const photo = $(kind + "-photo-input");
+    if (photo) photo.addEventListener("change", e => {
+      handleChatMediaFile(kind, "photo", e.target.files[0]);
+      e.target.value = "";
+    });
+    ["video", "video-record"].forEach(suffix => {
+      const input = $(kind + "-" + suffix + "-input");
+      if (input) input.addEventListener("change", e => {
+        handleChatMediaFile(kind, "video", e.target.files[0]);
+        e.target.value = "";
+      });
+    });
+  });
+  const lightbox = $("chat-photo-lightbox");
+  if (lightbox) lightbox.addEventListener("click", () => {
+    lightbox.classList.add("hidden");
+    $("chat-photo-full").removeAttribute("src");
+  });
 }
 
 /* ---------------- Gifts + premium animation ----------------
@@ -19928,7 +20586,7 @@ function renderPMMessage(m, key, animate) {
     ${avatarHTML(m)}
     <div class="msg-body${chatBubbleClassOf(m)}">
       <div class="msg-name" style="color:${safeColor(m.color, "#ff2e7e")}">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
-      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : `<div class="msg-text">${esc(m.text)}${m.type === "giftPrivate" && giftImageOf(m.premiumGift) ? `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>` : ""}</div>`}
+      ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : chatMessageBodyHTML(m)}
       <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-pm-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
@@ -20536,7 +21194,7 @@ async function createPost() {
     toast("Could not post — check connection and try again 📰");
     return;
   }
-  notifyMentions(text, { postId: postRef.key }).catch(() => {});
+  notifyMentions(text, { postId: postRef.key, kind: "post" }).catch(() => {});
   recordRewardActivity("post", 0, { uid: authorUid, text }); // v25j
   addXP(10);
   toast(postAuthorPublic(me, { uid: myUid })
@@ -20654,7 +21312,7 @@ async function sendComment() {
     toast("Could not send comment — check connection 💬");
     return;
   }
-  notifyMentions(text, { postId }).catch(() => {});
+  notifyMentions(text, { postId, kind: "comment" }).catch(() => {});
   db.ref("posts/" + postId + "/uid").once("value").then(s => {
     const authorUid = s && s.exists() ? s.val() : "";
     if (authorUid && authorUid !== myUid)
@@ -21440,7 +22098,12 @@ const LB_GAMES = [
   ["crown", "👑 Chum Crown Clash"]];
 let lbGame = "all";
 function legacyGameLogCount(u, key, wonOnly) {
+  // v26p: legacy floor only for pre-counter entries. New log
+  // rows are written at start/join/every bet, so counting them
+  // let cancelled games and split bets farm Top Game Played.
+  const LEGACY_CUTOFF = Date.UTC(2026, 11, 27);
   return Object.values(u.gameLog || {}).filter(g => g &&
+    (Number(g.ts) || 0) < LEGACY_CUTOFF &&
     (key === "all" || g.game === key) &&
     (!wonOnly || /^Won/.test(String(g.result || "")))).length;
 }
@@ -21828,8 +22491,12 @@ function renderProfilePosts(prefix) {
   const visiblePosts = st.posts.filter(p =>
     postVisibleTo(p, st.author, viewerForPosts(), null, st.authors));
   const shown = visiblePosts.filter(p =>
-    st.filter === "photos" ? !!validPhoto(p.photo)
-    : st.filter === "text" ? !validPhoto(p.photo) : true);
+    st.filter === "photos"
+      ? !!(validPhoto(p.photo) ||
+          validPhoto(p.sharedFrom && p.sharedFrom.photo))
+    : st.filter === "text"
+      ? !(validPhoto(p.photo) ||
+          validPhoto(p.sharedFrom && p.sharedFrom.photo)) : true);
   el.innerHTML = `
     <div class="fb-posts-head">
       <span class="fb-posts-title">All posts</span>
@@ -28191,7 +28858,32 @@ function maybeCountRewardFinishedGame(game, roomId) {
      returns after the finish may miss the score — safe side,
      same trade-off as Rewards counting. */
   const fxUid = myUid, fxGameId = game.gameId;
-  if (roomId)
+  if (roomId && game.type === "patti") {
+    // v26p: one record per bet with that bet's own time, so a
+    // bet after contest end cannot ride the first bet's time
+    // into the contest window. Played/won on first record only.
+    const myBets = Object.values(game.bets || {})
+      .filter(b => b && b.uid === fxUid)
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    if (myBets.length) myBets.forEach((b, i) =>
+      recordContestActivity(roomId, {
+        key: ("game_" + fxGameId + "_" + fxUid + "_bet" + i)
+          .replace(/[^a-zA-Z0-9_-]/g, "_"),
+        uid: fxUid, username: me.username,
+        country: me.country || "", kind: "game",
+        game: "patti", gameId: fxGameId,
+        coins: Number(b.amount) || 0, gifts: 0,
+        played: i === 0 ? 1 : 0,
+        won: i === 0 && Array.isArray(game.winners) &&
+          game.winners.includes(fxUid) ? 1 : 0,
+        ts: Number(b.ts) || ts }));
+    else recordContestActivity(roomId, {
+      key: ("game_" + fxGameId + "_" + fxUid)
+        .replace(/[^a-zA-Z0-9_-]/g, "_"),
+      uid: fxUid, username: me.username, country: me.country || "",
+      kind: "game", game: "patti", gameId: fxGameId, coins: bet,
+      gifts: 0, played: 1, won: 0, ts });
+  } else if (roomId)
     recordContestActivity(roomId, {
       key: ("game_" + fxGameId + "_" + fxUid)
         .replace(/[^a-zA-Z0-9_-]/g, "_"),
@@ -31424,14 +32116,19 @@ async function openStaffEditUser(uid) {
    applications at holiday volume. Merge a pending-status
    query (rules v25 indexes status) with recent decisions. */
 async function loadRoleApplicationsMerged() {
-  const [recentSnap, pendingSnap] = await Promise.all([
+  const [recentSnap, pendingSnap, approvedSnap] = await Promise.all([
     db.ref("merchantApplications").orderByChild("ts")
       .limitToLast(50).once("value").catch(() => null),
     db.ref("merchantApplications").orderByChild("status")
       .equalTo("pending").limitToLast(200).once("value")
+      .catch(() => null),
+    // v26p: approved-but-unfinished (crash recovery) must not
+    // vanish behind 50 newer applications.
+    db.ref("merchantApplications").orderByChild("status")
+      .equalTo("approved").limitToLast(200).once("value")
       .catch(() => null)]);
   const byId = {};
-  [recentSnap, pendingSnap].forEach(snap => {
+  [recentSnap, pendingSnap, approvedSnap].forEach(snap => {
     if (snap) snap.forEach(child => {
       byId[child.key] = { id: child.key, ...child.val() };
     });
@@ -32100,6 +32797,12 @@ async function adminGrantVip() {
     const cur = snap.exists() ? snap.val() : null;
     if (!cur) throw new Error("grant failed");
     const plan = vipPurchasePlan(cur, tierKey, coinControl, ts);
+    if (plan.blockedLower) {
+      adminError("⚠️ " + target.username + " already has higher Star " +
+        VIP_TIERS[plan.currentTier].label + " VIP. Lower tier cannot extend it — grant " +
+        VIP_TIERS[plan.currentTier].label + " or wait until it ends.");
+      return;
+    }
     const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
     const vip = { tier: plan.nextTier, expiresAt: plan.expiresAt,
       startedAt: oldVip.startedAt || ts, updatedAt: ts,
@@ -32118,7 +32821,7 @@ async function adminGrantVip() {
       updates.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
     await db.ref("users/" + target.uid).update(updates);
     // v26c instant Lantern Chest, once per confirmed grant.
-    await creditUserOnce(target.uid, tier.welcome, 0,
+    const chestOk = await creditUserOnce(target.uid, tier.welcome, 0,
       "vip_welcome_" + target.uid + "_" + ts,
       { type: "vip_welcome", label: "🎁 Lantern Chest · Star " +
         tier.label + " VIP" }).catch(() => false);
@@ -32131,10 +32834,12 @@ async function adminGrantVip() {
     notifyUser(target.uid, "⭐", "Star VIP granted!",
       editorActorLabel() + " confirmed your payment and gave you Star " + VIP_TIERS[plan.nextTier].label +
       " VIP until " + fmtDate(plan.expiresAt) +
-      ". Lantern Chest +" + fmtCredits(tier.welcome) + " coins 🎁",
+      (chestOk ? ". Lantern Chest +" + fmtCredits(tier.welcome) +
+        " coins 🎁" : ". Lantern Chest is pending — contact Owner/Staff."),
       "vip").catch(() => {});
     if ($("admin-vip-payment-confirmed")) $("admin-vip-payment-confirmed").checked = false;
-    toast("⭐ Star VIP granted to " + target.username);
+    toast(chestOk ? "⭐ Star VIP granted to " + target.username
+      : "⭐ VIP granted, but Lantern Chest failed — check Coin Business before re-granting");
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("VIP grant failed. Please try again.");
@@ -35001,11 +35706,27 @@ const coinOrderStatusLabel = (o) => ({
   disputed: "⚠️ Disputed", resolved_release: "✅ Released by Staff",
   resolved_refund: "↩️ Refunded by Staff" })[o.status] || o.status;
 async function loadCoinOrders() {
-  const snap = await db.ref("coinOrders").orderByChild("createdAt")
-    .limitToLast(300).once("value");
-  const items = [];
-  if (snap.exists()) snap.forEach(c =>
-    items.push({ id: c.key, ...(c.val() || {}) }));
+  // v26p: recent-300 alone can strand old paid/disputed escrow.
+  // Merge my party orders + (staff) disputed orders by index.
+  const queries = [
+    db.ref("coinOrders").orderByChild("createdAt")
+      .limitToLast(300).once("value").catch(() => null),
+    db.ref("coinOrders").orderByChild("buyerUid").equalTo(myUid)
+      .limitToLast(200).once("value").catch(() => null),
+    db.ref("coinOrders").orderByChild("sellerUid").equalTo(myUid)
+      .limitToLast(200).once("value").catch(() => null)];
+  if (canResolveReports())
+    queries.push(db.ref("coinOrders").orderByChild("status")
+      .equalTo("disputed").limitToLast(200).once("value")
+      .catch(() => null));
+  const snaps = await Promise.all(queries);
+  const byId = {};
+  snaps.forEach(snap => {
+    if (snap && snap.exists()) snap.forEach(c => {
+      byId[c.key] = { id: c.key, ...(c.val() || {}) };
+    });
+  });
+  const items = Object.values(byId);
   coinOrdersCache = items.sort((a, b) =>
     (b.createdAt || 0) - (a.createdAt || 0));
   // Timeout sweep: requested orders expire for anyone; accepted
@@ -35779,6 +36500,22 @@ async function transitionCoinOrder(orderId, action, btn, note) {
           (order.buyerName || "buyer"))))
       return toast("🔐 MPIN needed — order not changed.");
     let finalOrder = null;
+    if (action === "accept" && order.status === "requested") {
+      // v26p: roles/ban/channel may have changed since create.
+      const [sellerSnap, buyerSnap] = await Promise.all([
+        db.ref("users/" + order.sellerUid).once("value").catch(() => null),
+        db.ref("users/" + order.buyerUid).once("value").catch(() => null)]);
+      const sellerNow = sellerSnap && sellerSnap.exists()
+        ? { uid: order.sellerUid, ...sellerSnap.val() } : null;
+      const buyerNow = buyerSnap && buyerSnap.exists()
+        ? { uid: order.buyerUid, ...buyerSnap.val() } : null;
+      const blockNow = !sellerNow || !buyerNow || sellerNow.banned ||
+        buyerNow.banned ? "account changed"
+        : sellBlockReason(sellerNow.role, sellerNow.uplineUid, buyerNow);
+      if (blockNow)
+        return toast("🧾 Cannot accept now: " + blockNow +
+          ". Reject or let it expire.");
+    }
     if (action === "accept") {
       const claimed = await claimCoinOrder(orderId, ["requested"],
         action);
@@ -35981,7 +36718,7 @@ async function renderMerchantOrders() {
       `<label><input type="checkbox" data-pay-method="${esc(m)}" ${profile.paymentMethods.includes(m) ? "checked" : ""}> ${esc(m)}</label>`).join("")}</div>
     <label class="field-label" for="seller-promo-text">Promo offer text</label>
     <input id="seller-promo-text" class="field" maxlength="120" placeholder="e.g. Weekend offer!" value="${esc(profile.promoText)}">
-    <label class="field-label" for="seller-promo-bonus">Promo bonus coins % (0–100)</label>
+    <label class="field-label" for="seller-promo-bonus">Promo bonus coins % (0–10)</label>
     <input id="seller-promo-bonus" class="field" type="number" min="0" max="10" step="1" inputmode="numeric" value="${profile.promoBonusPercent}">
     <label class="settings-row"><span>🟢 Open for orders<small>Off = directory shows Closed</small></span>
       <input type="checkbox" id="seller-open-toggle" class="settings-toggle" ${profile.openForOrders ? "checked" : ""}></label>
@@ -37244,7 +37981,7 @@ function rebuildEmojiBars() {
 /* ---------------- HeyChum in-chat bottom bar ---------------- */
 function closeChatPanels() {
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
-   "room-users-panel"]
+   "room-users-panel", "room-media-sheet", "pm-media-sheet"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
 }
 function popChatBar(barId) {
@@ -37678,6 +38415,11 @@ function init() {
     if (el) el.addEventListener("change", (e) => {
     apply(e.target.checked); savePrefs();
     }); };
+  unlockVipSound();
+  prefToggle("settings-vip-sound", (on) => {
+    hcPrefs.sound = on;
+    toast(on ? "🔊 VIP sounds on" : "🔇 VIP sounds off");
+  });
   prefToggle("settings-notifications", (on) => {
     hcPrefs.notifications = on; updateNotificationBadges();
     toast(on ? "🔔 Notifications on" : "🔕 Notifications off");
@@ -37959,6 +38701,7 @@ function init() {
   $("room-messages").addEventListener("scroll", () => {
     if (roomNearBottom()) resetRoomNewPill();
   }, { passive: true });
+  bindChatMediaUI();
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendRoomMessage(); });
   const _reb=$("room-emoji-btn"); if(_reb) _reb.addEventListener("click", () => toggleEmojiPanel("room-emoji-bar", "room-messages"));

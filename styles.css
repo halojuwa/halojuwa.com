@@ -1,4 +1,4 @@
-/* HeyChum styles v26i */
+/* HeyChum styles v26q */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5129,3 +5129,194 @@ html[data-theme="light-cream"] .hc-post-badge{color:#137333}
 .seller-accept-cost{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;background:linear-gradient(120deg,rgba(20,83,45,.92),rgba(180,83,9,.92));color:#fff;border:1px solid rgba(255,215,130,.6);border-radius:14px;padding:11px 13px;margin:8px 0;font-size:14px}
 .seller-accept-cost small{width:100%;opacity:.92;font-size:11.5px}
 @media(max-width:360px){.seller-cost-grid{grid-template-columns:1fr 1fr;gap:7px}.seller-cost-card{padding:11px 6px}}
+
+/* v26k distinct bubbles: every style has its own silhouette,
+   surface pattern and trim — not one dark pill recoloured.
+   IDs/prices/ownership unchanged; VIP stays free VIP-only. */
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-imperial{border-radius:7px;border:3px double #f6c453;background:repeating-linear-gradient(45deg,rgba(246,196,83,.14) 0 2px,transparent 2px 14px),linear-gradient(160deg,#3a2408,#120b02 70%);color:#fff3d6;letter-spacing:.01em}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-lion{border-radius:34px 34px 34px 12px;border:4px dashed #f59e0b;background:repeating-conic-gradient(from 0deg at 50% 130%,rgba(245,158,11,.28) 0 7deg,transparent 7deg 16deg),linear-gradient(155deg,#5a2c05,#1c0d02 72%);color:#ffe9c4}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-emerald{border-radius:4px 22px 4px 22px;border:2px solid #34d399;background:conic-gradient(from 210deg at 30% 20%,#0a5c38,#06351f 28%,#0b6e43 52%,#02180d 78%,#0a5c38);color:#d9ffe9}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-ruby{border-radius:26px 26px 26px 26px/30px 30px 18px 18px;border:2px solid #fb7185;background:radial-gradient(circle at 28% 18%,rgba(255,255,255,.4),transparent 34%),conic-gradient(from 200deg at 70% 10%,#7f1d2d,#450a14 35%,#9f1239 60%,#1c040a);color:#ffe4e6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-purple{border-radius:36px 8px 36px 8px;border:2px solid #c084fc;background:repeating-linear-gradient(115deg,rgba(192,132,252,.22) 0 3px,transparent 3px 13px),linear-gradient(140deg,#3b1a6e,#120826 72%);color:#f3e8ff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-sun{border-radius:999px;border:3px solid #fbbf24;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(251,191,36,.3) 0 6deg,rgba(249,115,22,.12) 6deg 14deg),radial-gradient(circle at 50% 45%,#92400e,#451a03 68%,#1c0d02);color:#fff3d6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-sapphire{border-radius:18px 18px 30px 30px/14px 14px 26px 26px;border:2px solid #60a5fa;background:radial-gradient(circle at 18% 115%,rgba(96,165,250,.55) 0 26%,transparent 27%),radial-gradient(circle at 52% 125%,rgba(56,189,248,.45) 0 30%,transparent 31%),radial-gradient(circle at 86% 115%,rgba(96,165,250,.55) 0 26%,transparent 27%),linear-gradient(165deg,#123a7a,#04122e 74%);color:#dbeafe}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-ice{border-radius:3px 18px 3px 18px;border:2px solid #7dd3fc;background:repeating-linear-gradient(125deg,rgba(255,255,255,.65) 0 2px,transparent 2px 16px),linear-gradient(150deg,#f0f9ff,#bae6fd 58%,#7dd3fc);color:#075985}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-neonheart{border-radius:999px 999px 999px 10px;border:2px solid #ff2e93;background:radial-gradient(circle,rgba(255,46,147,.35) 1.6px,transparent 2.4px) 0 0/18px 18px,linear-gradient(145deg,#2b0518,#12030c);color:#ffe4f1;box-shadow:inset 0 0 0 2px rgba(0,0,0,.5),0 0 18px rgba(255,46,147,.65),0 8px 22px rgba(0,0,0,.4)}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-sakura{border-radius:28px 10px 28px 10px;border:2px solid #ec4899;background:radial-gradient(ellipse 12px 7px at 18% 30%,rgba(236,72,153,.35) 60%,transparent 62%),radial-gradient(ellipse 12px 7px at 78% 68%,rgba(249,168,212,.55) 60%,transparent 62%),radial-gradient(ellipse 10px 6px at 55% 22%,rgba(236,72,153,.25) 60%,transparent 62%),linear-gradient(150deg,#fff1f7,#fbcfe8 70%);color:#831843}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-rose{border-radius:22px;border:3px dotted #fda4af;background:radial-gradient(circle at 12% 78%,rgba(244,63,94,.5) 0 7px,transparent 8px),radial-gradient(circle at 88% 22%,rgba(251,113,133,.5) 0 7px,transparent 8px),linear-gradient(150deg,#5c1228,#200812 74%);color:#ffe4e6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-moon{border-radius:999px 22px 22px 999px;border:2px solid #f6c453;background:radial-gradient(circle,rgba(254,249,195,.9) 1.2px,transparent 2px) 6px 8px/26px 22px,radial-gradient(circle at 88% 30%,rgba(246,196,83,.5),transparent 26%),linear-gradient(150deg,#24344f,#0b1120 74%);color:#fef9c3}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-angel{border-radius:38px 38px 38px 14px;border:2px solid #d6b25e;background:radial-gradient(ellipse 46% 62% at 22% 108%,#fffdf4 62%,transparent 64%),radial-gradient(ellipse 52% 68% at 72% 112%,#fff7e0 62%,transparent 64%),linear-gradient(160deg,#fffdf4,#f3dfae);color:#4a3503}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-demon{border-radius:4px 24px 4px 24px;border:2px solid #ef4444;background:repeating-linear-gradient(100deg,rgba(239,68,68,.28) 0 3px,transparent 3px 17px),linear-gradient(155deg,#3d0712,#0d0206 74%);color:#fee2e2}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-midnightflame{border-radius:26px 26px 10px 10px;border:2px solid #e879f9;background:radial-gradient(ellipse 34% 90% at 18% 112%,rgba(192,38,211,.75),transparent 62%),radial-gradient(ellipse 30% 95% at 52% 116%,rgba(245,158,11,.65),transparent 62%),radial-gradient(ellipse 34% 90% at 84% 112%,rgba(124,58,237,.75),transparent 62%),linear-gradient(180deg,#170424,#2a0a2e);color:#fae8ff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-phoenix{border-radius:10px 38px 10px 38px;border:2px solid #fb923c;background:repeating-linear-gradient(55deg,rgba(251,146,60,.32) 0 4px,rgba(220,38,38,.16) 4px 9px,transparent 9px 18px),linear-gradient(145deg,#7c2d12,#1c0d02 74%);color:#fff3d6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-neon{border-radius:24px 24px 24px 6px;border:2px solid #00e5ff;background:radial-gradient(circle,rgba(255,255,255,.95) 1px,transparent 1.8px) 4px 6px/30px 24px,radial-gradient(circle at 82% 18%,rgba(255,46,147,.55),transparent 34%),radial-gradient(circle at 14% 86%,rgba(0,229,255,.5),transparent 36%),linear-gradient(150deg,#241055,#07031c 76%);color:#e0f7ff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-cyber{border-radius:3px;border:2px solid #22d3ee;background:repeating-linear-gradient(0deg,rgba(34,211,238,.2) 0 1px,transparent 1px 12px),repeating-linear-gradient(90deg,rgba(34,211,238,.2) 0 1px,transparent 1px 12px),linear-gradient(150deg,#06263f,#020a18);color:#cffafe;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.01em}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-silver{border-radius:36px 12px 36px 12px;border:3px double #e2e8f0;background:linear-gradient(115deg,#f8fbff,#aebdd2 34%,#eef4fb 52%,#8fa3bd 74%,#e2e8f0);color:#1e293b}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-gold{border-radius:8px;border:3px double #fde68a;background:repeating-conic-gradient(from 0deg at 50% -30%,rgba(255,243,176,.5) 0 5deg,transparent 5deg 13deg),linear-gradient(150deg,#b45309,#713f12 55%,#451a03);color:#fff7d6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-diamond{border-radius:4px 24px 4px 24px;border:2px solid #a5f3fc;background:conic-gradient(from 215deg at 28% 12%,#164e63,#155e75 26%,#312e81 52%,#701a75 76%,#164e63);color:#ecfeff}
+/* legacy custom styles keep their own face too */
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-gradient{border-radius:20px 6px 20px 6px;background:linear-gradient(120deg,#4c1d95,#7c3aed 55%,#db2777);color:#fff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-ocean{border-radius:18px 18px 30px 30px;background:repeating-radial-gradient(circle at 50% 135%,rgba(125,211,252,.5) 0 8px,transparent 9px 20px),linear-gradient(165deg,#075985,#082f49);color:#e0f7ff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-hearts{border-radius:26px 26px 10px 10px;background:radial-gradient(circle,rgba(255,255,255,.35) 2px,transparent 3px) 0 0/20px 20px,linear-gradient(150deg,#9f1239,#4c0519);color:#ffe4e6}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-sparkle{border-radius:999px;background:radial-gradient(circle,rgba(254,249,195,.95) 1.4px,transparent 2.4px) 5px 7px/24px 20px,linear-gradient(150deg,#92400e,#451a03);color:#fef9c3}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-party{border-radius:14px 28px 14px 28px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.22) 0 5px,transparent 5px 16px),linear-gradient(120deg,#be185d,#6d28d9 55%,#0369a1);color:#fff}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-gold{border-radius:7px;border:3px double #fde68a;background:linear-gradient(115deg,#92400e,#f59e0b 38%,#fde68a 52%,#b45309 78%);color:#451a03}
+/* emerald has no frame-art crop: keep its emoji ornaments visible */
+.ornament-style-emerald{width:auto;height:auto;background:none;color:inherit;text-shadow:0 2px 5px rgba(0,0,0,.55)}
+@media(prefers-reduced-motion:reduce){.entry-bubble[class*="bubble-style-"],.bubble-chat-sample[class*="bubble-style-"],.msg-body.chat-bubble[class*="bubble-style-"]{animation:none}}
+
+/* v26k name-matching movable ornaments: no frame crops (they
+   all looked lion-like). Clear icon per name, own motion. */
+.bubble-ornament[class*="ornament-style-"]{width:auto;height:auto;background:none!important;color:inherit;text-shadow:0 2px 5px rgba(0,0,0,.55);font-size:22px}
+.bubble-ornament.left[class*="ornament-style-"]{left:-13px}
+.bubble-ornament.right[class*="ornament-style-"]{right:-13px}
+.msg-body.chat-bubble[class*="bubble-style-"]::before,.msg-body.chat-bubble[class*="bubble-style-"]::after{width:auto;height:auto;background:none!important;top:-11px;font-size:19px}
+.msg-body.chat-bubble[class*="bubble-style-"]::before{left:-9px}
+.msg-body.chat-bubble[class*="bubble-style-"]::after{right:-9px}
+.msg-body.chat-bubble.bubble-style-imperial::before,.msg-body.chat-bubble.bubble-style-imperial::after{content:"👑"}
+.msg-body.chat-bubble.bubble-style-emerald::before{content:"💎"}.msg-body.chat-bubble.bubble-style-emerald::after{content:"💚"}
+.msg-body.chat-bubble.bubble-style-ruby::before{content:"❤️"}.msg-body.chat-bubble.bubble-style-ruby::after{content:"💎"}
+.msg-body.chat-bubble.bubble-style-purple::before,.msg-body.chat-bubble.bubble-style-purple::after{content:"🪽"}
+.msg-body.chat-bubble.bubble-style-sun::before,.msg-body.chat-bubble.bubble-style-sun::after{content:"☀️"}
+.msg-body.chat-bubble.bubble-style-sapphire::before{content:"🌊"}.msg-body.chat-bubble.bubble-style-sapphire::after{content:"💙"}
+.msg-body.chat-bubble.bubble-style-ice::before,.msg-body.chat-bubble.bubble-style-ice::after{content:"❄️"}
+.msg-body.chat-bubble.bubble-style-neonheart::before,.msg-body.chat-bubble.bubble-style-neonheart::after{content:"💖"}
+.msg-body.chat-bubble.bubble-style-angel::before{content:"🪽"}.msg-body.chat-bubble.bubble-style-angel::after{content:"😇"}
+.msg-body.chat-bubble.bubble-style-demon::before{content:"🐉"}.msg-body.chat-bubble.bubble-style-demon::after{content:"🔥"}
+.msg-body.chat-bubble.bubble-style-phoenix::before{content:"🦅"}.msg-body.chat-bubble.bubble-style-phoenix::after{content:"🔥"}
+.msg-body.chat-bubble.bubble-style-neon::before{content:"🌌"}.msg-body.chat-bubble.bubble-style-neon::after{content:"✨"}
+.msg-body.chat-bubble.bubble-style-cyber::before{content:"🎮"}.msg-body.chat-bubble.bubble-style-cyber::after{content:"💠"}
+.msg-body.chat-bubble.bubble-style-vip-silver::before{content:"🌙"}.msg-body.chat-bubble.bubble-style-vip-silver::after{content:"⭐"}
+.msg-body.chat-bubble.bubble-style-vip-gold::before{content:"👑"}.msg-body.chat-bubble.bubble-style-vip-gold::after{content:"☀️"}
+.msg-body.chat-bubble.bubble-style-vip-diamond::before,.msg-body.chat-bubble.bubble-style-vip-diamond::after{content:"💎"}
+.msg-body.chat-bubble.bubble-style-gradient::before,.msg-body.chat-bubble.bubble-style-gradient::after{content:"✨"}
+.msg-body.chat-bubble.bubble-style-ocean::before,.msg-body.chat-bubble.bubble-style-ocean::after{content:"🌊"}
+.msg-body.chat-bubble.bubble-style-hearts::before,.msg-body.chat-bubble.bubble-style-hearts::after{content:"💖"}
+.msg-body.chat-bubble.bubble-style-sparkle::before{content:"✨"}.msg-body.chat-bubble.bubble-style-sparkle::after{content:"⭐"}
+.msg-body.chat-bubble.bubble-style-party::before,.msg-body.chat-bubble.bubble-style-party::after{content:"🎉"}
+.msg-body.chat-bubble.bubble-style-gold::before{content:"👑"}.msg-body.chat-bubble.bubble-style-gold::after{content:"✨"}
+/* own motion per name, entry/store ornaments + chat corners */
+.bubble-style-lion .bubble-ornament,.msg-body.chat-bubble.bubble-style-lion::before,.msg-body.chat-bubble.bubble-style-lion::after{animation:bubbleLionRoar 1.55s ease-in-out infinite}
+.bubble-style-sakura .bubble-ornament,.msg-body.chat-bubble.bubble-style-sakura::before,.msg-body.chat-bubble.bubble-style-sakura::after{animation:bubblePetalFall 2.6s ease-in-out infinite}
+.bubble-style-rose .bubble-ornament,.msg-body.chat-bubble.bubble-style-rose::before,.msg-body.chat-bubble.bubble-style-rose::after{animation:bubbleBloom 2.2s ease-in-out infinite}
+.bubble-style-ice .bubble-ornament,.msg-body.chat-bubble.bubble-style-ice::before,.msg-body.chat-bubble.bubble-style-ice::after,.bubble-style-vip-diamond .bubble-ornament,.msg-body.chat-bubble.bubble-style-vip-diamond::before,.msg-body.chat-bubble.bubble-style-vip-diamond::after{animation:bubbleSnowFall 2.8s ease-in-out infinite}
+.bubble-style-sun .bubble-ornament,.msg-body.chat-bubble.bubble-style-sun::before,.msg-body.chat-bubble.bubble-style-sun::after,.bubble-style-vip-gold .bubble-ornament,.msg-body.chat-bubble.bubble-style-vip-gold::before,.msg-body.chat-bubble.bubble-style-vip-gold::after{animation:bubbleSunSpin 3.4s ease-in-out infinite}
+.bubble-style-moon .bubble-ornament,.msg-body.chat-bubble.bubble-style-moon::before,.msg-body.chat-bubble.bubble-style-moon::after,.bubble-style-vip-silver .bubble-ornament,.msg-body.chat-bubble.bubble-style-vip-silver::before,.msg-body.chat-bubble.bubble-style-vip-silver::after{animation:bubbleMoonRock 2.8s ease-in-out infinite}
+.bubble-style-neonheart .bubble-ornament,.msg-body.chat-bubble.bubble-style-neonheart::before,.msg-body.chat-bubble.bubble-style-neonheart::after,.bubble-style-ruby .bubble-ornament,.msg-body.chat-bubble.bubble-style-ruby::before,.msg-body.chat-bubble.bubble-style-ruby::after,.bubble-style-hearts .bubble-ornament,.msg-body.chat-bubble.bubble-style-hearts::before,.msg-body.chat-bubble.bubble-style-hearts::after{animation:bubbleHeartBeat 1.25s ease-in-out infinite}
+.bubble-style-angel .bubble-ornament,.msg-body.chat-bubble.bubble-style-angel::before,.msg-body.chat-bubble.bubble-style-angel::after,.bubble-style-purple .bubble-ornament,.msg-body.chat-bubble.bubble-style-purple::before,.msg-body.chat-bubble.bubble-style-purple::after,.bubble-style-phoenix .bubble-ornament,.msg-body.chat-bubble.bubble-style-phoenix::before,.msg-body.chat-bubble.bubble-style-phoenix::after{animation:bubbleWingFlap 1.7s ease-in-out infinite}
+.bubble-style-midnightflame .bubble-ornament,.msg-body.chat-bubble.bubble-style-midnightflame::before,.msg-body.chat-bubble.bubble-style-midnightflame::after,.bubble-style-demon .bubble-ornament,.msg-body.chat-bubble.bubble-style-demon::before,.msg-body.chat-bubble.bubble-style-demon::after{animation:bubbleFlameFlicker .72s ease-in-out infinite}
+.bubble-style-sapphire .bubble-ornament,.msg-body.chat-bubble.bubble-style-sapphire::before,.msg-body.chat-bubble.bubble-style-sapphire::after,.bubble-style-ocean .bubble-ornament,.msg-body.chat-bubble.bubble-style-ocean::before,.msg-body.chat-bubble.bubble-style-ocean::after{animation:bubbleWaveBob 2s ease-in-out infinite}
+.bubble-style-emerald .bubble-ornament,.msg-body.chat-bubble.bubble-style-emerald::before,.msg-body.chat-bubble.bubble-style-emerald::after{animation:bubbleGemShine 1.9s ease-in-out infinite}
+.bubble-style-imperial .bubble-ornament,.msg-body.chat-bubble.bubble-style-imperial::before,.msg-body.chat-bubble.bubble-style-imperial::after,.bubble-style-gold .bubble-ornament,.msg-body.chat-bubble.bubble-style-gold::before,.msg-body.chat-bubble.bubble-style-gold::after{animation:bubbleCrownBob 2.1s ease-in-out infinite}
+.bubble-style-neon .bubble-ornament,.msg-body.chat-bubble.bubble-style-neon::before,.msg-body.chat-bubble.bubble-style-neon::after,.bubble-style-sparkle .bubble-ornament,.msg-body.chat-bubble.bubble-style-sparkle::before,.msg-body.chat-bubble.bubble-style-sparkle::after,.bubble-style-gradient .bubble-ornament,.msg-body.chat-bubble.bubble-style-gradient::before,.msg-body.chat-bubble.bubble-style-gradient::after{animation:bubbleTwinkle 1.45s ease-in-out infinite}
+.bubble-style-cyber .bubble-ornament,.msg-body.chat-bubble.bubble-style-cyber::before,.msg-body.chat-bubble.bubble-style-cyber::after{animation:bubbleCyberBlink 1.1s steps(2,jump-none) infinite}
+.bubble-style-party .bubble-ornament,.msg-body.chat-bubble.bubble-style-party::before,.msg-body.chat-bubble.bubble-style-party::after{animation:bubblePartyPop 1.3s ease-in-out infinite}
+@keyframes bubblePetalFall{0%,100%{transform:translateY(-50%) translateX(0) rotate(-10deg)}30%{transform:translateY(calc(-50% + 5px)) translateX(3px) rotate(14deg)}60%{transform:translateY(calc(-50% + 9px)) translateX(-3px) rotate(-16deg)}}
+@keyframes bubbleBloom{0%,100%{transform:translateY(-50%) scale(.92) rotate(-4deg)}50%{transform:translateY(calc(-50% - 4px)) scale(1.14) rotate(5deg)}}
+@keyframes bubbleSnowFall{0%,100%{transform:translateY(calc(-50% - 5px)) rotate(0)}50%{transform:translateY(calc(-50% + 6px)) rotate(70deg)}}
+@keyframes bubbleSunSpin{0%,100%{transform:translateY(-50%) rotate(-14deg) scale(1)}50%{transform:translateY(calc(-50% - 3px)) rotate(16deg) scale(1.13)}}
+@keyframes bubbleMoonRock{0%,100%{transform:translateY(-50%) rotate(-11deg)}50%{transform:translateY(calc(-50% - 4px)) rotate(11deg)}}
+@keyframes bubbleHeartBeat{0%,100%{transform:translateY(-50%) scale(1)}18%{transform:translateY(-50%) scale(1.24)}36%{transform:translateY(-50%) scale(1.02)}52%{transform:translateY(-50%) scale(1.16)}}
+@keyframes bubbleWaveBob{0%,100%{transform:translateY(-50%) translateX(-2px) rotate(-5deg)}50%{transform:translateY(calc(-50% - 5px)) translateX(2px) rotate(5deg)}}
+@keyframes bubbleGemShine{0%,100%{transform:translateY(-50%) scale(.94);filter:brightness(1)}50%{transform:translateY(calc(-50% - 4px)) scale(1.15);filter:brightness(1.45)}}
+@keyframes bubbleCrownBob{0%,100%{transform:translateY(-50%) rotate(-4deg)}50%{transform:translateY(calc(-50% - 6px)) rotate(4deg)}}
+@keyframes bubbleCyberBlink{0%,100%{transform:translateY(-50%) translateX(0);opacity:1}50%{transform:translateY(-50%) translateX(2px);opacity:.55}}
+@keyframes bubblePartyPop{0%,100%{transform:translateY(-50%) scale(.95) rotate(-7deg)}50%{transform:translateY(calc(-50% - 7px)) scale(1.16) rotate(8deg)}}
+@media(max-width:380px){.bubble-ornament[class*="ornament-style-"]{font-size:19px}.bubble-ornament.left[class*="ornament-style-"]{left:-11px}.bubble-ornament.right[class*="ornament-style-"]{right:-11px}}
+@media(prefers-reduced-motion:reduce){.bubble-ornament,.msg-body.chat-bubble[class*="bubble-style-"]::before,.msg-body.chat-bubble[class*="bubble-style-"]::after{animation:none!important}}
+
+/* v26m VIP royal premium bubbles: real tier wing art both
+   sides (movable flap), crown crest on top, shine sweep,
+   gem chain, pulsing royal glow. Not flat/simple. IDs,
+   prices, VIP-free-only unchanged. */
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble,.vip-grand-entry>span:last-child):is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond){
+  padding:13px 30px;border-width:3px;position:relative;
+  background:
+    linear-gradient(115deg,transparent 30%,rgba(255,255,255,.34) 47%,rgba(255,255,255,.06) 54%,transparent 68%) -140% 0/55% 100% no-repeat,
+    radial-gradient(circle at 14px 50%,var(--bb-gem) 0 3px,transparent 4px),
+    radial-gradient(circle at calc(100% - 14px) 50%,var(--bb-gem) 0 3px,transparent 4px),
+    linear-gradient(160deg,var(--bb1),var(--bb2) 72%);
+  animation:vipRoyalGlow 2.6s ease-in-out infinite,vipShineSweep 3.8s ease-in-out infinite;
+}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-silver{--bb1:#3b4d6b;--bb2:#0b1322;--bb-edge:#e8f1fd;--bb-text:#f4f9ff;--bb-gem:#7dd3fc;border-style:double;border-radius:38px 14px 38px 14px}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-gold{--bb1:#6b3a06;--bb2:#200f01;--bb-edge:#ffd34d;--bb-text:#fff6da;--bb-gem:#ff7a1a;border-style:double;border-radius:14px}
+:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble).bubble-style-vip-diamond{--bb1:#174a63;--bb2:#150a38;--bb-edge:#8be9ff;--bb-text:#eefcff;--bb-gem:#f0abfc;border-radius:6px 28px 6px 28px}
+@keyframes vipRoyalGlow{0%,100%{box-shadow:inset 0 0 0 2px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.5),0 10px 26px rgba(0,0,0,.45),0 0 16px color-mix(in srgb,var(--bb-edge) 55%,transparent)}50%{box-shadow:inset 0 0 0 2px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.65),0 12px 30px rgba(0,0,0,.5),0 0 34px color-mix(in srgb,var(--bb-edge) 85%,transparent)}}
+@keyframes vipShineSweep{0%,55%{background-position:-140% 0,0 0,0 0,0 0}90%,100%{background-position:240% 0,0 0,0 0,0 0}}
+/* real wing art ornaments, entry + store + VIP preview */
+.bubble-ornament.ornament-style-vip-silver,.bubble-ornament.ornament-style-vip-gold,.bubble-ornament.ornament-style-vip-diamond{
+  width:40px;height:58px;font-size:0;color:transparent;text-shadow:none;
+  background-repeat:no-repeat!important;background-size:330% auto!important;
+  filter:drop-shadow(0 4px 7px rgba(0,0,0,.55));z-index:2}
+.bubble-ornament.left[class*="ornament-style-vip-"]{left:-24px;background-position:0% 46%!important;transform-origin:88% 60%;animation:vipWingLeft 1.9s ease-in-out infinite}
+.bubble-ornament.right[class*="ornament-style-vip-"]{right:-24px;background-position:100% 46%!important;transform-origin:12% 60%;animation:vipWingRight 1.9s ease-in-out infinite}
+.ornament-style-vip-silver{background-image:url("frames/vip-silver.webp")!important}
+.ornament-style-vip-gold{background-image:url("frames/vip-gold.webp")!important}
+.ornament-style-vip-diamond{background-image:url("frames/vip-diamond.webp")!important}
+@keyframes vipWingLeft{0%,100%{transform:translateY(-50%) rotate(3deg) scale(1)}50%{transform:translateY(calc(-50% - 4px)) rotate(-7deg) scale(1.07)}}
+@keyframes vipWingRight{0%,100%{transform:translateY(-50%) rotate(-3deg) scale(1)}50%{transform:translateY(calc(-50% - 4px)) rotate(7deg) scale(1.07)}}
+/* crown crest (top-centre crop of the tier art) + gem chain */
+.vip-bubble-crest{position:absolute;left:50%;top:-21px;width:52px;height:30px;transform:translateX(-50%);background-repeat:no-repeat;background-size:300% auto;background-position:50% 0%;filter:drop-shadow(0 3px 6px rgba(0,0,0,.6));z-index:3;pointer-events:none;animation:vipCrestBob 2.4s ease-in-out infinite}
+.crest-vip-silver{background-image:url("frames/vip-silver.webp")}
+.crest-vip-gold{background-image:url("frames/vip-gold.webp")}
+.crest-vip-diamond{background-image:url("frames/vip-diamond.webp")}
+@keyframes vipCrestBob{0%,100%{transform:translateX(-50%) translateY(0) scale(1);filter:drop-shadow(0 3px 6px rgba(0,0,0,.6)) brightness(1)}50%{transform:translateX(-50%) translateY(-4px) scale(1.08);filter:drop-shadow(0 5px 10px rgba(0,0,0,.6)) brightness(1.25)}}
+.vip-bubble-gems{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);font-size:9px;letter-spacing:5px;color:var(--bb-gem);text-shadow:0 0 7px var(--bb-gem),0 2px 3px rgba(0,0,0,.7);z-index:3;pointer-events:none;animation:vipGemTwinkle 1.6s ease-in-out infinite}
+@keyframes vipGemTwinkle{0%,100%{opacity:.65;transform:translateX(-50%) scale(.94)}50%{opacity:1;transform:translateX(-50%) scale(1.12)}}
+.vip-bubble-shine{display:none}
+/* chat room + PM: wing art corners, same royal face */
+.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond){padding:12px 26px;margin:10px 14px}
+.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::before,
+.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::after{
+  content:"";width:36px;height:52px;top:50%;background-repeat:no-repeat!important;background-size:330% auto!important;
+  filter:drop-shadow(0 4px 7px rgba(0,0,0,.55));z-index:2}
+.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::before{left:-22px;background-position:0% 46%!important;transform-origin:88% 60%;animation:vipWingLeft 1.9s ease-in-out infinite}
+.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::after{right:-22px;background-position:100% 46%!important;transform-origin:12% 60%;animation:vipWingRight 1.9s ease-in-out infinite}
+.msg-body.chat-bubble.bubble-style-vip-silver::before,.msg-body.chat-bubble.bubble-style-vip-silver::after{background-image:url("frames/vip-silver.webp")!important}
+.msg-body.chat-bubble.bubble-style-vip-gold::before,.msg-body.chat-bubble.bubble-style-vip-gold::after{background-image:url("frames/vip-gold.webp")!important}
+.msg-body.chat-bubble.bubble-style-vip-diamond::before,.msg-body.chat-bubble.bubble-style-vip-diamond::after{background-image:url("frames/vip-diamond.webp")!important}
+@media(max-width:380px){.bubble-ornament[class*="ornament-style-vip-"]{width:34px;height:50px}.bubble-ornament.left[class*="ornament-style-vip-"]{left:-20px}.bubble-ornament.right[class*="ornament-style-vip-"]{right:-20px}:is(.entry-bubble,.bubble-chat-sample).bubble-style-vip-silver,:is(.entry-bubble,.bubble-chat-sample).bubble-style-vip-gold,:is(.entry-bubble,.bubble-chat-sample).bubble-style-vip-diamond{padding:12px 24px}}
+@media(prefers-reduced-motion:reduce){.bubble-ornament[class*="ornament-style-vip-"],.vip-bubble-crest,.vip-bubble-gems,:is(.entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble):is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond),.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::before,.msg-body.chat-bubble:is(.bubble-style-vip-silver,.bubble-style-vip-gold,.bubble-style-vip-diamond)::after{animation:none!important}}
+
+/* v26p VIP bubble sound tap pop */
+[data-vip-sound]{cursor:pointer}
+.vip-sound-pop{animation:vipSoundPop .65s ease-in-out}
+@keyframes vipSoundPop{0%{transform:scale(1)}35%{transform:scale(1.07)}70%{transform:scale(.98)}100%{transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.vip-sound-pop{animation:none!important}}
+
+/* v26q chat media photo/voice/short video */
+.composer-icon{width:38px;height:42px;font-size:20px}
+.chat-media-sheet{background:#0a2e26;border-top:1px solid rgba(255,176,32,.35);padding:10px 12px}
+.chat-media-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.chat-media-grid button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 4px;color:inherit;font-weight:700;font-size:12.5px;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:64px}
+.chat-media-grid button span{font-size:24px}
+.chat-media-grid button small{color:var(--muted);font-weight:600}
+.chat-media-note{color:var(--muted);font-size:12px;line-height:1.4;margin-top:8px;text-align:center}
+.chat-media-preview{display:flex;flex-direction:column;align-items:center;gap:8px}
+.chat-media-preview-img,.chat-media-preview-video{max-width:min(320px,100%);max-height:240px;border-radius:14px}
+.chat-media-preview-audio{width:min(320px,100%)}
+.chat-media-preview-meta{font-size:13px;font-weight:700}
+.chat-media-preview-actions,.chat-media-recording{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+.chat-media-cancel,.chat-media-send,.chat-media-stop{border-radius:999px;padding:10px 20px;font-weight:800;min-height:44px}
+.chat-media-cancel{background:rgba(255,255,255,.12);color:inherit}
+.chat-media-send,.chat-media-stop{background:var(--grad);color:#fff}
+.chat-media-send:disabled{opacity:.6}
+.chat-media-rec-dot{width:14px;height:14px;border-radius:50%;background:#ff3b30;animation:chatRecPulse 1s ease-in-out infinite}
+@keyframes chatRecPulse{50%{opacity:.25;transform:scale(.8)}}
+.msg-body:has(.chat-media){max-width:min(320px,78vw)}
+.chat-media-photo{display:block;padding:0;border-radius:14px;overflow:hidden;max-width:100%}
+.chat-media-photo img{display:block;max-width:100%;max-height:320px;border-radius:14px}
+.chat-media-video{display:block;width:min(280px,100%);max-height:340px;border-radius:14px;background:#000}
+.chat-media-dur{font-size:12px;font-weight:700;margin-top:4px}
+.chat-media-caption{margin-top:6px}
+.chat-media-voice{display:flex;align-items:center;gap:8px;min-width:min(230px,62vw)}
+.chat-voice-play{width:40px;height:40px;flex:none;border-radius:50%;background:rgba(255,255,255,.22);color:inherit;font-size:15px}
+.chat-voice-bars{display:flex;align-items:center;gap:2px;flex:1}
+.chat-voice-bars i{width:3px;border-radius:2px;background:currentColor;opacity:.75}
+.chat-media-voice audio{display:none}
+.chat-photo-lightbox{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:18px}
+.chat-photo-lightbox img{max-width:100%;max-height:92vh;border-radius:14px}
+.chat-photo-lightbox button{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:20px}
+@media(max-width:380px){.composer{gap:2px;padding:8px 6px}.composer-icon{width:34px;font-size:18px}.composer input{padding:11px 10px}.send-btn{width:42px;height:42px}.chat-media-grid button{font-size:11.5px}}
+html[data-theme="light-cream"] .chat-media-sheet{background:#fff3df}
+@media(prefers-reduced-motion:reduce){.chat-media-rec-dot{animation:none}}
