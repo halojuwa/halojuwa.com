@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27p";
+const HC_VERSION = "v27r";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -434,13 +434,13 @@ function bubbleExitSampleHTML(bubble, user) {
 }
 const DEFAULT_EMOJI_PACKS = [
   { id: "pack-love", name: "Chum Love Pack", icon: "💖", price: 10000,
-    emojis: ["💘","💝","💞","💓","💗","💖","💕","🫰","😍","🥰","😘","💋"] },
+    emojis: ["💘","💝","💞","💓","💗","💖","💕","🫰","🧸","🍓","🦋","💋"] },
   { id: "pack-funny", name: "Chum Funny Pack", icon: "🤣", price: 10000,
-    emojis: ["🤣","😂","🤪","😜","🙃","🤡","👻","💀","🫠","🤭","😹","🙈"] },
+    emojis: ["🤣","🤨","🤪","🥴","🙃","🤡","👻","💀","🫠","🤭","😹","🙈"] },
   { id: "pack-nepal", name: "Himalaya Pack", icon: "🇳🇵", price: 15000,
-    emojis: ["🇳🇵","🏔️","🙏","🛕","🌺","🍵","🥟","🎶","🪔","🌄","🦏","🐯"] },
+    emojis: ["🐃","🏔️","🌸","🛕","🌺","🍵","🥟","🎶","🪔","🌄","🦏","🐯"] },
   { id: "pack-party", name: "Chum Party Pack", icon: "🎉", price: 15000,
-    emojis: ["🎉","🥳","🎊","🍾","🥂","🎂","🎁","🪩","🎤","💃","🕺","🔥"] }
+    emojis: ["🪅","🎆","🎊","🍾","🥂","🎂","🎁","🪩","🎤","💃","🕺","🧨"] }
 ];
 let storeGiftOverrides = {};   // storeGifts node (custom + tombstones)
 let storeFrameOverrides = {};  // storeFrames node
@@ -2794,7 +2794,8 @@ let customRooms = {};       // roomId -> customRooms/{roomId} meta
 let customRoomsLoaded = false;
 let favRooms = {};          // roomId -> true (users/{uid}/favRooms)
 let favRoomsRef = null;     // live favorites listener
-let watchedRoomCounts = {}; // roomId -> true (presence count listener attached)
+let watchedRoomCounts = {}; // roomId -> presence count listener
+let watchedRoomPresence = {}; // roomId -> raw presence (grace repaint)
 let lastRoomUsers = {};     // uid -> presence entry in current room
 let currentRoomTopic = "";
 let currentRoomWelcome = "";
@@ -3292,6 +3293,7 @@ function avatarPhotoOf(user) {
    the live profile (me / allUsers) like avatar photos do. */
 function equippedFrameOf(user) {
   if (!user) return null;
+  if (user.previewFrame) return user.previewFrame;
   if (user.previewFrameId) return frameById(user.previewFrameId);
   let id = user.equippedFrame;
   let owner = user;
@@ -3356,7 +3358,23 @@ const FRAME_ART = {
   "frame-vip-diamond": "vipdiamond",
   "frame-christmas-wreath": "wreath"
 };
-const frameArtOf = (frame) => (frame && FRAME_ART[frame.id]) || "";
+const FRAME_GRADIENT_ART = {
+  imperial: "laurelcrown", platinum: "platinumwing",
+  lion: "lion", midnight: "midnightwing",
+  violetflame: "violetflame", bowpink: "bowheart",
+  sakura: "sakura", garden: "garden", moonstar: "moonstar",
+  neonheart: "neonheart", demon: "demon",
+  rubyLaurel: "rubylaurel", icecrown: "icecrown",
+  purplewing: "purplewing", roseGold: "rosegold",
+  angel: "angel", neonGamer: "neongamer",
+  sunRoyal: "sunroyal", cyber: "cyber", champion: "champion",
+  geometric: "geometric", galaxy: "galaxy", galaxy2: "galaxy",
+  wreath: "wreath", official: "official"
+};
+// Custom frames get the named style's decoration, not a plain ring.
+const frameArtOf = (frame) => frame
+  ? (FRAME_ART[frame.id] || FRAME_GRADIENT_ART[frame.gradient] || "")
+  : "";
 const fdP = (r, a) => {
   const t = a * Math.PI / 180;
   return [+(50 + r * Math.cos(t)).toFixed(1),
@@ -3701,7 +3719,7 @@ const fmtCoinsShort = (n) => n >= 1000000
 // Who may approve each role application (whoever approves pays
 // the coins). Founder (Owner) may approve any level.
 const ROLE_APPROVER_ROLES = {
-  merchant: ["mentor", "head_mentor"],
+  merchant: ["mentor"],
   mentor: ["head_mentor"],
   head_mentor: []
 };
@@ -4093,6 +4111,22 @@ function refreshAfterBlockChange(uid) {
         modalUser.uid === uid) renderUserProfile();
     if (currentViewName === "feed") renderFeed();
     if (currentViewName === "friends") renderFriends();
+    if (currentViewName === "peoples" &&
+        typeof drawPeoples === "function") drawPeoples();
+    if (currentViewName === "notifications" &&
+        typeof renderNotifications === "function")
+      renderNotifications();
+    const tab = typeof activeChatTab === "function"
+      ? activeChatTab() : null;
+    if (tab && tab.kind === "room" && isChatTabVisible(tab)) {
+      rebuildRoomMessages(tab);
+      renderRoomUsers();
+      renderRoomEntryCard();
+    }
+    if (tab && tab.kind === "pm" && isChatTabVisible(tab))
+      rebuildPMMessages(tab);
+    if (typeof updateNotificationBadges === "function")
+      updateNotificationBadges();
     refreshPmMoreSheet();
   } catch (e) { /* block already saved; refresh is best-effort */ }
 }
@@ -4102,6 +4136,8 @@ function refreshAfterBlockChange(uid) {
 let safetyReportCtx = null, safetyReportBusy = false;
 function openSafetyReport(ctx) {
   if (!me || !ensureNotBanned() || !ctx || !ctx.targetUid) return;
+  if (typeof cancelRecordingForModal === "function")
+    cancelRecordingForModal();
   if (ctx.targetUid === myUid) { toast("You cannot report yourself."); return; }
   safetyReportCtx = ctx;
   const kind = ctx.kind === "post" ? "post"
@@ -4145,6 +4181,7 @@ async function submitSafetyReport() {
       targetRole: ctx.targetRole || "",
       postId: ctx.postId || "", messageId: ctx.messageId || "",
       roomId: ctx.roomId || "", roomName: ctx.roomName || "",
+      pmKey: ctx.pmKey || "", mediaType: ctx.mediaType || "",
       evidence: String(ctx.evidence || "").slice(0, 300),
       status: "open", ts: now()
     });
@@ -4710,10 +4747,25 @@ function recordContestActivity(roomId, entry) {
     played: Math.max(0, Number(entry.played) || 0),
     won: Math.max(0, Number(entry.won) || 0),
     ts: Number(entry.ts) || now() };
-  const ref = entry.key
+  // v27q: rules cap one activity row at 10,000,000 coins, but
+  // there is no bet limit and a premium shower can pass it
+  // (750,000 x 14). Split coins into <=10M chunks; gifts/
+  // played/won ride only on the first chunk, never double.
+  const baseRef = entry.key
     ? db.ref("contestActivity/" + roomId + "/" + entry.key)
     : db.ref("contestActivity/" + roomId).push();
-  ref.set(rec).catch(() => {});
+  const baseKey = entry.key || baseRef.key;
+  let left = rec.coins, part = 0;
+  do {
+    const chunk = Math.min(left, 10000000);
+    const row = part === 0 ? { ...rec, coins: chunk }
+      : { ...rec, coins: chunk, gifts: 0, played: 0, won: 0 };
+    const key = part === 0 ? baseKey : baseKey + "_part" + (part + 1);
+    db.ref("contestActivity/" + roomId + "/" + key).set(row)
+      .catch(e => hcLogWriteFailure("contest-activity",
+        "contestActivity/" + roomId, e));
+    left -= chunk; part++;
+  } while (left > 0);
 }
 function recordMyContestActivity(entry) {
   // v24w: explicit roomId/ts captured at bet time; switching
@@ -6082,8 +6134,9 @@ function ensureNotBanned() {
 
 /* ---------------- Auth screens ---------------- */
 function fillCountries() {
-  const options = COUNTRIES.map(([name, flag]) =>
-    `<option value="${esc(name)}"${name === "Nepal" ? " selected" : ""}>${flag} ${esc(name)}</option>`).join("");
+  const options = `<option value="" selected>Choose country</option>` +
+    COUNTRIES.map(([name, flag]) =>
+    `<option value="${esc(name)}">${flag} ${esc(name)}</option>`).join("");
   $("su-country").innerHTML = options;
   const adminCountry = $("admin-country-select");
   if (adminCountry) adminCountry.innerHTML = options;
@@ -6128,7 +6181,7 @@ function needsEmailVerification(user, profile) {
     return false;
   return true;
 }
-function showVerifyScreen(user, email) {
+function showVerifyScreen(user, email, sendFailed) {
   verifyUser = user || auth.currentUser;
   hideSplash();
   $("banned-screen").classList.add("hidden");
@@ -6139,10 +6192,11 @@ function showVerifyScreen(user, email) {
   if (vu) vu.textContent = (me && me.username)
     ? "Your username is @" + me.username + " — you can also sign in with your email."
     : "You can sign in with your username or your email.";
-  $("verify-email-text").textContent =
-    "📧 Verify your email — we sent a verification link to " +
-    (email || (verifyUser && verifyUser.email) || "your email") +
-    ". Open it, then tap below.";
+  $("verify-email-text").textContent = sendFailed
+    ? "📧 We could not send the verification email yet — tap Resend email below."
+    : "📧 Verify your email — we sent a verification link to " +
+      (email || (verifyUser && verifyUser.email) || "your email") +
+      ". Open it, then tap below.";
   authError("verify-error", "");
   updateVerifyResendBtn();
 }
@@ -6232,12 +6286,12 @@ function friendlyAuthError(e) {
   if (code.includes("too-many-requests")) return "Too many tries. Please wait a bit and try again.";
   if (code.includes("network")) return "Network problem. Check your connection and try again.";
   if (code.includes("operation-not-allowed")) return "Sign-up is not enabled yet. Please try again later.";
-  return "Something went wrong (" + (code || "unknown") + "). Please screenshot this and send it to us.";
+  return "Something went wrong. Check your connection and try again, or email support@halojuwa.com.";
 }
 
 /* Date of birth: Year / Month / Day dropdowns (no calendar sliding) */
-const DOB_MONTH_NAMES = ["January","February","March","April","May","June",
-  "July","August","September","October","November","December"];
+const DOB_MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun",
+  "Jul","Aug","Sep","Oct","Nov","Dec"];
 function dobDaysInMonth(year, month) { // month 1-12
   return new Date(year, month, 0).getDate();
 }
@@ -6373,6 +6427,10 @@ async function doSignupInner() {
     return authError("signup-error", "Password must be at least 6 characters.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return authError("signup-error", "Please enter a valid email address.");
+  if (!$("su-gender").value)
+    return authError("signup-error", "Please choose your gender.");
+  if (!$("su-country").value)
+    return authError("signup-error", "Please choose your country. It cannot be changed later.");
   if (!dobResult.ok)
     return authError("signup-error", dobResult.error);
   if (!$("su-agree").checked)
@@ -6444,11 +6502,12 @@ async function doSignupInner() {
     // Email verification gate: Firebase free tier sends a LINK
     // (not a numeric code). enterApp also gates on this, so an
     // unverified new account cannot reach the app.
+    let verifySendFailed = false;
     try {
       await cred.user.sendEmailVerification();
       startVerifyResendCooldown();
-    } catch (e) { /* verify screen offers Resend */ }
-    showVerifyScreen(cred.user, email);
+    } catch (e) { verifySendFailed = true; }
+    showVerifyScreen(cred.user, email, verifySendFailed);
     let multiWarned = false;
     if (multiSignup && multiSignup.claims.length) {
       multiWarned = multiSignup.claims.some(c => c.decision && c.decision.warn);
@@ -6601,7 +6660,10 @@ async function doLogin() {
 }
 async function doLoginInner() {
   authError("login-error", "");
-  const username = $("login-username").value.trim().toLowerCase();
+  let username = $("login-username").value.trim().toLowerCase();
+  // v27r: screens show "@name" — accept that exact form too.
+  if (username.startsWith("@") && !username.slice(1).includes("@"))
+    username = username.slice(1);
   const password = $("login-password").value;
   if (!username || !password)
     return authError("login-error", "Enter your username or email and password.");
@@ -7374,6 +7436,7 @@ function leaveApp() {
   if (typeof lbToken !== "undefined") lbToken++;
   if (typeof lbLoadedAt !== "undefined") lbLoadedAt = 0;
   allUsers = {};
+  storeBuyArmed = null; storeRemoveArmed = null;
   if (typeof clearAvatarPhotoWatchers === "function")
     clearAvatarPhotoWatchers();
   if (typeof rewardGameCountSeen !== "undefined")
@@ -7488,7 +7551,7 @@ function leaveApp() {
   roomCountsStarted = false;
   Object.values(watchedRoomCounts).forEach(r => {
     if (r && r.off) r.off(); });
-  watchedRoomCounts = {}; roomCounts = {};
+  watchedRoomCounts = {}; watchedRoomPresence = {}; roomCounts = {};
   if (presenceConnRef) { presenceConnRef.off(); presenceConnRef = null; }
   if (friendBadgeRef) { friendBadgeRef.off(); friendBadgeRef = null; }
   if (customRoomsRef) { customRoomsRef.off(); customRoomsRef = null; }
@@ -7543,6 +7606,7 @@ function leaveApp() {
   closeChatPanels();
   detachAll();
   me = null; myUid = null; currentRoom = null; currentPM = null;
+  if (typeof rebuildEmojiBars === "function") rebuildEmojiBars();
   // Auth screen shows Auto seasonal, but do not destroy the
   // saved device theme preference.
   { const savedTheme = hcPrefs.theme; hcPrefs.theme = "auto";
@@ -7730,9 +7794,24 @@ function restoreChatDraft(tab) {
   const input = $(tab.kind === "room" ? "room-input" : "pm-input");
   if (input) input.value = chatDrafts[tab.key] || "";
 }
+// v27q: a failed send returns its text to ITS OWN chat only —
+// never into whichever chat is open when the failure lands.
+function restoreFailedChatText(kind, key, text) {
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  const input = $(kind === "room" ? "room-input" : "pm-input");
+  if (tab && tab.key === key && input && !input.value) input.value = text;
+  else if (!chatDrafts[key]) chatDrafts[key] = text;
+}
 function activateChatTab(key, opts) {
   if (typeof roomIdleNote === "function") roomIdleNote();
-  if (typeof cancelChatMedia === "function") cancelChatMedia(true);
+  if (typeof cancelChatMedia === "function") {
+    const hadMedia = typeof chatMediaRecorder !== "undefined" &&
+      (chatMediaRecorder || chatMediaPending || chatMediaStarting);
+    const sameTab = key === activeChatTabKey;
+    cancelChatMedia(true);
+    if (hadMedia && !sameTab)
+      toast("📎 Media cancelled because you switched chat.");
+  }
   hideThemeToast(); // opening/switching a chat tab: no theme toast
   const tab = findChatTab(key);
   if (!tab || !me) return false;
@@ -7979,9 +8058,11 @@ function createRoomTab(room) {
     const u = { uid: snap.key, ...(snap.val() || {}) };
     if (!((Number(u.ts) || 0) > tab.enteredAt + 400)) return;
     tab.items.push({ type: "entry", u });
+    if (tab.items.length > 300) tab.items.splice(0, tab.items.length - 300);
     if (isChatTabVisible(tab)) {
       const stick = roomNearBottom();
       renderRoomEntryBubble(u);
+      pruneChatDOM($("room-messages"), 300);
       maybePlayVipEntrySound(u);
       roomAfterAppend(stick, false);
     }
@@ -7990,9 +8071,11 @@ function createRoomTab(room) {
     if (!snap.key || snap.key === myUid) return;
     const u = { uid: snap.key, ...(snap.val() || {}) };
     tab.items.push({ type: "exit", u });
+    if (tab.items.length > 300) tab.items.splice(0, tab.items.length - 300);
     if (isChatTabVisible(tab)) {
       const stick = roomNearBottom();
       renderRoomExitBubble(u);
+      pruneChatDOM($("room-messages"), 300);
       roomAfterAppend(stick, false);
     }
   });
@@ -8175,6 +8258,43 @@ function hideSplash() {
   const el = $("splash-screen");
   if (el) el.classList.add("hidden");
 }
+async function restoreRoomAllowed(room) {
+  // v27r: refresh-restore must pass the same gates as openRoom
+  // BEFORE createRoomTab writes presence.
+  if (!room || !me || !myUid || me.banned) return false;
+  if (room.kind === "vip" && !vipOf(me) &&
+      !["founder", "staff", "admin"].includes(me.role))
+    return false;
+  if (me.role === "founder") return true;
+  try {
+    const [kickSnap, banSnap, lockSnap, modSnap] = await Promise.all([
+      db.ref("rooms/" + room.id + "/kicked/" + myUid).once("value"),
+      db.ref("rooms/" + room.id + "/banned/" + myUid).once("value"),
+      db.ref("rooms/" + room.id + "/locked").once("value"),
+      db.ref("rooms/" + room.id + "/moderators/" + myUid).once("value")
+    ]);
+    if (banSnap.exists() && banSnap.val()) return false;
+    const myMods = modSnap.exists() && modSnap.val()
+      ? { [myUid]: modSnap.val() } : {};
+    if (lockSnap.exists() && lockSnap.val() === true &&
+        typeof roomEntryAllowed === "function" &&
+        !roomEntryAllowed(room, true, me.role, myUid, myMods))
+      return false;
+    const kickedAt = kickSnap.exists() ? Number(kickSnap.val()) || 0 : 0;
+    const kickMs = typeof KICK_BAN_MS !== "undefined"
+      ? KICK_BAN_MS : 10 * 60 * 1000;
+    if (kickedAt && now() - kickedAt < kickMs) return false;
+  } catch (e) { /* check failed: match openRoom, let them in */ }
+  return true;
+}
+async function restorePMAllowed(uid, u) {
+  if (!uid || uid === myUid || !me || me.banned) return false;
+  if (blockedByMe(uid)) return false;
+  if (u && u.blockedUsers && u.blockedUsers[myUid]) return false;
+  try { if (await theyBlockedMe(uid, u)) return false; }
+  catch (e) { /* match openPM fallback */ }
+  return true;
+}
 async function restoreViewState() {
   const navAtStart = userNavSeq;
   const s = readSavedViewState();
@@ -8194,13 +8314,15 @@ async function restoreViewState() {
             if (snap.exists())
               room = normalizeCustomRoom(saved.roomId, snap.val());
           }
-          if (room) createRoomTab(room);
+          if (room && await restoreRoomAllowed(room))
+            createRoomTab(room);
         } else if (saved.kind === "pm" && saved.pmUid &&
             saved.pmUid !== myUid &&
             !findChatTab(chatTabKeyOf("pm", saved.pmUid))) {
           const snap = await db.ref("users/" + saved.pmUid).once("value");
           if (snap.exists()) {
             const u = snap.val();
+            if (await restorePMAllowed(saved.pmUid, u))
             createPMTab({ uid: saved.pmUid, username: u.username,
               avatar: u.avatar, color: u.color,
               level: levelFromXP(u.xp), role: u.role || "",
@@ -11186,7 +11308,13 @@ function closeAllModals() {
   if (typeof hideRedEnvelopeAnimation === "function")
     hideRedEnvelopeAnimation();
   closeChatPhotoLightbox();
-  if (typeof cancelChatMedia === "function") cancelChatMedia(true);
+  if (typeof cancelChatMedia === "function") {
+    const hadMedia = typeof chatMediaRecorder !== "undefined" &&
+      (chatMediaRecorder || chatMediaPending || chatMediaStarting);
+    cancelChatMedia(true);
+    if (hadMedia)
+      toast("📎 Media cancelled because you left the chat.");
+  }
   if (typeof closeReactionBars === "function") closeReactionBars();
   // Cancel an in-flight MPIN prompt so its awaiting flow resolves
   // instead of hanging after the modal is hidden by navigation.
@@ -11615,7 +11743,7 @@ function renderMenuUser() {
   $("menu-username").innerHTML = vipNameHTML(me.username, me) + roleBadge(me.role) + verifiedBadge(me) + vipBadge(me);
   // v20l: Star VIP + Lucky Draw live in Store only (no menu cards).
   $("menu-user-level").textContent = "Lv " + lvl;
-  $("menu-coin-balance").textContent = fmtShortCoins(me.credits);
+  $("menu-coin-balance").textContent = fmtCredits(me.credits);
   const roleHide = (id, hide) => {
     const el = $(id); if (!el) return;
     el.classList.toggle("hidden", hide);
@@ -11664,6 +11792,7 @@ function renderMenuUser() {
    tap can never toggle it shut. Back/✕ returns to the view the
    user came from. */
 let menuReturnView = "feed";
+let peoplesReturnView = "menu"; // v27r Find people Back target
 let menuReturnChatKey = "";
 function goHome() {
   userNavSeq++;
@@ -11752,7 +11881,10 @@ function menuAction(action) {
       notificationsReturnView = "menu";
       notificationsReturnChatKey = "";
       openNotifications();
-    } else showView(action);
+    } else {
+      if (action === "peoples") peoplesReturnView = "menu";
+      showView(action);
+    }
   } else if (action === "create-room") {
     // v19x: no menu entry; rooms are created from the Rooms tab.
     if (isStaff()) openCreateRoom();
@@ -11855,7 +11987,8 @@ function filterMenuSearch() {
       if (sec) sec.classList.remove("hidden");
     }
   }
-  [["menu-user-card", "profile my account user level"],
+  [["menu-user-card",
+    "profile my account user level photo avatar picture bio cover edit"],
    ["menu-coin-card", "coins balance buy seller store wallet"],
    ["menu-status-row", "status online busy away offline"]]
     .forEach(([id, words]) => {
@@ -11873,15 +12006,16 @@ function filterMenuSearch() {
     [["play","game","games","patti","battle","practice","dice",
       "slot","ludo","cricket"],
      "🎮 Games are in Play (left rail) ›", () => openPlayLane()],
-    [["vip"], "⭐ Open Star VIP ›", () => openVip("menu")],
     [["lucky"], "🎟️ Open Lucky Draw ›", () => openLuckyDraw("menu")],
+    [["home", "feed", "post", "posts"], "🏠 Open Home ›",
+     () => showView("feed")],
+    [["chat", "message", "messages", "pm"], "💬 Open Private chats ›",
+     () => showView("friends")],
     [["gift","gifts"], "🎁 Open Store Gifts ›",
      () => { storeTab = "gifts"; walletReturnView = "menu";
        openStore(true); }],
     [["transfer"], "💸 Transfer coins ›",
      () => openTransferCoins()], // v25o: general sheet, no stale prefill
-    [["friends","friend"], "🤝 Open Friends ›",
-     () => showView("friends")],
     [["notifications","notification"], "🔔 Open Notifications ›",
      () => { notificationsReturnView = "menu"; notificationsReturnChatKey = ""; openNotifications(); }],
     [["rooms","room"], "💬 Open Rooms ›",
@@ -14408,7 +14542,7 @@ function vipBenefitsHTML() {
   const rows = [
     ["⭐", "Star VIP badge + sharp tier name", "Sharp VIP name you can turn on/off"],
     ["🖼️", "FREE VIP frame + movable VIP bubble", "VIP users only · never sold for coins"],
-    ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
+    ["🚩", "Grand entrance", "Or enter rooms quietly — your choice"],
     ["🎁", "Instant Lantern Chest", "Silver 50,000 · Gold 150,000 · Diamond 225,000 coins on grant"],
     ["🪙", "Daily VIP coins", "Silver 5,000 · Gold 10,000 · Diamond 15,000 every Nepal day"],
     ["🏮", "Lantern Court VIP room", "VIP-only lounge room — normal users cannot enter"],
@@ -14451,11 +14585,15 @@ function renderVip() {
           level: levelFromXP(me.xp), vip: { tier: key,
             expiresAt: now() + 86400000 } }, bubble)}
         ${bubbleExitSampleHTML(bubble, { ...me, uid: myUid, username: me.username, level: levelFromXP(me.xp), vip: { tier: key, expiresAt: now() + 86400000 } })}</div>` : ""}
-      <p class="vip-tier-note">🖼️ ${esc(frame ? frame.name : "VIP frame")} + 💬 ${esc(bubble ? bubble.name : "VIP bubble")} — <b>FREE with VIP</b>. VIP users only, not for coins.</p>
-      <button type="button" class="btn-primary vip-contact-btn" data-vip-contact="${key}" ${teamSelf ? "disabled" : ""}>${teamSelf
+      <p class="vip-tier-note">🖼️ ${esc(frame ? frame.name : "VIP frame")} Frame + 💬 ${esc(bubble ? bubble.name : "VIP bubble")} Bubble — <b>FREE with VIP</b>. VIP users only, not for coins.</p>
+      <button type="button" class="btn-primary vip-contact-btn" data-vip-contact="${key}" ${teamSelf || (vip && tier.rank < vip.rank) ? "disabled" : ""}>${teamSelf
         ? "👑 Owner / Staff team"
-        : vip ? `⭐ Contact Owner / Staff · renew ${tier.label}`
-        : `⭐ Contact Owner / Staff for ${tier.label} VIP`}</button>
+        : !vip ? `⭐ Contact Owner / Staff for ${tier.label} VIP`
+        : tier.rank === vip.rank
+          ? `⭐ Contact Owner / Staff · renew ${tier.label}`
+          : tier.rank > vip.rank
+            ? `⭐ Contact Owner / Staff · upgrade to ${tier.label}`
+            : `Lower than your ${vip.label} VIP — after it ends`}</button>
     </article>`;
   };
   body.innerHTML = `
@@ -14488,8 +14626,8 @@ function renderVip() {
       <span>Tap Contact Owner / Staff below. VIP cannot be bought with coins.</span></div>`}
     <h3 class="section-title">👑 VIP Lounge — rewards &amp; services</h3>
     <div class="vip-lounge-grid">
-      <div class="vip-lounge-card"><span>🪙</span><b>Daily coin reward</b><small>${vip ? fmtCredits(vipDailyOf(vip.tier, coinControl)) + " coins every Nepal day · up to " + fmtCredits(vipDailyOf(vip.tier, coinControl) * vip.daysLeft) + " more this VIP" : "Silver 5,000 · Gold 10,000 · Diamond 15,000 daily"}</small></div>
-      <button type="button" class="vip-lounge-card" data-vip-service="equip" ${vip ? "" : "disabled"}><span>🖼️</span><b>Free frame + bubble</b><small>${vip ? "Tap to equip your movable VIP look" : "Unlocks free with VIP"}</small></button>
+      <div class="vip-lounge-card"><span>🪙</span><b>Daily coin reward</b><small>${vip ? fmtCredits(vipDailyOf(vip.tier, coinControl)) + " coins every Nepal day" + (claim.ok ? " · today ready" : " · claimed today") : "Silver 5,000 · Gold 10,000 · Diamond 15,000 daily"}</small></div>
+      <button type="button" class="vip-lounge-card" data-vip-service="equip" ${vip ? "" : "disabled"}><span>🖼️</span><b>Free frame + bubble</b><small>${!vip ? "Unlocks free with VIP" : me.equippedFrame === VIP_TIERS[vip.tier].frameId && me.equippedBubble === VIP_TIERS[vip.tier].bubbleId ? "Wearing VIP look ✓" : "Tap to equip your movable VIP look"}</small></button>
       <button type="button" class="vip-lounge-card" data-vip-service="support"><span>🎧</span><b>VIP priority support</b><small>Message Owner / Staff first</small></button>
       <button type="button" class="vip-lounge-card" data-vip-service="post" ${vip ? "" : "disabled"}><span>🚀</span><b>Feed Star Boost</b><small>${vip ? "Tap to post — shown to everyone" : "VIP posts reach everyone"}</small></button>
       <div class="vip-lounge-card"><span>🛡️</span><b>Room protection</b><small>Room owner/mod cannot kick or mute VIP</small></div>
@@ -14524,12 +14662,21 @@ async function vipService(kind) {
   if (kind === "court") return openRoom(VIP_COURT_ROOM);
   if (kind === "equip") {
     const tier = VIP_TIERS[vip.tier];
+    if (me.equippedFrame === tier.frameId &&
+        me.equippedBubble === tier.bubbleId)
+      return toast("⭐ Wearing VIP look ✓");
+    if ((me.equippedFrame && me.equippedFrame !== tier.frameId) ||
+        (me.equippedBubble && me.equippedBubble !== tier.bubbleId)) {
+      if (!confirm("Replace your current frame + bubble with the free VIP look? Your bought items stay owned."))
+        return;
+    }
     const ok = await db.ref("users/" + myUid).update({
       equippedFrame: tier.frameId, equippedBubble: tier.bubbleId })
       .then(() => true).catch(() => false);
     if (!ok) return toast("⭐ Could not equip VIP look. Try again.");
     me.equippedFrame = tier.frameId; me.equippedBubble = tier.bubbleId;
-    renderMe(); toast("⭐ VIP frame + movable bubble equipped");
+    renderMe(); renderVip();
+    toast("⭐ VIP frame + movable bubble equipped");
   }
 }
 let vipContactTier = "";
@@ -14596,7 +14743,7 @@ async function buyVip(tierKey) {
 /* Lion bubble roar: visual ROAR burst always animates; sound
    only after a user tap (browser autoplay rule), synthesized
    locally — no copied audio file. */
-let lionRoarCtx = null;
+let lionRoarCtx = null, lionRoarAt = 0;
 function playLionRoar(el) {
   if (el) {
     el.classList.remove("lion-roaring");
@@ -14604,6 +14751,10 @@ function playLionRoar(el) {
     el.classList.add("lion-roaring");
     setTimeout(() => el.classList.remove("lion-roaring"), 950);
   }
+  // v27q: bubble sound respects the sound mute + no stacking.
+  if (typeof hcPrefs !== "undefined" && hcPrefs.sound === false) return;
+  if (Date.now() - lionRoarAt < 900) return;
+  lionRoarAt = Date.now();
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -14710,7 +14861,11 @@ function unlockVipSound() {
   document.addEventListener("click", (e) => {
     const el = e.target && e.target.closest
       ? e.target.closest("[data-vip-sound]") : null;
-    if (el) { playVipBubbleSound(el.dataset.vipSound, el, true); return; }
+    if (el) {
+      if (hcPrefs.sound === false)
+        return toast("🔇 VIP sounds are off in Settings 🔊");
+      playVipBubbleSound(el.dataset.vipSound, el, true); return;
+    }
   });
 }
 function playVipBubbleSound(tier, el, fromTap) {
@@ -16700,9 +16855,9 @@ async function completePendingEmailChange() {
         code.includes("invalid-login-credentials"))
       fail("Wrong password. Try again.");
     else if (code.includes("email-already-in-use"))
-      fail("That email is already registered to another account. Contact Admin / Help Center.");
+      fail("That email is already registered to another account. Contact Owner / Staff (Menu → Help & Report).");
     else if (code.includes("invalid-email"))
-      fail("That email address is not valid. Contact Admin / Help Center.");
+      fail("That email address is not valid. Contact Owner / Staff (Menu → Help & Report).");
     else if (code.includes("too-many-requests"))
       fail("Too many tries. Please wait a bit and try again.");
     else fail(friendlyAuthError(e));
@@ -17762,22 +17917,27 @@ function sweepExpiredRoomPresence(roomId, users) {
         ? null : cur, null, false).catch(() => {});
   });
 }
+function paintRoomCount(roomId) {
+  const rawPresence = watchedRoomPresence[roomId] || {};
+  sweepExpiredRoomPresence(roomId, rawPresence);
+  const count = Object.keys(filterRoomPresence(rawPresence)).length;
+  if (roomCounts[roomId] === count) return;
+  roomCounts[roomId] = count;
+  // A favorited room's card appears twice (Favorites + its home
+  // section), so update every count label for this room.
+  document.querySelectorAll('[data-room-count="' + roomId + '"]')
+    .forEach(el => { el.textContent = count + " online"; });
+  if (currentRoom && currentRoom.id === roomId)
+    $("room-online").textContent = count + " online";
+  if (currentViewName === "feed") { renderBusyNow(); renderAwayCard(); }
+}
 function watchRoomCount(roomId) {
   if (watchedRoomCounts[roomId]) return;
   const ref = db.ref("rooms/" + roomId + "/presence");
   watchedRoomCounts[roomId] = ref;
   ref.on("value", (s) => {
-    const rawPresence = s.exists() ? s.val() || {} : {};
-    sweepExpiredRoomPresence(roomId, rawPresence);
-    roomCounts[roomId] =
-      Object.keys(filterRoomPresence(rawPresence)).length;
-    // A favorited room's card appears twice (Favorites + its home
-    // section), so update every count label for this room.
-    document.querySelectorAll('[data-room-count="' + roomId + '"]')
-      .forEach(el => { el.textContent = roomCounts[roomId] + " online"; });
-    if (currentRoom && currentRoom.id === roomId)
-      $("room-online").textContent = roomCounts[roomId] + " online";
-    if (currentViewName === "feed") { renderBusyNow(); renderAwayCard(); }
+    watchedRoomPresence[roomId] = s.exists() ? s.val() || {} : {};
+    paintRoomCount(roomId);
   });
 }
 /* Favorite rooms: users/{uid}/favRooms/{roomId} = true, kept
@@ -17853,14 +18013,21 @@ function renderRoomList() {
   const list = $("room-list");
   if (!list) return;
   const searchEl = $("room-search");
-  const q = (!railPlayLane && searchEl) ? searchEl.value.trim().toLowerCase() : "";
+  const q = searchEl ? searchEl.value.trim().toLowerCase() : "";
   const titleEl = $("rooms-page-title"), subEl = $("rooms-page-sub");
   if (titleEl) titleEl.textContent = railPlayLane ? "🎮 Play" : "💬 Rooms";
   if (subEl) subEl.textContent = railPlayLane
-    ? "Official game rooms and solo games" : "Country and personal rooms";
+    ? "Official game rooms, solo games and practice"
+    : "Favorites, country, official and your personal rooms";
   const createBtn = $("create-room-btn");
   if (createBtn) createBtn.classList.toggle("hidden", railPlayLane);
-  if (searchEl) searchEl.classList.toggle("hidden", railPlayLane);
+  if (searchEl) {
+    searchEl.classList.remove("hidden");
+    searchEl.placeholder = railPlayLane
+      ? "🔍 Search games…" : "🔍 Search rooms by name…";
+    searchEl.setAttribute("aria-label", railPlayLane
+      ? "Search games" : "Search rooms by name");
+  }
   const customs = Object.keys(customRooms || {})
     .map(id => normalizeCustomRoom(id, customRooms[id]));
   const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
@@ -17892,14 +18059,27 @@ function renderRoomList() {
       </button>` + (collapsed ? "" : body);
   };
   if (q) {
-    // Search finds ANY room by ROOM NAME only (v19z owner
-    // correction — not owner name, not description), incl.
-    // other users' personal rooms, to enter or favorite.
-    const shown = rooms.filter(room => room.kind !== "game" &&
+    // Rooms search: ANY non-game room by ROOM NAME only.
+    // Play search: game rooms by name. If a game is searched
+    // from Rooms, say where it lives instead of "no rooms".
+    const shown = rooms.filter(room =>
+      (railPlayLane ? room.kind === "game" : room.kind !== "game") &&
       (room.name || "").toLowerCase().includes(q));
-    list.innerHTML = shown.length
+    const gameMatches = railPlayLane ? [] : rooms.filter(room =>
+      room.kind === "game" &&
+      (room.name || "").toLowerCase().includes(q));
+    list.innerHTML = (shown.length
       ? sectionHTML("🔍 Search results (" + shown.length + ")", shown, "", true)
-      : `<p class="empty-note">No rooms match "${esc(q)}".</p>`;
+      : `<p class="empty-note">No ${railPlayLane ? "games" : "rooms"} match "${esc(q)}".</p>`) +
+      (gameMatches.length
+        ? `<button type="button" class="practice-entry" id="rooms-game-hint">
+            <span class="practice-entry-icon">🎮</span>
+            <span class="practice-entry-main"><b>${esc(gameMatches[0].name)} is in Play</b>
+            <small>Tap to open Play games</small></span>
+            <span class="more-chev">›</span></button>`
+        : "");
+    const hint = $("rooms-game-hint");
+    if (hint) hint.addEventListener("click", openPlayLane);
   } else {
     // Personal rooms are private in the listing: "My Personal
     // Rooms" shows only rooms I own. Other users' personal
@@ -18529,7 +18709,13 @@ function joinRoomPresence(room, force) {
   // instead of vanishing at once (see ROOM_PRESENCE_GRACE_MS).
   ref.onDisconnect().update({
     disconnectedAt: firebase.database.ServerValue.TIMESTAMP });
-  ref.set({ ...payload, ts: now(), disconnectedAt: 0 });
+  ref.set({ ...payload, ts: now(), disconnectedAt: 0 })
+    .catch(() => {
+      // v27r: failed presence write must retry next tick,
+      // not stay marked sent while user is invisible.
+      if (roomPresenceSent[room.id] === sig)
+        delete roomPresenceSent[room.id];
+    });
 }
 function leaveRoom() {
   const tab = activeChatTab();
@@ -18595,6 +18781,9 @@ setInterval(roomIdleCheck, 15000);
 // visible room's presence filter/sweep every 30s.
 setInterval(() => {
   if (!myUid) return;
+  // v27q: Rooms/Feed counts too — grace expiry fires no DB
+  // event, so without this a closed app stayed "online" forever.
+  Object.keys(watchedRoomCounts).forEach(paintRoomCount);
   chatTabs.filter(t => t.kind === "room").forEach(tab => {
     const before = Object.keys(tab.users || {}).length;
     sweepExpiredRoomPresence(tab.room.id, tab.users || {});
@@ -18610,7 +18799,14 @@ setInterval(() => {
   });
 }, 30000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) roomIdleCheck();
+  if (document.hidden) return;
+  roomIdleCheck();
+  // v27q: messages that arrived while hidden in the chat you
+  // are already looking at are read now — clear its badge.
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  if (tab && tab.unread && isChatTabVisible(tab)) {
+    tab.unread = 0; renderChatTabs();
+  }
 });
 
 
@@ -18898,13 +19094,31 @@ function entryBubbleHTML(u, bubble, action) {
 function equippedBubbleOf(u) {
   if (!u) return null;
   let owner = u, id = u.equippedBubble || "";
-  if (u.uid && allUsers[u.uid]) { owner = allUsers[u.uid]; if (!id) id = owner.equippedBubble || ""; }
+  if (u.uid && u.uid === myUid && me) {
+    if (!id) id = me.equippedBubble || "";
+    owner = me;
+  } else if (u.uid && allUsers[u.uid]) {
+    owner = allUsers[u.uid];
+    if (!id) id = owner.equippedBubble || "";
+  }
   const bubble = id ? bubbleById(id) : null;
-  return bubble && bubbleOwned(bubble, owner) ? bubble : null;
+  if (!bubble) return null;
+  if (bubble.vipTier)
+    return bubbleOwned(bubble, owner) || bubbleOwned(bubble, u)
+      ? bubble : null;
+  // v27r: presence/entry snapshots carry equippedBubble but
+  // not ownedBubbles. Like frames, trust the snapshot when we
+  // do not have the owner's full record; with a full record,
+  // stale/forged equippedBubble still must not show.
+  const fullOwner = owner === me || owner.ownedBubbles ||
+    (u.uid && allUsers[u.uid] === owner);
+  if (fullOwner) return bubbleOwned(bubble, owner) ? bubble : null;
+  return bubble;
 }
 function renderRoomExitBubble(u) {
   const box = $("room-messages");
   if (!box || !u || !u.username) return;
+  if (u.uid && blockedByMe(u.uid) && !isStaff()) return;
   const vip = vipOf(u);
   if (vip && vip.quietEntry) return;
   const div = document.createElement("div");
@@ -18915,6 +19129,7 @@ function renderRoomExitBubble(u) {
 function renderRoomEntryBubble(u) {
   const box = $("room-messages");
   if (!box || !u) return;
+  if (u.uid && blockedByMe(u.uid) && !isStaff()) return;
   const vip = vipOf(u);
   if (vip && vip.quietEntry) return; // quiet VIP entry
   const bubble = equippedBubbleOf(u);
@@ -18936,7 +19151,8 @@ function renderRoomEntryBubble(u) {
 function renderRoomMessage(m, key, animate) {
   const box = $("room-messages");
   const senderUid = m.uid || m.fromUid || "";
-  if (senderUid && blockedByMe(senderUid) && !isStaff()) {
+  if (((senderUid && blockedByMe(senderUid)) ||
+      (m.targetUid && blockedByMe(m.targetUid))) && !isStaff()) {
     const div = document.createElement("div");
     div.className = "system-msg blocked-msg";
     div.textContent = "🚫 Message from a blocked user hidden";
@@ -18982,7 +19198,9 @@ function renderRoomMessage(m, key, animate) {
       targetUsername: m.username || "", targetRole: m.role || "",
       messageId: key || "", roomId: currentRoom ? currentRoom.id : "",
       roomName: currentRoom ? currentRoom.name : "",
-      evidence: m.text || "" }); });
+      mediaType: m.mediaType || "",
+      evidence: (m.mediaType ? "[" + m.mediaType + "] " : "") +
+        (m.text || "") }); });
   const redBtn = div.querySelector("[data-red-grab]");
   if (redBtn) {
     redBtn.addEventListener("click", () =>
@@ -19256,6 +19474,11 @@ async function handleRoomCommand(text) {
     return true;
   }
   if (cmd === "bump") {
+    if (blockedByMe(target.uid) ||
+        (target.blockedUsers && target.blockedUsers[myUid])) {
+      toast("🚫 Cannot bump @" + target.username + ".");
+      return true;
+    }
     const last = bumpCooldowns[target.uid] || 0;
     const wait = Math.ceil((60000 - (now() - last)) / 1000);
     if (wait > 0) {
@@ -19264,7 +19487,9 @@ async function handleRoomCommand(text) {
     }
     bumpCooldowns[target.uid] = now();
     await db.ref("rooms/" + currentRoom.id + "/messages").push({
-      system: true, ts: now(),
+      system: true, type: "bump", uid: myUid,
+      username: me.username, targetUid: target.uid,
+      targetUsername: target.username, ts: now(),
       text: "🔔 " + me.username + " bumped " + target.username +
         " — come chat!"
     }).catch(() => {});
@@ -19295,6 +19520,7 @@ async function handleRoomCommand(text) {
 async function sendRoomMessage() {
   if (!ensureNotBanned()) return;
   const senderUid = myUid; // v25i Rewards actor capture
+  const senderSnap = me ? { ...me } : null; // v27r account-switch guard
   const roomTarget = currentRoom ? { ...currentRoom } : null;
   const input = $("room-input");
   const text = input.value.trim();
@@ -19351,15 +19577,22 @@ async function sendRoomMessage() {
   $("room-emoji-bar").classList.add("hidden");
   try {
     if (await handleBotCommand(text)) return;
+    if (senderUid !== myUid || !senderSnap) {
+      restoreFailedChatText("room",
+        chatTabKeyOf("room", roomTarget.id), text);
+      return;
+    }
     await db.ref("rooms/" + roomTarget.id + "/messages").push({
-      uid: myUid, username: me.username, avatar: me.avatar, color: me.color,
-      level: levelFromXP(me.xp), role: me.role || "",
-      cyclePoints: isSeller() ? cyclePointsOf(me.cycle) : 0,
-      equippedFrame: me.equippedFrame || "",
-      emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now()
+      uid: senderUid, username: senderSnap.username,
+      avatar: senderSnap.avatar, color: senderSnap.color,
+      level: levelFromXP(senderSnap.xp), role: senderSnap.role || "",
+      cyclePoints: isSeller() ? cyclePointsOf(senderSnap.cycle) : 0,
+      equippedFrame: senderSnap.equippedFrame || "",
+      emailVerified: !!senderSnap.emailVerified,
+      ...vipSnapshot(senderSnap), text, ts: now()
     });
   } catch (e) {
-    if (!input.value) input.value = text;
+    restoreFailedChatText("room", chatTabKeyOf("room", roomTarget.id), text);
     toast("Could not send — check connection and try again 💬");
     return;
   }
@@ -19453,6 +19686,12 @@ function chatMessageBodyHTML(m) {
     media = `<span class="chat-media-video-wrap"><video class="chat-media-video" controls playsinline preload="metadata" src="${cleanSrc}"></video><button type="button" class="chat-video-play" data-chat-video aria-label="Play video">▶</button></span><div class="chat-media-dur">🎬 ${fmtMediaDur(m.mediaDuration)}</div>`;
   return `<div class="chat-media">${media}${caption}</div>`;
 }
+function pauseOtherChatMedia(current) {
+  document.querySelectorAll(
+    ".chat-media-voice audio, video.chat-media-video, " +
+    ".chat-media-preview-audio, .chat-media-preview-video")
+    .forEach(el => { if (el !== current && !el.paused) el.pause(); });
+}
 function bindChatMedia(div) {
   if (!div || div.dataset.chatMediaBound) return;
   div.dataset.chatMediaBound = "1";
@@ -19471,9 +19710,7 @@ function bindChatMedia(div) {
     voiceBtn.addEventListener("click", async e => {
       e.stopPropagation();
       if (!audio) return;
-      document.querySelectorAll(".chat-media-voice audio").forEach(a => {
-        if (a !== audio && !a.paused) a.pause();
-      });
+      pauseOtherChatMedia(audio);
       if (!audio.paused) { audio.pause(); return; }
       try {
         if (audio.readyState === 0) audio.load();
@@ -19484,7 +19721,10 @@ function bindChatMedia(div) {
       }
     });
     if (audio) {
-      audio.addEventListener("play", () => { if (voiceIcon) voiceIcon.textContent = "⏸"; });
+      audio.addEventListener("play", () => {
+        pauseOtherChatMedia(audio);
+        if (voiceIcon) voiceIcon.textContent = "⏸";
+      });
       audio.addEventListener("pause", () => { if (voiceIcon) voiceIcon.textContent = "▶"; });
       audio.addEventListener("ended", () => { if (voiceIcon) voiceIcon.textContent = "▶"; });
       audio.addEventListener("error", () => {
@@ -19500,8 +19740,10 @@ function bindChatMedia(div) {
       try { await video.play(); }
       catch (err) { toast("Could not play this video on this phone 🎬"); }
     });
-    video.addEventListener("play", () =>
-      videoBtn.classList.add("hidden"));
+    video.addEventListener("play", () => {
+      pauseOtherChatMedia(video);
+      videoBtn.classList.add("hidden");
+    });
     video.addEventListener("pause", () =>
       videoBtn.classList.remove("hidden"));
     video.addEventListener("ended", () =>
@@ -19566,6 +19808,9 @@ function hideChatMediaSheets() {
 function openChatMediaSheet(kind) {
   const t = chatMediaTarget(kind);
   if (!t) { toast("Open a room or chat first, then tap 📎"); return; }
+  // v27q: never silently discard a picked/recording media.
+  if (chatMediaPending || chatMediaRecorder || chatMediaStarting)
+    return toast("Finish or cancel the media above first 📎");
   closeChatPanels();
   /* v26t iPhone fix: photo/video choices are <label for=input>,
      so iOS opens the picker inside the same tap. The old async
@@ -19852,6 +20097,8 @@ function cancelChatMedia(silent) {
   if (!silent) { /* user tapped cancel: no toast needed */ }
 }
 async function startChatVoice(kind, t) {
+  if (typeof chatMediaPending !== "undefined" && chatMediaPending)
+    return toast("Finish or cancel the media above first 🎤");
   // v27i: starting guard is SYNCHRONOUS, before any await —
   // a double tap can never open two microphones / leak the
   // first stream's tracks.
@@ -20118,7 +20365,17 @@ const PREMIUM_GIFT_SOUNDS = {
   "golden-dragon": "dragon", "private-jet": "jet",
   "private-island": "island"
 };
-let premiumGiftSoundAt = 0;
+let premiumGiftSoundAt = 0, premiumGiftMaster = null;
+function stopPremiumGiftSound() {
+  if (!premiumGiftMaster) return;
+  try {
+    const m = premiumGiftMaster;
+    m.gain.cancelScheduledValues(m.context.currentTime);
+    m.gain.setTargetAtTime(0.0001, m.context.currentTime, 0.03);
+    setTimeout(() => { try { m.disconnect(); } catch (e) {} }, 160);
+  } catch (e) {}
+  premiumGiftMaster = null;
+}
 function isPremiumGiftSound(gift) {
   // v27i premium sound only: the premium flag decides, a
   // built-in sound name alone never makes a normal gift sing.
@@ -20134,7 +20391,9 @@ function playPremiumGiftSound(gift, fromTap) {
   if (!isPremiumGiftSound(gift) || hcPrefs.giftSound === false)
     return false;
   const nowMs = Date.now();
-  if (!fromTap && nowMs - premiumGiftSoundAt < 5400) return false;
+  // v27q: a new premium gift replaces the old sound (matching
+  // art + sound), it never stacks or plays the wrong roar.
+  stopPremiumGiftSound();
   const ctx = vipAudioCtx(!!fromTap);
   if (!ctx || (!fromTap && ctx.state !== "running")) return false;
   if (ctx.state === "suspended") ctx.resume();
@@ -20142,6 +20401,7 @@ function playPremiumGiftSound(gift, fromTap) {
   try {
     const t0 = ctx.currentTime + 0.02;
     const master = ctx.createGain(); master.gain.value = 0.85;
+    premiumGiftMaster = master;
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass"; lp.frequency.value = 3200; lp.Q.value = .4;
     lp.connect(master); master.connect(ctx.destination);
@@ -20376,6 +20636,7 @@ function showPremiumGift(gift, fromName, toName) {
   premiumOverlayTimer = setTimeout(hidePremiumGift, 5600);
 }
 function hidePremiumGift() {
+  stopPremiumGiftSound();
   const overlay = $("premium-gift-overlay");
   if (overlay) overlay.classList.add("hidden");
   if (premiumOverlayTimer) {
@@ -20568,7 +20829,7 @@ function openGiftConfirm(plan) {
    command tickets. Amounts only, no house percentage. */
 function giftDetailTier(gift) {
   const price = Number(gift && gift.price) || 0;
-  if (price >= 200000) return { label: "👑 Royal Crown Gift", gems: 5, cls: "royal" };
+  if (gift && gift.premium && price >= 200000) return { label: "👑 Royal Crown Gift", gems: 5, cls: "royal" };
   if (gift && gift.premium) return { label: "💎 Premium Bazaar Gift", gems: 4, cls: "premium" };
   if (gift && gift.special) return { label: "🏮 Special Lantern Gift", gems: 3, cls: "special" };
   if (gift && gift.popular) return { label: "🔥 Crowd Favourite", gems: 2, cls: "popular" };
@@ -20579,7 +20840,7 @@ function openGiftDetail(gift) {
   const reward = giftReward(gift.price, true);
   const tier = giftDetailTier(gift);
   const sent = giftSentCount(gift);
-  const anim = "premium-anim anim-" + premiumGiftAnim(gift);
+  const anim = gift.premium ? "premium-anim anim-" + premiumGiftAnim(gift) : "";
   const showerCmd = "/gift all " + gift.name;
   const privateCmd = "/gift username " + gift.name;
   $("gift-detail-body").innerHTML =
@@ -21256,7 +21517,8 @@ function peoplesRowHTML(u) {
     </div>`;
 }
 function drawPeoples() {
-  const q = $("peoples-search").value.trim().toLowerCase();
+  const q = $("peoples-search").value.trim().toLowerCase()
+    .replace(/^@/, "");
   const onlineOnly = $("peoples-online-only").checked;
   const byOnlineXP = (a, b) =>
     // v25z: respect Appear Offline (presenceOf), not raw online.
@@ -21476,7 +21738,7 @@ async function drawFriendSearch() {
   const box = $("friends-search-results");
   const input = $("friends-search");
   if (!box || !input || !me) return;
-  const q = input.value.trim().toLowerCase();
+  const q = input.value.trim().toLowerCase().replace(/^@/, "");
   const token = ++friendSearchToken;
   if (!q) { box.innerHTML = ""; return; }
   const matches = Object.keys(allUsers)
@@ -21593,9 +21855,15 @@ function renderFriends() {
         </span>
         <span>💬</span>
       </button>`;
-    }).join("") : `<p class="empty-note">No friends yet. Search a username above to add new friends! 🤝</p>`;
+    }).join("") : `<p class="empty-note">No friends yet 🤝</p>
+      <button type="button" class="btn-soft friends-find-btn" data-find-people>👥 Find people</button>`;
     document.querySelectorAll("#friends-list [data-pm]").forEach(el =>
       el.addEventListener("click", () => openPM(el.dataset.pm)));
+    document.querySelectorAll("#friends-list [data-find-people]")
+      .forEach(el => el.addEventListener("click", () => {
+        peoplesReturnView = "friends";
+        showView("peoples");
+      }));
     drawFriendSearch();
     }));
   // PM threads
@@ -21672,7 +21940,11 @@ function renderPMMessage(m, key, animate) {
     e.stopPropagation();
     openSafetyReport({ kind: "message", targetUid: m.uid,
       targetUsername: m.username || "", targetRole: m.role || "",
-      messageId: key || "", evidence: m.text || "" }); });
+      messageId: key || "",
+      pmKey: currentPM ? pmKey(myUid, currentPM.uid) : "",
+      mediaType: m.mediaType || "",
+      evidence: (m.mediaType ? "[" + m.mediaType + "] " : "") +
+        (m.text || "") }); });
   bindChatMedia(div);
   $("pm-messages").appendChild(div);
 }
@@ -21714,6 +21986,7 @@ async function openPM(uid) {
 async function sendPM() {
   if (!ensureNotBanned()) return;
   const senderUid = myUid; // v25i Rewards actor capture
+  const senderSnap = me ? { ...me } : null; // v27r account-switch guard
   const pmTarget = currentPM ? { ...currentPM } : null;
   const input = $("pm-input");
   const text = input.value.trim();
@@ -21730,33 +22003,34 @@ async function sendPM() {
     return;
   }
   input.value = "";
-  if (!(await ensureNotBlockedWith(pmTarget, "message"))) {
-    if (!input.value) input.value = text;
+  if (!(await ensureNotBlockedWith(pmTarget, "message")) ||
+      senderUid !== myUid || !senderSnap) {
+    restoreFailedChatText("pm", chatTabKeyOf("pm", pmTarget.uid), text);
     return;
   }
   $("pm-emoji-bar").classList.add("hidden");
-  const msg = { uid: myUid, username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", equippedFrame: me.equippedFrame || "", emailVerified: !!me.emailVerified, ...vipSnapshot(me), text, ts: now() };
+  const msg = { uid: senderUid, username: senderSnap.username, avatar: senderSnap.avatar, color: senderSnap.color, role: senderSnap.role || "", equippedFrame: senderSnap.equippedFrame || "", emailVerified: !!senderSnap.emailVerified, ...vipSnapshot(senderSnap), text, ts: now() };
   try {
-    await db.ref("pm/" + pmKey(myUid, pmTarget.uid) + "/messages").push(msg);
+    await db.ref("pm/" + pmKey(senderUid, pmTarget.uid) + "/messages").push(msg);
   } catch (e) {
-    if (!input.value) input.value = text;
+    restoreFailedChatText("pm", chatTabKeyOf("pm", pmTarget.uid), text);
     toast("Could not send — check connection and try again 💬");
     return;
   }
   // Thread previews are best-effort: message already sent.
-  db.ref("pmThreads/" + myUid + "/" + pmTarget.uid).set({
+  db.ref("pmThreads/" + senderUid + "/" + pmTarget.uid).set({
     username: pmTarget.username, avatar: pmTarget.avatar, color: pmTarget.color, role: pmTarget.role || "",
     last: "You: " + text, ts: now()
   }).catch(() => {});
-  db.ref("pmThreads/" + pmTarget.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, last: text, ts: now()
+  db.ref("pmThreads/" + pmTarget.uid + "/" + senderUid).set({
+    username: senderSnap.username, avatar: senderSnap.avatar, color: senderSnap.color, role: senderSnap.role || "", emailVerified: !!senderSnap.emailVerified, last: text, ts: now()
   }).catch(() => {});
   // Notify at most once per recipient per 5 minutes (sender-side
   // best effort; we cannot see if they have this PM open).
   if (now() - (pmNotifyAt[pmTarget.uid] || 0) > 5 * 60 * 1000) {
     pmNotifyAt[pmTarget.uid] = now();
     notifyUser(pmTarget.uid, "💬", "New message",
-      me.username + ": " + text.slice(0, 80), "pm");
+      senderSnap.username + ": " + text.slice(0, 80), "pm");
   }
   if (text.length >= 2)
     recordRewardActivity("message", 0, { uid: senderUid });
@@ -22910,7 +23184,11 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-level-guide]");
   if (!el) return;
   const uid = el.dataset.levelGuide;
-  openLevelGuide(uid && uid === myUid ? me : (allUsers[uid] ? { uid, ...allUsers[uid] } : me));
+  if (!uid || uid === myUid) return openLevelGuide(me);
+  if (allUsers[uid]) return openLevelGuide({ uid, ...allUsers[uid] });
+  if (typeof modalUser !== "undefined" && modalUser &&
+      modalUser.uid === uid) return openLevelGuide(modalUser);
+  toast("Could not load level info ⭐");
 });
 /* Stat detail sheets (v19s): Gifts Sent / Gifts Received as a
    GRID of gift cards (big emoji, ×count badge, name below),
@@ -22967,9 +23245,9 @@ async function openStatDetail(kind, uid) {
       <span class="stat-recent-coins">🪙 ${fmtCredits(coins)}</span></div>`;
   }).join("");
   body.innerHTML = `<h3>${titles[kind]}</h3>
-    <p class="stat-detail-total">${kind === "games"
-      ? fmtCredits(entries.length) + " games · 🪙 " + fmtCredits(totalCoins) + " total bets"
-      : fmtCredits(entries.length) + " gifts · 🪙 " + fmtCredits(totalCoins) + " total"}</p>
+    <p class="stat-detail-total">Latest ${fmtCredits(entries.length)}${kind === "games"
+      ? " games · 🪙 " + fmtCredits(totalCoins) + " in bets"
+      : " gifts · 🪙 " + fmtCredits(totalCoins)}</p>
     <div class="stat-grid">${cards.map(g => `
       <div class="stat-grid-card">
         <span class="stat-grid-count">×${g.count}</span>
@@ -23766,7 +24044,7 @@ function renderGiftWall(prefix, gifts) {
   const total = gifts.reduce((sum, g) => sum + (Number(g.price) || 0), 0);
   wall.innerHTML = `<div class="gift-wall">
     <div class="gift-wall-head"><b>🎁 Gift wall</b>
-      <span>Received 🪙 ${fmtCredits(total)} in gifts</span></div>
+      <span>Last ${gifts.length} gifts · 🪙 ${fmtCredits(total)}</span></div>
     <div class="gift-wall-row">${top.map(v => {
       const cat = storeGifts().find(g =>
         normalizeGiftName(g.name) === normalizeGiftName(v.name));
@@ -24313,7 +24591,9 @@ function filteredStoreGifts() {
       .sort((a, b) => giftSentCount(b) - giftSentCount(a));
     gifts = sent.length ? sent : gifts.filter(g => g.popular);
   }
-  if (storeGiftSort === "low")
+  // v27q: Popular means most-sent first — price sort must not
+  // silently re-sort it cheapest-first.
+  if (storeGiftSort === "low" && storeGiftFilter !== "popular")
     gifts = [...gifts].sort((a, b) => a.price - b.price);
   else if (storeGiftSort === "high")
     gifts = [...gifts].sort((a, b) => b.price - a.price);
@@ -24332,7 +24612,7 @@ function storeGiftCardHTML(g) {
           ${g.label ? `<span class="store-gift-label">${esc(g.label)}</span>` : ""}
         </span>
         <span class="store-card-name">${esc(g.name)}</span>
-        <span class="store-price-pill">🪙 ${fmtShortCredits(g.price)}</span>
+        <span class="store-price-pill">🪙 ${fmtCredits(g.price)}</span>
         ${storeGiftFilter === "popular" && sent
           ? `<span class="store-sent-count">🔥 ${fmtCredits(sent)} sent</span>` : ""}
       </button>
@@ -24357,29 +24637,29 @@ function storeFrameCardHTML(f) {
   if (own && own.expired) {
     priceLine = "Expired";
     btn = saleOpen
-      ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(vipStorePrice(f.price, me))} · Buy again</button>`
+      ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}" aria-label="Buy ${esc(f.name)} again">Buy again · 🪙 ${fmtCredits(vipStorePrice(f.price, me))}</button>`
       : `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else if (equipped) {
     priceLine = f.vipTier ? "⭐ FREE with VIP · until " + fmtDate(own.expiresAt)
       : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
-    btn = `<button type="button" class="store-send-btn equipped" data-frame-equip="${esc(f.id)}">✓ Wearing · Take off</button>`;
+    btn = `<button type="button" class="store-send-btn equipped" data-frame-equip="${esc(f.id)}" aria-label="Take off ${esc(f.name)}">✓ Wearing · Take off</button>`;
   } else if (own) {
     priceLine = f.vipTier ? "⭐ FREE with VIP · until " + fmtDate(own.expiresAt)
       : own.forever ? "Owned · Forever"
       : "Owned · until " + fmtDate(own.expiresAt);
-    btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}">Equip</button>`;
+    btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}" aria-label="Equip ${esc(f.name)}">Equip</button>`;
   } else if (!saleOpen) {
-    priceLine = "🪙 " + fmtShortCredits(vipStorePrice(f.price, me)) + " · " + (f.days || 30) + " days";
+    priceLine = "🪙 " + fmtCredits(vipStorePrice(f.price, me)) + " · " + (f.days || 30) + " days";
     btn = `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else {
-    priceLine = "🪙 " + fmtShortCredits(vipStorePrice(f.price, me)) + " · " +
+    priceLine = "🪙 " + fmtCredits(vipStorePrice(f.price, me)) + " · " +
       (f.seasonal ? (f.days || 30) + " days" : "Forever");
-    btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(vipStorePrice(f.price, me))}</button>`;
+    btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}" aria-label="Buy ${esc(f.name)}">Buy · 🪙 ${fmtCredits(vipStorePrice(f.price, me))}</button>`;
   }
   return `<div class="store-card frame-card">
       <div class="store-frame-stage">
-        ${f.seasonal ? `<span class="store-season-badge">Until Dec 31</span>` : ""}
+        ${f.seasonal ? `<span class="store-season-badge">${saleOpen ? "🎄 Sale to Dec 31" : "🎄 Season ended · back Nov 1"}</span>` : ""}
         <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, previewFrameId: f.id }, "big")}</div>
       </div>
       <div class="store-card-name">${esc(f.name)}</div>
@@ -24406,16 +24686,16 @@ function storeBubbleCardHTML(b) {
   }
   const equipped = !!(me && me.equippedBubble === b.id && owned);
   const btn = equipped
-    ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}">✓ Wearing · Take off</button>`
+    ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}" aria-label="Take off ${esc(b.name)}">✓ Wearing · Take off</button>`
     : owned
-      ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
-      : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(vipStorePrice(b.price, me))}</button>`;
+      ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}" aria-label="Equip ${esc(b.name)}">Equip</button>`
+      : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}" aria-label="Buy ${esc(b.name)}">Buy · 🪙 ${fmtCredits(vipStorePrice(b.price, me))}</button>`;
   return `<div class="store-bubble-card">
       <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleExitSampleHTML(b, storePreviewUser())}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${b.vipTier && owned ? "⭐ FREE with VIP · while active"
         : owned ? "Owned · Forever"
-        : "🪙 " + fmtShortCredits(vipStorePrice(b.price, me)) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Join + leave only</div>
+        : "🪙 " + fmtCredits(vipStorePrice(b.price, me)) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Join + leave only</div>
       ${btn}
       ${b.vipTier ? "" : storeRemoveBtnHTML("bubble", b.id)}
     </div>`;
@@ -24427,12 +24707,12 @@ function storeEmojiPackCardHTML(pack) {
       <div class="store-emoji-head"><span class="store-emoji-icon">${esc(pack.icon)}</span>
         <span><b>${esc(pack.name)}</b>
         <small>${owned ? "✓ Unlocked · in your emoji picker"
-          : "🪙 " + fmtShortCredits(vipStorePrice(pack.price, me)) + " · Forever"}</small></span></div>
+          : "🪙 " + fmtCredits(vipStorePrice(pack.price, me)) + " · Forever"}</small></span></div>
       <div class="store-emoji-preview">${pack.emojis.map(e =>
         `<span>${esc(e)}</span>`).join("")}</div>
       ${owned
         ? `<button type="button" class="store-send-btn equipped" disabled>✓ Unlocked</button>`
-        : `<button type="button" class="store-send-btn" data-pack-buy="${esc(pack.id)}">🪙 ${fmtShortCredits(vipStorePrice(pack.price, me))} · Unlock</button>`}
+        : `<button type="button" class="store-send-btn" data-pack-buy="${esc(pack.id)}" aria-label="Unlock ${esc(pack.name)}">Unlock · 🪙 ${fmtCredits(vipStorePrice(pack.price, me))}</button>`}
       ${storeRemoveBtnHTML("emojiPack", pack.id)}
     </div>`;
 }
@@ -24452,8 +24732,9 @@ function renderStore() {
   document.querySelectorAll("[data-gift-filter]").forEach(c =>
     c.classList.toggle("active", c.dataset.giftFilter === storeGiftFilter));
   const sortBtn = $("store-gift-sort-btn");
-  if (sortBtn) sortBtn.textContent = storeGiftSort === "low"
-    ? "↕ Price ↑" : storeGiftSort === "high" ? "↕ Price ↓" : "↕ Sort";
+  if (sortBtn) sortBtn.textContent = storeGiftSort === "featured"
+    ? (storeGiftFilter === "popular" ? "🔥 Most sent" : "↕ Sort")
+    : storeGiftSort === "low" ? "↕ Price ↑" : "↕ Price ↓";
   const searchEl = $("store-gift-search");
   if (searchEl && searchEl.value !== storeGiftSearch)
     searchEl.value = storeGiftSearch;
@@ -24465,7 +24746,10 @@ function renderStore() {
   // with their badge; custom frames join the same order.
   const vipRank = { silver: 1, gold: 2, diamond: 3 };
   const byPriceVipLast = (a, b) =>
-    (a.vipTier ? 1 : 0) - (b.vipTier ? 1 : 0) ||
+    // v27q: an off-season frame is not the first thing a user
+    // meets for 10 months; it sits after buyable coin frames.
+    ((a.vipTier ? 2 : a.seasonal && !frameSaleOpen(a) ? 1 : 0) -
+     (b.vipTier ? 2 : b.seasonal && !frameSaleOpen(b) ? 1 : 0)) ||
     (a.vipTier && b.vipTier
       ? (vipRank[a.vipTier] || 9) - (vipRank[b.vipTier] || 9)
       : (Number(a.price) || 0) - (Number(b.price) || 0)) ||
@@ -24478,9 +24762,10 @@ function renderStore() {
       ${avatarHTML({ ...(me || {}), uid: myUid, online: undefined }, "big")}
       <span class="store-wearing-text"><small>WEARING NOW</small>
       <b>${wearing && wearingOwn && !wearingOwn.expired
-        ? esc(wearing.name) : "No frame"}</b>
+        ? esc(wearing.name)
+        : wearing ? esc(wearing.name) + " (expired)" : "No frame"}</b>
       <span>Pick one below. It shows around your picture everywhere on HeyChum.</span></span>
-      ${wearing && wearingOwn && !wearingOwn.expired
+      ${wearing
         ? `<button type="button" class="btn-soft" data-frame-equip="${esc(wearing.id)}">Take off</button>` : ""}
     </div>`;
   $("store-frames-count").textContent = frames.length;
@@ -24510,26 +24795,28 @@ function renderStore() {
     storeEmojiPacks().slice().sort(byPriceVipLast).map(storeEmojiPackCardHTML).join("") ||
     `<p class="empty-note">No emoji packs right now.</p>`;
   $("store-manage").classList.toggle("hidden", !canManageStore());
+  if (canManageStore()) renderNewFramePreview();
   document.querySelectorAll("[data-store-send]").forEach(el =>
     el.addEventListener("click", () => {
       const gift = giftById(el.dataset.storeSend);
       if (gift) openGiftDetail(gift);
     }));
   document.querySelectorAll("[data-frame-buy]").forEach(el =>
-    el.addEventListener("click", () => buyFrame(el.dataset.frameBuy)));
+    el.addEventListener("click", () => buyFrame(el.dataset.frameBuy, el)));
   document.querySelectorAll("[data-frame-equip]").forEach(el =>
     el.addEventListener("click", () => toggleEquipFrame(el.dataset.frameEquip)));
   document.querySelectorAll("[data-bubble-buy]").forEach(el =>
-    el.addEventListener("click", () => buyBubble(el.dataset.bubbleBuy)));
+    el.addEventListener("click", () => buyBubble(el.dataset.bubbleBuy, el)));
   document.querySelectorAll("[data-bubble-equip]").forEach(el =>
     el.addEventListener("click", () => toggleEquipBubble(el.dataset.bubbleEquip)));
   document.querySelectorAll("[data-pack-buy]").forEach(el =>
-    el.addEventListener("click", () => buyEmojiPack(el.dataset.packBuy)));
+    el.addEventListener("click", () => buyEmojiPack(el.dataset.packBuy, el)));
   document.querySelectorAll("[data-store-remove]").forEach(el =>
     el.addEventListener("click", () => removeStoreItem(el)));
   document.querySelectorAll("[data-vip-open]").forEach(el =>
     el.addEventListener("click", () => openVip("store")));
   bindLionRoar(document);
+  applyStoreArmedUI();
 }
 /* Frame equip must show at once on profile/feed/menu, not only
    Store (user reported "frames is not changed" in v19z8). */
@@ -24617,8 +24904,80 @@ async function debitStorePrice(price, type, label, ledgerKey, buyerUid) {
   renderMe();
   return { committed: true, after: Number(me && me.credits) || 0 };
 }
-const buyFrame = (id) => storeBuyOnce("frame:" + id, () => buyFrameInner(id));
-async function buyFrameInner(frameId) {
+function storeNotEnough(name, price) {
+  toast("🪙 Need " + fmtCredits(price) + " for " + name +
+    " · you have " + fmtCredits(me ? me.credits : 0) +
+    ". Tap Buy coins above.");
+}
+// v27q: one scrolling mis-tap must never spend up to 300,000
+// coins. First tap arms + shows exact price and balance after.
+// v27r: armed state lives in JS, not only on the button DOM,
+// so a background renderStore() (coin/XP/catalogue change)
+// cannot silently wipe the confirm; and the second tap only
+// buys at the exact armed price — if VIP discount/price
+// changed, it re-arms with the new price instead of charging.
+let storeBuyArmed = null; // {key, price, expiresAt}
+let storeRemoveArmed = null; // {key, expiresAt}
+function storeArmKeyOf(btn) {
+  if (!btn || !btn.dataset) return "";
+  if (btn.dataset.frameBuy) return "frame:" + btn.dataset.frameBuy;
+  if (btn.dataset.bubbleBuy) return "bubble:" + btn.dataset.bubbleBuy;
+  if (btn.dataset.packBuy) return "pack:" + btn.dataset.packBuy;
+  return "";
+}
+function applyStoreArmedUI() {
+  const t = Date.now();
+  if (storeBuyArmed && storeBuyArmed.expiresAt <= t)
+    storeBuyArmed = null;
+  if (storeRemoveArmed && storeRemoveArmed.expiresAt <= t)
+    storeRemoveArmed = null;
+  document.querySelectorAll(
+    "[data-frame-buy],[data-bubble-buy],[data-pack-buy]")
+    .forEach(btn => {
+      const on = storeBuyArmed &&
+        storeArmKeyOf(btn) === storeBuyArmed.key;
+      btn.classList.toggle("confirm-armed", !!on);
+      if (on) btn.textContent = "⚠️ Tap again to buy · 🪙 " +
+        fmtCredits(storeBuyArmed.price);
+    });
+  document.querySelectorAll("[data-store-remove]").forEach(btn => {
+    const on = storeRemoveArmed &&
+      btn.dataset.storeRemove === storeRemoveArmed.key;
+    btn.classList.toggle("armed", !!on);
+    if (on) btn.textContent = "⚠️ Tap again to remove · buyers lose it";
+  });
+}
+function storeBuyConfirm(btn, name, price, keepLabel) {
+  if (!btn) return true;
+  const key = storeArmKeyOf(btn);
+  if (storeBuyArmed && storeBuyArmed.key === key &&
+      storeBuyArmed.expiresAt > Date.now()) {
+    if (storeBuyArmed.price === price) {
+      storeBuyArmed = null;
+      return true;
+    }
+    toast("⚠️ Price changed to 🪙 " + fmtCredits(price) +
+      " — tap again only if you agree.", 6000);
+  }
+  storeBuyArmed = { key, price, expiresAt: Date.now() + 8000 };
+  btn.classList.add("confirm-armed");
+  btn.textContent = "⚠️ Tap again to buy · 🪙 " + fmtCredits(price);
+  toast("Buy " + name + " for 🪙 " + fmtCredits(price) + "? " +
+    keepLabel + " · balance after 🪙 " +
+    fmtCredits(Math.max(0, (me ? me.credits : 0) - price)), 6000);
+  setTimeout(() => {
+    if (storeBuyArmed && storeBuyArmed.key === key &&
+        storeBuyArmed.expiresAt <= Date.now()) {
+      storeBuyArmed = null;
+      if (!$("view-store").classList.contains("hidden"))
+        renderStore();
+    }
+  }, 8100);
+  return false;
+}
+const buyFrame = (id, btn) =>
+  storeBuyOnce("frame:" + id, () => buyFrameInner(id, btn));
+async function buyFrameInner(frameId, btn) {
   const frame = frameById(frameId);
   if (!frame || !me || !ensureNotBanned()) return;
   if (frame.vipTier && !frameOwnership(frame, me))
@@ -24629,20 +24988,27 @@ async function buyFrameInner(frameId) {
     return toast("🎄 " + frame.name + " season ended. Come back next season!");
   const framePrice = vipStorePrice(frame.price, me);
   if ((me.credits || 0) < framePrice)
-    return toast("Not enough coins for " + frame.name + " 🪙");
+    return storeNotEnough(frame.name, framePrice);
+  if (!storeBuyConfirm(btn, frame.name, framePrice,
+      frame.seasonal ? "wear " + (frame.days || 30) + " days" : "forever"))
+    return;
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedFrames/" + frameId;
   const claim = await claimStoreOwnership(claimPath, true);
   if (claim.state === "owned") return toggleEquipFrame(frameId);
   if (claim.state !== "claimed")
     return toast("🖼️ Purchase already in progress — try again in a minute.");
+  if (!frameById(frameId) || !frameSaleOpen(frameById(frameId))) {
+    await releaseStoreClaim(claimPath, claim);
+    return toast("🖼️ This frame was just removed or its season ended. No coins taken.");
+  }
   const cycle = claim.prev && Number(claim.prev.expiresAt)
     ? Number(claim.prev.expiresAt) : "once";
   if (!await debitStorePrice(framePrice, "frame_buy",
       "🖼️ Frame: " + frame.name,
       "store_frame_" + buyerUid + "_" + frameId + "_" + cycle, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
-    return toast("Not enough coins for " + frame.name + " 🪙");
+    return storeNotEnough(frame.name, framePrice);
   }
   const record = frame.seasonal
     ? { boughtAt: now(), expiresAt: now() + (frame.days || 30) * 86400000 }
@@ -24666,13 +25032,23 @@ async function buyFrameInner(frameId) {
     (frame.seasonal ? " (" + (frame.days || 30) + " days)" : ""));
   renderStore(); renderMe(); refreshFrameViews();
 }
+const equipBusy = new Set();
 async function toggleEquipFrame(frameId) {
+  if (!me || equipBusy.has("frame:" + frameId)) return;
+  equipBusy.add("frame:" + frameId);
+  try { return await toggleEquipFrameInner(frameId); }
+  finally { equipBusy.delete("frame:" + frameId); }
+}
+async function toggleEquipFrameInner(frameId) {
   if (!me) return;
   const frame = frameById(frameId);
   const own = frameOwnership(frame, me);
-  if (!own) return;
-  if (own.expired)
-    return toast("🖼️ " + frame.name + " expired. Buy again in Store.");
+  // v27q: a stale/expired equipped frame can always be taken off.
+  if ((!own || own.expired) && me.equippedFrame !== frameId) {
+    if (own && own.expired)
+      return toast("🖼️ " + frame.name + " expired. Buy again in Store.");
+    return;
+  }
   const prevFrame = me.equippedFrame || "";
   const next = prevFrame === frameId ? "" : frameId;
   me.equippedFrame = next;
@@ -24687,8 +25063,9 @@ async function toggleEquipFrame(frameId) {
     : "🖼️ Frame taken off.");
   renderStore(); renderMe(); refreshFrameViews();
 }
-const buyBubble = (id) => storeBuyOnce("bubble:" + id, () => buyBubbleInner(id));
-async function buyBubbleInner(bubbleId) {
+const buyBubble = (id, btn) =>
+  storeBuyOnce("bubble:" + id, () => buyBubbleInner(id, btn));
+async function buyBubbleInner(bubbleId, btn) {
   const bubble = bubbleById(bubbleId);
   if (!bubble || !me || !ensureNotBanned()) return;
   if (bubble.vipTier && !bubbleOwned(bubble, me))
@@ -24697,18 +25074,24 @@ async function buyBubbleInner(bubbleId) {
     return toggleEquipBubble(bubbleId);
   const bubblePrice = vipStorePrice(bubble.price, me);
   if ((me.credits || 0) < bubblePrice)
-    return toast("Not enough coins for " + bubble.name + " 🪙");
+    return storeNotEnough(bubble.name, bubblePrice);
+  if (!storeBuyConfirm(btn, bubble.name, bubblePrice,
+      "forever · join + leave only")) return;
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedBubbles/" + bubbleId;
   const claim = await claimStoreOwnership(claimPath, false);
   if (claim.state === "owned") return toggleEquipBubble(bubbleId);
   if (claim.state !== "claimed")
     return toast("💬 Purchase already in progress — try again in a minute.");
+  if (!bubbleById(bubbleId)) {
+    await releaseStoreClaim(claimPath, claim);
+    return toast("💬 This bubble was just removed. No coins taken.");
+  }
   if (!await debitStorePrice(bubblePrice, "bubble_buy",
       "💬 Bubble: " + bubble.name,
       "store_bubble_" + buyerUid + "_" + bubbleId, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
-    return toast("Not enough coins for " + bubble.name + " 🪙");
+    return storeNotEnough(bubble.name, bubblePrice);
   }
   // v25g: finalize to the captured buyer (see frame above).
   const ownOk = await db.ref("users/" + buyerUid).update({
@@ -24727,6 +25110,12 @@ async function buyBubbleInner(bubbleId) {
   renderStore(); renderMe();
 }
 async function toggleEquipBubble(bubbleId) {
+  if (!me || equipBusy.has("bubble:" + bubbleId)) return;
+  equipBusy.add("bubble:" + bubbleId);
+  try { return await toggleEquipBubbleInner(bubbleId); }
+  finally { equipBusy.delete("bubble:" + bubbleId); }
+}
+async function toggleEquipBubbleInner(bubbleId) {
   if (!me) return;
   // Stale equipped bubble can always be taken off.
   if (!bubbleOwned(bubbleById(bubbleId), me) &&
@@ -24746,8 +25135,9 @@ async function toggleEquipBubble(bubbleId) {
     : "💬 Bubble taken off.");
   renderStore(); renderMe();
 }
-const buyEmojiPack = (id) => storeBuyOnce("pack:" + id, () => buyEmojiPackInner(id));
-async function buyEmojiPackInner(packId) {
+const buyEmojiPack = (id, btn) =>
+  storeBuyOnce("pack:" + id, () => buyEmojiPackInner(id, btn));
+async function buyEmojiPackInner(packId, btn) {
   const pack = emojiPackById(packId);
   if (!pack || !me || !ensureNotBanned()) return;
   const ownedRaw = me.ownedEmojiPacks && me.ownedEmojiPacks[packId];
@@ -24755,7 +25145,8 @@ async function buyEmojiPackInner(packId) {
     return toast("😀 " + pack.name + " already unlocked.");
   const packPrice = vipStorePrice(pack.price, me);
   if ((me.credits || 0) < packPrice)
-    return toast("Not enough coins for " + pack.name + " 🪙");
+    return storeNotEnough(pack.name, packPrice);
+  if (!storeBuyConfirm(btn, pack.name, packPrice, "forever")) return;
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedEmojiPacks/" + packId;
   const claim = await claimStoreOwnership(claimPath, false);
@@ -24763,11 +25154,15 @@ async function buyEmojiPackInner(packId) {
     return toast("😀 " + pack.name + " already unlocked.");
   if (claim.state !== "claimed")
     return toast("😀 Purchase already in progress — try again in a minute.");
+  if (!emojiPackById(packId)) {
+    await releaseStoreClaim(claimPath, claim);
+    return toast("😀 This emoji pack was just removed. No coins taken.");
+  }
   if (!await debitStorePrice(packPrice, "emoji_pack_buy",
       "😀 Emoji pack: " + pack.name,
       "store_pack_" + buyerUid + "_" + packId, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
-    return toast("Not enough coins for " + pack.name + " 🪙");
+    return storeNotEnough(pack.name, packPrice);
   }
   const ownOk = await db.ref(claimPath)
     .set(true).then(() => true).catch((e) => {
@@ -24932,6 +25327,23 @@ async function addStoreGiftInner() {
     " — in chat type /gift all " + name);
   renderStore();
 }
+function storeNameTaken(items, name) {
+  const norm = String(name || "").trim().toLowerCase()
+    .replace(/\s+/g, " ");
+  return items.some(x => String(x.name || "").trim().toLowerCase()
+    .replace(/\s+/g, " ") === norm);
+}
+function renderNewFramePreview() {
+  const box = $("store-new-frame-preview");
+  if (!box) return;
+  const gradient = $("store-new-frame-gradient").value;
+  const name = $("store-new-frame-name").value.trim() || "New frame";
+  box.innerHTML = avatarHTML({ ...(me || {}), uid: myUid,
+    online: undefined,
+    previewFrame: { id: "preview-custom-frame", name, gradient,
+      effect: "royal" } }, "big") +
+    `<span>Preview: ${esc(name)} — this exact style is what buyers wear.</span>`;
+}
 async function addStoreFrame() {
   if (storeAddBusy) return;
   storeAddBusy = true;
@@ -24943,6 +25355,8 @@ async function addStoreFrameInner() {
   const gradient = $("store-new-frame-gradient").value;
   const price = Math.floor(Number($("store-new-frame-price").value));
   if (!validStoreNamePrice(name, price)) return;
+  if (storeNameTaken(storeFrames(), name))
+    return toast("🖼️ A frame named \"" + name + "\" already exists.");
   if (!FRAME_GRADIENTS[gradient]) return toast("Pick a frame colour.");
   try { await db.ref("storeFrames/" + newStoreId("frame")).set({
     name, gradient, price,
@@ -24966,6 +25380,8 @@ async function addStoreBubbleInner() {
   const style = $("store-new-bubble-style").value;
   const price = Math.floor(Number($("store-new-bubble-price").value));
   if (!validStoreNamePrice(name, price)) return;
+  if (storeNameTaken(storeBubbles(), name))
+    return toast("💬 A bubble named \"" + name + "\" already exists.");
   if (icon.length > 8 || !BUBBLE_STYLES.includes(style) ||
       style.startsWith("vip-"))
     return toast("Pick a bubble icon and style.");
@@ -24990,11 +25406,19 @@ async function addStoreEmojiPackInner() {
   const name = $("store-new-pack-name").value.trim();
   const icon = $("store-new-pack-icon").value.trim() || "😀";
   const price = Math.floor(Number($("store-new-pack-price").value));
-  const emojis = $("store-new-pack-emojis").value.trim()
+  const rawEmojis = $("store-new-pack-emojis").value.trim()
     .split(/\s+/).filter(Boolean).slice(0, 24);
   if (!validStoreNamePrice(name, price)) return;
-  if (icon.length > 8 || !emojis.length)
+  if (storeNameTaken(storeEmojiPacks(), name))
+    return toast("😀 An emoji pack named \"" + name + "\" already exists.");
+  const already = new Set([...EMOJIS,
+    ...storeEmojiPacks().flatMap(x => x.emojis || [])]);
+  const emojis = [...new Set(rawEmojis)]
+    .filter(e => !already.has(e));
+  if (icon.length > 8 || !rawEmojis.length)
     return toast("Add pack icon and at least one emoji.");
+  if (!emojis.length)
+    return toast("😀 Those emojis are already free or in another pack — add new emojis buyers do not have.");
   try { await db.ref("storeEmojiPacks/" + newStoreId("pack")).set({
     name, icon, emojis, price,
     createdBy: myUid, createdByName: me.username, ts: now()
@@ -25003,7 +25427,10 @@ async function addStoreEmojiPackInner() {
     "store-new-pack-emojis", "store-new-pack-price"]
     .forEach(id => { $(id).value = ""; });
   storeTab = "emoji";
-  toast("😀 Emoji pack added: " + icon + " " + name);
+  toast("😀 Emoji pack added: " + icon + " " + name +
+    (emojis.length < rawEmojis.length
+      ? " (" + (rawEmojis.length - emojis.length) +
+        " free/duplicate emojis removed)" : ""));
   renderStore();
 }
 async function removeStoreItem(btn) {
@@ -25014,19 +25441,25 @@ async function removeStoreItem(btn) {
     : kind === "bubble" ? bubbleById(id)
     : kind === "emojiPack" ? emojiPackById(id) : null;
   if (!item) return;
-  if (!btn.dataset.armed) {
-    btn.dataset.armed = "1";
-    btn.textContent = "⚠️ Tap again to remove " + item.name;
+  const armKey = kind + ":" + id;
+  if (!storeRemoveArmed || storeRemoveArmed.key !== armKey ||
+      storeRemoveArmed.expiresAt <= Date.now()) {
+    storeRemoveArmed = { key: armKey, expiresAt: Date.now() + 6000 };
+    btn.textContent = "⚠️ Tap again to remove · buyers lose it";
     btn.classList.add("armed");
+    toast("⚠️ Remove " + item.name + "? People who bought it " +
+      "will lose it. Tap Remove again only if sure.", 6000);
     setTimeout(() => {
-      if (btn.isConnected) {
-        delete btn.dataset.armed;
-        btn.textContent = "🗑 Remove";
-        btn.classList.remove("armed");
+      if (storeRemoveArmed && storeRemoveArmed.key === armKey &&
+          storeRemoveArmed.expiresAt <= Date.now()) {
+        storeRemoveArmed = null;
+        if (!$("view-store").classList.contains("hidden"))
+          renderStore();
       }
-    }, 4000);
+    }, 6100);
     return;
   }
+  storeRemoveArmed = null;
   const node = { gift: "storeGifts/", frame: "storeFrames/",
     bubble: "storeBubbles/", emojiPack: "storeEmojiPacks/" }[kind];
   if (!node) return;
@@ -25124,7 +25557,7 @@ function updateBalanceDisplays() {
   if (typeof renderCoinsSummary === "function" &&
       currentViewName === "coin-history") renderCoinsSummary();
   const menuBal = $("menu-coin-balance");
-  if (menuBal && me) menuBal.textContent = fmtShortCoins(me.credits);
+  if (menuBal && me) menuBal.textContent = fmtCredits(me.credits);
 }
 function gameError(msg) {
   const el = $("games-error");
@@ -25185,6 +25618,8 @@ function selectGameTab(name) {
   gameError("");
 }
 function openGames() {
+  if (typeof cancelRecordingForModal === "function")
+    cancelRecordingForModal();
   ensureRoomSettingsListener();
   ensureStoreListeners();
   if (!ensureNotBanned()) return;
@@ -31844,8 +32279,11 @@ function aggregateCoinBusiness(usersObj, feesArr, period, atTs, settingsRaw,
   houseTransactions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   trailPendingRows.sort((a, b) => (b.ts || 0) - (a.ts || 0) ||
     String(b.date).localeCompare(String(a.date)));
+  // v27r owner direction: Owner is excluded from every
+  // Owner Panel Coin Business leaderboard (Top 10 lists).
+  // Accounting totals/circulation still include Owner.
   const top = (key) => Object.values(perUser)
-    .filter(u => (u[key] || 0) > 0)
+    .filter(u => u.role !== "founder" && (u[key] || 0) > 0)
     .sort((a, b) => (b[key] - a[key]) ||
       a.username.localeCompare(b.username)).slice(0, 10);
   const sellerUsage = Object.values(perUser)
@@ -32102,7 +32540,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
   const spenderKey = r => ({ key: "spender:" + (r.spenderUid || r.spenderName || "—"),
     label: r.spenderName || "—", uid: r.spenderUid || "" });
   const ranked = metric => Object.values(agg.perUser)
-    .filter(u => (u[metric] || 0) > 0)
+    .filter(u => u.role !== "founder" && (u[metric] || 0) > 0)
     .sort((a, b) => (b[metric] - a[metric]) ||
       a.username.localeCompare(b.username));
   const finish = (def) => {
@@ -32167,7 +32605,7 @@ function coinBizDetailData(agg, key, settingsRaw) {
     Object.values(agg.perUser).filter(u => u.role !== "founder"),
     "Every account except Owner. Owner account is counted inside “coins with users” in the total.");
   if (key === "topBalances") return snapshot("💰 Top balances",
-    ranked("balance"), "All users ranked by balance now — not only Top 10.");
+    ranked("balance"), "Owner excluded. All other users ranked by balance now — not only Top 10.");
   if (key.startsWith("role:")) {
     const role = key.slice(5);
     return snapshot((COIN_BIZ_ROLE_LABELS[role] || "👤 User") + " balance",
@@ -32393,20 +32831,20 @@ function coinBizDetailData(agg, key, settingsRaw) {
       [["By sender", userKey], ["By type", typeKey],
        ["By receiver / buyer", counterKey]],
       { rankedUsers: ranked("transferOut"), metric: "transferOut",
-        note: "All senders ranked — transfers plus seller coin sales." }],
+        note: "Owner excluded. All other senders ranked — transfers plus seller coin sales." }],
     topGame: ["🎮 Top game spenders", byCat("topGame"),
       [["By spender", userKey], ["By game", gameKey]],
       { rankedUsers: ranked("gameBet"), metric: "gameBet",
-        note: "All game spenders ranked for the selected period." }],
+        note: "Owner excluded. All other game spenders ranked for the selected period." }],
     topGift: ["🎁 Top gift spenders", byCat("topGift"),
       [["By spender", userKey], ["By gift", giftKey]],
       { rankedUsers: ranked("giftSpent"), metric: "giftSpent",
-        note: "All gift spenders ranked for the selected period." }],
+        note: "Owner excluded. All other gift spenders ranked for the selected period." }],
     topReceivers: ["📥 Top receivers", byCat("topReceivers"),
       [["By receiver", userKey], ["By type", typeKey],
        ["By sender", counterKey]],
       { rankedUsers: ranked("received"), metric: "received",
-        note: "Transfers in + seller buys + gift rewards + role coins." }],
+        note: "Owner excluded. Transfers in + seller buys + gift rewards + role coins." }],
     receivers: ["📥 Receivers", byCat("receivers"),
       [["By receiver", userKey], ["By type", typeKey]]]
   };
@@ -32762,7 +33200,8 @@ function renderCoinBusiness() {
     (searchRows
       ? coinBizTopHTML("🔍 Search results (" + searchRows.length + ")",
           searchRows, "balance", u => "tap for coin details", "circulation")
-      : coinBizTopHTML("💸 Top 10 transfer senders",
+      : `<p class="auth-sub">👑 Owner is excluded from the Top 10 leaderboards below. Coin totals above still include Owner for correct accounting.</p>` +
+        coinBizTopHTML("💸 Top 10 transfer senders",
             agg.topTransferSenders, "transferOut", null, "topTransfer") +
         coinBizTopHTML("🎮 Top 10 game spenders",
             agg.topGameSpenders, "gameBet",
@@ -32930,7 +33369,7 @@ function renderCoinBizDetailSheet(keepTools) {
         `<div><span>${esc(k)}</span><b>🪙 ${fmtCredits(v)}</b></div>`
       ).join("") + `</div>` : "";
   const ranked = detail.rankedUsers.length
-    ? `<h5 class="coin-biz-heading">🏆 All users ranked (${detail.rankedUsers.length})</h5>` +
+    ? `<h5 class="coin-biz-heading">🏆 All other users ranked · Owner excluded (${detail.rankedUsers.length})</h5>` +
       `<div class="coin-biz-list">` + detail.rankedUsers.map((u, i) =>
         `<button type="button" class="coin-biz-row" data-coinbiz-user="${esc(u.uid)}">` +
         `<span class="coin-biz-rank">${i + 1}</span>` +
@@ -35222,7 +35661,7 @@ function roleApplicationCardHTML(a, approveAttr, rejectAttr, sourceLabel, haveAm
         <span class="report-category">⏳ pending</span>
       </div>
       <div class="card-sub">${a.ts ? fmtDate(a.ts) + " · " + fmtTime(a.ts) : ""} · from ${a.fromRole ? roleName(a.fromRole) : "normal user"}${a.targetName ? " · applied to " + esc(a.targetName) : ""} · ${expiryTimeLeftLabel(a)}</div>
-      <div class="card-sub">Approve gives: <b>${roleCoinsLabel(type)}</b> deducted from ${sourceLabel} → applicant's coins (cash paid to you outside the app)${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
+      <div class="card-sub">Approve gives: <b>${roleCoinsLabel(type)}</b> deducted from ${sourceLabel} → applicant's coins (${a.targetUid && a.targetUid !== myUid ? "⚠️ applied to " + esc(a.targetName || "another upline") + " — cash normally paid to them, but YOUR coins will be deducted" : "cash paid to you outside the app"})${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
         <button type="button" class="btn-soft" ${approveAttr}="${esc(a.id)}">✅ Accept (−🪙 ${fmtCoinsShort(amount)})</button>
@@ -35263,9 +35702,7 @@ function renderMerchantRoleApplications() {
   if (!show) return;
   const costEl = $("merchant-role-apps-cost");
   if (costEl) costEl.innerHTML = isHeadMentor()
-    ? "<span>🏪 Merchant accept <b>−🪙 " +
-      fmtCredits(roleEntryCoins("merchant")) + "</b></span>" +
-      "<span>🧭 Mentor accept <b>−🪙 " +
+    ? "<span>🧭 Mentor accept <b>−🪙 " +
       fmtCredits(roleEntryCoins("mentor")) + "</b></span>" +
       "<small>coins from your balance to the applicant</small>"
     : "<span>🏪 Merchant accept <b>−🪙 " +
@@ -38668,6 +39105,8 @@ async function refreshTcMpinState() {
 }
 function openTransferCoins(prefill) {
   if (!me || !ensureNotBanned()) return;
+  if (typeof cancelRecordingForModal === "function")
+    cancelRecordingForModal();
   prefill = prefill || {};
   $("tc-amount").value = prefill.amount || "";
   $("tc-username").value = prefill.username || "";
@@ -39252,7 +39691,8 @@ function buildEmojiBar(barId, inputId) {
   if (!bar) return;
   const packHTML = unlockedEmojiPacks().map(pack =>
     `<span class="emoji-pack-title">${esc(pack.icon)} ${esc(pack.name)}</span>` +
-    pack.emojis.map(e => `<button type="button">${esc(e)}</button>`).join("")
+    pack.emojis.filter(e => !EMOJIS.includes(e))
+      .map(e => `<button type="button">${esc(e)}</button>`).join("")
   ).join("");
   bar.innerHTML = EMOJIS.map(e => `<button type="button">${e}</button>`).join("") +
     packHTML;
@@ -39288,14 +39728,29 @@ function rebuildEmojiBars() {
 }
 /* ---------------- HeyChum in-chat bottom bar ---------------- */
 function closeChatPanels() {
-  // v27p privacy: never hide a live recorder / pending media
-  // preview — cancel it visibly instead of recording unseen.
-  if (typeof chatMediaRecorder !== "undefined" &&
-      (chatMediaRecorder || chatMediaPending || chatMediaStarting) &&
-      typeof cancelChatMedia === "function") cancelChatMedia(true);
+  // v27r: Emoji/More/Users/outside-tap must never silently
+  // discard a picked photo/video/voice preview or a live
+  // recording. The media sheet stays visible in the chat
+  // (above composer) while panels open/close around it.
+  // Only the empty attach picker closes here. Leaving the
+  // chat / switching tab / logout cancels explicitly.
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
-   "room-users-panel", "room-media-sheet", "pm-media-sheet"]
+   "room-users-panel"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
+  const mediaActive = typeof chatMediaRecorder !== "undefined" &&
+    (chatMediaRecorder || chatMediaPending || chatMediaStarting);
+  if (!mediaActive)
+    ["room-media-sheet", "pm-media-sheet"]
+      .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
+}
+function cancelRecordingForModal() {
+  // A live mic must never record hidden behind a modal.
+  if (typeof chatMediaRecorder !== "undefined" &&
+      (chatMediaRecorder || chatMediaStarting) &&
+      typeof cancelChatMedia === "function") {
+    cancelChatMedia(true);
+    toast("🎤 Recording cancelled — media preview was not sent.");
+  }
 }
 function popChatBar(barId) {
   const bar = $(barId);
@@ -39315,6 +39770,7 @@ function toggleEmojiPanel(barId, messagesId) {
   const willShow = bar.classList.contains("hidden");
   closeChatPanels();
   if (willShow) {
+    rebuildEmojiBars(); // current account's packs only
     bar.classList.remove("hidden");
     scrollBottom($(messagesId));
   }
@@ -39459,6 +39915,7 @@ function roomChatAction(action, btn) {
   } else if (action === "emoji") {
     toggleEmojiPanel("room-emoji-bar", "room-messages");
   } else if (action === "games") {
+    cancelRecordingForModal();
     closeChatPanels();
     openGames();
   } else if (action === "users") {
@@ -39486,11 +39943,13 @@ function pmChatAction(action, btn) {
   } else if (action === "emoji") {
     toggleEmojiPanel("pm-emoji-bar", "pm-messages");
   } else if (action === "coins") {
+    cancelRecordingForModal();
     closeChatPanels();
     modalUser = { uid: currentPM.uid, username: currentPM.username,
       avatar: currentPM.avatar, color: currentPM.color, role: currentPM.role || "" };
     openTransfer();
   } else if (action === "profile") {
+    cancelRecordingForModal();
     closeChatPanels();
     openUserModal(currentPM.uid);
   } else if (action === "more") {
@@ -39520,7 +39979,7 @@ function init() {
   $("menu-back-btn").addEventListener("click", closeMenu);
   { const b=$("profile-back-btn"); if(b) b.addEventListener("click",()=>closeReturnView("profile",profileReturnView,profileReturnChatKey)); }
   { const b=$("notifications-back-btn"); if(b) b.addEventListener("click",()=>closeReturnView("notifications",notificationsReturnView,notificationsReturnChatKey)); }
-  { const b=$("peoples-back-btn"); if(b) b.addEventListener("click",()=>{ if(menuReturnView==="peoples") menuReturnView="feed"; goBackView("menu"); }); } // v24u
+  { const b=$("peoples-back-btn"); if(b) b.addEventListener("click",()=>{ const back = peoplesReturnView || "menu"; if(menuReturnView==="peoples") menuReturnView="feed"; goBackView(VIEWS.includes(back) && back !== "peoples" ? back : "menu"); }); } // v27r return to Friends/Menu
   $("menu-close-btn").addEventListener("click", closeMenu);
   window.__hcAppReady = true;
   fillDobSelects();
@@ -39721,6 +40180,8 @@ function init() {
         .remove().catch(() => toast("Could not delete announcement."));
       renderAnnouncements();
     } else if (ub) {
+      if (!twoTapConfirm(ub, "Tap again to unblock"))
+        return;
       await unblockUser(ub.dataset.unblock, ub.dataset.unblockName);
     }
   });
@@ -39740,7 +40201,7 @@ function init() {
   });
   prefToggle("settings-notifications", (on) => {
     hcPrefs.notifications = on; updateNotificationBadges();
-    toast(on ? "🔔 Notifications on" : "🔕 Notifications off");
+    toast(on ? "🔔 Notification badge on" : "🔕 Notification badge off");
   });
   prefToggle("settings-friend-online", (on) => {
     hcPrefs.friendOnline = on;
@@ -39761,7 +40222,11 @@ function init() {
     hcPrefs.footprints = on;
     toast(on ? "👣 Footprints on" : "👣 Footprints off");
   });
-  $("settings-password-btn").addEventListener("click", sendPasswordReset);
+  $("settings-password-btn").addEventListener("click", (e) => {
+    if (!twoTapConfirm(e.currentTarget,
+        "Tap again to email reset link")) return;
+    sendPasswordReset();
+  });
   $("settings-mpin-btn").addEventListener("click", openMpinSecurity);
   $("settings-about-btn").addEventListener("click", () =>
     $("about-modal").classList.remove("hidden"));
@@ -39820,7 +40285,10 @@ function init() {
       // v24k: an explicit Rooms tap clears Play-lane memory, so
       // returning from Menu/profile cannot resurrect Play.
       if (tab.dataset.tab === "chatrooms") lastRoomsLanePlay = false;
+      ["room-search", "peoples-search", "friends-search"]
+        .forEach(id => { const el = $(id); if (el) el.value = ""; });
       showView(tab.dataset.tab);
+      scrollViewTop(tab.dataset.tab);
     }));
   initSwipeNavigation(); // v21m lightweight swipe + tab pill
   document.querySelectorAll("[data-back]").forEach(btn =>
@@ -39959,26 +40427,41 @@ function init() {
   $("store-new-gift-img-remove").addEventListener("click", () =>
     clearStoreGiftImageDom());
   $("store-add-frame-btn").addEventListener("click", addStoreFrame);
+  $("store-new-frame-gradient").addEventListener("change",
+    renderNewFramePreview);
+  $("store-new-frame-name").addEventListener("input",
+    renderNewFramePreview);
   $("store-add-bubble-btn").addEventListener("click", addStoreBubble);
   $("store-add-pack-btn").addEventListener("click", addStoreEmojiPack);
   $("store-buy-coins-btn").addEventListener("click", () => {
     walletReturnView = "store"; openBuyCoins(true);
   });
   $("store-gift-search").addEventListener("input", (e) => {
+    const start = e.target.selectionStart, end = e.target.selectionEnd;
     storeGiftSearch = e.target.value;
     renderStore();
     const el = $("store-gift-search");
     el.focus();
-    try { el.setSelectionRange(el.value.length, el.value.length); }
+    try { el.setSelectionRange(
+      start == null ? el.value.length : start,
+      end == null ? el.value.length : end); }
     catch (err) { /* noop */ }
   });
   document.querySelectorAll("[data-gift-filter]").forEach(chip =>
     chip.addEventListener("click", () => {
+      const wasPopular = storeGiftFilter === "popular";
       storeGiftFilter = chip.dataset.giftFilter;
+      if (storeGiftFilter === "popular") storeGiftSort = "featured";
+      else if (wasPopular && storeGiftSort === "featured")
+        storeGiftSort = "low";
       renderStore();
     }));
   $("store-gift-sort-btn").addEventListener("click", () => {
-    storeGiftSort = storeGiftSort === "featured" ? "low"
+    // Popular is most-sent or price-high only; a "Price up"
+    // label must never sit on most-sent order.
+    storeGiftSort = storeGiftFilter === "popular"
+      ? (storeGiftSort === "featured" ? "high" : "featured")
+      : storeGiftSort === "featured" ? "low"
       : storeGiftSort === "low" ? "high" : "featured";
     renderStore();
   });
@@ -40252,7 +40735,7 @@ function init() {
   });
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, .chat-media-sheet, #room-attach-btn, #pm-attach-btn, #room-mic-btn, #pm-mic-btn, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn"))
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, .chat-media-sheet, #room-attach-btn, #pm-attach-btn, #room-mic-btn, #pm-mic-btn, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn, #room-input, #pm-input, #room-send-btn, #pm-send-btn"))
       closeChatPanels();
   });
 

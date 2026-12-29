@@ -1,17 +1,17 @@
-/* HeyChum service worker v27p.
+/* HeyChum service worker v27r.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v27p";
-const CACHE = "heychum-v27p-" +
+const HC_SW_VERSION = "v27r";
+const CACHE = "heychum-v27r-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261229v27p",
-  "styles.css?v=20261229v27p",
+  "app.js?v=20261230v27r",
+  "styles.css?v=20261230v27r",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -64,13 +64,18 @@ self.addEventListener("install", (event) => {
   const CORE = STATIC.filter((u) =>
     u === "./" || u === "index.html" || u.startsWith("app.js") ||
     u.startsWith("styles.css") || u === "offline.html" ||
-    u === "icons/icon-192.png"); // v27i offline page icon
+    u === "terms.html" || u === "privacy.html" ||
+    u === "manifest.webmanifest" ||
+    u === "icons/icon-192.png" || u === "icons/logo-mark.png" ||
+    u.includes("gstatic.com/firebasejs/"));
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await Promise.all(CORE.map((u) => hcVerifiedAdd(cache, u)));
-    // v25r: OPTIONAL (icons/terms/Firebase) runtime-caches on
-    // first use via the fetch handler — install/update is faster
-    // and first open downloads nothing twice.
+    // v27r: Firebase + logo + policy pages are CORE, so the
+    // first offline reopen is not a dead splash. Remaining
+    // OPTIONAL assets runtime-cache on first use.
+    await Promise.allSettled(OPTIONAL.map((u) =>
+      hcVerifiedAdd(cache, u)));
   }));
 });
 self.addEventListener("activate", (event) => {
