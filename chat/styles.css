@@ -1,4 +1,4 @@
-/* HeyChum styles v27i */
+/* HeyChum styles v27n */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5709,3 +5709,53 @@ html[data-theme="light-cream"] .vip-name-diamond{background-image:linear-gradien
 .gift-real-art.gift-art-royal-castle{object-position:50% 42%}
 .gift-real-art.gift-art-private-island{object-position:50% 54%}
 @media(max-width:380px){.gift-detail-img.gift-real-art{height:128px}}
+
+/* v27k real royal frames + fit inside the box: every default
+   frame now has detailed image art (no flat kid SVG). Store
+   stage/card clip to their box and the frame is scaled so
+   wings/flames/crowns stay inside, even on 320px phones. */
+.store-frame-grid .store-card{overflow:hidden;min-width:0}
+.store-frame-stage{overflow:hidden;min-height:176px;margin:0 0 12px;padding:12px;box-sizing:border-box}
+.store-frame-stage .avatar.big{width:62px;height:62px;font-size:34px;flex:none}
+.store-frame-stage .avatar.frame-has-img .frame-img{transform:scale(.86)}
+.store-frame-stage .avatar .frame-deco{transform:scale(.84)}
+.store-wearing-card{overflow:hidden}
+.store-wearing-card .avatar{margin:0 18px}
+.store-wearing-card .avatar.frame-has-img .frame-img{transform:scale(.84)}
+.vip-tier-preview{overflow:hidden}
+.avatar.has-frame{flex:none}
+@media(max-width:380px){
+  .store-frame-stage{min-height:164px;padding:10px}
+  .store-frame-stage .avatar.big{width:58px;height:58px}
+  .store-frame-stage .avatar.frame-has-img .frame-img{transform:scale(.84)}
+}
+@media(max-width:340px){
+  .store-frame-stage{min-height:154px;padding:8px}
+  .store-frame-stage .avatar.big{width:54px;height:54px}
+  .store-frame-stage .avatar.frame-has-img .frame-img{transform:scale(.82)}
+}
+
+/* v27m exact profile-photo fit: frame assets have a centred
+   transparent hole exactly 50% of the square. The overlay is
+   200% of the avatar, so ANY extra scale makes the hole smaller
+   than the photo and the ring eats the picture edge. Never scale
+   image frames by context again; shrink the avatar (photo+frame
+   together) where space is tight instead. */
+.avatar.has-frame .frame-img{transform:none!important;inset:-50%;width:200%;height:200%}
+.avatar.frame-has-img .avatar-photo{width:100%;height:100%;object-fit:cover;border-radius:50%}
+/* Store: smaller avatar so the full exact-fit frame stays in card. */
+.store-frame-stage{min-height:148px}
+.store-frame-stage .avatar.big{width:52px;height:52px;font-size:28px}
+@media(max-width:380px){.store-frame-stage{min-height:140px}.store-frame-stage .avatar.big{width:50px;height:50px}}
+@media(max-width:340px){.store-frame-stage{min-height:132px}.store-frame-stage .avatar.big{width:46px;height:46px}}
+/* Rail tabs: avatar+frame together fit the narrow rail. */
+.rail-nav .chat-tab .avatar.frame-has-img{width:24px;height:24px;font-size:13px;margin:10px 2px}
+/* Profile hero: no ring padding offset; photo circle = frame hole. */
+.profile-hero .avatar-ring:has(.frame-has-img){padding:0;background:transparent;box-shadow:none}
+
+/* v27n marked-frame photo fit: angel-halo, midnight-flame,
+   platinum-wing, violet-flame had opaque black background
+   inside the lower ring (black crescent under the photo).
+   Assets reworked: black removed, lower ring squeezed up to
+   the photo circle, exact transparent hole punched. CSS
+   exact-fit rule above (transform:none, 200% overlay) stays. */
