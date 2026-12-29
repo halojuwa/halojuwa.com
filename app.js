@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27n";
+const HC_VERSION = "v27o";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -341,38 +341,38 @@ const FRAME_GRADIENTS = {
 /* Legacy frame ids are re-themed to the expanded catalogue so
    anyone who already bought Pink/Gold/Diamond keeps a frame. */
 const DEFAULT_FRAMES = [
-  { id: "frame-heychum-official", name: "HeyChum Imperial Official", gradient: "imperial", price: 300000, effect: "royal", category: "Royal" , image: "frames/imperial-official.webp" },
-  { id: "frame-midnight-flame", name: "Midnight Flame Crown", gradient: "violetflame", price: 250000, effect: "royal", category: "Flame", image: "frames/midnight-flame.webp" },
-  { id: "frame-phoenix-flame", name: "Phoenix Flame Crown", gradient: "sunRoyal", price: 200000, effect: "royal", category: "Flame", image: "frames/phoenix-flame.webp" },
-  { id: "frame-kingmaker", name: "Lion Throne Crown", gradient: "lion", price: 150000, effect: "royal", category: "Royal" , image: "frames/lion-throne.webp" },
-  { id: "frame-royal", name: "Midnight Wing Crown", gradient: "midnight", price: 200000, effect: "royal", category: "Wings" , image: "frames/purple-wing.webp" },
-  { id: "frame-gold", name: "Imperial Laurel Crown", gradient: "imperial", price: 75000, effect: "royal", category: "Royal", image: "frames/imperial-laurel.webp" },
-  { id: "frame-silver-halo", name: "Platinum Wing Crown", gradient: "platinum", price: 75000, effect: "glow", category: "Wings" , image: "frames/platinum-wing.webp" },
-  { id: "frame-violet-flame", name: "Violet Flame Crown", gradient: "violetflame", price: 120000, effect: "glow", category: "Flame", image: "frames/violet-flame.webp" },
+  { id: "frame-christmas-wreath", name: "Winter Garden Wreath", gradient: "wreath",
+    price: 30000, effect: "sparkle", seasonal: true, days: 30,
+    saleUntil: "12-31", category: "Seasonal", image: "frames/winter-wreath.webp" },
+  { id: "frame-sakura", name: "Sakura Royal Crown", gradient: "sakura", price: 40000, effect: "sparkle", category: "Sakura" , image: "frames/sakura-crown.webp" },
+  { id: "frame-garden", name: "Emerald Garden Crown", gradient: "garden", price: 45000, effect: "sparkle", category: "Garden", image: "frames/emerald-garden.webp" },
   { id: "frame-bow-heart", name: "Rose Quartz Royal Crown", gradient: "bowpink", price: 50000, effect: "glow", category: "Heart", image: "frames/rose-quartz-crown.webp" },
-  { id: "frame-sakura", name: "Sakura Royal Crown", gradient: "sakura", price: 50000, effect: "sparkle", category: "Sakura" , image: "frames/sakura-crown.webp" },
-  { id: "frame-garden", name: "Emerald Garden Crown", gradient: "garden", price: 50000, effect: "sparkle", category: "Garden", image: "frames/emerald-garden.webp" },
-  { id: "frame-starlight", name: "Moon Star Crown", gradient: "moonstar", price: 100000, effect: "sparkle", category: "Moon", image: "frames/moon-star.webp" },
-  { id: "frame-pink", name: "Neon Heart Royal Crown", gradient: "neonheart", price: 75000, effect: "glow", category: "Heart" , image: "frames/neon-heart.webp" },
-  { id: "frame-demon", name: "Demon Dragon Crown", gradient: "demon", price: 150000, effect: "royal", category: "Demon" , image: "frames/demon-dragon.webp" },
-  { id: "frame-ruby", name: "Ruby Laurel Crown", gradient: "rubyLaurel", price: 100000, effect: "royal", category: "Royal", image: "frames/ruby-laurel.webp" },
-  { id: "frame-sapphire", name: "Ice Crystal Crown", gradient: "icecrown", price: 100000, effect: "sparkle", category: "Ice", image: "frames/ice-crystal.webp" },
-  { id: "frame-purple-wing", name: "Purple Wing Gem", gradient: "purplewing", price: 150000, effect: "royal", category: "Wings", image: "frames/purple-wing-gem.webp" },
+  { id: "frame-neon-cyan", name: "Cyber Neon Ring", gradient: "cyber", price: 55000, effect: "glow", category: "Neon" , image: "frames/cyber-neon.webp" },
+  { id: "frame-neon-gamer", name: "Obsidian Neon Crown", gradient: "neonGamer", price: 60000, effect: "glow", category: "Neon", image: "frames/obsidian-neon.webp" },
+  { id: "frame-pink", name: "Neon Heart Royal Crown", gradient: "neonheart", price: 65000, effect: "glow", category: "Heart" , image: "frames/neon-heart.webp" },
+  { id: "frame-starlight", name: "Moon Star Crown", gradient: "moonstar", price: 70000, effect: "sparkle", category: "Moon", image: "frames/moon-star.webp" },
   { id: "frame-champion", name: "Champion Laurel", gradient: "champion", price: 75000, effect: "royal", category: "Royal", image: "frames/champion-laurel.webp" },
+  { id: "frame-gold", name: "Imperial Laurel Crown", gradient: "imperial", price: 80000, effect: "royal", category: "Royal", image: "frames/imperial-laurel.webp" },
+  { id: "frame-rose-gold", name: "Rose Gold Garden", gradient: "roseGold", price: 85000, effect: "glow", category: "Rose" , image: "frames/rose-garden.webp" },
+  { id: "frame-ruby", name: "Ruby Laurel Crown", gradient: "rubyLaurel", price: 90000, effect: "royal", category: "Royal", image: "frames/ruby-laurel.webp" },
+  { id: "frame-geometric", name: "Geometric Crown", gradient: "geometric", price: 95000, effect: "royal", category: "Royal", image: "frames/geometric-crown.webp" },
+  { id: "frame-sapphire", name: "Ice Crystal Crown", gradient: "icecrown", price: 100000, effect: "sparkle", category: "Ice", image: "frames/ice-crystal.webp" },
+  { id: "frame-frost", name: "Frost Crystal Crown", gradient: "icecrown", price: 110000, effect: "sparkle", category: "Ice", image: "frames/frost-crystal.webp" },
   { id: "frame-diamond", name: "Galaxy Royal Crown", gradient: "galaxy2", price: 120000, effect: "sparkle", category: "Galaxy" , image: "frames/galaxy-astronaut.webp" },
-  { id: "frame-rose-gold", name: "Rose Gold Garden", gradient: "roseGold", price: 75000, effect: "glow", category: "Rose" , image: "frames/rose-garden.webp" },
-  { id: "frame-geometric", name: "Geometric Crown", gradient: "geometric", price: 100000, effect: "royal", category: "Royal", image: "frames/geometric-crown.webp" },
-  { id: "frame-angel", name: "Angel Halo Wings", gradient: "angel", price: 150000, effect: "glow", category: "Angel" , image: "frames/angel-halo.webp" },
-  { id: "frame-neon-gamer", name: "Obsidian Neon Crown", gradient: "neonGamer", price: 75000, effect: "glow", category: "Neon", image: "frames/obsidian-neon.webp" },
-  { id: "frame-sparkle-gold", name: "Royal Sun Crown", gradient: "sunRoyal", price: 150000, effect: "royal", category: "Flame", image: "frames/royal-sun.webp" },
-  { id: "frame-neon-cyan", name: "Cyber Neon Ring", gradient: "cyber", price: 75000, effect: "glow", category: "Neon" , image: "frames/cyber-neon.webp" },
-  { id: "frame-frost", name: "Frost Crystal Crown", gradient: "icecrown", price: 120000, effect: "sparkle", category: "Ice", image: "frames/frost-crystal.webp" },
+  { id: "frame-violet-flame", name: "Violet Flame Crown", gradient: "violetflame", price: 130000, effect: "glow", category: "Flame", image: "frames/violet-flame.webp" },
+  { id: "frame-silver-halo", name: "Platinum Wing Crown", gradient: "platinum", price: 140000, effect: "glow", category: "Wings" , image: "frames/platinum-wing.webp" },
+  { id: "frame-purple-wing", name: "Purple Wing Gem", gradient: "purplewing", price: 150000, effect: "royal", category: "Wings", image: "frames/purple-wing-gem.webp" },
+  { id: "frame-angel", name: "Angel Halo Wings", gradient: "angel", price: 160000, effect: "glow", category: "Angel" , image: "frames/angel-halo.webp" },
+  { id: "frame-sparkle-gold", name: "Royal Sun Crown", gradient: "sunRoyal", price: 175000, effect: "royal", category: "Flame", image: "frames/royal-sun.webp" },
+  { id: "frame-demon", name: "Demon Dragon Crown", gradient: "demon", price: 190000, effect: "royal", category: "Demon" , image: "frames/demon-dragon.webp" },
+  { id: "frame-kingmaker", name: "Lion Throne Crown", gradient: "lion", price: 200000, effect: "royal", category: "Royal" , image: "frames/lion-throne.webp" },
+  { id: "frame-royal", name: "Midnight Wing Crown", gradient: "midnight", price: 225000, effect: "royal", category: "Wings" , image: "frames/purple-wing.webp" },
+  { id: "frame-phoenix-flame", name: "Phoenix Flame Crown", gradient: "sunRoyal", price: 250000, effect: "royal", category: "Flame", image: "frames/phoenix-flame.webp" },
+  { id: "frame-midnight-flame", name: "Midnight Flame Crown", gradient: "violetflame", price: 275000, effect: "royal", category: "Flame", image: "frames/midnight-flame.webp" },
+  { id: "frame-heychum-official", name: "HeyChum Imperial Official", gradient: "imperial", price: 300000, effect: "royal", category: "Royal" , image: "frames/imperial-official.webp" },
   { id: "frame-vip-silver", name: "VIP Moon Platinum", gradient: "vipSilver2", price: 0, effect: "glow", vipTier: "silver", category: "VIP" , image: "frames/vip-silver.webp" },
   { id: "frame-vip-gold", name: "VIP Sun Crown", gradient: "vipGold2", price: 0, effect: "royal", vipTier: "gold", category: "VIP" , image: "frames/vip-gold.webp" },
   { id: "frame-vip-diamond", name: "VIP Ice Crystal", gradient: "vipDiamond2", price: 0, effect: "royal", vipTier: "diamond", category: "VIP" , image: "frames/vip-diamond.webp" },
-  { id: "frame-christmas-wreath", name: "Winter Garden Wreath", gradient: "wreath",
-    price: 25000, effect: "sparkle", seasonal: true, days: 30,
-    saleUntil: "12-31", category: "Seasonal", image: "frames/winter-wreath.webp" }
 ];
 const BUBBLE_STYLES = ["imperial","sapphire","neonheart","ice","sun","sakura","neon","lion","emerald","ruby","purple","angel","demon","rose","moon","cyber","vip-silver","vip-gold","vip-diamond",
   "gradient","ocean","hearts","sparkle","party","gold","midnightflame","phoenix"];
@@ -24424,10 +24424,17 @@ function renderStore() {
   const gifts = filteredStoreGifts();
   $("store-gift-list").innerHTML = gifts.map(storeGiftCardHTML).join("") ||
     `<p class="empty-note store-empty">No gifts match. Try another search 🎁</p>`;
-  // Frames: wearing now / always / seasonal / mine
-  const frames = storeFrames();
-  const always = frames.filter(f => !f.seasonal);
-  const seasonal = frames.filter(f => f.seasonal);
+  // Frames: one list, price low to high, VIP free frames last
+  // (Silver, Gold, Diamond). Seasonal frames sit in price order
+  // with their badge; custom frames join the same order.
+  const vipRank = { silver: 1, gold: 2, diamond: 3 };
+  const byPriceVipLast = (a, b) =>
+    (a.vipTier ? 1 : 0) - (b.vipTier ? 1 : 0) ||
+    (a.vipTier && b.vipTier
+      ? (vipRank[a.vipTier] || 9) - (vipRank[b.vipTier] || 9)
+      : (Number(a.price) || 0) - (Number(b.price) || 0)) ||
+    String(a.name).localeCompare(String(b.name));
+  const frames = storeFrames().slice().sort(byPriceVipLast);
   const mine = frames.filter(f => frameOwnership(f, me));
   const wearing = me && me.equippedFrame ? frameById(me.equippedFrame) : null;
   const wearingOwn = wearing ? frameOwnership(wearing, me) : null;
@@ -24440,11 +24447,9 @@ function renderStore() {
       ${wearing && wearingOwn && !wearingOwn.expired
         ? `<button type="button" class="btn-soft" data-frame-equip="${esc(wearing.id)}">Take off</button>` : ""}
     </div>`;
-  $("store-frames-count").textContent = always.length;
-  $("store-frame-list").innerHTML = always.map(storeFrameCardHTML).join("") ||
+  $("store-frames-count").textContent = frames.length;
+  $("store-frame-list").innerHTML = frames.map(storeFrameCardHTML).join("") ||
     `<p class="empty-note">No frames right now.</p>`;
-  $("store-seasonal-list").innerHTML = seasonal.map(storeFrameCardHTML).join("") ||
-    `<p class="empty-note">No seasonal frames right now.</p>`;
   $("store-mine-count").textContent = mine.length;
   $("store-mine-list").innerHTML = mine.map(storeFrameCardHTML).join("") ||
     `<p class="empty-note">You own no frames yet 🖼️</p>`;
