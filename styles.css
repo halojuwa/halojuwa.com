@@ -1,4 +1,4 @@
-/* HeyChum styles v27d */
+/* HeyChum styles v27e */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5591,3 +5591,32 @@ button.chat-media-voice{width:100%;border:0;background:rgba(255,255,255,.08);col
 .chat-media-video-wrap{position:relative;display:block;max-width:min(280px,100%)}
 .chat-video-play{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:26px;cursor:pointer;z-index:3}
 .chat-video-play.hidden{display:none}
+
+/* v27e Merchant Panel compact: smaller renewal screen, same data */
+#merchant-modal .admin-card{padding-left:14px;padding-right:14px}
+#merchant-modal .admin-card>h3{font-size:20px;margin-bottom:2px}
+#merchant-modal .auth-sub{font-size:12.5px;line-height:1.4}
+#merchant-modal .admin-heading{font-size:15px;margin:16px 0 8px}
+#merchant-modal .merchant-tabs{gap:6px;margin:12px 0 2px}
+#merchant-modal .merchant-tab{padding:8px 2px;font-size:12px;border-radius:10px}
+#merchant-modal .renewal-card{padding:12px;margin-top:8px;border-radius:16px}
+#merchant-modal .renewal-title{font-size:14px}
+#merchant-modal .renewal-points{font-size:26px;margin-top:4px}
+#merchant-modal .renewal-points span{font-size:12px}
+#merchant-modal .renewal-bar{height:8px;margin-top:7px}
+#merchant-modal .renewal-bar.small{height:6px;margin-top:5px}
+#merchant-modal .renewal-sub{font-size:12px;margin-top:4px}
+#merchant-modal .renewal-grid{gap:6px;margin-top:8px}
+#merchant-modal .renewal-grid>div{border-radius:10px;padding:7px 9px}
+#merchant-modal .renewal-grid b{font-size:13.5px}
+#merchant-modal .renewal-grid span{font-size:10.5px}
+#merchant-modal .renewal-note{font-size:11.5px;line-height:1.4;margin-top:8px}
+#merchant-modal .task-row{border-radius:11px;padding:9px 11px;margin-bottom:6px}
+#merchant-modal .task-label{font-size:13px}
+#merchant-modal .task-pts{font-size:13px}
+#merchant-modal .task-progress{font-size:11.5px;line-height:1.35;margin-top:2px;overflow-wrap:anywhere}
+#merchant-modal .trail-stats-grid{gap:6px;margin:7px 0 8px}
+#merchant-modal .trail-stat{padding:8px 6px;border-radius:11px}
+#merchant-modal .trail-pending-banner{border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px}
+#merchant-modal .trail-card{border-radius:12px;padding:9px 11px;gap:9px}
+@media (max-width:380px){#merchant-modal .admin-card{padding-left:11px;padding-right:11px}#merchant-modal .renewal-points{font-size:23px}#merchant-modal .task-label{font-size:12.5px}}

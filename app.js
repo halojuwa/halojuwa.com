@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27d";
+const HC_VERSION = "v27e";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -3163,7 +3163,7 @@ function detachAll() {
 const validPhoto = (p, max) => typeof p === "string" && p.length < (max || 400000) &&
   /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : "";
 const safeColor = (c, fb) => /^#[0-9a-fA-F]{6}$/.test(String(c || "")) ? String(c) : (fb || "#2a3460"); // v24m: colour fields are user data — never raw CSS
-/* v27d profile photo sync: room presence/message snapshots carry
+/* v27e profile photo sync: room presence/message snapshots carry
    only the emoji, and allUsers is not loaded inside chatrooms,
    so other phones kept showing the old emoji. Now every avatar
    with a uid is watched live at users/{uid}/avatarPhoto and the
@@ -35885,13 +35885,15 @@ function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
     </div>
     <p class="renewal-note">Earn at least <b>${RENEWAL_MIN_POINTS} points</b> every 30 days to keep your seller role. Below that, the role is removed at cycle end (coins kept).</p>`;
   const taskRows = [
-    { icon: "🎁", label: "Send gifts in chatrooms",
-      progress: "🪙 " + fmtCredits(giftsSentValueOf(tasks)) +
-        " / 100,000 sent · 100 pts for 100,000",
+    { icon: "🎁", label: "Gift sent (gift value)",
+      progress: "🎁 Gift sent 🪙 " +
+        fmtCredits(giftsSentValueOf(tasks)) +
+        " / 100,000 gift value · 100 pts · coin transfer/sell does not count",
       pts: pts.giftSent, cap: 100, pct: pts.giftSent },
-    { icon: "💝", label: "Receive gifts in chatrooms",
-      progress: "🪙 " + fmtCredits(tasks.giftReceivedValue) +
-        " / 100,000 received · 100 pts for 100,000",
+    { icon: "💝", label: "Gift received (gift value)",
+      progress: "💝 Gift received 🪙 " +
+        fmtCredits(tasks.giftReceivedValue) +
+        " / 100,000 gift value · 100 pts · coin received does not count",
       pts: pts.giftReceived, cap: 100, pct: pts.giftReceived },
     { icon: "🎮", label: "Play games in chatrooms",
       progress: fmtCredits(gamesCountOf(tasks)) +
