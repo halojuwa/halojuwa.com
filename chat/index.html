@@ -33,8 +33,8 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script defer src="app.js?v=20261229v26s"></script>
-<link rel="stylesheet" href="styles.css?v=20261229v26s">
+<script defer src="app.js?v=20261229v26u"></script>
+<link rel="stylesheet" href="styles.css?v=20261229v26u">
 </head>
 <body>
 <!-- v25g frame gradient sprite: defined once, referenced by
@@ -177,7 +177,7 @@
 
   <!-- App header with main menu -->
   <header id="app-header">
-    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v26s</span></button>
+    <button type="button" id="home-logo-btn" class="app-header-title" aria-label="HeyChum home"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span> <span class="header-version">v26u</span></button>
     <span class="header-right">
       <button type="button" id="notifications-btn" class="header-bell" title="Notifications" aria-label="Open notifications"><span aria-hidden="true">🔔</span><i id="notifications-badge" class="header-badge hidden">0</i></button>
     </span>
@@ -259,9 +259,6 @@
       <button type="button" id="room-mic-btn" class="icon-btn composer-icon" title="Voice note" aria-label="Record voice note">🎤</button>
       <input id="room-input" type="text" placeholder="Type a message…" aria-label="Type a message" maxlength="500">
       <button id="room-send-btn" class="send-btn" aria-label="Send message">➤</button>
-      <input id="room-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose photo">
-      <input id="room-video-input" type="file" accept="video/*" class="hidden" aria-label="Choose short video">
-      <input id="room-video-record-input" type="file" accept="video/*" capture="environment" class="hidden" aria-label="Record short video">
     </div>
     <div id="room-more-sheet" class="chat-more-sheet room-more-sheet hidden" role="dialog" aria-label="Room options">
       <div class="more-handle" aria-hidden="true"></div>
@@ -430,9 +427,6 @@
       <button type="button" id="pm-mic-btn" class="icon-btn composer-icon" title="Voice note" aria-label="Record voice note">🎤</button>
       <input id="pm-input" type="text" placeholder="Type a message…" aria-label="Type a message" maxlength="500">
       <button id="pm-send-btn" class="send-btn" aria-label="Send message">➤</button>
-      <input id="pm-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose photo">
-      <input id="pm-video-input" type="file" accept="video/*" class="hidden" aria-label="Choose short video">
-      <input id="pm-video-record-input" type="file" accept="video/*" capture="environment" class="hidden" aria-label="Record short video">
     </div>
     <div id="pm-more-sheet" class="chat-more-sheet hidden">
       <button type="button" id="pm-more-friend-btn">🤝 Add Friend</button>
@@ -472,15 +466,15 @@
       </div>
       <label class="field-label">Photos</label>
       <div class="photo-edit-row">
-        <button type="button" id="cover-photo-btn" class="btn-soft">📷 Cover photo</button>
-        <button type="button" id="avatar-photo-btn" class="btn-soft">📷 Profile photo</button>
+        <label class="btn-soft photo-pick-label" for="cover-photo-input">📷 Cover photo</label>
+        <label class="btn-soft photo-pick-label" for="avatar-photo-input">📷 Profile photo</label>
       </div>
       <div class="photo-edit-row">
         <button type="button" id="cover-remove-btn" class="btn-soft photo-remove hidden">🗑️ Remove cover</button>
         <button type="button" id="avatar-remove-btn" class="btn-soft photo-remove hidden">🗑️ Remove profile photo</button>
       </div>
-      <input id="cover-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose cover photo">
-      <input id="avatar-photo-input" type="file" accept="image/*" class="hidden" aria-label="Choose profile photo">
+      <input id="cover-photo-input" type="file" accept="image/*,.heic,.heif" class="profile-file-input" aria-label="Choose cover photo">
+      <input id="avatar-photo-input" type="file" accept="image/*,.heic,.heif" class="profile-file-input" aria-label="Choose profile photo">
       <label class="field-label" for="profile-status">Status</label>
       <input id="profile-status" class="field" type="text" maxlength="60" placeholder="Your status… e.g. 🎮 Playing LowCard">
       <label class="field-label">Avatar</label>
@@ -1051,7 +1045,7 @@
       </div>
       <button type="button" id="settings-password-btn" class="settings-row settings-btn"><span>🔑 Change password<small>Email reset link</small></span><span class="menu-chevron">›</span></button>
       <button type="button" id="settings-mpin-btn" class="settings-row settings-btn"><span>🔐 MPIN &amp; Security</span><span class="menu-chevron">›</span></button>
-      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.29v26s</small></span><span class="menu-chevron">›</span></button>
+      <button type="button" id="settings-about-btn" class="settings-row settings-btn"><span>ℹ️ About HeyChum<small>Version 2026.12.29v26u</small></span><span class="menu-chevron">›</span></button>
     </div>
     <h3 class="menu-section-title">RULES &amp; POLICIES</h3>
     <div class="settings-card">
@@ -2326,7 +2320,7 @@
     <div class="logo-badge small"><img class="brand-logo" src="icons/logo-mark.png" alt="" aria-hidden="true" width="96" height="96" decoding="async"> <span class="brand-wordmark" aria-label="HeyChum"><span class="brand-hey">Hey</span><span class="brand-script-c" aria-hidden="true">C</span><span class="brand-hum">hum</span></span></div>
     <h3 style="margin-top:16px">About HeyChum</h3>
     <p class="auth-sub">Chat, play and make friends — chatrooms, games, gifts, levels and new friends.</p>
-    <p class="about-line">Version <b>2026.12.29v26s</b></p>
+    <p class="about-line">Version <b>2026.12.29v26u</b></p>
     <p class="about-line">Founded by <b>👑 chum</b></p>
     <p class="about-line"><a href="terms.html#community-rules" target="_blank" rel="noopener">Rules</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="mailto:support@halojuwa.com">Support</a></p>
     <p class="about-line muted">© 2026 HeyChum</p>
@@ -2466,6 +2460,23 @@
 <div id="contest-popup" class="modal hidden" role="dialog" aria-label="New contest">
   <div class="modal-card contest-popup-card"><div class="contest-popup-icon">🏆</div><h3>🎉 New HeyChum contest!</h3><p id="contest-popup-body"></p><div class="contest-popup-actions"><button type="button" id="contest-popup-open" class="btn-primary">View contest</button><button type="button" id="contest-popup-close" class="btn-soft">Later</button></div></div>
 </div>
+  <div id="photo-crop-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="photo-crop-title">
+    <div class="modal-card photo-crop-card">
+      <h2 id="photo-crop-title">📷 Fit photo</h2>
+      <p class="photo-crop-help">Drag the photo to move it. Pinch or use Zoom. <b>Fill</b> covers the whole shape, <b>Fit whole</b> shows the full photo.</p>
+      <canvas id="photo-crop-canvas" class="photo-crop-canvas avatar" width="640" height="640" aria-label="Photo position preview"></canvas>
+      <div class="photo-crop-modes">
+        <button type="button" data-crop-mode="fill" class="active">Fill</button>
+        <button type="button" data-crop-mode="fit">Fit whole photo</button>
+        <button type="button" id="photo-crop-reset">Center</button>
+      </div>
+      <label class="photo-crop-zoom-row">Zoom <input id="photo-crop-zoom" type="range" min="100" max="300" value="100" aria-label="Photo zoom"></label>
+      <div class="photo-crop-actions">
+        <button type="button" id="photo-crop-cancel" class="btn-soft">Cancel</button>
+        <button type="button" id="photo-crop-save" class="btn-primary">Use this photo ✓</button>
+      </div>
+    </div>
+  </div>
   <div id="chat-photo-lightbox" class="chat-photo-lightbox hidden" role="dialog" aria-label="Photo"><button type="button" id="chat-photo-close" aria-label="Close photo">✕</button><img id="chat-photo-full" alt="Chat photo"></div>
 </body>
 </html>
