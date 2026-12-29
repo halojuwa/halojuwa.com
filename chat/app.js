@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26r";
+const HC_VERSION = "v26s";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -392,7 +392,7 @@ function bubbleOrnamentsHTML(style) {
         `<span class="vip-bubble-shine" aria-hidden="true"></span>` +
         `<span class="vip-bubble-gems" aria-hidden="true">◆ ◆ ◆</span>` : "");
 }
-/* v26r owner rule: bubbles show ONLY when joining/leaving a
+/* v26s owner rule: bubbles show ONLY when joining/leaving a
    room, never on normal chat messages. Store/VIP preview the
    joined + left pair. */
 function bubbleExitSampleHTML(bubble, user) {
@@ -18510,8 +18510,8 @@ function renderRoomEntryBubble(u) {
       avatarHTML(u, "entry-avatar") +
       `<span class="entry-text bubble-style-vip-${vip.tier}" data-vip-sound="${vip.tier}" title="Tap: VIP sound">` +
       bubbleOrnamentsHTML("vip-" + vip.tier) +
-      `${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
-      `[${Number(u.level) || 1}] joined the room 🪔</span>`;
+      `<span class="vip-grand-text">${vip.icon} ${vip.entrance || "VIP entrance"} · Star ${vip.label} ${vipNameHTML(u.username, u)} ` +
+      `[${Number(u.level) || 1}] joined the room 🪔</span></span>`;
   } else {
     div.className = "system-msg entry-bubble-wrap";
     div.innerHTML = entryBubbleHTML(u, bubble);
