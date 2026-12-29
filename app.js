@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v26a";
+const HC_VERSION = "v26i";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -158,7 +158,8 @@ const GAME_ROOMS = [
   { id: "game-crown",          name: "Official Chum Crown Clash",    icon: "👑", color: "#713f12", kind: "game", game: "crown",      official: true, desc: "👑 Official · Chum Crown Clash only · solo vs bots or team battle" }
 ];
 const SOLO_GAME_KEYS = ["dice", "cricket", "lucky", "slot"];
-const ROOMS = [...GAME_ROOMS, ...COUNTRY_ROOMS];
+const VIP_COURT_ROOM = { id: "vip-court", name: "Lantern Court", icon: "👑", color: "#713f12", kind: "vip", official: true, desc: "👑 VIP only · Lantern Court lounge" };
+const ROOMS = [...GAME_ROOMS, VIP_COURT_ROOM, ...COUNTRY_ROOMS];
 // Owner/Staff/Admin game switches for country rooms, live from
 // roomSettings/{roomId}/games (no entry = games off).
 let roomSettings = {};    // roomId -> { games: {key: bool} }
@@ -169,7 +170,7 @@ let roomSettings = {};    // roomId -> { games: {key: bool} }
 function roomGames(room) {
   if (!room) return [];
   if (room.kind === "game" && room.game) return [room.game];
-  if (room.kind === "country") {
+  if (room.kind === "country" || room.kind === "vip") {
     const g = roomSettings[room.id] && roomSettings[room.id].games;
     return (g && typeof g === "object")
       ? ALL_GAME_KEYS.filter(k => g[k]) : [];
@@ -365,7 +366,7 @@ const DEFAULT_BUBBLES = [
   { id: "bubble-vip-gold", name: "VIP Sun Crown", icon: "☀️", style: "vip-gold", price: 0, vipTier: "gold", category: "VIP" },
   { id: "bubble-vip-diamond", name: "VIP Ice Crystal", icon: "💎", style: "vip-diamond", price: 0, vipTier: "diamond", category: "VIP" }
 ];
-/* v26a movable royal bubbles: side ornaments move in room
+/* v26b movable royal bubbles: side ornaments move in room
    entry, chat and Store. Lion gets a roar burst + tap sound. */
 const BUBBLE_ORNAMENTS = {
   imperial:["🌿","👑"], lion:["🦁","🦁"], emerald:["🌿","💚"],
@@ -948,8 +949,8 @@ const COIN_CONTROL_DEFAULTS = {
   multiAccountIpCheck: false, multiAccountWarnIp: true,
   multiAccountBlockIpSignup: false, maxAccountsPerIp: 1,
   vipSilverPrice: 100000, vipGoldPrice: 300000,
-  vipDiamondPrice: 800000, vipSilverDaily: 5000,
-  vipGoldDaily: 15000, vipDiamondDaily: 40000,
+  vipDiamondPrice: 800000, vipSilverDaily: 10000,
+  vipGoldDaily: 10000, vipDiamondDaily: 15000,
   luckyDrawHouseFeePercent: 5, redEnvelopeHouseFeePercent: 2,
   luckyMaxActiveDraws: 10
 };
@@ -1277,13 +1278,13 @@ function sellerLimitMessage(check) {
    upgrade/renew never loses paid days (no prorate refund). */
 const VIP_TIERS = {
   silver: { key: "silver", rank: 1, icon: "🌙", label: "Silver", look: "Moon Platinum", entrance: "Moon entrance",
-    days: 7, priceKey: "vipSilverPrice", dailyKey: "vipSilverDaily",
+    days: 30, usd: 5, welcome: 50000, dailyCoins: 5000, discount: 10, roomLimit: 8, priceKey: "vipSilverPrice", dailyKey: "vipSilverDaily",
     frameId: "frame-vip-silver", bubbleId: "bubble-vip-silver" },
   gold: { key: "gold", rank: 2, icon: "☀️", label: "Gold", look: "Sun Crown", entrance: "Sun entrance",
-    days: 30, priceKey: "vipGoldPrice", dailyKey: "vipGoldDaily",
+    days: 30, usd: 10, welcome: 150000, dailyCoins: 10000, discount: 15, roomLimit: 12, priceKey: "vipGoldPrice", dailyKey: "vipGoldDaily",
     frameId: "frame-vip-gold", bubbleId: "bubble-vip-gold" },
   diamond: { key: "diamond", rank: 3, icon: "💎", label: "Diamond", look: "Ice Crystal", entrance: "Crystal entrance",
-    days: 30, priceKey: "vipDiamondPrice",
+    days: 30, usd: 15, welcome: 225000, dailyCoins: 15000, discount: 20, roomLimit: 20, priceKey: "vipDiamondPrice",
     dailyKey: "vipDiamondDaily", frameId: "frame-vip-diamond",
     bubbleId: "bubble-vip-diamond" }
 };
@@ -1315,7 +1316,25 @@ const vipPriceOf = (tierKey, settings) => {
 };
 const vipDailyOf = (tierKey, settings) => {
   const tier = VIP_TIERS[tierKey];
-  return tier ? normalizeCoinControl(settings)[tier.dailyKey] : 0;
+  // v26e all-30-days balanced VIP: daily coins are fixed per tier so the
+  // advertised total is true and old stored Coin Control
+  // values (25k/50k) cannot quietly unbalance the price.
+  // Silver 200k/$5, Gold 450k/$10, Diamond 675k/$15 max.
+  return tier ? tier.dailyCoins || 0 : 0;
+};
+const vipMaxCoinsOf = (tierKey) => {
+  const tier = VIP_TIERS[tierKey];
+  return tier ? tier.welcome + tier.dailyCoins * tier.days : 0;
+};
+const vipStoreDiscount = (user, atTs) => {
+  const vip = vipOf(user, atTs); return vip ? vip.discount || 0 : 0;
+};
+const vipStorePrice = (price, user, atTs) => Math.max(0,
+  Math.floor((Number(price) || 0) *
+    (100 - vipStoreDiscount(user, atTs)) / 100));
+const vipRoomLimit = (user, atTs) => {
+  const vip = vipOf(user, atTs);
+  return vip ? Math.max(5, vip.roomLimit || 5) : 5;
 };
 function vipPurchasePlan(user, tierKey, settings, atTs) {
   const tier = VIP_TIERS[tierKey];
@@ -1972,7 +1991,9 @@ function normalizeSellerProfile(raw) {
     .filter((m, i, a) => m && a.indexOf(m) === i).slice(0, 8);
   return { paymentMethods: methods,
     promoText: String(src.promoText || "").trim().slice(0, 120),
-    promoBonusPercent: Math.min(100, Math.max(0,
+    // v26f: cap promo bonus at 10% — a 100% bonus would halve
+    // the official coin value and crash the seller market.
+    promoBonusPercent: Math.min(10, Math.max(0,
       Math.floor(Number(src.promoBonusPercent) || 0))),
     openForOrders: src.openForOrders !== false,
     updatedAt: Number(src.updatedAt) || 0 };
@@ -3508,43 +3529,25 @@ const ROLE_INFO = {
 const roleRank = (role) => (ROLE_INFO[role] ? ROLE_INFO[role].rank : 0);
 const roleName = (role) => ROLE_INFO[role]
   ? ROLE_INFO[role].icon + " " + ROLE_INFO[role].label : "no role";
-/* Wholesale price chain (credits per 1 NPR). Private business
-   rates — NOT shown in panels/public text; only used for each
-   seller's own calculator hints in their Merchant Panel forms.
-   Owner → HMT 500 · HMT → Mentor 350 · Mentor → Merchant 200 ·
-   Merchant → User (retail) 150. Profit = difference per level.
-   BUY rate = rate a role buys coins from its upline;
-   SELL rate = rate a role sells downline / to users. */
-const WHOLESALE_BUY_RATES = { head_mentor: 500, mentor: 350, merchant: 200 };
-const WHOLESALE_SELL_RATES = { head_mentor: 350, mentor: 200, merchant: 150 };
-const buyRateForRole = (role) => WHOLESALE_BUY_RATES[role] || 0;
-const sellRateForRole = (role) => WHOLESALE_SELL_RATES[role] || 0;
-/* Role payment model: the applicant pays CASH to their upline
-   OUTSIDE the app (bank/payment), and on approval credits
-   is deducted FROM THE APPROVER and given to the applicant's
-   credits (single coin balance). The
-   applicant needs NO credit balance. Entry: normal user →
-   🏪 Merchant directly, or normal user → 🧭 Mentor directly
-   through a Head Mentor; then Merchant → Mentor and
-   Mentor → 🎓 Head Mentor/HMT is contact-only (no in-app apply).
-   Applicant-facing UI shows
-   the CREDIT amount only — never the NPR cash amount.
-   Approver source: Owner deducts personal credits; Mentor/HMT
-   approvers deduct their own credits. Owner direct-assign
-   stays free (no coins given). */
-const ROLE_CASH_NPR = {
-  merchant: 2500, mentor: 20000, head_mentor: 100000
+/* Role payment model: applicant pays cash to upline OUTSIDE
+   the app; on approval package coins are deducted FROM THE
+   APPROVER into the applicant balance. Applicant needs no
+   balance. HMT is contact-only. Owner direct-assign is free.
+   Cash prices and coin rates are private, shared outside the
+   app with Mentor/HMT only (owner 2026-12-29) — deliberately
+   NOT stored or displayed anywhere in the app. */
+const ROLE_PACKAGE_COINS = {
+  merchant: 480000, mentor: 7200000, head_mentor: 64000000
 };
-// Coins granted per role = cash × that role's buy rate.
-const roleEntryCoins = (role) =>
-  (ROLE_CASH_NPR[role] || 0) * buyRateForRole(role);
+const roleEntryCoins = (role) => ROLE_PACKAGE_COINS[role] || 0;
 const fmtCredits = (n) => (Number(n) || 0).toLocaleString("en-US");
-// Credit amount IS shown to applicants (Become page,
-// promotion blocks, pending status, apply buttons, congrats).
-// The NPR cash amount is never shown in applicant-facing UI.
-const roleCoinsLabel = (role) => ROLE_CASH_NPR[role]
+// Package coin amount is shown to applicants; cash/rate never.
+const roleCoinsLabel = (role) => ROLE_PACKAGE_COINS[role]
   ? "🪙 " + fmtCredits(roleEntryCoins(role)) + " credits"
   : "";
+const fmtCoinsShort = (n) => n >= 1000000
+  ? (n / 1000000).toFixed(n % 1000000 ? 1 : 0) + "M"
+  : Math.round(n / 1000) + "k";
 // Who may approve each role application (whoever approves pays
 // the coins). Founder (Owner) may approve any level.
 const ROLE_APPROVER_ROLES = {
@@ -3699,7 +3702,7 @@ async function claimStatus(path, fromStatus, toStatus) {
 const claimPendingStatus = (path, toStatus) =>
   claimStatus(path, "pending", toStatus);
 const applicationTypeRole = (app) =>
-  app && ROLE_CASH_NPR[app.type] != null ? app.type : "merchant";
+  app && ROLE_PACKAGE_COINS[app.type] != null ? app.type : "merchant";
 const nextPromotionRole = () => !me ? null
   : !me.role ? "merchant"
   : me.role === "merchant" ? "mentor"
@@ -11362,6 +11365,8 @@ function renderMenuUser() {
     streakLabel.textContent = n > 0 ? "Day " + n + " 🔥" : "Daily login bonus";
   }
   renderMenuRewardsSub();
+  const vipSub = $("menu-vip-sub");
+  if (vipSub) { const mv = vipOf(me); vipSub.textContent = mv ? mv.icon + " Star " + mv.label + " · " + mv.daysLeft + "d left" : "VIP rewards · services"; }
   renderStatusPills();
   loadContestBanner();
   ensureAdBannerListener(); paintAdBanner();
@@ -11488,6 +11493,8 @@ function menuAction(action) {
     if (action === "rewards") rewardsReturnView = "menu";
     if (action === "settings") settingsReturnView = "menu";
     scrollViewTop();
+  } else if (action === "vip") {
+    openVip("menu");
   } else if (action === "streak") {
     openStreakSheet(me, true);
   } else if (action === "spin") {
@@ -14083,10 +14090,10 @@ function announcementCardHTML(n) {
 }
 
 /* ---------------- ⭐ HeyChum Star VIP ----------------
-   v26a owner rule: VIP is NOT bought with coins. To become
+   v26b owner rule: VIP is NOT bought with coins. To become
    VIP, contact Owner or Staff; Owner grants it. VIP frames
    and VIP bubbles are FREE only while VIP is active and can
-   never be bought with coins. Silver 7d, Gold/Diamond 30d. */
+   never be bought with coins. All tiers 30 days. */
 let vipBusy = false;
 function openVip(returnView) {
   if (returnView) vipReturnView = returnView;
@@ -14104,7 +14111,11 @@ function vipBenefitsHTML() {
     ["⭐", "Star VIP badge + prayer-flag name", "Gradient name you can turn on/off"],
     ["🖼️", "FREE VIP frame + movable VIP bubble", "VIP users only · never sold for coins"],
     ["🚩", "Grand prayer-flag entrance", "Or enter rooms quietly — your choice"],
-    ["🪙", "Daily VIP coins", "Claim once every Nepal day"],
+    ["🎁", "Instant Lantern Chest", "Silver 50,000 · Gold 150,000 · Diamond 225,000 coins on grant"],
+    ["🪙", "Daily VIP coins", "Silver 5,000 · Gold 10,000 · Diamond 15,000 every Nepal day"],
+    ["🏮", "Lantern Court VIP room", "VIP-only lounge room — normal users cannot enter"],
+    ["🏷️", "Store discount", "Silver 10% · Gold 15% · Diamond 20% off frames, bubbles & emoji packs"],
+    ["🏠", "More personal rooms", "Silver 8 · Gold 12 · Diamond 20 rooms (normal 5)"],
     ["🚀", "Feed Star Boost", "VIP posts are shown to every user, with a boost badge"],
     ["💸", "2× seller transfer limits", "Daily/monthly/per-transfer seller limits double"],
     ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"],
@@ -14128,7 +14139,7 @@ function renderVip() {
     const bubble = bubbleById(tier.bubbleId);
     return `<article class="vip-tier vip-tier-${key}${current ? " current" : ""}">
       <div class="vip-tier-head"><span class="vip-tier-icon">${tier.icon}</span>
-        <span><b>Star ${tier.label}</b><small>${tier.days} days · 🪙 ${fmtCredits(daily)} daily coins</small></span>
+        <span><b>Star ${tier.label}</b><small>US$${tier.usd} · ${tier.days} days · 🎁 ${fmtCredits(tier.welcome)} chest · 🪙 ${fmtCredits(daily)}/day · up to ${fmtCredits(vipMaxCoinsOf(key))} coins total</small></span>
         ${current ? `<span class="vip-current-pill">ACTIVE</span>` : ""}</div>
       <div class="vip-tier-preview">${avatarHTML({ ...me, uid: myUid, online: undefined,
         equippedFrame: tier.frameId, vip: { tier: key,
@@ -14153,7 +14164,7 @@ function renderVip() {
       <div class="vip-flags" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <div class="vip-hero-star">⭐</div>
       <h2>HeyChum Star VIP</h2>
-      <p>VIP is not bought with coins. Contact Owner or Staff to become VIP.</p>
+      <p>All 30 days · Silver US$5 · Gold US$10 · Diamond US$15. Pay outside the app — never with coins.</p>
       <div class="vip-balance">🖼️💬 VIP frame + bubble FREE with VIP</div>
     </div>
     ${vip ? `<div class="vip-status-card">
@@ -14175,11 +14186,24 @@ function renderVip() {
       <p class="auth-sub">Quiet entry hides your entry announcement. Grand entrance shows when quiet is off.</p>
     </div>` : `<div class="vip-status-card"><b>Not VIP yet</b>
       <span>Tap Contact Owner / Staff below. VIP cannot be bought with coins.</span></div>`}
+    <h3 class="section-title">👑 VIP Lounge — rewards &amp; services</h3>
+    <div class="vip-lounge-grid">
+      <div class="vip-lounge-card"><span>🪙</span><b>Daily coin reward</b><small>${vip ? fmtCredits(vipDailyOf(vip.tier, coinControl)) + " coins every Nepal day · up to " + fmtCredits(vipDailyOf(vip.tier, coinControl) * vip.daysLeft) + " more this VIP" : "Silver 5,000 · Gold 10,000 · Diamond 15,000 daily"}</small></div>
+      <button type="button" class="vip-lounge-card" data-vip-service="equip" ${vip ? "" : "disabled"}><span>🖼️</span><b>Free frame + bubble</b><small>${vip ? "Tap to equip your movable VIP look" : "Unlocks free with VIP"}</small></button>
+      <button type="button" class="vip-lounge-card" data-vip-service="support"><span>🎧</span><b>VIP priority support</b><small>Message Owner / Staff first</small></button>
+      <button type="button" class="vip-lounge-card" data-vip-service="post" ${vip ? "" : "disabled"}><span>🚀</span><b>Feed Star Boost</b><small>${vip ? "Tap to post — shown to everyone" : "VIP posts reach everyone"}</small></button>
+      <div class="vip-lounge-card"><span>🛡️</span><b>Room protection</b><small>Room owner/mod cannot kick or mute VIP</small></div>
+      <div class="vip-lounge-card"><span>💸</span><b>2× seller limits</b><small>Transfer limits double while VIP</small></div>
+      <button type="button" class="vip-lounge-card" data-vip-service="court" ${vip ? "" : "disabled"}><span>🏮</span><b>Lantern Court</b><small>${vip ? "Tap to enter the VIP-only room" : "VIP-only lounge room"}</small></button>
+      <div class="vip-lounge-card"><span>🏷️</span><b>Store discount</b><small>${vip ? vip.discount + "% off frames, bubbles & emoji" : "Silver 10% · Gold 15% · Diamond 20%"}</small></div>
+      <div class="vip-lounge-card"><span>🏠</span><b>More rooms</b><small>${vip ? "You can own " + vip.roomLimit + " personal rooms" : "Silver 8 · Gold 12 · Diamond 20 rooms"}</small></div>
+    </div>
+    <div class="vip-how-card"><b>How to become VIP</b><span>1️⃣ Contact Owner / Staff &nbsp; 2️⃣ Pay outside the app &nbsp; 3️⃣ Owner / Staff confirms payment &nbsp; 4️⃣ VIP starts 🎉</span><small>VIP is never bought with coins. Only Owner / Staff can make a user VIP, after confirming outside payment.</small></div>
     <div id="vip-contact-list" class="vip-contact-list" aria-live="polite"></div>
     <div class="vip-tier-list">${["silver", "gold", "diamond"].map(tierCard).join("")}</div>
     <h3 class="section-title">What Star VIP gets</h3>
     ${vipBenefitsHTML()}
-    <p class="auth-sub vip-fine">Owner grants VIP after you contact Owner or Staff. Renew/upgrade is also by contact, never by coins. VIP frame/bubble are free while VIP is active and stop showing after expiry. Daily coins reset at 00:00 Nepal time.</p>`;
+    <p class="auth-sub vip-fine">Only Owner / Staff can make you VIP, after confirming payment outside the app. Renew/upgrade is also by contact, never by coins. VIP frame/bubble are free while VIP is active and stop showing after expiry. Daily coins reset at 00:00 Nepal time.</p>`;
   body.querySelectorAll("[data-vip-contact]").forEach(btn =>
     btn.addEventListener("click", () =>
       contactVipTeam(btn.dataset.vipContact)));
@@ -14188,7 +14212,25 @@ function renderVip() {
   body.querySelectorAll("[data-vip-pref]").forEach(box =>
     box.addEventListener("change", () =>
       setVipPref(box.dataset.vipPref, box.checked)));
+  body.querySelectorAll("[data-vip-service]").forEach(btn =>
+    btn.addEventListener("click", () => vipService(btn.dataset.vipService)));
   bindLionRoar(body);
+}
+async function vipService(kind) {
+  const vip = vipOf(me);
+  if (kind === "support") return contactVipTeam(vip ? vip.tier : "gold");
+  if (!vip) return toast("⭐ Star VIP needed");
+  if (kind === "post") { showView("feed"); scrollViewTop(); return; }
+  if (kind === "court") return openRoom(VIP_COURT_ROOM);
+  if (kind === "equip") {
+    const tier = VIP_TIERS[vip.tier];
+    const ok = await db.ref("users/" + myUid).update({
+      equippedFrame: tier.frameId, equippedBubble: tier.bubbleId })
+      .then(() => true).catch(() => false);
+    if (!ok) return toast("⭐ Could not equip VIP look. Try again.");
+    me.equippedFrame = tier.frameId; me.equippedBubble = tier.bubbleId;
+    renderMe(); toast("⭐ VIP frame + movable bubble equipped");
+  }
 }
 let vipContactTier = "";
 async function contactVipTeam(tierKey) {
@@ -14196,7 +14238,7 @@ async function contactVipTeam(tierKey) {
   const box = $("vip-contact-list");
   if (!tier || !box || !me) return;
   if (me.role === "founder" || me.role === "staff")
-    return toast("👑 You are Owner/Staff team. Owner grants VIP in Edit user.");
+    return toast("👑 You are Owner/Staff team. Grant VIP in Edit user after confirming outside payment.");
   vipContactTier = tierKey;
   box.innerHTML = `<div class="vip-contact-card"><b>⭐ Contact for Star ${tier.label} VIP</b><span>Loading Owner / Staff…</span></div>`;
   box.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -14230,7 +14272,7 @@ async function contactVipTeam(tierKey) {
       const input = $("pm-input");
       if (input && !input.value)
         input.value = "Hello, I want Star " + tier.label +
-          " VIP (" + tier.days + " days). Please help me become VIP. Thank you.";
+          " VIP (US$" + tier.usd + ", " + tier.days + " days). Please tell me how to pay outside the app. Thank you.";
       if (input) input.focus();
     }));
 }
@@ -17183,7 +17225,7 @@ function allRooms() {
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const userRooms = customs.filter(r => !r.official)
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return [...GAME_ROOMS, ...COUNTRY_ROOMS, ...official, ...userRooms];
+  return [...GAME_ROOMS, VIP_COURT_ROOM, ...COUNTRY_ROOMS, ...official, ...userRooms];
 }
 function allRoomIds() {
   return [...ROOMS.map(r => r.id), ...Object.keys(customRooms)];
@@ -17339,7 +17381,7 @@ function renderRoomList() {
       ["favorites", "⭐ My Favorites",
         rooms.filter(r => r.kind !== "game" && isFavRoom(r.id)),
         "No favorites yet — tap ☆ on any room to add it here for quick entry ⭐", true],
-      ["country", "🌍 Country Rooms", COUNTRY_ROOMS, "", false],
+      ["country", "🌍 Country Rooms", [VIP_COURT_ROOM, ...COUNTRY_ROOMS], "", false],
       ["official", "👑 Official Rooms",
         customs.filter(r => r.official).sort(byNewest), "", false],
       ["personal", "🏠 My Personal Rooms",
@@ -17622,8 +17664,9 @@ async function createRoom() {
     if (!isFounder()) {
       const snap = await db.ref("customRooms").once("value");
       const existing = snap.exists() ? snap.val() : {};
-      if (myRoomCount(existing) >= MAX_USER_ROOMS)
-        return createRoomError("You already have 5 rooms (maximum). Contact Staff or Owner if you need a room removed.");
+      const roomLimit = vipRoomLimit(me);
+      if (myRoomCount(existing) >= roomLimit)
+        return createRoomError("You already have " + roomLimit + " rooms (maximum). VIP gets more rooms.");
     }
     const roomId = slugifyRoomName(name) + "-" +
       Math.random().toString(36).slice(2, 8);
@@ -18075,6 +18118,11 @@ async function setRoomEntryText(kind) {
 
 async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
+  if (room.kind === "vip" && !vipOf(me) &&
+      !["founder","staff","admin"].includes(me.role)) {
+    toast("👑 Lantern Court is VIP only — Silver $5 · Gold $10 · Diamond $15");
+    openVip("rooms"); return;
+  }
   watchRoomCount(room.id);
   const existing = findChatTab(chatTabKeyOf("room", room.id));
   if (existing) {
@@ -22365,7 +22413,7 @@ function storeFrameCardHTML(f) {
   if (own && own.expired) {
     priceLine = "Expired";
     btn = saleOpen
-      ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)} · Buy again</button>`
+      ? `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(vipStorePrice(f.price, me))} · Buy again</button>`
       : `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else if (equipped) {
     priceLine = f.vipTier ? "⭐ FREE with VIP · until " + fmtDate(own.expiresAt)
@@ -22378,12 +22426,12 @@ function storeFrameCardHTML(f) {
       : "Owned · until " + fmtDate(own.expiresAt);
     btn = `<button type="button" class="store-send-btn" data-frame-equip="${esc(f.id)}">Equip</button>`;
   } else if (!saleOpen) {
-    priceLine = "🪙 " + fmtShortCredits(f.price) + " · " + (f.days || 30) + " days";
+    priceLine = "🪙 " + fmtShortCredits(vipStorePrice(f.price, me)) + " · " + (f.days || 30) + " days";
     btn = `<button type="button" class="store-send-btn" disabled>Season ended</button>`;
   } else {
-    priceLine = "🪙 " + fmtShortCredits(f.price) + " · " +
+    priceLine = "🪙 " + fmtShortCredits(vipStorePrice(f.price, me)) + " · " +
       (f.seasonal ? (f.days || 30) + " days" : "Forever");
-    btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(f.price)}</button>`;
+    btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}">🪙 ${fmtShortCredits(vipStorePrice(f.price, me))}</button>`;
   }
   return `<div class="store-card frame-card">
       <div class="store-frame-stage">
@@ -22417,13 +22465,13 @@ function storeBubbleCardHTML(b) {
     ? `<button type="button" class="store-send-btn equipped" data-bubble-equip="${esc(b.id)}">✓ Wearing · Take off</button>`
     : owned
       ? `<button type="button" class="store-send-btn" data-bubble-equip="${esc(b.id)}">Equip</button>`
-      : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(b.price)}</button>`;
+      : `<button type="button" class="store-send-btn" data-bubble-buy="${esc(b.id)}">🪙 ${fmtShortCredits(vipStorePrice(b.price, me))}</button>`;
   return `<div class="store-bubble-card">
       <div class="store-bubble-stage">${entryBubbleHTML(storePreviewUser(), b)}${bubbleChatSampleHTML(b)}</div>
       <div class="store-card-name">${esc(b.name)}</div>
       <div class="store-card-sub">${b.vipTier && owned ? "⭐ FREE with VIP · while active"
         : owned ? "Owned · Forever"
-        : "🪙 " + fmtShortCredits(b.price) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Entry + chat</div>
+        : "🪙 " + fmtShortCredits(vipStorePrice(b.price, me)) + " · Forever"}${b.category ? " · " + esc(b.category) : ""} · Entry + chat</div>
       ${btn}
       ${b.vipTier ? "" : storeRemoveBtnHTML("bubble", b.id)}
     </div>`;
@@ -22435,12 +22483,12 @@ function storeEmojiPackCardHTML(pack) {
       <div class="store-emoji-head"><span class="store-emoji-icon">${esc(pack.icon)}</span>
         <span><b>${esc(pack.name)}</b>
         <small>${owned ? "✓ Unlocked · in your emoji picker"
-          : "🪙 " + fmtShortCredits(pack.price) + " · Forever"}</small></span></div>
+          : "🪙 " + fmtShortCredits(vipStorePrice(pack.price, me)) + " · Forever"}</small></span></div>
       <div class="store-emoji-preview">${pack.emojis.map(e =>
         `<span>${esc(e)}</span>`).join("")}</div>
       ${owned
         ? `<button type="button" class="store-send-btn equipped" disabled>✓ Unlocked</button>`
-        : `<button type="button" class="store-send-btn" data-pack-buy="${esc(pack.id)}">🪙 ${fmtShortCredits(pack.price)} · Unlock</button>`}
+        : `<button type="button" class="store-send-btn" data-pack-buy="${esc(pack.id)}">🪙 ${fmtShortCredits(vipStorePrice(pack.price, me))} · Unlock</button>`}
       ${storeRemoveBtnHTML("emojiPack", pack.id)}
     </div>`;
 }
@@ -22633,7 +22681,8 @@ async function buyFrameInner(frameId) {
   if (own && !own.expired) return toggleEquipFrame(frameId);
   if (!frameSaleOpen(frame))
     return toast("🎄 " + frame.name + " season ended. Come back next season!");
-  if ((me.credits || 0) < frame.price)
+  const framePrice = vipStorePrice(frame.price, me);
+  if ((me.credits || 0) < framePrice)
     return toast("Not enough coins for " + frame.name + " 🪙");
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedFrames/" + frameId;
@@ -22643,7 +22692,7 @@ async function buyFrameInner(frameId) {
     return toast("🖼️ Purchase already in progress — try again in a minute.");
   const cycle = claim.prev && Number(claim.prev.expiresAt)
     ? Number(claim.prev.expiresAt) : "once";
-  if (!await debitStorePrice(frame.price, "frame_buy",
+  if (!await debitStorePrice(framePrice, "frame_buy",
       "🖼️ Frame: " + frame.name,
       "store_frame_" + buyerUid + "_" + frameId + "_" + cycle, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
@@ -22661,7 +22710,7 @@ async function buyFrameInner(frameId) {
   });
   if (!ownOk)
     return toast("🖼️ Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
-  await applyStoreToHouseBank(frame.price, "Frame: " + frame.name,
+  await applyStoreToHouseBank(framePrice, "Frame: " + frame.name,
     "store_income_frame_" + buyerUid + "_" + frameId + "_" +
     (record && record.boughtAt ? record.boughtAt : "once"));
   if (buyerUid !== myUid || !me) return; // paid buyer owns it; no UI leak
@@ -22700,7 +22749,8 @@ async function buyBubbleInner(bubbleId) {
     return openVip("store");
   if (bubbleOwned(bubble, me))
     return toggleEquipBubble(bubbleId);
-  if ((me.credits || 0) < bubble.price)
+  const bubblePrice = vipStorePrice(bubble.price, me);
+  if ((me.credits || 0) < bubblePrice)
     return toast("Not enough coins for " + bubble.name + " 🪙");
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedBubbles/" + bubbleId;
@@ -22708,7 +22758,7 @@ async function buyBubbleInner(bubbleId) {
   if (claim.state === "owned") return toggleEquipBubble(bubbleId);
   if (claim.state !== "claimed")
     return toast("💬 Purchase already in progress — try again in a minute.");
-  if (!await debitStorePrice(bubble.price, "bubble_buy",
+  if (!await debitStorePrice(bubblePrice, "bubble_buy",
       "💬 Bubble: " + bubble.name,
       "store_bubble_" + buyerUid + "_" + bubbleId, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
@@ -22722,7 +22772,7 @@ async function buyBubbleInner(bubbleId) {
   });
   if (!ownOk)
     return toast("💬 Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
-  await applyStoreToHouseBank(bubble.price, "Bubble: " + bubble.name,
+  await applyStoreToHouseBank(bubblePrice, "Bubble: " + bubble.name,
     "store_income_bubble_" + buyerUid + "_" + bubbleId);
   if (buyerUid !== myUid || !me) return; // paid buyer owns it; no UI leak
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
@@ -22754,7 +22804,8 @@ async function buyEmojiPackInner(packId) {
   const ownedRaw = me.ownedEmojiPacks && me.ownedEmojiPacks[packId];
   if (ownedRaw && !(typeof ownedRaw === "object" && ownedRaw.pending))
     return toast("😀 " + pack.name + " already unlocked.");
-  if ((me.credits || 0) < pack.price)
+  const packPrice = vipStorePrice(pack.price, me);
+  if ((me.credits || 0) < packPrice)
     return toast("Not enough coins for " + pack.name + " 🪙");
   const buyerUid = myUid;
   const claimPath = "users/" + buyerUid + "/ownedEmojiPacks/" + packId;
@@ -22763,7 +22814,7 @@ async function buyEmojiPackInner(packId) {
     return toast("😀 " + pack.name + " already unlocked.");
   if (claim.state !== "claimed")
     return toast("😀 Purchase already in progress — try again in a minute.");
-  if (!await debitStorePrice(pack.price, "emoji_pack_buy",
+  if (!await debitStorePrice(packPrice, "emoji_pack_buy",
       "😀 Emoji pack: " + pack.name,
       "store_pack_" + buyerUid + "_" + packId, buyerUid)) {
     await releaseStoreClaim(claimPath, claim);
@@ -22775,7 +22826,7 @@ async function buyEmojiPackInner(packId) {
     });
   if (!ownOk)
     return toast("😀 Coins paid — wait 2 minutes, then tap Buy again to finish unlocking.");
-  await applyStoreToHouseBank(pack.price, "Emoji pack: " + pack.name,
+  await applyStoreToHouseBank(packPrice, "Emoji pack: " + pack.name,
     "store_income_pack_" + buyerUid + "_" + packId);
   if (buyerUid !== myUid || !me) return;
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
@@ -30975,7 +31026,8 @@ function renderCoinBizDetailSheet(keepTools) {
 const COIN_CONTROL_FIELDS = Object.keys(COIN_CONTROL_DEFAULTS)
   .filter(k => k !== "luckyDrawHouseFeePercent" &&
     k !== "storeBurnPercent" &&
-    !["vipSilverPrice","vipGoldPrice","vipDiamondPrice"].includes(k));
+    !["vipSilverPrice","vipGoldPrice","vipDiamondPrice",
+      "vipSilverDaily","vipGoldDaily","vipDiamondDaily"].includes(k));
 const COIN_CONTROL_LABELS = {
   dailyCreationLimit: "Daily new coins Owner adds to users", spinMax: "Spin max",
   streak7: "Streak 7d", streak14: "Streak 14d", streak21: "Streak 21d",
@@ -31067,6 +31119,11 @@ async function saveCoinControl(resetDefaults) {
   raw.vipSilverPrice = coinControl.vipSilverPrice;
   raw.vipGoldPrice = coinControl.vipGoldPrice;
   raw.vipDiamondPrice = coinControl.vipDiamondPrice;
+  // v26e: VIP daily coins are fixed per tier (balanced price);
+  // preserve legacy stored values untouched on save.
+  raw.vipSilverDaily = coinControl.vipSilverDaily;
+  raw.vipGoldDaily = coinControl.vipGoldDaily;
+  raw.vipDiamondDaily = coinControl.vipDiamondDaily;
   raw.luckyDrawHouseFeePercent = coinControl.luckyDrawHouseFeePercent;
   raw.storeBurnPercent = 0; // removed: store spend -> House Bank
   const next = normalizeCoinControl(raw);
@@ -31143,11 +31200,7 @@ function renderOwnerRevenue() {
     coinBizCard("🪙 Coins sold / given", agg.coins, "", "circulation") +
     coinBizCard("📈 Profit estimate (NPR)", agg.profit,
       "cash − coin cost Rs " + fmtCredits(agg.cost), "alerts")
-      .replace("🪙", "Rs") +
-    coinBizCard("🧮 Avg rate", Math.round(agg.avgNprPer1000Coins),
-      "NPR per 1,000 coins · " +
-      (agg.coinsPerNpr ? Math.round(agg.coinsPerNpr) : 0) +
-      " coins/NPR", "circulation").replace("🪙", "Rs") +
+      .replace("🪙", "Rs") + +
     `</div>`;
   // Summary cards are display-only here; revenue stays in this section.
   $("owner-revenue-summary").querySelectorAll("[data-coinbiz-detail]")
@@ -31619,10 +31672,11 @@ function renderAdminSelected() {
     ? "VIP: " + targetVip.icon + " Star " + targetVip.label + " · " +
       targetVip.daysLeft + " day(s) left · until " + fmtDate(targetVip.expiresAt)
     : "VIP: none / expired";
-  ["admin-vip-tier", "admin-vip-grant-btn", "admin-vip-revoke-btn"]
-    .forEach(id => { if ($(id)) $(id).disabled = adminBusy || !isFounder(); });
+  ["admin-vip-tier", "admin-vip-grant-btn", "admin-vip-revoke-btn",
+   "admin-vip-payment-confirmed"]
+    .forEach(id => { if ($(id)) $(id).disabled = adminBusy || !canEditTarget(target); });
   if ($("admin-vip-revoke-btn"))
-    $("admin-vip-revoke-btn").disabled = adminBusy || !isFounder() || !targetVip;
+    $("admin-vip-revoke-btn").disabled = adminBusy || !canEditTarget(target) || !targetVip;
 }
 async function adminSaveSellerLimits(clearOverride) {
   if (!requireFounder() || adminBusy) return;
@@ -31847,14 +31901,14 @@ async function adminSetRole(role, btn) {
   if ((target.role || null) === role) return;
   if (!twoTapConfirm(btn, role
       ? "⚠️ Tap again: make " + target.username + " " + roleName(role) +
-        (ROLE_CASH_NPR[role] ? " (free direct assign)" : "")
+        (ROLE_PACKAGE_COINS[role] ? " (free direct assign)" : "")
       : "⚠️ Tap again: remove role from " + target.username)) return;
   toast("Processing…");
   setAdminBusy(true);
   adminError("");
   try {
     await setUserRole(target, role,
-      ROLE_CASH_NPR[role] ? "(direct assign by Owner, free)" : "");
+      ROLE_PACKAGE_COINS[role] ? "(direct assign by Owner, free)" : "");
     toast(role
       ? roleName(role) + ": " + target.username
       : "Role removed from " + target.username);
@@ -32026,13 +32080,16 @@ async function adminToggleVerified(btn) {
 }
 
 async function adminGrantVip() {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
+  if (!$("admin-vip-payment-confirmed")?.checked)
+    return adminError("Confirm payment received outside the app first.");
   const tierKey = $("admin-vip-tier").value;
   const tier = VIP_TIERS[tierKey];
   if (!tier) return adminError("Choose a VIP tier.");
-  if (!window.confirm("Grant Star " + tier.label + " VIP (" + tier.days +
+  if (!window.confirm("Payment outside the app confirmed? Grant Star " + tier.label + " VIP (" + tier.days +
       " days) to " + target.username + "?")) return;
   setAdminBusy(true); adminError("");
   try {
@@ -32046,7 +32103,9 @@ async function adminGrantVip() {
     const oldVip = cur.vip && typeof cur.vip === "object" ? cur.vip : {};
     const vip = { tier: plan.nextTier, expiresAt: plan.expiresAt,
       startedAt: oldVip.startedAt || ts, updatedAt: ts,
-      source: "owner", grantedBy: myUid,
+      source: isFounder() ? "owner" : "staff",
+      paymentConfirmedOutside: true, paymentConfirmedBy: myUid,
+      paymentConfirmedAt: ts, grantedBy: myUid,
       grantedByName: me ? me.username : "" };
     const updates = { vip,
       vipPrefs: { rainbowName: true, grandEntrance: true,
@@ -32058,6 +32117,11 @@ async function adminGrantVip() {
     if (!cur.equippedBubble || (bubble && bubble.vipTier))
       updates.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
     await db.ref("users/" + target.uid).update(updates);
+    // v26c instant Lantern Chest, once per confirmed grant.
+    await creditUserOnce(target.uid, tier.welcome, 0,
+      "vip_welcome_" + target.uid + "_" + ts,
+      { type: "vip_welcome", label: "🎁 Lantern Chest · Star " +
+        tier.label + " VIP" }).catch(() => false);
     if (adminUsers[target.uid]) adminUsers[target.uid].vip = vip;
     if (target.uid === myUid && me) { me.vip = vip; renderMe(); }
     await writeAdminLog("vip_grant", target, 0,
@@ -32065,9 +32129,11 @@ async function adminGrantVip() {
       "d until " + fmtDate(plan.expiresAt) +
       (plan.blockedLower ? " (higher tier kept)" : "")).catch(() => {});
     notifyUser(target.uid, "⭐", "Star VIP granted!",
-      "Owner gave you Star " + VIP_TIERS[plan.nextTier].label +
-      " VIP until " + fmtDate(plan.expiresAt) + ".",
+      editorActorLabel() + " confirmed your payment and gave you Star " + VIP_TIERS[plan.nextTier].label +
+      " VIP until " + fmtDate(plan.expiresAt) +
+      ". Lantern Chest +" + fmtCredits(tier.welcome) + " coins 🎁",
       "vip").catch(() => {});
+    if ($("admin-vip-payment-confirmed")) $("admin-vip-payment-confirmed").checked = false;
     toast("⭐ Star VIP granted to " + target.username);
     await loadAdminDataAfterAction();
   } catch (e) {
@@ -32075,8 +32141,9 @@ async function adminGrantVip() {
   } finally { setAdminBusy(false); }
 }
 async function adminRevokeVip(btn) {
-  if (!requireFounder() || adminBusy) return;
+  if (!requireUserEditor() || adminBusy) return;
   const target = adminTarget();
+  if (target && !requireUserEditor(target)) return;
   if (!target) return adminError("Select a user first.");
   if (!vipOf(target)) return adminError("That user has no active VIP.");
   if (!twoTapConfirm(btn, "⚠️ Tap again: revoke VIP from " + target.username))
@@ -32089,7 +32156,7 @@ async function adminRevokeVip(btn) {
     await writeAdminLog("vip_revoke", target, 0, "Star VIP revoked")
       .catch(() => {});
     notifyUser(target.uid, "⭐", "Star VIP ended",
-      "Owner revoked your Star VIP.", "vip").catch(() => {});
+      editorActorLabel() + " revoked your Star VIP.", "vip").catch(() => {});
     toast("⭐ VIP revoked from " + target.username);
     await loadAdminDataAfterAction();
   } catch (e) {
@@ -33073,8 +33140,8 @@ function renderMerchantPromotion(myApps) {
       "Staff or Owner.</b><br>Head Mentor (HMT) is the top seller " +
       "role and is given by direct contact only — there is no " +
       "apply button here. On approval you receive " +
-      roleCoinsLabel("head_mentor") + " in coins, supply Mentors " +
-      "and Merchants, guide your sellers, and earn profit at the " +
+      roleCoinsLabel("head_mentor") + " in coins, supply Mentors, " +
+      "guide your sellers, and earn profit at the " +
       "top level. HMT ID shows black in chatrooms.";
     form.classList.add("hidden");
     return;
@@ -33085,8 +33152,8 @@ function renderMerchantPromotion(myApps) {
       "in chatrooms. How it works: choose a Head Mentor below and " +
       "apply → they contact you → payment is arranged outside the " +
       "app → on approval you receive " + roleCoinsLabel("mentor") +
-      " from them, are tagged under them, sell credits to users " +
-      "and Merchants, guide your Merchants, and earn profit at " +
+      " from them, are tagged under them, sell coins to " +
+      "Merchants, guide your Merchants, and earn profit at " +
       "your level. No credit balance needed to apply.";
   }
   renderUplineChooser("merchant-promotion-uplines", type, pending,
@@ -33155,7 +33222,7 @@ function roleApplicationCardHTML(a, approveAttr, rejectAttr, sourceLabel, haveAm
       <div class="card-sub">Approve gives: <b>${roleCoinsLabel(type)}</b> deducted from ${sourceLabel} → applicant's coins (cash paid to you outside the app)${haveAmount != null ? " · you have 🪙 " + fmtCredits(haveAmount) : ""}${short ? " ⚠️ not enough — top up first, application stays pending" : ""}</div>
       ${a.message ? `<p class="report-message">${esc(a.message)}</p>` : ""}
       <div class="report-actions">
-        <button type="button" class="btn-soft" ${approveAttr}="${esc(a.id)}">✅ Approve — give 🪙 ${fmtCredits(amount)} coins &amp; make ${ROLE_INFO[type].label}</button>
+        <button type="button" class="btn-soft" ${approveAttr}="${esc(a.id)}">✅ Accept (−🪙 ${fmtCoinsShort(amount)})</button>
         <button type="button" class="btn-soft danger-soft" ${rejectAttr}="${esc(a.id)}">✕ Reject</button>
       </div>
     </div>`;
@@ -33191,6 +33258,16 @@ function renderMerchantRoleApplications() {
   const show = isMentor() || isHeadMentor();
   wrap.classList.toggle("hidden", !show);
   if (!show) return;
+  const costEl = $("merchant-role-apps-cost");
+  if (costEl) costEl.innerHTML = isHeadMentor()
+    ? "<span>🏪 Merchant accept <b>−🪙 " +
+      fmtCredits(roleEntryCoins("merchant")) + "</b></span>" +
+      "<span>🧭 Mentor accept <b>−🪙 " +
+      fmtCredits(roleEntryCoins("mentor")) + "</b></span>" +
+      "<small>coins from your balance to the applicant</small>"
+    : "<span>🏪 Merchant accept <b>−🪙 " +
+      fmtCredits(roleEntryCoins("merchant")) + "</b></span>" +
+      "<small>coins from your balance to the applicant</small>";
   list.innerHTML = merchantRoleApplications.length
     ? merchantRoleApplications.map(a =>
         roleApplicationCardHTML(a, "data-role-app-approve",
@@ -33470,7 +33547,7 @@ async function decideRoleApplicationCore(app, approve) {
           ? " Open ☰ Menu → Merchant Panel " +
             "and start selling coins to users."
           : type === "mentor"
-            ? " Open ☰ Menu → Merchant Panel to sell credits and " +
+            ? " Open ☰ Menu → Merchant Panel to sell coins and " +
               "supply your Merchants. Your ID is now red in chatrooms."
             : " You are now Head Mentor (HMT), top seller role. " +
               "Open ☰ Menu → Merchant Panel to sell and guide your " +
@@ -34113,12 +34190,9 @@ function renderStaffUsers() {
 /* ---------------- Merchant Panel (coin retail) ------------------
    Head Mentor, Mentor and Merchant are all sellers in a wholesale
    chain, COINS ONLY (no stock): selling and approving deduct the
-   seller's single credit balance. Rates are private (own
-   calculator hints only, never panel price text). Legacy
+   seller's single credit balance. Cash prices/rates are
+   private outside-app information, never shown in the app. Legacy
    merchantStock is merged into credits once (mergeStockIntoCoins). */
-const fmtNpr = (credits, rate) => rate
-  ? (Math.round((credits / rate) * 100) / 100).toLocaleString("en-US")
-  : "0";
 /* Merchant Panel tabs (coins only, no stock): 🪙 Coins
    (balance/calculator/sell/sales/history/MPIN) · 🎯 Renewal &
    Tags. Role applications + recent decisions stay above tabs. */
@@ -34134,86 +34208,37 @@ function showMerchantTab(tab) {
   if (merchantTab === "orders" && typeof renderMerchantOrders === "function")
     renderMerchantOrders();
 }
-/* Sell calculator: NPR <-> credits at the seller's own sell
-   rate (HMT 350 · MT 200 · M 150 credits per 1 NPR). Private
-   calc for the seller only. */
-const calcCreditsFromNpr = (npr, rate) =>
-  rate > 0 && Number(npr) > 0 ? Math.round(Number(npr) * rate) : 0;
-const calcNprFromCredits = (credits, rate) =>
-  rate > 0 && Number(credits) > 0
-    ? Math.round((Number(credits) / rate) * 100) / 100 : 0;
-function updateSellCalculatorResult() {
-  const el = $("merchant-calc-result");
-  if (!el || !me || !isSeller()) return;
-  const rate = sellRateForRole(me.role);
-  const credits = Math.floor(Number($("merchant-calc-credits").value)) || 0;
-  const npr = Number($("merchant-calc-npr").value) || 0;
-  el.textContent = rate
-    ? "🧮 Your rate: 1 NPR = " + rate + " credits" +
-      (credits > 0
-        ? " · 🪙 " + fmtCredits(credits) + " credits = Rs " +
-          calcNprFromCredits(credits, rate).toLocaleString("en-US")
-        : npr > 0
-          ? " · Rs " + npr.toLocaleString("en-US") + " = 🪙 " +
-            fmtCredits(calcCreditsFromNpr(npr, rate)) + " credits"
-          : " — type an amount above.")
-    : "";
-}
-function syncSellCalculator(from) {
-  if (!me || !isSeller()) return;
-  const rate = sellRateForRole(me.role);
-  if (from === "npr") {
-    const npr = Number($("merchant-calc-npr").value);
-    $("merchant-calc-credits").value =
-      npr > 0 ? calcCreditsFromNpr(npr, rate) : "";
-  } else {
-    const credits = Math.floor(Number($("merchant-calc-credits").value));
-    $("merchant-calc-npr").value =
-      credits > 0 ? calcNprFromCredits(credits, rate) : "";
-  }
-  updateSellCalculatorResult();
-}
-function useCalculatorInSellForm() {
-  const credits = Math.floor(Number($("merchant-calc-credits").value)) || 0;
-  if (credits < 1) {
-    merchantError("Type an NPR or credits amount in the calculator first.");
-    return;
-  }
-  $("merchant-sell-amount").value = Math.min(credits, 100000);
-  updateMerchantCalcs();
-  toast("🧮 Sell amount set to 🪙 " +
-    fmtCredits(Math.min(credits, 100000)) +
-    (credits > 100000 ? " (max per sale)" : "") +
-    " — enter the buyer username.");
-  // v24q: no keyboard pop from calculator tap
-}
-/* Coins flow DOWN the chain only: a seller cannot sell
-   coins to their upline or to a higher-rank seller (Merchant →
-   Mentor/HMT, Mentor → HMT blocked; Owner/Staff/Admin are above all).
-   Normal users and downline/equal sellers are fine. */
+/* Coins flow DOWN one step only (v26f channel protection):
+   HMT sells to Mentors, Mentor sells to Merchants, Merchant
+   sells to normal users. Skipping a level (HMT/Mentor selling
+   straight to users, HMT to Merchant) lets the cheaper
+   cheaper supply undercut the level below and crashes the
+   coin market, so sale + coin-order paths block it. Equal
+   sellers are blocked too. Normal coin transfers between
+   users are unchanged (founder exempt there). */
 const SELLER_RANK = { merchant: 1, mentor: 2, head_mentor: 3 };
+const SELL_CHANNEL = { head_mentor: "mentor", mentor: "merchant",
+  merchant: null };
 function sellBlockReason(myRole, myUplineUid, buyer) {
   if (!buyer) return "";
   if (myUplineUid && buyer.uid === myUplineUid)
     return "🚫 You cannot sell coins to your upline. Coins flow " +
-      "down only — sell to normal users or your downline.";
-  if (["founder", "staff", "admin"].includes(buyer.role) ||
-      (SELLER_RANK[buyer.role] || 0) > (SELLER_RANK[myRole] || 0))
-    return "🚫 Coins cannot be transferred to a higher seller (" +
-      roleName(buyer.role) + "). Sell to normal users or your " +
-      "downline only.";
-  return "";
-}
-// Private calculator hints inside the seller's own forms only.
-function updateMerchantCalcs() {
-  if (!me || !isSeller()) return;
-  const sellAmt = Math.floor(Number($("merchant-sell-amount").value)) || 0;
-  const sellRate = sellRateForRole(me.role);
-  $("merchant-sell-calc").textContent = sellAmt > 0 && sellRate
-    ? "🧮 Your calc: 🪙 " + fmtCredits(sellAmt) + " at your rate " +
-      sellRate + " credits/NPR = " + fmtNpr(sellAmt, sellRate) + " NPR"
-    : "";
-  updateSellCalculatorResult();
+      "down only — sell to the next level below you.";
+  if (["founder", "staff", "admin"].includes(buyer.role))
+    return "🚫 Coins cannot be sold to the " +
+      roleName(buyer.role) + ". Sell to the next level below you.";
+  const allowed = SELL_CHANNEL[myRole];
+  if (allowed === undefined) return "";
+  const buyerRole = buyer.role || null;
+  if (buyerRole === allowed) return "";
+  if (myRole === "head_mentor")
+    return "🚫 HMT sells coins to Mentors only — Mentors supply " +
+      "Merchants and Merchants sell to users, so coin value " +
+      "stays strong.";
+  if (myRole === "mentor")
+    return "🚫 Mentor sells coins to Merchants only — Merchants " +
+      "sell to users, so coin value stays strong.";
+  return "🚫 Merchant sells coins to normal users only.";
 }
 async function notifyApprovers(canApprove, icon, title, body, type) {
   // Best effort: notify every approver incl. Owner (capped).
@@ -34629,7 +34654,6 @@ async function loadMerchantData() {
     renderMerchantPromotion(myApps);
     renderMerchantRoleApplications();
     setMerchantBusy(true); // sync disabled on freshly rendered buttons
-    updateMerchantCalcs();
     $("merchant-my-credits").textContent =
       "🪙 " + fmtCredits(fresh.credits);
     $("merchant-total-sold").textContent =
@@ -35958,7 +35982,7 @@ async function renderMerchantOrders() {
     <label class="field-label" for="seller-promo-text">Promo offer text</label>
     <input id="seller-promo-text" class="field" maxlength="120" placeholder="e.g. Weekend offer!" value="${esc(profile.promoText)}">
     <label class="field-label" for="seller-promo-bonus">Promo bonus coins % (0–100)</label>
-    <input id="seller-promo-bonus" class="field" type="number" min="0" max="100" step="1" inputmode="numeric" value="${profile.promoBonusPercent}">
+    <input id="seller-promo-bonus" class="field" type="number" min="0" max="10" step="1" inputmode="numeric" value="${profile.promoBonusPercent}">
     <label class="settings-row"><span>🟢 Open for orders<small>Off = directory shows Closed</small></span>
       <input type="checkbox" id="seller-open-toggle" class="settings-toggle" ${profile.openForOrders ? "checked" : ""}></label>
     <p id="seller-profile-error" class="form-error hidden"></p>
@@ -38299,7 +38323,6 @@ function init() {
   $("staff-search").addEventListener("input", renderStaffUsers);
   $("merchant-refresh-btn").addEventListener("click", loadMerchantData);
   $("merchant-sell-btn").addEventListener("click", merchantSell);
-  $("merchant-sell-amount").addEventListener("input", updateMerchantCalcs);
   document.querySelectorAll("[data-merchant-tab]").forEach(btn =>
     btn.addEventListener("click", () =>
       showMerchantTab(btn.dataset.merchantTab)));
@@ -38311,17 +38334,6 @@ function init() {
   const trailInfoBtn = $("merchant-trail-info-btn");
   if (trailInfoBtn) trailInfoBtn.addEventListener("click", () =>
     $("trail-info-modal").classList.remove("hidden"));
-  $("merchant-calc-npr").addEventListener("input", () =>
-    syncSellCalculator("npr"));
-  $("merchant-calc-credits").addEventListener("input", () =>
-    syncSellCalculator("credits"));
-  document.querySelectorAll("[data-calc-npr]").forEach(chip =>
-    chip.addEventListener("click", () => {
-      $("merchant-calc-npr").value = chip.dataset.calcNpr;
-      syncSellCalculator("npr");
-    }));
-  $("merchant-calc-use-btn").addEventListener("click",
-    useCalculatorInSellForm);
   $("merchant-coin-history-btn").addEventListener("click", () => {
     $("merchant-modal").classList.add("hidden");
     openCoinHistory();
