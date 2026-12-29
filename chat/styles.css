@@ -1,4 +1,4 @@
-/* HeyChum styles v26a */
+/* HeyChum styles v26i */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5012,7 +5012,7 @@ html[data-theme="light-cream"] .hc-post-badge{color:#137333}
 .notif-follow-btn,.notif-action-btn{white-space:nowrap;overflow-wrap:normal}
 
 
-/* v26a movable royal bubbles + VIP contact-only.
+/* v26c movable royal bubbles + VIP contact-only.
    Ornaments float/flicker/roar; text stays readable and the
    bubble never grows wider than the phone. */
 .entry-bubble,.bubble-chat-sample,.msg-body.chat-bubble{position:relative}
@@ -5107,3 +5107,25 @@ html[data-theme="light-cream"] .hc-post-badge{color:#137333}
 .msg-body.chat-bubble.bubble-style-vip-diamond::before,.msg-body.chat-bubble.bubble-style-vip-diamond::after{background-image:url("frames/vip-diamond.webp")}
 .store-bubble-stage{padding-left:30px;padding-right:30px}
 @media(max-width:380px){.bubble-ornament[class*="ornament-style-"]{width:34px;height:38px}.bubble-ornament.left[class*="ornament-style-"]{left:-16px}.bubble-ornament.right[class*="ornament-style-"]{right:-16px}.store-bubble-stage{padding-left:25px;padding-right:25px}}
+
+/* v26c VIP Lounge */
+.menu-card-vip{background:linear-gradient(135deg,#713f12,#b45309)}
+.vip-lounge-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.vip-lounge-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px;border-radius:16px;border:1px solid rgba(246,196,83,.45);background:rgba(113,63,18,.28);color:inherit;font:inherit}
+.vip-lounge-card span{font-size:24px}.vip-lounge-card small{opacity:.85;line-height:1.35}
+.vip-lounge-card:disabled{opacity:.55}
+.vip-how-card{display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:16px;background:rgba(246,196,83,.14);margin:10px 0;line-height:1.45}
+.vip-payment-confirm{display:flex;gap:8px;align-items:center;margin:10px 0;font-weight:700}
+@media(max-width:360px){.vip-lounge-grid{grid-template-columns:1fr}}
+
+/* v26i seller coin-cost cards (own Night Bazaar style) */
+.seller-cost-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.seller-cost-card{border-radius:16px;padding:14px 10px;text-align:center;color:#fff;border:1px solid rgba(255,215,130,.55);box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.seller-cost-card span{display:block;font-weight:800;font-size:14px}
+.seller-cost-card b{display:block;font-size:clamp(19px,6vw,26px);margin:5px 0 2px;white-space:nowrap}
+.seller-cost-card small{display:block;font-size:11.5px;opacity:.92;line-height:1.35}
+.merchant-cost{background:linear-gradient(145deg,#14532d,#0f766e 55%,#b45309)}
+.mentor-cost{background:linear-gradient(145deg,#7f1d1d,#be123c 55%,#b45309)}
+.seller-accept-cost{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;background:linear-gradient(120deg,rgba(20,83,45,.92),rgba(180,83,9,.92));color:#fff;border:1px solid rgba(255,215,130,.6);border-radius:14px;padding:11px 13px;margin:8px 0;font-size:14px}
+.seller-accept-cost small{width:100%;opacity:.92;font-size:11.5px}
+@media(max-width:360px){.seller-cost-grid{grid-template-columns:1fr 1fr;gap:7px}.seller-cost-card{padding:11px 6px}}
