@@ -5915,7 +5915,7 @@ html[data-theme="light-cream"] .msg-reaction-chip{background:#fff3d6;color:#2a15
 #pm-messages .msg-time{font-size:10px;margin-top:2px}
 #pm-messages .msg.mine .msg-time{text-align:right}
 #pm-messages .msg-action-btn{width:24px;height:20px;font-size:12px}
-#pm-messages .msg img,#pm-messages .msg video{max-width:100%}
+#pm-messages .msg-body img,#pm-messages .msg-body video{max-width:100%}
 @media(max-width:360px){#pm-messages .msg{max-width:88%}#pm-messages .msg .avatar{width:27px;height:27px}}
 
 /* v28d PM framed avatar edge clearance: frame art extends 50% past avatar */
@@ -6246,3 +6246,11 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .msg-action-btn{min-width:36px;min-height:32px}
 #pm-messages .msg-action-btn{min-width:32px;min-height:28px}
 .msg-reaction-chip{min-height:28px}
+
+/* v28j PM frame half-clipped: the v28c PM media rule
+   (#pm-messages .msg img) out-specified the frame rule and
+   capped frame-img at max-width:100% of the 30px avatar, so
+   the 200% frame rendered half-width and shifted left, photo
+   outside the ring. Media rule now scoped to .msg-body, and
+   frame art is exempt from every generic img cap. */
+.avatar.has-frame .frame-img{max-width:none!important;width:200%!important;height:200%!important}
