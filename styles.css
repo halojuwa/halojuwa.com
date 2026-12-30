@@ -1,4 +1,4 @@
-/* HeyChum styles v28i */
+/* HeyChum styles v28k */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6254,3 +6254,15 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
    outside the ring. Media rule now scoped to .msg-body, and
    frame art is exempt from every generic img cap. */
 .avatar.has-frame .frame-img{max-width:none!important;width:200%!important;height:200%!important}
+
+/* v28k notification post popout + sticky head overlap:
+   view top padding (18px) left a strip above the sticky
+   Back/title bar where category cards showed through while
+   scrolling (owner screenshot). Bar now sticks flush to the
+   scrollport top and covers that strip on every long view. */
+.view>.menu-page-head{top:-18px;margin-top:-18px;padding-top:20px}
+.post-popout-card{text-align:left;max-height:calc(100dvh - 110px)}
+.post-popout-card .comments-post .post-card{margin:8px 0 4px}
+.post-popout-card .comments-heading{margin:12px 0 0;font-size:15px}
+.post-popout-card .comments-list{max-height:34dvh;margin-top:8px}
+.post-popout-card .post-photo{max-height:38dvh;object-fit:cover;width:100%}

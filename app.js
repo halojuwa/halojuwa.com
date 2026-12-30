@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28j";
+const HC_VERSION = "v28k";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -5786,7 +5786,8 @@ function renderNotifications() {
     const amount = notifAmount(n);
     const showPill = amount !== 0 &&
       notifCategory(n) === "coins";
-    const actionLabel = { room_invite: "Join room",
+    const actionLabel = (["reaction", "share", "comment"].includes(n.type) && n.postId)
+      ? "View post" : { room_invite: "Join room",
       spin_ready: "Spin now", vip_expiry: "Renew VIP",
       contest_ending: "View contest",
       friend_online: "Say hello" }[n.type] || "";
@@ -5858,7 +5859,7 @@ async function openNotification(id) {
     showView("profile");
     openStreakSheet(me, true);
   } else if (["reaction", "share", "comment"].includes(type) && n.postId) {
-    showView("feed"); openComments(n.postId);
+    openComments(n.postId); // v28k post popout over Notifications
   } else if (["follow", "profile_view", "reaction", "share"].includes(type)) {
     if (n.fromUid) openUserModal(n.fromUid); else showView("profile");
   } else if (type === "friend_request" || type === "friend_accepted") {
@@ -5919,7 +5920,7 @@ async function openNotification(id) {
     const room = n.roomId
       ? allRooms().find(r => r.id === n.roomId) : null;
     if (room) openRoom(room);
-    else if (n.postId) { showView("feed"); openComments(n.postId); }
+    else if (n.postId) openComments(n.postId); // v28k popout
     else showView("chatrooms");
   } else if (type === "friend_online") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
@@ -23261,20 +23262,23 @@ async function fetchPostAuthors(posts) {
   }));
   return authors;
 }
-async function ensurePostVisible(postId) {
+async function fetchVisiblePost(postId) {
   try {
     const s = await db.ref("posts/" + postId).once("value");
-    if (!s.exists()) { toast("Post not found."); return false; }
+    if (!s.exists()) { toast("Post not found."); return null; }
     const post = { id: postId, ...s.val() };
     const authors = await fetchPostAuthors([post]);
     if (postVisibleTo(post, authors[post.uid], viewerForPosts(), null, authors))
-      return true;
+      return post;
     toast("👥 This post is for friends & followers only.");
-    return false;
+    return null;
   } catch (e) {
     toast("Could not load post. Try again.");
-    return false;
+    return null;
   }
+}
+async function ensurePostVisible(postId) {
+  return !!(await fetchVisiblePost(postId));
 }
 async function togglePinPost(postId, currentlyPinned) {
   if (!canPinPosts())
@@ -23721,18 +23725,43 @@ function closeComments() {
     commentsRef = null;
   }
   commentsPostId = "";
+  if ($("comments-post")) $("comments-post").innerHTML = "";
   const modal = $("comments-modal");
   if (modal) modal.classList.add("hidden");
 }
+function renderCommentsPost(post) {
+  const box = $("comments-post");
+  if (!box || !post) return;
+  box.innerHTML =
+    `<article class="post-card${post.pinned ? " pinned" : ""}">
+      <div class="post-head">
+        <button data-user="${esc(post.uid)}">${avatarHTML(post)}</button>
+        <span class="card-info">
+          <span class="card-name">${vipNameHTML(post.username, post)}${roleBadge(post.role)}${verifiedBadge(post)}${vipBadge(post)}${pinnedBadgeHTML(post)}${vipOf(post) ? `<span class="vip-boost-badge">🚀 Star Boost</span>` : ""} <span class="level-badge">Lv ${Number(post.level) || 1}</span></span>
+          <span class="card-sub">${fmtDate(post.ts)} · ${fmtTime(post.ts)}${post.sharedFrom ? " · ↗️ shared a post" : ""}</span>
+        </span>
+      </div>
+      ${postBodyHTML(post)}
+      ${postActionsHTML(post)}
+    </article>`;
+  bindUserRows(box);
+  bindPostActions(box, async () => {
+    if (commentsPostId !== post.id) return;
+    const fresh = await fetchVisiblePost(post.id);
+    if (fresh && commentsPostId === post.id) renderCommentsPost(fresh);
+  });
+}
 async function openComments(postId) {
   const myToken = ++commentsOpenToken;
-  if (!(await ensurePostVisible(postId))) return;
+  const post = await fetchVisiblePost(postId);
+  if (!post) return;
   if (myToken !== commentsOpenToken) return; // newer tap wins
   if (commentsRef) { commentsRef.off(); commentsRef = null; }
   if (commentsPostId && commentsPostId !== postId &&
       $("comment-input"))
     commentDrafts[commentsPostId] = $("comment-input").value;
   commentsPostId = postId;
+  renderCommentsPost(post); // v28k post itself pops out on top
   if ($("comment-input"))
     $("comment-input").value = commentDrafts[postId] || "";
   $("comments-list").innerHTML = "";
