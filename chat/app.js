@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27v";
+const HC_VERSION = "v27x";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -2837,6 +2837,7 @@ let userNavSeq = 0;
 let railPlayLane = false; let lastRoomsLanePlay = false; // v23c Play lane active (Rooms view)           // bumped on manual menu/home tap; restore must not override it
 let authResolved = false;     // first onAuthStateChanged callback seen
 let verifyUser = null;        // auth user waiting on email verification
+let pendingRefSignup = false; // v27x invite link -> Signup, not Login
 let verifyResendTimer = null; // resend cooldown interval
 let verifyResendUntil = 0;    // resend cooldown end timestamp
 let sentFriendRequests = {};  // uid -> true, requests I sent this session
@@ -4148,6 +4149,7 @@ function openSafetyReport(ctx) {
     (ctx.evidence ? " — “" + String(ctx.evidence).slice(0, 120) + "”" : "") +
     ". Staff will check it. The other user is not told who reported.";
   $("safety-report-details").value = "";
+  $("safety-report-category").selectedIndex = 0; // v27x no stale reason
   $("safety-report-error").classList.add("hidden");
   $("safety-report-modal").classList.remove("hidden");
   saveViewState();
@@ -5953,13 +5955,12 @@ async function markAllNotificationsRead() {
 const COIN_HISTORY_CATEGORIES = {
   all: null,
   transfer: ["transfer_in", "transfer_out"],
-  gift: ["gift_sent", "gift_received"],
+  gift: ["gift_sent", "gift_received", "first_gift_received", "red_envelope_grab", "red_envelope_refund"],
   game: ["game_solo", "game_bot", "refund"],
-  reward: ["signup", "daily", "spin", "referral", "admin_add", "streak", "daily_poll", "rewards_mission", "rewards_board"],
+  reward: ["signup", "daily", "spin", "referral", "admin_add", "streak", "daily_poll", "rewards_mission", "rewards_board", "vip_welcome", "vip_daily", "lucky_win", "lucky_refund"],
   contest_funding: ["contest_funding"],
   contest_refund: ["contest_refund", "contest_prize"],
   daily_reward: ["spin", "daily", "streak", "vip_daily", "daily_poll", "rewards_mission"],
-  level_bonus: [],
   purchase: ["frame_buy", "bubble_buy", "emoji_pack_buy", "vip_buy", "lucky_ticket", "red_envelope_sent", "merchant_buy", "merchant_sale", "merchant_stock", "escrow_reserve",
     "role_fee", "stock_move", "stock_merge", "admin_remove"],
   trail: ["trail"],
@@ -6194,7 +6195,7 @@ function showVerifyScreen(user, email, sendFailed) {
     : "You can sign in with your username or your email.";
   $("verify-email-text").textContent = sendFailed
     ? "📧 We could not send the verification email yet — tap Resend email below."
-    : "📧 Verify your email — we sent a verification link to " +
+    : "📧 Verify your email — check your inbox for the verification link sent to " +
       (email || (verifyUser && verifyUser.email) || "your email") +
       ". Open it, then tap below.";
   authError("verify-error", "");
@@ -6390,6 +6391,18 @@ function updateDobDays(prefix) {
   if (prev >= 1 && prev <= maxDay) dSel.value = String(prev);
 }
 
+/* v27x: shared-device residue — DOB/gender/country/referral and
+   the ticked 18+ box must not pass to the next person. keepRef
+   preserves a fresh invite-link prefill only. */
+function clearSignupForm(keepRef) {
+  ["su-username","su-email","su-password"].forEach(id => {
+    const el = $(id); if (el) el.value = ""; });
+  ["su-gender","su-country","su-dob-year","su-dob-month",
+   "su-dob-day"].forEach(id => {
+    const el = $(id); if (el) el.value = ""; });
+  if (!keepRef) { const r = $("su-referral"); if (r) r.value = ""; }
+  const agree = $("su-agree"); if (agree) agree.checked = false;
+}
 let signupInFlight = false;
 async function doSignup() {
   if (signupInFlight) return;
@@ -6481,7 +6494,7 @@ async function doSignupInner() {
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: false,
       streak: { count: 0, lastDate: "" },
       createdAt: firebase.database.ServerValue.TIMESTAMP,
-      lastSeen: now(), online: true, lastSpin: ""
+      lastSeen: now(), online: false, lastSpin: "" // v27x unverified != online
     };
     // v24j: one multi-path write so profile + username mapping
     // land together (no profile-without-login-name window).
@@ -7114,7 +7127,7 @@ async function enterApp(user) {
       giftsReceived: 0, giftsSentValue: 0, gamesPlayedTotal: 0,
       friends: {}, following: {}, followers: {}, footprints: {}, emailVerified: !!user.emailVerified,
       streak: { count: 0, lastDate: "" },
-      createdAt: serverNow(), lastSeen: now(), online: true,
+      createdAt: serverNow(), lastSeen: now(), online: false, // v27x unfinished != online
       lastSpin: ""
     };
     if (staleEnter()) return;
@@ -7280,6 +7293,8 @@ async function enterApp(user) {
   if (friendBadgeRef) friendBadgeRef.off();
   friendBadgeRef = db.ref("friendRequests/" + myUid);
   friendBadgeRef.on("value", (s) => {
+    // v27x: profile Accept button needs the map, not only count
+    incomingFriendRequests = s.exists() ? (s.val() || {}) : {};
     const n = s.exists() ? Object.keys(s.val())
       .filter(uid => !(typeof blockedByMe === "function" &&
         blockedByMe(uid))).length : 0;
@@ -7407,6 +7422,7 @@ async function enterApp(user) {
     settleTrailPending(myUid).catch(() => {});
     retryPendingRewardMissions().catch(() => {});
     settleRewardBoards().catch(() => {}); // v25h board prizes
+    if (auth.currentUser) maybeClaimReferralReward(auth.currentUser).catch(() => {}); // v27x
   }, 60 * 60 * 1000);
 }
 
@@ -7618,7 +7634,12 @@ function leaveApp() {
   hideSplash();
   $("app-screen").classList.add("hidden");
   $("auth-screen").classList.remove("hidden");
-  showAuth("login");
+  // v27x: an invite link (?ref=) lands on Signup even though the
+  // auth-null callback runs after the ref prefill.
+  const keepRef = pendingRefSignup;
+  showAuth(keepRef ? "signup" : "login");
+  pendingRefSignup = false;
+  clearSignupForm(keepRef); // v27x residue; fresh invite ref kept
 }
 
 
@@ -8734,7 +8755,7 @@ function renderFirstGift() {
     body.innerHTML = `<div class="first-gift-main"><span class="first-gift-icon">👑</span><span><b>First Gift on the House</b><small>Join any room once to unlock one free 👑 Crown gift to send to a friend. Free — no coins from you.</small></span></div>`;
     return;
   }
-  body.innerHTML = `<div class="first-gift-main"><span class="first-gift-icon">👑</span><span><b>Your free First Gift is ready!</b><small>Send one 👑 Crown to a friend, free on the House. Type their username:</small></span></div>
+  body.innerHTML = `<div class="first-gift-main"><span class="first-gift-icon">👑</span><span><b>Your free First Gift is ready!</b><small>Send one 👑 Crown to a friend, free on the House — friend receives 👑 Crown + 🪙 5. Type their username:</small></span></div>
     <div class="first-gift-form"><input id="first-gift-to" type="text" placeholder="@username" aria-label="Friend username" autocomplete="off"><button type="button" id="first-gift-send">Send free 👑</button></div>`;
   const btn = $("first-gift-send"), input = $("first-gift-to");
   if (btn) btn.addEventListener("click", () =>
@@ -9314,11 +9335,13 @@ function renderDailyPoll() {
       </button>`;
     }).join("") +
     `<small class="daily-poll-note">${total} vote${total === 1 ? "" : "s"} · ` +
-    (myPick >= 0 && dailyPollClaimed
-      ? "🪙 20,000 daily reward claimed · tap another option to change · "
-      : myPick >= 0
-        ? "🪙 tap your option again to claim 20,000 · "
-        : "first vote today: 🪙 +20,000 coins · ") +
+    (coinControl.pauseBonuses
+      ? "⏸️ Daily Poll reward paused right now · "
+      : myPick >= 0 && dailyPollClaimed
+        ? "🪙 20,000 daily reward claimed · tap another option to change · "
+        : myPick >= 0
+          ? "🪙 tap your option again to claim 20,000 · "
+          : "first vote today: 🪙 +20,000 coins · ") +
     `new question tomorrow, Nepal time</small>`;
   body.querySelectorAll("[data-poll-pick]").forEach(btn =>
     btn.addEventListener("click", () =>
@@ -13385,7 +13408,8 @@ function updateContestPoolTotal() {
     pool += Math.max(0, Math.floor(Number(el.value) || 0)));
   const el = $("contest-pool-total");
   if (el) el.textContent = "🪙 " + fmtCredits(pool) +
-    " reserved from your balance";
+    " reserved from your balance" +
+    (me ? " · your balance 🪙 " + fmtCredits(me.credits || 0) : "");
   return pool;
 }
 function renderContestPrizeInputs() {
@@ -13394,8 +13418,8 @@ function renderContestPrizeInputs() {
   const old = {};
   document.querySelectorAll("[data-contest-prize]").forEach(el =>
     old[el.dataset.contestPrize] = el.value);
-  const defaults = [50000, 30000, 20000, 10000, 5000,
-    3000, 2000, 1000, 1000, 1000];
+  const defaults = [5000, 3000, 2000, 1000, 1000,
+    1000, 500, 500, 500, 500]; // v27x new-member affordable
   $("contest-prizes").innerHTML = Array.from({ length: places },
     (_, i) => `<label>${["🥇","🥈","🥉"][i] || "🏅"} Place ${i + 1} prize (coins)
       <input class="field" type="number" min="1" step="1" inputmode="numeric"
@@ -14004,6 +14028,7 @@ async function createContest() {
   if (!check.ok) return fail({
     title: "Write a contest name.", room: "Choose a chatroom.",
     prizes: "Every prize place needs at least 🪙 1 coin.",
+    "prize-order": "Prizes must go high to low: 1st ≥ 2nd ≥ 3rd.",
     schedule: "End time must be after start time.",
     ended: "End time must be in the future.",
     balance: "Not enough coins — prize pool needs 🪙 " +
@@ -14554,8 +14579,7 @@ function vipBenefitsHTML() {
     ["🔊", "VIP bubble sound", "One Hey-Chum call, three worlds: Silver Moon River flute · Gold Sun Court madal + conch · Diamond Ice Crown bowl — tap the bubble, and it plays on room entry (VIP only)"],
     ["🚀", "Feed Star Boost", "VIP posts are shown to every user, with a boost badge"],
     ["💸", "2× seller transfer limits", "Daily/monthly/per-transfer seller limits double"],
-    ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"],
-    ["🚪", "Full-room priority", "Rooms have no capacity limit yet — priority is ready when capacity is added"]
+    ["🛡️", "Room-owner protection", "Room owners/mods cannot kick or mute you (Owner/Staff/Admin still can)"]
   ];
   return `<div class="vip-benefits">${rows.map(r =>
     `<div class="vip-benefit"><span>${r[0]}</span><span><b>${r[1]}</b><small>${r[2]}</small></span></div>`).join("")}</div>`;
@@ -21542,11 +21566,11 @@ function renderPeoples() {
    Online-only filters within sections and search alike. */
 const peoplesSectionOpen = {
   owner: true, staff: false, admins: false, head_mentors: false, mentors: false,
-  merchants: false, new_members: false,
+  merchants: false, new_members: true, // v27x new members visible
   top20: false
 };
 function peoplesRowHTML(u) {
-  const status = (u.bio || "").trim();
+  const status = (u.status || u.bio || "").trim(); // v27x status first
   return `
     <div class="card-row peoples-row">
       <button type="button" class="peoples-row-main" data-user="${u.uid}">
@@ -21578,6 +21602,15 @@ function drawPeoples() {
   const everyone = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username)
+    // v27x: unverified / unfinished / banned accounts are not
+    // contactable members — hide from People+search (self and
+    // Owner/Staff still see them for support). Grandfathered
+    // pre-verification accounts stay visible.
+    .filter(u => u.uid === myUid ||
+      (me && ["founder","staff"].includes(me.role)) ||
+      (!u.banned && !u.needsProfileCompletion &&
+       !(!u.emailVerified &&
+         Number(u.createdAt) >= EMAIL_VERIFICATION_SINCE)))
     .filter(u => !onlineOnly || presenceOf(u) !== "offline");
   const list = $("peoples-list");
   if (q) {
@@ -21586,7 +21619,10 @@ function drawPeoples() {
       roleRank(u.role) || (u.role === "merchant" ? 1 : 0);
     const users = everyone
       .filter(u => u.username.toLowerCase().includes(q))
-      .sort((a, b) => (peoplesRank(b) - peoplesRank(a)) || byOnlineXP(a, b))
+      .sort((a, b) =>
+        ((b.username.toLowerCase() === q ? 1 : 0) -
+         (a.username.toLowerCase() === q ? 1 : 0)) ||
+        (peoplesRank(b) - peoplesRank(a)) || byOnlineXP(a, b))
       .slice(0, 100);
     list.innerHTML = users.length
       ? users.map(peoplesRowHTML).join("")
@@ -22372,7 +22408,7 @@ async function setPostReaction(postId, key) {
     updates["likes/" + myUid] = null; // legacy like migrated
     await db.ref("posts/" + postId).update(updates);
     if (next && next !== mine) {
-      addXP(1);
+      if (!mine) addXP(1); // v27x toggle-farm guard: first reaction only
       const info = reactionInfo(next);
       notifyUser(post.uid, info[1], "New reaction",
         me.username + " reacted " + info[1] + " " + info[2] +
@@ -22593,9 +22629,12 @@ async function createPost() {
   notifyMentions(text, { postId: postRef.key, kind: "post" }).catch(() => {});
   recordRewardActivity("post", 0, { uid: authorUid, text }); // v25j
   addXP(10);
+  const audience = countOf(me.friends) + countOf(me.followers);
   toast(postAuthorPublic(me, { uid: myUid })
     ? "Posted! 📰 Everyone can see it"
-    : "Posted! 📰 Friends & followers can see it");
+    : audience > 0
+      ? "Posted! 📰 Friends & followers can see it"
+      : "Posted! 📰 No friends/followers yet — add friends in People so they can see it");
 }
 
 const toggleLike = (postId) => setPostReaction(postId, null);
@@ -22741,21 +22780,41 @@ function profilePresenceHTML(u, isOwn) {
   return "⚪ Offline";
 }
 function profileAchievementsHTML(u) {
+  // v27w title audit (owner screenshot 2026-12-30): a new user
+  // with Gift sent 0 / Gift received 200K showed "Top Gifter"
+  // because the title counted gifts RECEIVED. Every title now
+  // uses the same lifetime total the profile stats and the
+  // leaderboards show, so a title can never disagree with the
+  // numbers under it:
+  //   Top Gifter     = Gift SENT total >= 50,000 (received
+  //                    never counts, however large)
+  //   Game Star      = Games played total >= 100 (lifetime,
+  //                    not only the seller renewal cycle)
+  //   Verified       = Owner-granted Verified V only; email
+  //                    verification alone is not Verified
+  //   Trusted Seller = same sellerTrusted() as the seller
+  //                    directory (ratings / completed sales),
+  //                    not the 300 renewal minimum
+  //   New Member     = joined within 7 days and no other
+  //                    title yet (not every quiet old account)
   const chips = [];
   if (u.role === "founder") chips.push("👑 Founder");
   else if (ROLE_INFO[u.role]) chips.push(ROLE_INFO[u.role].icon + " " + ROLE_INFO[u.role].label);
-  if (u.emailVerified) chips.push("✓ Verified");
+  if (u.verified === true ||
+      (u.role === "founder" && u.emailVerified))
+    chips.push("✓ Verified");
   const vipChip = vipOf(u);
   if (vipChip) chips.push(vipChip.icon + " Star VIP " + vipChip.label);
-  const giftVal = Number(u.giftsReceivedValue) || 0;
-  const sentVal = giftsSentValueOf(u.cycle && u.cycle.tasks);
-  if (giftVal >= 50000 || sentVal >= 50000) chips.push("🎁 Top Gifter");
-  const games = gamesCountOf(u.cycle && u.cycle.tasks);
-  if (games >= 100) chips.push("🎮 Game Star");
+  if (giftSentTotalOf(u) >= 50000) chips.push("🎁 Top Gifter");
+  if (gamesPlayedTotalOf(u) >= 100) chips.push("🎮 Game Star");
   if (levelFromXP(u.xp) >= 10) chips.push("⭐ Level " + levelFromXP(u.xp));
-  if (isSellerRole(u.role) && cyclePointsOf(u.cycle) >= 300)
+  if (isSellerRole(u.role) && sellerTrusted(u))
     chips.push("🏆 Trusted Seller");
-  if (!chips.length) chips.push("🌱 New Member");
+  const memberAge = now() - Number(u.createdAt);
+  if (Number(u.createdAt) > 0 && memberAge >= 0 &&
+      memberAge < 7 * 86400000)
+    chips.push("🌱 New Member"); // v27x always in first 7 days
+  if (!chips.length) return "";
   return `<div class="profile-achievements">${chips.map(c =>
     `<span class="achievement-chip">${esc(c)}</span>`).join("")}</div>`;
 }
@@ -22796,7 +22855,7 @@ function profileHeroHTML(u, isOwn) {
       <div class="profile-role-title">${esc(roleTitle)}${u.uplineName && canSeeUpline(u, isOwn) ? ` · 🏪 under ${esc(u.uplineName)}` : ""}</div>
       ${u.status ? `<div class="profile-status-line">${esc(u.status)}</div>` : ""}
       <div class="profile-presence">${profilePresenceHTML(u, isOwn)}${meta ? " · " + esc(meta) : ""}</div>
-      <div class="profile-presence">📅 Member since ${fmtDate(u.createdAt || now())}</div>
+      ${Number(u.createdAt) > 0 ? `<div class="profile-presence">📅 Member since ${fmtDate(u.createdAt)}</div>` : ""}
       ${stampCountOf(u) ? `<div class="profile-presence">🏅 Party Bot stamp${stampCountOf(u) === 1 ? "" : "s"} × ${stampCountOf(u)}</div>` : ""}
       ${vipOf(u) ? `<div class="profile-vip-status">⭐ Star ${vipOf(u).label} VIP · ${vipOf(u).daysLeft} day(s) left · until ${fmtDate(vipOf(u).expiresAt)}${isOwn ? ` · <button type="button" class="vip-profile-link" data-vip-open>Manage VIP ›</button>` : ""}</div>` : isOwn ? `<div class="profile-vip-status"><button type="button" class="vip-profile-link" data-vip-open>⭐ Get Star VIP ›</button></div>` : ""}
       ${profileAchievementsHTML(u)}
@@ -22846,7 +22905,7 @@ function profileStatsHTML(u, isOwn) {
       ? socialCell("👣", fmtCredits(footprints), "Footprints", "footprints")
       : cell("👣", fmtCredits(footprints), "Footprints"),
     `<button type="button" class="profile-stat" data-stat-detail="sent" data-stat-uid="${esc(u.uid || "")}" title="Gifts sent details"><b>🎁 🪙 ${fmtShortCoins(giftSentTotalOf(u))}</b>Gift sent ›</button>`,
-    `<button type="button" class="profile-stat" data-stat-detail="received" data-stat-uid="${esc(u.uid || "")}" title="Gifts received details"><b>💝 🪙 ${fmtShortCoins(giftReceived)}</b>Gift received ›</button>`,
+    `<button type="button" class="profile-stat" data-stat-detail="received" data-stat-uid="${esc(u.uid || "")}" title="Gift value received details"><b>💝 🪙 ${fmtShortCoins(giftReceived)}</b>Gift value received ›</button>`,
     `<button type="button" class="profile-stat" data-stat-detail="games" data-stat-uid="${esc(u.uid || "")}" title="Games played details"><b>🎮 ${fmtCredits(gamesPlayedTotalOf(u))}</b>Games played ›</button>`,
     `<button type="button" class="profile-stat streak-stat" data-streak-stat="${esc(u.uid || "")}" title="Daily streak"><b>🔥 ${fmtCredits(streakCountOf(u))}</b>Streak ›</button>`
   ].join("");
@@ -23474,7 +23533,7 @@ const LB_CATEGORIES = {
     hint: "🎁 You are not ranked yet — send a gift to join!" },
   giftReceived: { score: (u) => giftReceivedTotalOf(u),
     scoreText: (u) => "🪙 " + fmtCredits(giftReceivedTotalOf(u)) +
-      " received",
+      " gift value received",
     empty: "No gift receivers yet 💝",
     hint: "💝 You are not ranked yet — receive a gift to join!" },
   games: { score: (u) => lbPlayedOf(u),
@@ -25582,11 +25641,17 @@ function gameBottomResultText(uiType) {
         (game.winningSide === "red" ? "🔴 Red" : "🔵 Blue") +
         " wins" + (game.winningHandName
           ? " · " + game.winningHandName : "") +
-        " · Pool 🪙 " + fmtCredits(game.pot || 0);
-    if (winnerNames.length)
+        " · Total bets 🪙 " + fmtCredits(game.pot || 0);
+    if (winnerNames.length) {
+      const prizePool = Math.floor((game.pot || 0) *
+        (100 - (game.houseFeePercent != null ? game.houseFeePercent : 5)) / 100);
+      const share = Math.floor(prizePool / winnerNames.length);
       return "🏆 Result: " + winnerNames.join(", ") +
         " win" + (winnerNames.length === 1 ? "s" : "") +
-        " · Pot 🪙 " + fmtCredits(game.pot || 0);
+        " · Winner gets 🪙 " + fmtCredits(share) +
+        (winnerNames.length > 1 ? " each" : "") +
+        " · Total bets 🪙 " + fmtCredits(game.pot || 0);
+    }
     return "🏁 Result: finished";
   }
   if (game.phase === "roundEnd") {
@@ -25904,14 +25969,17 @@ async function playGameInner(game, animate, outcomeFn) {
     const pendingOk = await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
       .set({ id: soloAttempt, game, bet, roomId, ts: now() })
       .then(() => true).catch(() => false);
-    if (!pendingOk)
+    if (!pendingOk) {
+      setGameBottomResult(game, "⚠️ Could not start — check connection and try again.");
       return gameError("Could not start — check connection and try again.");
+    }
     const debited = await debitCreditsOnce(bet,
       soloAttempt + "_debit",
       { type: "game_solo", label: soloLabel + " bet" }, soloUid);
     if (!debited) {
       await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
         .remove().catch(() => {});
+      setGameBottomResult(game, "⚠️ Not enough credits — balance changed. Try again.");
       return gameError("Not enough credits — balance changed. Try again.");
     }
     updateBalanceDisplays();
@@ -25997,6 +26065,7 @@ async function playGameInner(game, animate, outcomeFn) {
       addXP(5, roomId);
     }
   } catch (e) {
+    setGameBottomResult(game, "⚠️ Something went wrong — please try again.");
     gameError("Something went wrong with the game. Please try again.");
   }
 }
@@ -37681,7 +37750,8 @@ function sellerCardHTML(u) {
       : `<span class="seller-method-chip">💬 Ask seller in PM</span>`}</p>
     ${profile.promoText || profile.promoBonusPercent ? `<p class="seller-promo">🎁 ${esc(profile.promoText || "Promo")}${profile.promoBonusPercent ? " · +" + profile.promoBonusPercent + "% bonus coins" : ""}</p>` : ""}
     <div class="seller-card-actions">
-      <button type="button" class="btn-primary" data-order-seller="${esc(u.uid)}" ${!avail.open || u.uid === myUid ? "disabled" : ""}>${u.uid === myUid ? "Your shop" : "🛒 Order coins"}</button>
+      ${(() => { const blocked = sellBlockReason(u.role, u.uplineUid, { uid: myUid, role: me && me.role });
+        return `<button type="button" class="btn-primary" data-order-seller="${esc(u.uid)}" ${!avail.open || u.uid === myUid || blocked ? "disabled" : ""}>${u.uid === myUid ? "Your shop" : blocked ? (u.role === "head_mentor" ? "Mentors only" : u.role === "mentor" ? "Merchants only" : "Users only") : "🛒 Order coins"}</button>`; })()}
       <button type="button" class="btn-soft" data-seller-pm="${esc(u.uid)}" ${u.uid === myUid ? "disabled" : ""}>💬 PM</button>
       <button type="button" class="btn-soft" data-seller-profile="${esc(u.uid)}">👤 Profile</button>
     </div>
@@ -40372,6 +40442,7 @@ function init() {
       new URLSearchParams(window.location.search).get("ref"));
     if (refCode) {
       $("su-referral").value = refCode;
+      pendingRefSignup = true; // v27x auth-null must not bounce to Login
       showAuth("signup");
       toast("🎁 Invited by " + refCode + " — sign up and verify " +
         "your email to get +🪙 " + fmtCredits(coinControl.referralBonus) +
