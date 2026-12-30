@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28g";
+const HC_VERSION = "v28h";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -4028,13 +4028,13 @@ async function theyBlockedMe(uid, knownProfile) {
   // "not blocked" may be stale, so confirm it (60s cache below).
   if (knownProfile && knownProfile.blockedUsers &&
       knownProfile.blockedUsers[myUid]) return true;
-  const c = blockedMeCache[uid];
+  const c = blockedMeCache[myUid + ":" + uid];
   if (c && now() - c.at < 60000) return c.blocked;
   try {
     const snap = await db.ref("users/" + uid + "/blockedUsers/" + myUid)
       .once("value");
     const blocked = snap.exists();
-    blockedMeCache[uid] = { blocked, at: now() };
+    blockedMeCache[myUid + ":" + uid] = { blocked, at: now() };
     return blocked;
   } catch (e) { return false; /* never cache an error as not-blocked */ }
 }
@@ -4555,6 +4555,7 @@ function parseMentions(text) {
   }
   return names;
 }
+const mentionNotifyAt = {}, replyNotifyAt = {};
 async function notifyMentions(text, context) {
   const names = parseMentions(text)
     .filter(n => !me || n !== String(me.username || "").toLowerCase());
@@ -4564,7 +4565,10 @@ async function notifyMentions(text, context) {
     const target = await resolveCommandTarget(name).catch(() => null);
     if (!target || target.uid === myUid || target.banned) continue;
     if (blockedByMe(target.uid)) continue;
-    if (target.blockedUsers && target.blockedUsers[myUid]) continue;
+    if (await theyBlockedMe(target.uid, target)) continue;
+    const mKey = target.uid;
+    if (now() - (mentionNotifyAt[mKey] || 0) < 60000) continue;
+    mentionNotifyAt[mKey] = now();
     const where = context && context.roomName
       ? " in " + context.roomName
       : context && context.kind === "comment" ? " in a comment"
@@ -6455,6 +6459,8 @@ async function doSignupInner() {
     return authError("signup-error", "Referral code is not valid. Fix it or clear it to continue without referral bonus.");
   if (password.length < 6)
     return authError("signup-error", "Password must be at least 6 characters.");
+  if (password !== password.trim())
+    return authError("signup-error", "Remove the space at the start or end of the password — spaces are hard to type the same way when signing in.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return authError("signup-error", "Please enter a valid email address.");
   if (!$("su-gender").value)
@@ -7146,7 +7152,7 @@ async function doActionPrimary() {
   authActionLink = null; // let the auth handler enter the app
   try {
     await auth.setPersistence(
-      firebase.auth.Auth.Persistence.LOCAL);
+      firebase.auth.Auth.Persistence.SESSION);
     await auth.signInWithEmailAndPassword(email, pw);
     clearPasswordFields();
     retryEnterAppAfterLogin();
@@ -7554,10 +7560,10 @@ async function enterApp(user) {
     if (me.emailVerified !== true && auth.currentUser &&
         auth.currentUser.uid === profileUid &&
         auth.currentUser.emailVerified &&
-        !window.__hcEvHealTried) {
-      window.__hcEvHealTried = true;
+        window.__hcEvHealUid !== profileUid) {
+      window.__hcEvHealUid = profileUid;
       db.ref("users/" + profileUid + "/emailVerified").set(true)
-        .catch(() => { window.__hcEvHealTried = false; });
+        .catch(() => { if (window.__hcEvHealUid === profileUid) window.__hcEvHealUid = ""; });
     }
     renderMe();
     maybeRefreshFriendOnlineWatcher();
@@ -7688,6 +7694,7 @@ async function enterApp(user) {
   claimWordChainStamps().catch(() => {}); // v25w
   checkWordChainEnd().catch(() => {}); // v25w
   recoverPendingSolo().catch(() => {});
+    ensureWelcomeCompletionCoins().catch(() => {}); // v28h
   recoverSpinClaim().catch(() => {}); // v25o recorded prize
   sweepEndedContests().catch(() => {});
   settleTrailPending(myUid).catch(() => {}); // Nepal-midnight trail
@@ -7726,6 +7733,17 @@ function leaveApp() {
     houseBankState = { balance: 0, totalIn: 0, totalOut: 0 };
   adminUsers = {};
   toastQueue = [];
+  // v28h shared device: no previous account DOM/cache/busy survives.
+  ["feed-list","friends-list","requests-list","pm-threads","peoples-list"]
+    .forEach(id => { const el = $(id); if (el) el.innerHTML = ""; });
+  if (typeof feedLastSignature !== "undefined") feedLastSignature = "";
+  if (typeof postAuthorCache !== "undefined") Object.keys(postAuthorCache).forEach(k => delete postAuthorCache[k]);
+  Object.keys(blockedMeCache).forEach(k => delete blockedMeCache[k]);
+  Object.keys(mentionNotifyAt).forEach(k => delete mentionNotifyAt[k]);
+  Object.keys(replyNotifyAt).forEach(k => delete replyNotifyAt[k]);
+  if (typeof botProcessBusy !== "undefined") botProcessBusy = false;
+  if (typeof botTransitionBusy !== "undefined") botTransitionBusy = false;
+  if (typeof pattiRevealBusy !== "undefined") pattiRevealBusy = false;
   detachListenerEntries(typeof peoplesListenerEntry !== "undefined" && peoplesListenerEntry ? [peoplesListenerEntry] : []);
   if (typeof peoplesListenerEntry !== "undefined") peoplesListenerEntry = null;
   hideThemeToast();
@@ -8204,7 +8222,7 @@ function closeChatTab(key) {
       delete roomPresenceSent[tab.room.id];
   }
   delete chatDrafts[tab.key];
-  if (wasViewing) { const inp = $(tab.kind === "room" ? "room-input" : "pm-input"); if (inp) inp.value = ""; }
+  if (wasActive) { const inp = $(tab.kind === "room" ? "room-input" : "pm-input"); if (inp) inp.value = ""; } // v28h close-while-away
   chatTabs.splice(idx, 1);
   if (!chatTabs.some(t => t.kind === "room") && botTickTimer) {
     clearInterval(botTickTimer); botTickTimer = null;
@@ -8332,6 +8350,7 @@ function createRoomTab(room) {
     level: levelFromXP(me.xp), role: me.role || "",
     equippedFrame: me.equippedFrame || "",
     equippedBubble: me.equippedBubble || "",
+    presenceStatus: me.presenceStatus || "",
     emailVerified: !!me.emailVerified, ...vipSnapshot(me)
   }});
   chatTabs.push(tab);
@@ -10189,6 +10208,24 @@ function rewardSettlementMatches(settlement, info, rows) {
   }
   return true;
 }
+function rewardSettlementStructurallyValid(settlement, info) {
+  if (!settlement || settlement.type !== info.type ||
+      settlement.key !== info.key ||
+      Number(settlement.start) !== info.start ||
+      Number(settlement.end) !== info.end ||
+      settlement.status !== "paying") return false;
+  const winners = settlement.winners || {};
+  const ranks = Object.keys(winners).map(Number).sort((a,b)=>a-b);
+  if (!ranks.length || ranks.length > 10) return false;
+  const seen = new Set();
+  return ranks.every((rank, i) => {
+    const w = winners[String(rank)];
+    return rank === i + 1 && w && w.uid && !seen.has(w.uid) &&
+      (seen.add(w.uid), true) && Number(w.points) >= 1 &&
+      Number(w.points) <= rewardPointsCap(info.type) &&
+      Number(w.prize) === rewardPrizeFor(info.type, rank);
+  });
+}
 function rewardGiftReceivedByDate(u) {
   const map = {};
   Object.values((u && u.giftLog) || {}).forEach(g => {
@@ -10475,8 +10512,13 @@ async function payRewardFromHouseBank(uid, amount, key,
   }
   const credited = await creditUserOnce(uid, amount, 0, key,
     history).catch(() => false);
-  if (!credited)
-    return { ok: false, queued: false, stage: "credit" };
+  if (!credited) {
+    // v28h: House already debited — durably queue user credit.
+    const queuedCredit = await queuePendingCoinCredit(uid, {
+      id: key, ledgerKey: key, amount, history, ts: now()
+    }).catch(() => false);
+    return { ok: false, queued: queuedCredit, stage: "credit" };
+  }
   return { ok: true, queued: false, stage: "paid" };
 }
 async function claimRewardMission(id, dateOverride, opts) {
@@ -10503,8 +10545,9 @@ async function claimRewardMission(id, dateOverride, opts) {
   if (!mission || rewardClaimBusy[busyKey]) return false;
   // v25i: only real calendar dates, today back to 7 Nepal
   // days ago. Arbitrary/future/old dates never pay.
-  if (!rewardMissionDateAllowed(date,
-      nepalDateStr(serverNow()))) return false;
+  const dateAllowed = rewardMissionDateAllowed(date,
+      nepalDateStr(serverNow()));
+  if (!dateAllowed && !(opts && opts.auto)) return false; // v28h auto-retry of started claim checked below
   // v25j: no early pause return — a finished mission tapped
   // while paused still records startedAt (Pending) below, so
   // the retry after unpause (within 7 days) pays it. Pausing
@@ -10661,7 +10704,8 @@ async function retryPendingRewardMissions(force) {
     for (const date of Object.keys(days).sort()) {
       // v25i: only claimable dates; pause/actor rechecked
       // every step (claim itself rechecks progress too).
-      if (!rewardMissionDateAllowed(date, today)) continue;
+      if (!rewardMissionDateAllowed(date, today) &&
+          !Object.values(days[date].claims || {}).some(c => c && c.startedAt && !c.paidAt)) continue; // v28h started claims never expire
       const claims = (days[date] && days[date].claims) || {};
       for (const id of Object.keys(claims)) {
         if (actorUid !== myUid || coinControl.pauseBonuses ||
@@ -11010,6 +11054,7 @@ async function settleRewardBoards(force) {
         let snap = await ref.once("value").catch(() => null);
         if (!snap) continue; // read failed: never guess winners
         let settlement = snap.exists() ? snap.val() : null;
+        const existingSettlement = !!settlement;
         if (settlement && settlement.status === "paid")
           continue;
         // Recompute from ALL users before creating or paying.
@@ -11042,8 +11087,12 @@ async function settleRewardBoards(force) {
               continue;
           } else settlement = created.snapshot.val();
         }
-        // Verify the snapshot against the recomputed board.
-        if (!rewardSettlementMatches(settlement, info, rows)) {
+        // v28h: exact-match only at creation. An existing paying
+        // snapshot pays as stored (rankings may change after a
+        // partial payout; ledger keys prevent double-pay).
+        if (!(existingSettlement
+            ? rewardSettlementStructurallyValid(settlement, info)
+            : rewardSettlementMatches(settlement, info, rows))) {
           if (typeof hcLogWriteFailure === "function")
             hcLogWriteFailure("reward-settlement-mismatch",
               "rewardSettlements/" + info.id,
@@ -11706,6 +11755,8 @@ function openPlayLane() {
 }
 function showView(name) {
   if (!VIEWS.includes(name)) name = "feed";
+  if (["room","pm"].includes(currentViewName) && name !== currentViewName &&
+      typeof saveChatDraft === "function") saveChatDraft(); // v28h
   const fromView = currentViewName; // v24x: before overwrite
   hideThemeToast(); // navigation never shows/carries a theme toast
   if (name !== "settings" && document.activeElement &&
@@ -14235,7 +14286,7 @@ function contestLiveQuery() {
 }
 function contestEndedQuery() {
   return db.ref("contests").orderByChild("endsAt")
-    .endAt(now()).limitToLast(10);
+    .endAt(now()).limitToLast(50);
 }
 async function fetchContests() {
   const [liveSnap, endedSnap] = await Promise.all([
@@ -16065,9 +16116,15 @@ async function buyLuckyTickets(drawId, qtyRaw) {
         toast("🎟️ Ticket buy failed: connection problem — coins refunded.");
       } else {
         if (buyerUid === myUid && me) me.credits = deducted.after;
-        await creditLuckyTicketIncome(
+        const incOk = await creditLuckyTicketIncome(
           snap && snap.exists() ? snap.val() : null,
           drawId, check, ticketIds, buyerActor);
+        if (!incOk && check && ticketIds.length)
+          await enqueueHouseBank(check.cost,
+            "lucky_ticket_" + drawId + "_" + ticketIds[0],
+            { type: "lucky_ticket", source: "lucky_ticket",
+              gameId: drawId, pot: check.cost, ts: now(),
+              uid: buyerUid, username: buyerName }, "ledger").catch(() => {});
         toast("🎟️ Bought " + check.qty + " ticket(s) — good luck! 🍀", 4500);
         renderMe();
       }
@@ -16695,10 +16752,14 @@ async function sendRedEnvelope() {
       plan.count + " grabber(s) (" + plan.mode + ")",
       { balanceAfter: deducted.after, key: attemptId + "_sent" });
     if (plan.fee > 0) {
-      await creditHouseFee(plan.fee, "red_fee_" + envId, {
+      const feeOk = await creditHouseFee(plan.fee, "red_fee_" + envId, {
         gameId: envId, type: "red-envelope", pot: plan.total, ts,
         uid: sender.uid, username: sender.username })
-        .catch(() => {});
+        .catch(() => false);
+      if (!feeOk) await enqueueHouseBank(plan.fee, "red_fee_" + envId,
+        { type: "red-envelope", source: "red-envelope", gameId: envId,
+          pot: plan.total, ts, uid: sender.uid,
+          username: sender.username }, "ledger").catch(() => {});
     }
     const msg = { uid: sender.uid, username: sender.username,
       avatar: sender.avatar,
@@ -17218,9 +17279,10 @@ async function completePendingEmailChange() {
     // profile so the next login retries the sync and the
     // verification gate cannot be bypassed.
     $("settings-pending-email-password").value = "";
-    try { await user.sendEmailVerification(); } catch (e) {}
+    let verifySent = true;
+    try { await user.sendEmailVerification(); } catch (e) { verifySent = false; }
     if (emailUid !== myUid) return; // switched: no screens/toast
-    startVerifyResendCooldown();
+    if (verifySent) startVerifyResendCooldown();
     notifySelf("📧", "Account email changed",
       "Your HeyChum login email was changed. Verify the new email.",
       "security", "", "HeyChum", { action: "settings" });
@@ -17228,7 +17290,7 @@ async function completePendingEmailChange() {
       ? "📧 Email changed. Verify the link sent to " + pending
       : "📧 Email changed. Verify the link sent to " + pending +
         " — profile sync will retry on next login.", 5000);
-    showVerifyScreen(user, pending);
+    showVerifyScreen(user, pending, !verifySent);
   } catch (e) {
     const code = (e && e.code) || "";
     if (code.includes("wrong-password") ||
@@ -18059,8 +18121,28 @@ function soloMaxBetForHouseBank(game, balance) {
    30,000 welcome; after they verify email BOTH get +20,000.
    Unlimited referrals. Record: referrals/{newUid}
    {referrerUid, referrerName, username, ts, rewarded}. */
+async function ensureWelcomeCompletionCoins() {
+  if (!me || !myUid || me.needsProfileCompletion !== false || !me.dob) return;
+  if ((me.createdAt || 0) < REFERRAL_SINCE) return;
+  const uid = myUid;
+  const snap = await db.ref("users/" + uid + "/botGameLedger/welcome_completion_" + uid)
+    .once("value").catch(() => null);
+  if (!snap || snap.exists()) return; // unknown or already handled
+  // Only interrupted-signup profiles (created with 0 then completed)
+  // carry profileCompletedAt; normal signup has its own welcome key.
+  if (!me.profileCompletedAt) return;
+  const ok = await creditUserOnce(uid, WELCOME_CREDITS, 0,
+    "welcome_completion_" + uid,
+    { type: "signup", label: "🎁 Welcome bonus" }).catch(() => false);
+  if (!ok) await queuePendingCoinCredit(uid, {
+    id: "welcome_completion_" + uid,
+    ledgerKey: "welcome_completion_" + uid,
+    amount: WELCOME_CREDITS,
+    history: { type: "signup", label: "🎁 Welcome bonus" },
+    ts: now() }).catch(() => false);
+}
 async function maybeClaimReferralReward(user) {
-  if (!me || !myUid || me.referralRewardClaimed) return;
+  if (!me || !myUid) return; // v28h claimed still finishes side effects
   // v25o: capture actor; switch during any await aborts
   // before paying or marking claimed for the next account.
   const actorUid = myUid, actorMe = me;
@@ -18084,7 +18166,7 @@ async function maybeClaimReferralReward(user) {
       record = recSnap.val();
       referrerUid = record.referrerUid || "";
       referrerName = record.referrerName || code;
-      if (record.rewarded) return;
+      // v28h: rewarded record still runs side-effect claim below
     }
     if (!referrerUid) {
       const nameSnap = await db.ref("usernames/" + code).once("value");
@@ -18122,7 +18204,8 @@ async function maybeClaimReferralReward(user) {
   if (actorUid !== myUid || me !== actorMe || me.banned) return;
   // Idempotent claim: exactly one tab/login wins the flag, so the
   // +20,000s can never pay twice.
-  const amount = Number(coinControl.referralBonus) || 0;
+  const amount = Number(record && record.amount) ||
+    Number(coinControl.referralBonus) || 0;
   if (!(amount > 0)) return; // v25o: never burn on 0
   const mineOk = await creditUserOnce(actorUid, amount, 0,
     "referral_self_" + actorUid, { type: "referral",
@@ -18136,7 +18219,8 @@ async function maybeClaimReferralReward(user) {
     .catch(() => {});
   await db.ref("referrals/" + actorUid).update({
     referrerUid, referrerName, username: actorName,
-    ts: (record && record.ts) || now(), rewarded: true, rewardedAt: now()
+    ts: (record && record.ts) || now(), amount,
+    rewarded: true, rewardedAt: (record && record.rewardedAt) || now()
   }).catch(() => {});
   // v24n: side effects (invite points, notifications, toast)
   // run only for the run that claims them — if the claimed-flag
@@ -18661,10 +18745,12 @@ async function setRoomLockSilence(kind, on) {
   try {
     const ref = db.ref("rooms/" + room.id + "/" + kind);
     if (on) await ref.set(true); else await ref.remove();
-    const tab = activeChatTab();
-    if (tab && tab.kind === "room") tab[kind] = !!on;
-    if (kind === "locked") currentRoomLocked = !!on;
-    else currentRoomSilenced = !!on;
+    const tab = chatTabs.find(t => t.kind === "room" && t.room.id === room.id);
+    if (tab) tab[kind] = !!on;
+    if (currentRoom && currentRoom.id === room.id) {
+      if (kind === "locked") currentRoomLocked = !!on;
+      else currentRoomSilenced = !!on;
+    }
     await db.ref("rooms/" + room.id + "/messages").push({
       system: true, ts: now(),
       text: kind === "locked"
@@ -18695,13 +18781,15 @@ async function setRoomLockSilence(kind, on) {
 }
 async function banRoomUser(uid, opts) {
   opts = opts || {};
+  const roomAtTap = currentRoom ? { ...currentRoom } : null; // v28h
+  if (!roomAtTap) return false;
   const target = modTarget(uid,
     await freshModTarget(uid, opts.target));
   if (!target) return false;
   if (!opts.skipConfirm && !window.confirm("Ban " + target.username +
-      " from " + currentRoom.name + "? They cannot re-enter this room."))
+      " from " + roomAtTap.name + "? They cannot re-enter this room."))
     return false;
-  const roomId = currentRoom.id;
+  const roomId = roomAtTap.id;
   try {
     await db.ref("rooms/" + roomId + "/banned/" + uid).set(now());
     await db.ref("rooms/" + roomId + "/presence/" + uid).remove();
@@ -18711,7 +18799,7 @@ async function banRoomUser(uid, opts) {
         me.username + "."
     });
     writeAdminLog("room_ban_user",
-      { uid, username: target.username }, 0, currentRoom.name)
+      { uid, username: target.username }, 0, roomAtTap.name)
       .catch(() => {});
     toast("🚫 Banned " + target.username + " from this room");
     return true;
@@ -18956,13 +19044,15 @@ function modTarget(uid, knownTarget) {
 }
 async function kickRoomUser(uid, opts) {
   opts = opts || {};
+  const roomAtTap = currentRoom ? { ...currentRoom } : null; // v28h
+  if (!roomAtTap) return false;
   const target = modTarget(uid,
     await freshModTarget(uid, opts.target));
   if (!target) return false;
   if (!opts.skipConfirm && !window.confirm("Kick " + target.username +
-      " from " + currentRoom.name +
+      " from " + roomAtTap.name +
       "? They cannot re-enter for 10 minutes.")) return false;
-  const roomId = currentRoom.id;
+  const roomId = roomAtTap.id;
   try {
     await db.ref("rooms/" + roomId + "/kicked/" + uid).set(now());
     await db.ref("rooms/" + roomId + "/presence/" + uid).remove();
@@ -18971,13 +19061,15 @@ async function kickRoomUser(uid, opts) {
       text: "👢 " + target.username + " was kicked by " + me.username + "."
     });
     writeAdminLog("kick_user", { uid, username: target.username }, 0,
-      currentRoom.name).catch(() => {});
+      roomAtTap.name).catch(() => {});
     toast("👢 Kicked " + target.username);
     return true;
   } catch (e) { toast("Kick failed. Try again."); return false; }
 }
 async function muteRoomUser(uid, opts) {
   opts = opts || {};
+  const roomAtTap = currentRoom ? { ...currentRoom } : null; // v28h
+  if (!roomAtTap) return false;
   const minutes = Math.min(1440, Math.max(1,
     Math.floor(Number(opts.minutes) || 10)));
   const target = modTarget(uid,
@@ -18986,7 +19078,7 @@ async function muteRoomUser(uid, opts) {
   if (!opts.skipConfirm &&
       !window.confirm("Mute " + target.username + " for " +
         minutes + " minutes?")) return false;
-  const roomId = currentRoom.id;
+  const roomId = roomAtTap.id;
   try {
     await db.ref("rooms/" + roomId + "/muted/" + uid)
       .set(now() + minutes * 60000);
@@ -19639,6 +19731,7 @@ async function setChatReaction(reactionKey) {
     closeChatActionSheet(); return;
   }
   if (t.m.uid && blockedByMe(t.m.uid)) { closeChatActionSheet(); return; }
+  if (t.m.uid && t.m.uid !== myUid && await theyBlockedMe(t.m.uid)) { closeChatActionSheet(); return; } // v28h
   if (!CHAT_REACTIONS.some(r => r[0] === reactionKey)) return;
   const actorUid = myUid;
   const path = t.kind === "room"
@@ -19893,8 +19986,8 @@ function syncKeyboardViewport() {
     "--hc-vvh", Math.round(height) + "px");
   document.documentElement.style.setProperty(
     "--hc-vv-top", Math.round(top) + "px");
-  document.body.classList.toggle("keyboard-open", keyboard > 120);
-  if (keyboard > 120 && window.scrollY) window.scrollTo(0, 0);
+  document.body.classList.toggle("keyboard-open", keyboard > 40);
+  if (keyboard > 40 && window.scrollY) window.scrollTo(0, 0);
 }
 function bindChatMessageUI() {
   if (bindChatMessageUI.done) return;
@@ -20179,6 +20272,7 @@ async function undoRoomMod(kind, target) {
 async function handleRoomCommand(text) {
   const parsed = parseRoomCommand(text);
   if (!parsed || !currentRoom) return false;
+  const roomAtCmd = { ...currentRoom }; // v28h capture before awaits
   const { cmd, username, minutes, text: cmdText } = parsed;
   if (cmd === "commands" || cmd === "help") {
     openRoomRules();
@@ -20258,12 +20352,11 @@ async function handleRoomCommand(text) {
       toast("🚫 @" + target.username + " is banned.");
       return true;
     }
-    if (blockedByMe(target.uid) ||
-        (target.blockedUsers && target.blockedUsers[myUid])) {
+    if (blockedByMe(target.uid) || await theyBlockedMe(target.uid, target)) {
       toast("🚫 Cannot invite @" + target.username + ".");
       return true;
     }
-    const key = currentRoom.id + ":" + target.uid;
+    const key = roomAtCmd.id + ":" + target.uid;
     const lastInvite = inviteCooldowns[key] || 0;
     if (now() - lastInvite < 60000) {
       toast("💌 Already invited @" + target.username +
@@ -20272,11 +20365,11 @@ async function handleRoomCommand(text) {
     }
     inviteCooldowns[key] = now();
     await notifyUser(target.uid, "💌", "Room invitation",
-      me.username + " invited you to join " + currentRoom.name,
-      "room_invite", { roomId: currentRoom.id,
-        roomName: currentRoom.name, action: "room" });
+      me.username + " invited you to join " + roomAtCmd.name,
+      "room_invite", { roomId: roomAtCmd.id,
+        roomName: roomAtCmd.name, action: "room" });
     toast("💌 Invited @" + target.username + " to " +
-      currentRoom.name);
+      roomAtCmd.name);
     return true;
   }
   if (cmd === "mod" || cmd === "unmod") {
@@ -20284,8 +20377,7 @@ async function handleRoomCommand(text) {
     return true;
   }
   if (cmd === "bump") {
-    if (blockedByMe(target.uid) ||
-        (target.blockedUsers && target.blockedUsers[myUid])) {
+    if (blockedByMe(target.uid) || await theyBlockedMe(target.uid, target)) {
       toast("🚫 Cannot bump @" + target.username + ".");
       return true;
     }
@@ -20296,7 +20388,7 @@ async function handleRoomCommand(text) {
       return true;
     }
     bumpCooldowns[target.uid] = now();
-    await db.ref("rooms/" + currentRoom.id + "/messages").push({
+    await db.ref("rooms/" + roomAtCmd.id + "/messages").push({
       system: true, type: "bump", uid: myUid,
       username: me.username, targetUid: target.uid,
       targetUsername: target.username, ts: now(),
@@ -20304,8 +20396,8 @@ async function handleRoomCommand(text) {
         " — come chat!"
     }).catch(() => {});
     notifyUser(target.uid, "🔔", me.username + " bumped you",
-      "Come chat in " + currentRoom.name, "bump",
-      { roomId: currentRoom.id, roomName: currentRoom.name,
+      "Come chat in " + roomAtCmd.name, "bump",
+      { roomId: roomAtCmd.id, roomName: roomAtCmd.name,
         action: "room" });
     toast("🔔 Bumped " + target.username);
     return true;
@@ -20336,6 +20428,7 @@ async function sendRoomMessage() {
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !roomTarget) return;
+  if (navigator.onLine === false) return toast("📴 No connection — message kept here, send when back online."); // v28h
   if (text.startsWith("/")) {
     // v24l: mute/silence applies to commands too (gift/bump/
     // invite spam). Help + moderator commands stay allowed
@@ -20413,12 +20506,16 @@ async function sendRoomMessage() {
   }
   const sentReply = replyTo;
   consumeChatReplyByKey(replyTabKey);
-  if (sentReply && sentReply.uid && sentReply.uid !== senderUid)
+  if (sentReply && sentReply.uid && sentReply.uid !== senderUid &&
+      !blockedByMe(sentReply.uid) &&
+      now() - (replyNotifyAt[sentReply.uid] || 0) > 60000 &&
+      (replyNotifyAt[sentReply.uid] = now(), true))
+    theyBlockedMe(sentReply.uid).then(blocked => { if (!blocked)
     notifyUser(sentReply.uid, "↩", "Message reply",
       senderSnap.username + " replied: " + text.slice(0, 80),
       "message_reply", { roomId: roomTarget.id,
         roomName: roomTarget.name, messageId: sentReply.key })
-      .catch(() => {});
+      .catch(() => {}); }).catch(() => {});
   maybeWordChainWord(roomTarget.id, text).catch(() => {}); // v25w
   notifyMentions(text, { roomId: roomTarget.id,
     roomName: roomTarget.name }).catch(() => {});
@@ -20919,6 +21016,7 @@ function stopChatMediaStream() {
 }
 function cancelChatMedia(silent) {
   chatMediaGen++; // invalidate in-flight prepare/start/send
+  chatMediaBusy = false; // v28h never stick after cancel
   chatMediaStarting = false;
   if (chatMediaRecorder && chatMediaRecorder.state !== "inactive") {
     chatMediaRecorder.onstop = null;
@@ -21049,6 +21147,7 @@ async function startChatVoice(kind, t) {
 async function sendChatMedia() {
   const p = chatMediaPending;
   if (!p || chatMediaBusy) return;
+  if (navigator.onLine === false) return toast("📴 No connection — media kept, send when back online.");
   if (now() - chatMediaLastSentAt < 5000)
     return toast("Wait a few seconds before next media 💬");
   // v27i: busy + caption + account + target + sender snapshot
@@ -21142,8 +21241,8 @@ async function sendChatMedia() {
       ? "Could not send media — check connection and try again 💬"
       : "");
   }
-  consumeChatReply(p.kind,
-    p.kind === "room" ? p.target.id : p.target.uid);
+  consumeChatReplyByKey(chatTabKeyOf(p.kind,
+    p.kind === "room" ? p.target.id : p.target.uid)); // v28h
   chatMediaBusy = false;
   chatMediaLastSentAt = now();
   if (gen !== chatMediaGen || senderUid !== myUid) return;
@@ -22923,9 +23022,11 @@ async function sendPM() {
   const input = $("pm-input");
   const text = input.value.trim();
   if (!text || !pmTarget) return;
+  if (navigator.onLine === false) return toast("📴 No connection — message kept here, send when back online."); // v28h
   if (text.startsWith("/")) {
     input.value = "";
     $("pm-emoji-bar").classList.add("hidden");
+    consumeChatReplyByKey(chatTabKeyOf("pm", pmTarget.uid)); // v28h
     if (await handleGiftCommand(text, { kind: "pm", uid: pmTarget.uid })) return;
     if (/^\/(commands|help)$/i.test(text)) {
       toast("📜 Commands are in a chatroom: ⋯ More → Room rules.");
@@ -22950,7 +23051,7 @@ async function sendPM() {
     toast("Could not send — check connection and try again 💬");
     return;
   }
-  consumeChatReply("pm", pmTarget.uid);
+  consumeChatReplyByKey(chatTabKeyOf("pm", pmTarget.uid));
   // Thread previews are best-effort: message already sent.
   db.ref("pmThreads/" + senderUid + "/" + pmTarget.uid).set({
     username: pmTarget.username, avatar: pmTarget.avatar, color: pmTarget.color, role: pmTarget.role || "",
@@ -23095,7 +23196,7 @@ async function togglePinPost(postId, currentlyPinned) {
   } catch (e) { toast("Could not update pin. Try again."); }
 }
 const pinButtonHTML = (p) => canPinPosts()
-  ? `<button type="button" class="post-pin-btn" data-pin-post="${esc(p.id)}" data-pinned="${p.pinned ? "1" : ""}">${p.pinned ? "📌 Unpin" : "📌 Pin"}</button>`
+  ? `<button type="button" class="post-pin-btn" data-pin-post="${esc(p.id)}" data-pinned="${p.pinned ? "1" : ""}"><span class="post-action-icon" aria-hidden="true">📌</span><span class="post-action-label">${p.pinned ? "Unpin" : "Pin"}</span></button>`
   : "";
 const pinnedBadgeHTML = (p) => p.pinned
   ? `<span class="pinned-badge">📌 Pinned${p.pinnedByName ? " by " + esc(p.pinnedByName) : ""}</span>`
@@ -23137,13 +23238,13 @@ function postActionsHTML(p) {
   return `${sum.total ? `<div class="post-reaction-summary" title="${esc(POST_REACTIONS.filter(r => sum.counts[r[0]]).map(r => r[1] + " " + r[2] + " " + sum.counts[r[0]]).join(" · "))}"><span class="prs-icons">${sum.top.map(r => `<span class="prs-icon prs-${r[0]}">${r[1]}</span>`).join("")}</span> ${sum.total}</div>` : ""}
     <div class="post-actions">
       <span class="post-react-wrap">
-        <button type="button" data-react-btn="${esc(p.id)}" class="post-react-btn${mine ? " reacted react-" + mine : ""}" aria-haspopup="true">${info ? info[1] + " " + info[2] : "👍 Like"}</button>
+        <button type="button" data-react-btn="${esc(p.id)}" class="post-react-btn${mine ? " reacted react-" + mine : ""}" aria-haspopup="true"><span class="post-action-icon" aria-hidden="true">${info ? info[1] : "👍"}</span><span class="post-action-label">${info ? info[2] : "Like"}</span></button>
         <span class="post-reaction-bar" role="menu" aria-label="Choose reaction">${POST_REACTIONS.map(r =>
           `<button type="button" data-react="${esc(p.id)}" data-reaction="${r[0]}" class="prb-btn${mine === r[0] ? " active" : ""}" title="${r[2]}" aria-label="${r[2]}"><span class="prb-emoji">${r[1]}</span><small>${r[2]}</small></button>`).join("")}</span>
       </span>
-      <button type="button" data-comments="${esc(p.id)}">💬 ${commentCount || ""} Comment</button>
-      <button type="button" data-share-post="${esc(p.id)}">↗️ Share${shareCount ? " " + shareCount : ""}</button>
-      ${p.uid && p.uid !== myUid ? `<button type="button" data-report-post="${esc(p.id)}" data-report-post-uid="${esc(p.uid)}" data-report-post-name="${esc(p.username || "")}" data-report-post-role="${esc(p.role || "")}" data-report-post-text="${esc(String(p.text || "").slice(0, 200))}">🚩 Report</button>` : ""}
+      <button type="button" data-comments="${esc(p.id)}"><span class="post-action-icon" aria-hidden="true">💬${commentCount ? " " + commentCount : ""}</span><span class="post-action-label">Comment</span></button>
+      <button type="button" data-share-post="${esc(p.id)}"><span class="post-action-icon" aria-hidden="true">↗️${shareCount ? " " + shareCount : ""}</span><span class="post-action-label">Share</span></button>
+      ${p.uid && p.uid !== myUid ? `<button type="button" data-report-post="${esc(p.id)}" data-report-post-uid="${esc(p.uid)}" data-report-post-name="${esc(p.username || "")}" data-report-post-role="${esc(p.role || "")}" data-report-post-text="${esc(String(p.text || "").slice(0, 200))}"><span class="post-action-icon" aria-hidden="true">🚩</span><span class="post-action-label">Report</span></button>` : ""}
       ${pinButtonHTML(p)}
     </div>`;
 }
@@ -25343,7 +25444,11 @@ async function renderHouseFeesTotal() {
   }
 }
 
+let saveProfileBusy = false;
 async function saveProfile() {
+  if (saveProfileBusy || !me) return;
+  saveProfileBusy = true;
+  const actorUid = myUid, actorMe = me;
   const patch = {
     avatar: pickedAvatar || me.avatar,
     color: pickedColor || me.color,
@@ -25351,11 +25456,14 @@ async function saveProfile() {
     bio: $("profile-bio").value.trim().slice(0, 160) // v24r
   };
   try {
-    await db.ref("users/" + myUid).update(patch);
+    await db.ref("users/" + actorUid).update(patch);
   } catch (e) {
+    saveProfileBusy = false;
     toast("Could not save profile — check connection and try again.");
     return;
   }
+  saveProfileBusy = false;
+  if (actorUid !== myUid || me !== actorMe) return; // v28h
   Object.assign(me, patch); // hero updates now, listener confirms
   toast("Profile saved ✓");
   $("profile-edit-box").classList.add("hidden");
@@ -25972,6 +26080,8 @@ async function buyFrameInner(frameId, btn) {
     : true;
   // v25g: finalize to the captured buyer, never to whoever is
   // signed in now after an account switch mid-purchase.
+  await applyStoreToHouseBank(framePrice, "Frame: " + frame.name,
+    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle); // v28h queue before finalize
   const ownOk = await db.ref("users/" + buyerUid).update({
     ["ownedFrames/" + frameId]: record, equippedFrame: frameId
   }).then(() => true).catch((e) => {
@@ -25980,8 +26090,7 @@ async function buyFrameInner(frameId, btn) {
   if (!ownOk)
     return toast("🖼️ Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
   await applyStoreToHouseBank(framePrice, "Frame: " + frame.name,
-    "store_income_frame_" + buyerUid + "_" + frameId + "_" +
-    (record && record.boughtAt ? record.boughtAt : "once"));
+    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle); // v28h same key as debit cycle
   if (buyerUid !== myUid || !me) return; // paid buyer owns it; no UI leak
   me.ownedFrames = { ...(me.ownedFrames || {}), [frameId]: record };
   me.equippedFrame = frameId;
@@ -26051,6 +26160,8 @@ async function buyBubbleInner(bubbleId, btn) {
     return storeNotEnough(bubble.name, bubblePrice);
   }
   // v25g: finalize to the captured buyer (see frame above).
+  await applyStoreToHouseBank(bubblePrice, "Bubble: " + bubble.name,
+    "store_income_bubble_" + buyerUid + "_" + bubbleId); // v28h
   const ownOk = await db.ref("users/" + buyerUid).update({
     ["ownedBubbles/" + bubbleId]: true, equippedBubble: bubbleId
   }).then(() => true).catch((e) => {
@@ -26121,6 +26232,8 @@ async function buyEmojiPackInner(packId, btn) {
     await releaseStoreClaim(claimPath, claim);
     return storeNotEnough(pack.name, packPrice);
   }
+  await applyStoreToHouseBank(packPrice, "Emoji pack: " + pack.name,
+    "store_income_pack_" + buyerUid + "_" + packId); // v28h
   const ownOk = await db.ref(claimPath)
     .set(true).then(() => true).catch((e) => {
       hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
@@ -26754,9 +26867,11 @@ async function recoverPendingSolo() {
         fmtCredits(p.bet) + " refunded.", 5000);
     }
   }
-  if (debitSnap.exists() && p.outcomeKnown) {
+  if (debitSnap.exists() && (p.outcomeKnown || payoutRow)) {
     const settled = await settleSoloHouseBank(p.game || "solo",
-      Number(p.bet) || 0, Number(p.payout) || 0, p.roomId || "",
+      Number(p.bet) || 0,
+      p.outcomeKnown ? Number(p.payout) || 0
+        : Number(payoutRow && payoutRow.amount) || 0, p.roomId || "",
       uid, me && me.username, p.id).catch(() => false);
     if (!settled) continue; // keep record; deterministic key retries safely
   }
@@ -27234,6 +27349,7 @@ function addBotPayout(state, uid, amount, xp, reason, ts, extra) {
   if (!state.pendingPayouts[id]) {
     state.pendingPayouts[id] = {
       id, uid: uid || "", amount, xp: xp || 0, reason, gameId: state.gameId,
+      gameType: state.type, // v28h carried payout keeps its game
       done: false, createdAt: ts, claimedBy: "", claimedAt: 0,
       ...(extra || {})
     };
@@ -30458,6 +30574,9 @@ async function creditUserOnce(uid, amount, xp, ledgerKey, history) {
     const xpTx = await db.ref("users/" + uid + "/xp")
       .transaction(cur => (Number(cur) || 0) + xp, null, false)
       .catch(() => null);
+    if (!(xpTx && xpTx.committed))
+      await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+        .update({ xpPending: xp }).catch(() => {}); // v28h
     if (xpTx && xpTx.committed)
       await db.ref("users/" + uid + "/level")
         .set(levelFromXP(Number(xpTx.snapshot.val()) || 0))
@@ -30920,7 +31039,8 @@ async function addBotWarrior() {
       // Refund House Bank unless the bot actually landed.
       const snap = await botGameRef(roomId).once("value").catch(() => null);
       const cur = snap && snap.exists() ? snap.val() : null;
-      if (!(cur && cur.players && cur.players[BOT_WARRIOR_UID]))
+      if (snap && !(cur && cur.gameId === botGameId &&
+          cur.players && cur.players[BOT_WARRIOR_UID])) // v28h unknown != absent
         await moveHouseBank(botBetAmount,
           "botwarrior_refund_" + botBetKey, {
             type: "gurkha-botwarrior-refund",
@@ -31015,7 +31135,10 @@ async function addCrownBots(startNow) {
           if (!current || current.type !== "crown" ||
               current.gameId !== before.gameId ||
               current.phase !== "joining" ||
-              current.hostUid !== actorUid) return;
+              (current.phaseEndsAt && now() >= current.phaseEndsAt) ||
+              Object.keys(current.players || {}).length !== count ||
+              count % 2 !== 0 ||
+              current.hostUid !== actorUid) return; // v28h
           const st = botClone(current);
           st.phaseEndsAt = now() - 1;
           return st;
@@ -31102,7 +31225,7 @@ async function addCrownBots(startNow) {
       const cur = snap && snap.exists() ? snap.val() : null;
       const landed = cur && cur.gameId === gameId &&
         Object.values(cur.players || {}).some(p => p && p.houseFunded);
-      if (!landed) await refundHouse();
+      if (snap && !landed) await refundHouse(); // v28h unknown != absent
     }
     if (actorUid === myUid)
       botError("Could not fill Crown Bots. Please try again.");
@@ -31686,8 +31809,8 @@ function maybeCountRewardFinishedGame(game, roomId) {
   claimLedgerKey(fxUid, "gamefx_" + fxGameId,
       { amount: 0, xp: 0 })
     .then(async (claim) => {
-      if (claim !== "claimed") return;
-      if (!await awardCycleTask(fxUid, "gamesCount", 1)) return;
+      if (claim !== "claimed") { delete rewardGameCountSeen[fxGameId]; return; }
+      if (!await awardCycleTask(fxUid, "gamesCount", 1)) { delete rewardGameCountSeen[fxGameId]; return; } // v28h retry
       if (fxUid === myUid) recordGamePlayed(fxType);
       await payTrailCommission(bet, "placed a game bet",
         fxActor).catch(() => {});
@@ -31771,7 +31894,8 @@ async function processBotGameQueues(roomId) {
           if (!paid) paid = await houseBankQueueHas(
             "fee_" + payout.gameId, payout.amount);
         } else {
-          const gameLabel = botGameIcon(game.type) + " " + botGameTitle(game.type);
+          const payoutType = payout.gameType || game.type; // v28h
+          const gameLabel = botGameIcon(payoutType) + " " + botGameTitle(payoutType);
           paid = await creditUserOnce(
             payout.uid, payout.amount, payout.xp || 0, "payout_" + payout.id,
             payout.reason === "refund"
@@ -31786,13 +31910,14 @@ async function processBotGameQueues(roomId) {
             payout.reason === "patti") && payout.uid &&
             Number(payout.amount) > 0) {
           // Rewards-tab record of the win, once per payout id.
-          const winEntry = notifEntry(botGameIcon(game.type),
-            "You won " + botGameTitle(game.type) + "!",
+          const winType = payout.gameType || game.type;
+          const winEntry = notifEntry(botGameIcon(winType),
+            "You won " + botGameTitle(winType) + "!",
             "🏆 You won 🪙 " + fmtCredits(payout.amount) +
-              " coins in " + botGameTitle(game.type) + ".",
+              " coins in " + botGameTitle(winType) + ".",
             "game_win", { amount: payout.amount,
               fromUid: myUid, fromName: "HeyChum",
-              fromAvatar: botGameIcon(game.type),
+              fromAvatar: botGameIcon(winType),
               fromColor: "#2a3460", roomId });
           db.ref("users/" + payout.uid + "/notifications/game_win_" +
               payout.id)
@@ -31820,7 +31945,7 @@ async function processBotGameQueues(roomId) {
           // v25y: no cross-user contest win row (rules are
           // own-uid create-only); the winner's own finish
           // record carries won=1. Lifetime won stat stays.
-          recordGameWonOnce(payout.uid, botUiType(game.type), payout.id);
+          recordGameWonOnce(payout.uid, botUiType(payout.gameType || game.type), payout.id);
         }
         if (paid) await markBotQueueItem(roomId, "pendingPayouts", payout.id, "done");
         else await releaseBotQueueItem(roomId, "pendingPayouts", payout.id);
@@ -32349,7 +32474,8 @@ function cgStatusHTML(game) {
       `<div class="cg-centre">🤝 Chum Team ${prog.A || 0}/8 · 🌙 Moon Chums ${prog.B || 0}/8` +
       (myTeam ? ` · You: ${myTeam === "A" ? "🤝 Chum Team" : "🌙 Moon Chums"}` : "") + `</div>` +
       `<div class="cg-chain">${chain.slice(0, 8).map((s, i) =>
-        `<span class="cg-chain-sym">${esc({lantern:"🏮",drum:"🥁",kite:"🪁",star:"⭐",moon:"🌙"}[s] || s)}</span>`).join("")}</div>` +
+        `<span class="cg-chain-sym${myTeam && i === (prog[myTeam] || 0) ? " cg-chain-next" : ""}">${esc({lantern:"🏮",drum:"🥁",kite:"🪁",star:"⭐",moon:"🌙"}[s] || s)}</span>`).join("")}</div>` +
+      (myTeam && chain[prog[myTeam] || 0] ? `<p class="cg-note">Your next: ${esc({lantern:"🏮",drum:"🥁",kite:"🪁",star:"⭐",moon:"🌙"}[chain[prog[myTeam] || 0]] || chain[prog[myTeam] || 0])}</p>` : "") +
       (cg.hint && cg.hint.emoji
         ? `<p class="cg-note">Hint from teammate: ${esc(cg.hint.emoji)}</p>` : "") +
       (game.phase === "playing"
@@ -36903,7 +37029,26 @@ function removeDownlineRoleApplicationLocally(applicationId) {
 // HMT: own credits) into the applicant's merchantStock.
 // Approver-insufficient leaves the application PENDING. Returns
 // {removed, error, toast} for the calling panel to display.
-async function decideRoleApplicationCore(app, approve) {
+async function decideRoleApplicationCore(appIn, approve) {
+  // v28h: never decide from a stale list card.
+  const freshAppSnap = await db.ref("merchantApplications/" + appIn.id)
+    .once("value").catch(() => null);
+  if (!freshAppSnap || !freshAppSnap.exists())
+    return { removed: true, error: "Application was already decided. It has been removed from the list." };
+  const app = { id: appIn.id, ...freshAppSnap.val() };
+  if (app.status === "approved" && app.decidedAt)
+    return { removed: true, error: "Application was already approved. It has been removed from the list." };
+  if (approve && app.status === "approved") {
+    const resumeTx = await db.ref("merchantApplications/" + app.id)
+      .transaction(cur => {
+        if (!cur || cur.status !== "approved" || cur.decidedAt) return;
+        if (cur.resumeBy && cur.resumeBy !== myUid &&
+            now() - (Number(cur.resumeAt) || 0) < 600000) return;
+        return { ...cur, resumeBy: myUid, resumeAt: now() };
+      }, null, false).catch(() => null);
+    if (!resumeTx || !resumeTx.committed)
+      return { removed: false, error: "Another approver is finishing this application — wait a minute." };
+  }
   if (isExpiredPending(app)) {
     expireOldApplications();
     return { removed: true,
@@ -38379,7 +38524,7 @@ async function merchantSell() {
   merchantError("");
   setMerchantBusy(true);
   let sellerReserve = null, saleDebited = false, saleIdOuter = "",
-    buyerUidOuter = "";
+    buyerUidOuter = "", sellerNameOuter = "";
   try {
     const nameSnap = await db.ref("usernames/" + buyerName).once("value");
     if (!nameSnap.exists() || !nameSnap.val().uid)
@@ -38404,7 +38549,7 @@ async function merchantSell() {
     if (!sellerReserve.ok) return merchantError(sellerReserve.error);
     // v24u: sale id BEFORE debit + idempotent debit key, so an
     // ambiguous debit can never double-debit on retry.
-    const sellerUid = seller.uid, sellerName = seller.username;
+    const sellerUid = seller.uid; sellerNameOuter = seller.username; const sellerName = sellerNameOuter;
     const saleId = "merchant_sale_" + sellerUid + "_" + now() + "_" +
       Math.random().toString(36).slice(2, 8);
     saleIdOuter = saleId; buyerUidOuter = buyerUid;
@@ -38458,7 +38603,7 @@ async function merchantSell() {
       const queuedSale = await queuePendingCoinCredit(buyerUid, {
         id: saleId + "_credit", ledgerKey: saleId + "_credit",
         amount, history: { type: "merchant_buy",
-          label: "🏪 Bought coins from merchant " + sellerName },
+          label: "🏪 Bought coins from merchant " + sellerNameOuter },
         ts: now() });
       if (queuedSale) clearMoneyIntent(sellerUid, saleId);
       toast(queuedSale

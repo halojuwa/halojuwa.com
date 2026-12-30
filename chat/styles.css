@@ -1,4 +1,4 @@
-/* HeyChum styles v28b */
+/* HeyChum styles v28h */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5987,3 +5987,254 @@ body:has(#games-modal:not(.hidden)) .toast{bottom:calc(112px + env(safe-area-ins
 
 /* v28g: reaction sheet above keyboard */
 .chat-action-sheet{top:var(--hc-vv-top,0px)!important;height:var(--hc-vvh,100dvh)!important;bottom:auto!important}
+
+/* v28h modal keyboard + relay next */
+body.keyboard-open .modal{top:var(--hc-vv-top,0);height:var(--hc-vvh,100dvh);bottom:auto}
+body.keyboard-open .modal-card{max-height:calc(var(--hc-vvh,100dvh) - 24px)}
+.cg-chain-next{outline:2px solid #f5c542;border-radius:8px;background:rgba(245,197,66,.18)}
+
+/* v28h responsive overlap pass (Android / iOS / web / laptop).
+   Owner Android screenshot: Feed Comment and Share text overlapped.
+   Root pattern: equal flex/grid columns whose labels could paint
+   outside their own column, plus fixed sheets centred on the whole
+   laptop viewport instead of HeyChum's 560px app column. This layer
+   keeps every label inside its own box at 320-1440px. No logic,
+   coin, rules or feature change. */
+html,body{overflow-x:clip}
+body{width:min(560px,100%)}
+.view,.modal-card,.post-card,.composer-card,.card-row,.room-card,
+.menu-card,.store-card,.store-gift-card,.admin-card{min-width:0;max-width:100%}
+.view img,.view video,.modal-card img,.modal-card video{max-width:100%;height:auto}
+.view .gift-chat-img,.view .store-gift-img,.view .premium-gift-img{height:auto}
+
+/* Feed actions: one equal column per action, icon above label.
+   Comment/Share can no longer paint into the next button. */
+.post-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  align-items:stretch;gap:4px;flex-wrap:nowrap}
+.post-actions>*{min-width:0;max-width:100%}
+.post-actions>button,.post-react-wrap,.post-react-btn{min-width:0;width:100%}
+.post-actions>button,.post-react-btn{display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:1px;min-height:48px;
+  padding:6px 2px;overflow:hidden;text-align:center;line-height:1.15}
+.post-action-icon{display:block;max-width:100%;font-size:17px;line-height:1.15;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.post-action-label{display:block;max-width:100%;font-size:12.5px;font-weight:800;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.post-actions .post-pin-btn{margin-left:0}
+.post-reaction-bar{max-width:min(340px,calc(100vw - var(--rail-w) - 28px))}
+.prb-btn{min-width:0}.prb-btn small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Same equal-column label pattern elsewhere. */
+.share-row,.more-actions,.contest-popup-actions,.photo-crop-actions,
+.photo-crop-modes,.gift-confirm-actions,.seller-card-actions,
+.home-actions,.profile-actions,.modal-actions,.chat-media-grid{
+  min-width:0;max-width:100%}
+.share-row>*,.more-actions>*,.contest-popup-actions>*,
+.photo-crop-actions>*,.photo-crop-modes>*,.gift-confirm-actions>*,
+.seller-card-actions>*,.home-actions>*,.profile-actions>*,
+.modal-actions>*,.chat-media-grid>*{
+  min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.25}
+.share-row button,.more-actions button,.contest-popup-actions button,
+.photo-crop-actions button,.photo-crop-modes button{padding-left:6px;padding-right:6px}
+.card-actions{min-width:0;max-width:100%}
+.card-actions .btn-soft{white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+
+/* Grids: long names/amounts shrink inside their track instead of
+   widening the track over its neighbour. */
+.emoji-bar,.cr-emoji-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
+.gift-grid,.store-card-grid,.stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.admin-stats,.room-games-grid,.renewal-grid,.trail-stats-grid,
+.trail-spend-grid,.store-frame-grid,.patti-tiles,.coin-biz-grid,
+.coin-biz-detail-summary,.menu-card-grid,.notif-cats,.crown-teams,
+.vip-lounge-grid,.seller-cost-grid,.reward-hero-grid,.contest-prizes,
+.gift-detail-tickets{grid-template-columns:repeat(2,minmax(0,1fr))}
+.coins-spending,.trail-stats,.ad-manager-tabs,.ad-report-total,
+.crown-tactics,.contest-stat-grid,.room-contest-top3{
+  grid-template-columns:repeat(3,minmax(0,1fr))}
+.profile-stats-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+.streak-calendar{grid-template-columns:repeat(6,minmax(0,1fr))}
+.lucky-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.store-gift-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.patti-hand-tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
+.chat-media-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.theme-picker{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cg-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.contest-podium{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr)}
+.coin-flow-formula,.practice-sides{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.gift-detail-rewards{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.emoji-bar>*,.cr-emoji-grid>*,.gift-grid>*,.store-card-grid>*,
+.stat-grid>*,.admin-stats>*,.room-games-grid>*,.menu-card-grid>*,
+.coins-spending>*,.profile-stats-row>*,.lucky-stats>*,
+.store-gift-grid>*,.patti-hand-tiles>*,.theme-picker>*,
+.contest-stat-grid>*,.room-contest-top3>*,.ad-manager-tabs>*,
+.ad-report-total>*,.crown-tactics>*,.cg-grid>*{min-width:0;max-width:100%}
+.store-card-name,.store-gift-label,.menu-card b,.menu-card small,
+.profile-stat,.profile-stat b,.profile-stat small,.lucky-stats b,
+.lucky-stats small,.coins-spend-cell,.contest-stat-grid b,
+.contest-stat-grid small,.room-contest-top3 b,.room-contest-top3 small{
+  max-width:100%;overflow-wrap:anywhere;line-height:1.25}
+
+/* Fixed sheets stay inside the app column on tablet/laptop too,
+   not shifted right by one-sided rail padding. */
+.share-sheet-backdrop{padding-left:calc(max(0px,50% - 280px) + var(--rail-w));
+  padding-right:max(0px,calc(50% - 280px))}
+.share-sheet{width:min(560px,100%)}
+.chat-action-sheet{padding-right:calc(max(0px,50% - 280px) + 14px)}
+#room-more-sheet.room-more-sheet{
+  width:min(calc(560px - var(--rail-w)),calc(100vw - var(--rail-w) - 16px))}
+.chat-more-sheet{max-width:min(calc(560px - var(--rail-w) - 20px),calc(100% - 20px))}
+.toast{max-width:min(calc(560px - var(--rail-w) - 24px),calc(100vw - var(--rail-w) - 24px))}
+.chat-photo-lightbox{padding:18px;padding-left:calc(max(0px,50% - 280px) + var(--rail-w) + 18px);
+  padding-right:calc(max(0px,50% - 280px) + 18px)}
+.chat-photo-lightbox img{max-height:92dvh}
+.premium-gift-overlay,.red-envelope-overlay{
+  padding-left:calc(max(0px,50% - 280px) + var(--rail-w));
+  padding-right:max(0px,calc(50% - 280px));box-sizing:border-box}
+body:not(.app-open) .share-sheet-backdrop,
+body:not(.app-open) .chat-action-sheet,
+body:not(.app-open) .chat-photo-lightbox,
+body:not(.app-open) .premium-gift-overlay,
+body:not(.app-open) .red-envelope-overlay{padding-left:0;padding-right:0}
+
+/* Chat/composer/action bars: labels shrink, never overlap icons. */
+.chat-action{min-width:0;overflow:hidden}
+.chat-action span,.chat-action small{max-width:100%;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.composer{min-width:0}.composer input{min-width:0}
+.room-pill-bar,.room-online-bar,.chat-header{min-width:0;max-width:100%}
+.room-pill-title,.chat-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mention-panel,.chat-reply-bar{max-width:calc(100% - 20px);box-sizing:border-box}
+.chat-action-reactions{grid-template-columns:repeat(7,minmax(0,1fr))}
+.chat-action-reactions button{min-width:0;padding-left:2px;padding-right:2px}
+.chat-action-reactions button small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Short landscape phones: compact rail/header/chat bars so the
+   message area and modal result remain reachable. */
+@media(max-height:500px){
+  .chat-action-bar{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom))}
+  .chat-action{padding-top:2px;padding-bottom:2px;font-size:10px}
+  .chat-action span{font-size:17px}
+  .composer{padding-top:6px;padding-bottom:6px}
+  .modal-card{max-height:calc(var(--hc-vvh,100dvh) - 16px)}
+  .splash-mascot{width:min(150px,38dvh)}
+  .splash-spinner{margin-top:14px}
+}
+@media(max-width:430px){
+  .post-action-label{font-size:12px}
+  .store-gift-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .lucky-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .profile-stats-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+}
+@media(max-width:360px){
+  .post-actions{gap:2px}
+  .post-action-icon{font-size:15.5px}
+  .post-action-label{font-size:11px}
+  .profile-stats-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .chat-action-sheet{padding-right:10px}
+  .share-sheet-backdrop{padding-right:0}
+}
+@media(max-width:340px){
+  .post-action-label{font-size:10.5px;letter-spacing:-.2px}
+  .share-row,.more-actions,.contest-popup-actions,.photo-crop-actions{gap:7px}
+}
+/* Preserve earlier small-phone column reductions. */
+@media(max-width:430px){.emoji-bar,.cr-emoji-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:380px){.gift-detail-rewards,.gift-detail-tickets{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:360px){.vip-lounge-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:340px){.crown-teams{grid-template-columns:minmax(0,1fr)}}
+.merchant-tabs,.profile-tabs,.store-tabs,.lb-tabs,.menu-status-row{min-width:0;max-width:100%}
+.merchant-tab,.profile-tab,.store-tab,.lb-tab,.menu-status-pill{
+  min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.2;
+  padding-left:4px;padding-right:4px}
+.contest-filter-row{grid-template-columns:minmax(0,.75fr) minmax(0,.85fr) minmax(0,1.45fr) minmax(0,1fr)}
+.contest-scope-toggle{grid-template-columns:repeat(2,minmax(0,1fr))}
+.contest-scope-toggle button,.contest-filter-chip{min-width:0;max-width:100%;overflow:hidden}
+.dob-row{grid-template-columns:minmax(0,1.1fr) minmax(0,1.4fr) minmax(0,1fr)}
+.calc-chips .bet-chip{min-width:min(72px,100%)}
+.practice-actions .btn-primary,.practice-actions .btn-soft{min-width:min(140px,100%)}
+/* Landscape notch / Dynamic Island: keep rail and right edge clear. */
+.chat-tab-bar.rail-nav{left:calc(max(0px,calc(50% - 280px)) + env(safe-area-inset-left))}
+#app-screen{padding-left:calc(var(--rail-w) + env(safe-area-inset-left))}
+#app-header{padding-right:calc(12px + env(safe-area-inset-right))}
+.view{padding-right:calc(16px + env(safe-area-inset-right))}
+#view-room,#view-pm{padding-right:0}
+@media(max-width:430px){.view{padding-right:calc(10px + env(safe-area-inset-right))}#view-room,#view-pm{padding-right:0}}
+@media(max-width:340px){.view{padding-right:calc(8px + env(safe-area-inset-right))}#view-room,#view-pm{padding-right:0}}
+.modal{padding-left:calc(max(0px,50% - 280px) + var(--rail-w) + env(safe-area-inset-left));
+  padding-right:calc(max(0px,50% - 280px) + env(safe-area-inset-right))}
+body:not(.app-open) .modal{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+.share-sheet-backdrop{padding-left:calc(max(0px,50% - 280px) + var(--rail-w) + env(safe-area-inset-left));
+  padding-right:calc(max(0px,50% - 280px) + env(safe-area-inset-right))}
+.chat-action-sheet{padding-left:calc(max(0px,50% - 280px) + var(--rail-w) + 14px + env(safe-area-inset-left));
+  padding-right:calc(max(0px,50% - 280px) + 14px + env(safe-area-inset-right))}
+@media(max-width:360px){.chat-action-sheet{padding-left:calc(var(--rail-w) + 10px + env(safe-area-inset-left));
+  padding-right:calc(10px + env(safe-area-inset-right))}}
+/* Feed/Home/Rooms/Profile/Store residual clipping. */
+.pinned-badge{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.busy-chip{max-width:min(420px,calc(100vw - var(--rail-w) - 40px))}
+@media(max-width:430px){
+  .room-card .official-badge,.room-card .room-type-label{
+    white-space:normal;text-align:center;line-height:1.2}
+}
+.profile-xp-label{gap:8px;flex-wrap:wrap}
+.profile-xp-label span{min-width:0;overflow-wrap:anywhere}
+.view .avatar-photo,.modal-card .avatar-photo,
+.view .profile-cover-photo,.modal-card .profile-cover-photo{height:100%}
+.store-filter-row{flex-wrap:wrap;overflow-x:visible}
+.store-filter-chip{min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.2}
+.store-price-pill{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.store-season-badge{max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
+.store-frame-grid .store-send-btn{padding-left:6px;padding-right:6px;
+  overflow-wrap:anywhere;line-height:1.25}
+.notif-coin-pill{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* Keyboard + chat stack: panels shrink to visual viewport,
+   composer/action bar stay pinned above keyboard. */
+#view-room,#view-pm{overflow:hidden}
+.mention-panel{flex:0 1 auto;min-height:0;max-height:min(330px,calc(var(--hc-vvh,100dvh)*.38))}
+.emoji-bar{flex:0 1 auto;min-height:0;max-height:calc(var(--hc-vvh,100dvh)*.32)}
+.users-panel{flex:0 1 auto;min-height:0;max-height:min(240px,calc(var(--hc-vvh,100dvh)*.30))}
+.chat-media-sheet{flex:0 1 auto;min-height:0;overflow-y:auto;max-height:calc(var(--hc-vvh,100dvh)*.34)}
+body.keyboard-open .room-contest-top3{display:none}
+body.keyboard-open .room-entry-head{max-height:calc(var(--hc-vvh,100dvh)*.45);overflow-y:auto}
+body.keyboard-open #games-modal.patti-compact{padding-bottom:0}
+body.keyboard-open #games-modal.patti-compact .modal-card,
+body.keyboard-open #gift-detail-modal .gift-detail-sheet{
+  max-height:calc(var(--hc-vvh,100dvh) - 24px)}
+body.keyboard-open .toast{
+  bottom:calc(100dvh - var(--hc-vvh,100dvh) - var(--hc-vv-top,0px) + 142px)}
+body.keyboard-open .share-sheet-backdrop,
+body.keyboard-open .premium-gift-overlay,
+body.keyboard-open .red-envelope-overlay,
+body.keyboard-open .chat-photo-lightbox,
+body.keyboard-open #room-more-sheet.room-more-sheet{
+  top:var(--hc-vv-top,0px);height:var(--hc-vvh,100dvh);bottom:auto}
+body.keyboard-open #room-more-sheet.room-more-sheet{
+  max-height:calc(var(--hc-vvh,100dvh) - 76px)}
+/* Toast never sits on game result bar or new-message pill. */
+body:has(#games-modal:not(.hidden)) .toast{
+  top:calc(84px + env(safe-area-inset-top));bottom:auto}
+body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
+#games-modal:not(.patti-compact) .modal-card>.modal-close{
+  position:sticky;top:6px;float:right;margin:-6px 0 -44px 8px;z-index:8}
+.modal-card{min-height:96px}
+/* Podium names one line; frame clearance vertical too. */
+.lb-pod-name,.lb-pod-score{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-pod .avatar.has-frame,.contest-podium-place .avatar.has-frame{margin:18px}
+.lb-pod-1 .avatar.big.has-frame,
+.contest-podium-place.place-1 .avatar.big.has-frame{margin:20px 22px}
+.post-head .avatar.has-frame,.comment .avatar.has-frame,
+.winner-card .avatar.has-frame,.bot-player .avatar.has-frame,
+.fb-composer-row .avatar.has-frame,.contest-rank-row .avatar.has-frame{
+  margin:14px 16px 14px 14px}
+.user-chip .avatar.frame-has-img{margin:12px 13px 12px 10px}
+@media(max-width:340px){
+  .composer-icon{width:30px}
+  .composer .send-btn{width:38px;height:38px;min-width:38px}
+  .composer input{padding:11px 8px}
+}
+@media(max-height:500px){
+  .room-online-bar,.room-topic,.room-contest-top3{display:none}
+  .emoji-bar{max-height:26dvh}
+  .users-panel{max-height:120px}
+  .mention-panel{max-height:34dvh}
+}
