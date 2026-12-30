@@ -1,4 +1,4 @@
-/* HeyChum styles v28m */
+/* HeyChum styles v28n */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6329,3 +6329,11 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .court-seats{scroll-margin-top:12px}
 .court-seat b{white-space:normal;line-height:1.25}
 @media(max-width:380px){.system-msg.gift .gift-chat-img,.system-msg.gift .gift-chat-img.gift-real-art{height:168px}.court-seat{padding:7px 4px}.court-seat b{font-size:11px}.court-seat small{font-size:11.5px}}
+
+/* v28n deep dig: Store frame stage clip at 320-390px.
+   Frame = 200% avatar; stage content ~71px at 320, ~87px
+   at 360, ~98px at 390. Shrink avatar+frame together so
+   wings/flames stay inside the card, photo exact fit. */
+.store-frame-stage .avatar.big{width:48px;height:48px}
+@media(max-width:380px){.store-frame-stage .avatar.big{width:40px;height:40px}}
+@media(max-width:340px){.store-frame-stage .avatar.big{width:34px;height:34px}}
