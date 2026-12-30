@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27x";
+const HC_VERSION = "v27y";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -16767,17 +16767,48 @@ function renderSettings() {
     `<button type="button" class="btn-soft" data-unblock="${esc(uid)}" data-unblock-name="${esc(blocked[uid].username || "")}">Unblock</button></div>`
   ).join("");
 }
+/* v27y password-change check: Settings uses the live Firebase
+   Auth email (not a possibly stale DB copy), one send at a
+   time + 60s cooldown, and never echoes the full email in a
+   toast. The user sets the new password from the email link;
+   HeyChum never sees or stores the password. */
+let ownPasswordResetCooldownUntil = 0;
+let ownPasswordResetInFlight = false;
 async function sendPasswordReset() {
-  const email = me && me.email;
+  const email = String((auth.currentUser && auth.currentUser.email) ||
+    (me && me.email) || "").trim();
   if (!email) { toast("No email on this account."); return; }
+  if (ownPasswordResetInFlight) return;
+  const wait = Math.ceil((ownPasswordResetCooldownUntil - now()) / 1000);
+  if (wait > 0) {
+    toast("📧 Reset link already sent. Wait " + wait +
+      "s before sending again — check spam / junk too.", 4500);
+    return;
+  }
+  ownPasswordResetInFlight = true;
   try {
     await auth.sendPasswordResetEmail(email);
+    ownPasswordResetCooldownUntil = now() + 60000;
     notifySelf("🔐", "Password reset requested",
-      "A password reset link was sent to your email. " +
+      "A password reset link was sent to your account email. " +
       "If this was not you, secure your account.",
       "security", "", "HeyChum", { action: "settings" });
-    toast("📧 Password reset link sent to " + email, 4500);
-  } catch (e) { toast("Could not send reset email. Try again."); }
+    toast("📧 Password reset link sent to your account email. " +
+      "Check spam / junk too.", 5000);
+  } catch (e) {
+    const code = (e && e.code) || "";
+    if (code.includes("too-many-requests")) {
+      ownPasswordResetCooldownUntil = now() + 60000;
+      toast("Too many tries. Please wait a few minutes, then " +
+        "try again — a link may already be in spam / junk.", 5500);
+    } else if (code.includes("network")) {
+      toast("Network problem. Check your connection and try again.");
+    } else {
+      toast("Could not send reset email. Try again.");
+    }
+  } finally {
+    ownPasswordResetInFlight = false;
+  }
 }
 /* Owner-approved email change completion (v19z1). The Owner
    only sets users/{uid}/pendingEmail — changing another user's
@@ -34296,6 +34327,17 @@ function renderAdminSelected() {
       ? " · ⏳ Pending new email: " + target.pendingEmail +
         " (waiting for user password confirmation in Settings)"
       : "");
+  const resetBtn = $("admin-password-reset-btn");
+  if (resetBtn) {
+    const resetWait = Math.ceil(
+      ((adminPasswordResetCooldowns[target.uid] || 0) - now()) / 1000);
+    resetBtn.disabled = adminBusy || !isFounder() ||
+      !String(target.email || "").trim() || resetWait > 0;
+    if (resetBtn.dataset.confirmArmed !== "1")
+      resetBtn.textContent = resetWait > 0
+        ? "📧 Reset email sent · wait " + resetWait + "s"
+        : "📧 Send password reset email";
+  }
   const verifiedBtn = $("admin-verified-btn");
   const hasV = target.verified === true ||
     (target.role === "founder" && target.emailVerified);
@@ -34914,6 +34956,68 @@ async function adminCancelPendingEmail(btn) {
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("Cancel failed. Please try again.");
+  } finally {
+    setAdminBusy(false);
+  }
+}
+/* v27y Owner password help: the Owner can only SEND a reset
+   link, never see/set a password. Safety: founder-only,
+   two-tap confirm, stored CURRENT account email only (never
+   the typed email box, never a pending/unconfirmed email),
+   60s per-user cooldown, audit log without the email address. */
+const adminPasswordResetCooldowns = {};
+async function adminSendPasswordReset(btn) {
+  if (!requireFounder() || adminBusy) return;
+  const target = adminTarget();
+  if (!target) return adminError("Select a user first.");
+  const email = String(target.email || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return adminError("This user has no valid account email, " +
+      "so a reset link cannot be sent.");
+  const wait = Math.ceil(
+    ((adminPasswordResetCooldowns[target.uid] || 0) - now()) / 1000);
+  if (wait > 0)
+    return adminError("Reset email already sent to " +
+      target.username + ". Wait " + wait +
+      "s before sending again — ask them to check spam / junk.");
+  if (!twoTapConfirm(btn,
+      "⚠️ Tap again: send reset email to " + target.username))
+    return;
+  const targetUid = target.uid;
+  const targetName = target.username;
+  setAdminBusy(true);
+  adminError("");
+  try {
+    await auth.sendPasswordResetEmail(email);
+    adminPasswordResetCooldowns[targetUid] = now() + 60000;
+    await writeAdminLog("password_reset_email_sent",
+      { uid: targetUid, username: targetName }, 0,
+      "reset link sent to account email by Owner").catch(() => {});
+    if (targetUid !== myUid)
+      notifyUser(targetUid, "🔐", "Password reset requested",
+        "The Owner sent a password reset link to your account " +
+        "email. If this was not you, secure your account.",
+        "security").catch(() => {});
+    toast("📧 Reset email sent to " + targetName +
+      " — they set the new password from their email. " +
+      "Check spam / junk too.", 5500);
+    setTimeout(() => {
+      if (adminSelectedUid === targetUid) renderAdminSelected();
+    }, 61000);
+  } catch (e) {
+    const code = (e && e.code) || "";
+    if (code.includes("too-many-requests")) {
+      adminPasswordResetCooldowns[targetUid] = now() + 60000;
+      adminError("Too many tries for " + targetName +
+        ". Please wait a few minutes — a reset link may " +
+        "already be in their spam / junk folder.");
+    } else if (code.includes("network")) {
+      adminError("Network problem. Check your connection " +
+        "and try again.");
+    } else {
+      adminError("Could not send reset email to " + targetName +
+        ". Check their account email and try again.");
+    }
   } finally {
     setAdminBusy(false);
   }
@@ -40426,6 +40530,13 @@ function init() {
     toast(on ? "👣 Footprints on" : "👣 Footprints off");
   });
   $("settings-password-btn").addEventListener("click", (e) => {
+    const wait = Math.ceil(
+      (ownPasswordResetCooldownUntil - now()) / 1000);
+    if (wait > 0) {
+      toast("📧 Reset link already sent. Wait " + wait +
+        "s before sending again — check spam / junk too.", 4500);
+      return;
+    }
     if (!twoTapConfirm(e.currentTarget,
         "Tap again to email reset link")) return;
     sendPasswordReset();
@@ -41118,6 +41229,7 @@ function init() {
   $("admin-set-country-btn").addEventListener("click", adminSetCountry);
   $("admin-set-email-btn").addEventListener("click", (e) => adminSetPendingEmail(e.currentTarget));
   $("admin-cancel-email-btn").addEventListener("click", (e) => adminCancelPendingEmail(e.currentTarget));
+  $("admin-password-reset-btn").addEventListener("click", (e) => adminSendPasswordReset(e.currentTarget));
   const pendingEmailBtn = $("settings-pending-email-btn");
   if (pendingEmailBtn)
     pendingEmailBtn.addEventListener("click", completePendingEmailChange);
