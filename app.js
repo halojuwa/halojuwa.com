@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27z";
+const HC_VERSION = "v28b";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -2783,7 +2783,6 @@ function releaseBotBusy(token) {
 }
 let botProcessBusy = false;
 let botTransitionBusy = false;
-let botFinishedToastId = "";
 let adminUsers = {};      // uid -> profile, Owner/Staff edit panels
 let adminSelectedUid = null;
 let adminEditMode = "owner"; // "owner" full panel | "staff" edit only
@@ -5618,6 +5617,7 @@ function notifCategory(n) {
   const type = String((n && n.type) || "info");
   if (["mention", "bump", "follow", "friend_request", "comment",
        "friend_accepted", "profile_view", "reaction", "share",
+       "message_reaction", "message_reply",
        "pm", "room_invite", "friend_online", "party_bot"].includes(type))
     return "people";
   if (["gift", "credits", "merchant_buy", "coin_order", "referral",
@@ -5663,6 +5663,8 @@ function notifHeadline(n) {
       return who + " accepted your friend request";
     case "gift": return n.title || "Gift received";
     case "mention": return who + " mentioned you";
+    case "message_reaction": return who + " reacted to your message";
+    case "message_reply": return who + " replied to your message";
     case "room_invite":
       return who + " invited you to " + (n.roomName || "a chatroom");
     case "friend_online": return who + " is online now";
@@ -5872,6 +5874,12 @@ async function openNotification(id) {
     else showView("profile");
   } else if (type === "problem_solved") {
     openHelp();
+  } else if (type === "message_reaction" || type === "message_reply") {
+    const room = n.roomId
+      ? allRooms().find(r => r.id === n.roomId) : null;
+    if (room) openRoom(room);
+    else if (n.fromUid) openPM(n.fromUid);
+    else showView("chatrooms");
   } else if (type === "mention" || type === "room_invite") {
     const room = n.roomId
       ? allRooms().find(r => r.id === n.roomId) : null;
@@ -7205,6 +7213,9 @@ let storeListenersStarted = false;
 let storeCatalogueLoaded = false;
 let roomSettingsRef = null;
 let roomCountsStarted = false;
+let busyRoomCountsStarted = false;
+let roomCountLoaded = {};
+let busyNowLoadDeadline = 0, busyNowLoadTimer = null;
 function scheduleIdle(fn, timeout) {
   if (typeof requestIdleCallback === "function")
     requestIdleCallback(fn, { timeout: timeout || 2500 });
@@ -7272,8 +7283,33 @@ function ensureRoomSettingsListener() {
       openGames();
   });
 }
+function ensureBusyRoomCounts() {
+  if (!myUid) return;
+  if (!busyRoomCountsStarted) {
+    busyRoomCountsStarted = true;
+    busyNowLoadDeadline = now() + 4000;
+    if (busyNowLoadTimer) clearTimeout(busyNowLoadTimer);
+    busyNowLoadTimer = setTimeout(() => {
+      busyNowLoadTimer = null;
+      if (currentViewName === "feed" &&
+          typeof renderBusyNow === "function") renderBusyNow();
+    }, 4100);
+  }
+  // v28b: Busy Now is on Home first paint, so its non-game
+  // room counters start immediately on entry instead of
+  // waiting for the idle deferral (rooms looked empty/late).
+  ROOMS.filter(room => room.kind !== "game")
+    .forEach(room => watchRoomCount(room.id));
+  Object.keys(customRooms || {}).forEach(id => {
+    const room = normalizeCustomRoom(id, customRooms[id]);
+    if (room.official || room.ownerUid === myUid || isFavRoom(id))
+      watchRoomCount(id);
+  });
+}
 function ensureRoomCounts() {
-  if (roomCountsStarted || !myUid) return;
+  if (!myUid) return;
+  ensureBusyRoomCounts();
+  if (roomCountsStarted) return;
   roomCountsStarted = true;
   ROOMS.forEach(room => watchRoomCount(room.id));
   Object.keys(customRooms || {}).forEach(watchRoomCount);
@@ -7491,6 +7527,7 @@ async function enterApp(user) {
   // Splash stays up until the saved view is restored below, so a
   // refresh never flashes the Feed/home page first.
   setupPresence();
+  ensureBusyRoomCounts(); // v28b Busy Now first paint
   // Keep my profile fresh (credits/xp/friends change from many places)
   if (myProfileRef) myProfileRef.off();
   const profileUid = myUid;
@@ -7543,6 +7580,7 @@ async function enterApp(user) {
     customRooms = s.exists() ? s.val() : {};
     customRoomsLoaded = true;
     if (roomCountsStarted) Object.keys(customRooms).forEach(watchRoomCount);
+    else ensureBusyRoomCounts();
     // v20s: keep every open custom-room tab fresh; a deleted
     // room closes its tab (next tab opens if it was active).
     let deletedOpenRoom = false;
@@ -7579,6 +7617,8 @@ async function enterApp(user) {
   favRoomsRef = db.ref("users/" + myUid + "/favRooms");
   favRoomsRef.on("value", (s) => {
     favRooms = (s.exists() && typeof s.val() === "object") ? s.val() : {};
+    ensureBusyRoomCounts();
+    if (currentViewName === "feed") renderBusyNow();
     if (!$("view-chatrooms").classList.contains("hidden")) renderRoomList();
     refreshRoomMoreSheet();
     refreshRoomEntryBar();
@@ -7699,6 +7739,9 @@ function leaveApp() {
   closeChatPhotoLightbox();
   if (typeof closePhotoCrop === "function") closePhotoCrop();
   Object.keys(chatDrafts).forEach(k => delete chatDrafts[k]);
+  if (typeof closeChatActionSheet === "function") closeChatActionSheet();
+  if (typeof closeRoomMentionPanel === "function") closeRoomMentionPanel();
+  if (typeof chatReactionNotifyAt !== "undefined") chatReactionNotifyAt = {};
   Object.keys(commentDrafts).forEach(k => delete commentDrafts[k]);
   ["room-input", "pm-input", "feed-input", "comment-input"]
     .forEach(id => { const el = $(id); if (el) el.value = ""; });
@@ -7797,6 +7840,11 @@ function leaveApp() {
   storeEmojiPacksRef = giftStatsRef = null;
   storeListenersStarted = false; storeCatalogueLoaded = false;
   roomCountsStarted = false;
+  busyRoomCountsStarted = false;
+  busyNowSig = "";
+  roomCountLoaded = {};
+  busyNowLoadDeadline = 0;
+  if (busyNowLoadTimer) { clearTimeout(busyNowLoadTimer); busyNowLoadTimer = null; }
   Object.values(watchedRoomCounts).forEach(r => {
     if (r && r.off) r.off(); });
   watchedRoomCounts = {}; watchedRoomPresence = {}; roomCounts = {};
@@ -8075,6 +8123,7 @@ function activateChatTab(key, opts) {
   railPlayLane = false;
   tab.unread = 0;
   closeChatPanels();
+  if (typeof renderChatReplyBars === "function") renderChatReplyBars();
   if (tab.kind === "room") {
     syncActiveRoomGlobals(tab);
     currentViewName = "room";
@@ -8285,6 +8334,13 @@ function createRoomTab(room) {
       roomAfterAppend(stick, true);
     } else noteChatTabMessage(tab, m);
   });
+  tabListen(tab, msgsRef, "child_changed", (snap) => {
+    const item = tab.items.find(x => x.type === "msg" && x.key === snap.key);
+    if (!item) return;
+    item.m = snap.val() || item.m;
+    if (isChatTabVisible(tab))
+      refreshChatReactionSummary("room", snap.key, item.m);
+  });
   tabListen(tab, db.ref("rooms/" + room.id + "/botgame"), "value", (snap) => {
     tab.botGame = snap.exists() ? snap.val() : null;
     if (isChatTabVisible(tab)) {
@@ -8431,6 +8487,13 @@ function createPMTab(pm) {
     } else if ((Number(m.ts) || 0) > tab.openedAt) {
       noteChatTabMessage(tab, m);
     }
+  });
+  tabListen(tab, ref, "child_changed", (snap) => {
+    const item = tab.items.find(x => x.type === "msg" && x.key === snap.key);
+    if (!item) return;
+    item.m = snap.val() || item.m;
+    if (isChatTabVisible(tab))
+      refreshChatReactionSummary("pm", snap.key, item.m);
   });
   renderChatTabs();
   return tab;
@@ -8718,12 +8781,18 @@ function renderBusyNow() {
   const items = busyNowItems(allRooms, roomCounts,
     (typeof contestListCache !== "undefined" && contestListCache.items) || []);
   // v24n: presence ticks must not repaint chips under the user.
-  const sig = items.map(x =>
+  const expected = allRooms.filter(r => r.kind !== "game");
+  const countsLoading = !items.length && busyRoomCountsStarted &&
+    now() < busyNowLoadDeadline &&
+    expected.some(r => !roomCountLoaded[r.id]);
+  const sig = (countsLoading ? "loading|" : "") + items.map(x =>
     x.kind + ":" + x.id + ":" + x.count + ":" + x.title).join("|");
   if (sig === busyNowSig && list.children.length) return;
   busyNowSig = sig;
   const keepScroll = list.scrollLeft;
-  if (!items.length) {
+  if (!items.length && countsLoading) {
+    list.innerHTML = '<span class="busy-chip busy-empty" aria-live="polite">🔥 Checking busy rooms…</span>';
+  } else if (!items.length) {
     list.innerHTML = '<button type="button" class="busy-chip" data-busy-rooms="1">💬 Open Rooms — be first in</button>';
   } else {
     list.innerHTML = items.map(x => x.kind === "contest"
@@ -11704,7 +11773,7 @@ function showView(name) {
     if (name === "events") renderEvents();
     if (name === "winner-wall") renderWinnerWall();
     if (name === "rewards") renderRewards();
-    if (name === "feed") { ensureRoomCounts(); renderBusyNow(); renderAwayCard(); renderFirstGift(); refreshAwayFriends(); refreshAwayWinner(); ensureDailyPollListener(); }
+    if (name === "feed") { ensureBusyRoomCounts(); renderBusyNow(); renderAwayCard(); renderFirstGift(); refreshAwayFriends(); refreshAwayWinner(); ensureDailyPollListener(); }
     if (name === "settings") renderSettings();
   } catch (e) { /* page stays open; navigation already saved */ }
 }
@@ -18211,7 +18280,9 @@ function paintRoomCount(roomId) {
   const rawPresence = watchedRoomPresence[roomId] || {};
   sweepExpiredRoomPresence(roomId, rawPresence);
   const count = Object.keys(filterRoomPresence(rawPresence)).length;
-  if (roomCounts[roomId] === count) return;
+  const firstLoad = !roomCountLoaded[roomId];
+  roomCountLoaded[roomId] = true;
+  if (roomCounts[roomId] === count && !firstLoad) return;
   roomCounts[roomId] = count;
   // A favorited room's card appears twice (Favorites + its home
   // section), so update every count label for this room.
@@ -19438,6 +19509,413 @@ function renderRoomEntryBubble(u) {
   }
   box.appendChild(div);
 }
+
+/* v28b message reaction + reply (PM + room), room @ search,
+   keyboard-safe top header. HeyChum Night Bazaar style;
+   MigX screenshots were reference only, nothing copied.
+   Reaction: messages/{key}/reactions/{uid} = key (toggle).
+   Reply: replyTo snapshot {key,uid,username,text,mediaType}
+   on the new message, so old clients still read the text. */
+const CHAT_REACTIONS = [
+  ["like", "👍", "Like"], ["love", "❤️", "Love"],
+  ["haha", "😆", "Haha"], ["wow", "😮", "Wow"],
+  ["sad", "😢", "Sad"], ["angry", "😡", "Angry"],
+  ["fire", "🔥", "Fire"]];
+let chatActionTarget = null; // {kind,key,m,roomId,roomName,pmUid,tabKey}
+let chatReactionNotifyAt = {};
+function chatActionable(m) {
+  return !!(m && m.uid && !m.system &&
+    !["redEnvelope", "giftPrivate", "premiumGift"].includes(m.type));
+}
+function chatReplySnippet(m) {
+  const label = m && m.mediaType
+    ? ({ photo: "📷 Photo", voice: "🎤 Voice note",
+        video: "🎬 Short video" }[m.mediaType] || "Media") : "";
+  const text = String((m && m.text) || "").trim();
+  const shown = label && text && text !== label
+    ? label + ": " + text : (text || label || "Message");
+  return shown.replace(/\s+/g, " ").slice(0, 140);
+}
+function chatReplySnapshot(m, key) {
+  if (!chatActionable(m) || !key) return null;
+  return { key: String(key).slice(0, 128),
+    uid: String(m.uid || "").slice(0, 128),
+    username: String(m.username || "user").slice(0, 40),
+    text: chatReplySnippet(m),
+    ...(m.mediaType ? { mediaType: m.mediaType } : {}) };
+}
+function chatReplyQuoteHTML(m) {
+  const r = m && m.replyTo;
+  if (!r || typeof r !== "object" || !r.username || !r.text) return "";
+  return `<button type="button" class="msg-quote" data-reply-jump="${esc(r.key || "")}" aria-label="Jump to replied message"><b>↩ ${esc(r.username)}</b><span>${esc(String(r.text).slice(0, 140))}</span></button>`;
+}
+function chatReactionCounts(m) {
+  const counts = {};
+  Object.values((m && m.reactions) || {}).forEach(k => {
+    if (CHAT_REACTIONS.some(r => r[0] === k))
+      counts[k] = (counts[k] || 0) + 1;
+  });
+  return counts;
+}
+function chatReactionSummaryHTML(m) {
+  const counts = chatReactionCounts(m);
+  const mine = m && m.reactions && myUid ? m.reactions[myUid] : "";
+  const chips = CHAT_REACTIONS.filter(r => counts[r[0]]).map(r =>
+    `<button type="button" class="msg-reaction-chip${mine === r[0] ? " mine" : ""}" data-msg-react-summary="${r[0]}" title="${r[2]}" aria-label="${r[2]} reaction, ${counts[r[0]]}">${r[1]}<b>${counts[r[0]]}</b></button>`).join("");
+  return chips ? `<div class="msg-reactions">${chips}</div>` : "";
+}
+function refreshChatReactionSummary(kind, key, m) {
+  const box = $(kind + "-messages");
+  if (!box || !key) return;
+  const div = box.querySelector(
+    `.msg[data-msg-key="${CSS.escape(String(key))}"]`);
+  if (!div) return;
+  const old = div.querySelector(".msg-reactions");
+  const html = chatReactionSummaryHTML(m);
+  if (old) old.outerHTML = html;
+  else if (html) {
+    const time = div.querySelector(".msg-time");
+    if (time) time.insertAdjacentHTML("beforebegin", html);
+  }
+  bindChatReactionChips(div, kind, m, key);
+}
+function chatMessageTarget(kind, m, key) {
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  return { kind, key, m,
+    tabKey: tab ? tab.key : "",
+    roomId: kind === "room" && currentRoom ? currentRoom.id : "",
+    roomName: kind === "room" && currentRoom ? currentRoom.name : "",
+    pmUid: kind === "pm" && currentPM ? currentPM.uid : "" };
+}
+function closeChatActionSheet() {
+  chatActionTarget = null;
+  const sheet = $("chat-action-sheet");
+  if (sheet) sheet.classList.add("hidden");
+}
+function openChatActionSheet(kind, m, key) {
+  if (!chatActionable(m) || !key) return;
+  chatActionTarget = chatMessageTarget(kind, m, key);
+  const sheet = $("chat-action-sheet");
+  if (!sheet) return;
+  $("chat-action-preview").innerHTML =
+    `<b>${esc(m.username || "user")}</b><span>${esc(chatReplySnippet(m))}</span>`;
+  const mine = m.reactions && myUid ? m.reactions[myUid] : "";
+  $("chat-action-reactions").innerHTML = CHAT_REACTIONS.map(r =>
+    `<button type="button" data-chat-reaction="${r[0]}" class="${mine === r[0] ? "active" : ""}" title="${r[2]}" aria-label="React ${r[2]}">${r[1]}<small>${r[2]}</small></button>`).join("");
+  sheet.classList.remove("hidden");
+}
+async function setChatReaction(reactionKey) {
+  const t = chatActionTarget;
+  if (!t || !myUid || !ensureNotBanned()) return;
+  if (!CHAT_REACTIONS.some(r => r[0] === reactionKey)) return;
+  const actorUid = myUid;
+  const path = t.kind === "room"
+    ? "rooms/" + t.roomId + "/messages/" + t.key +
+      "/reactions/" + actorUid
+    : "pm/" + pmKey(actorUid, t.pmUid) + "/messages/" + t.key +
+      "/reactions/" + actorUid;
+  if ((t.kind === "room" && !t.roomId) ||
+      (t.kind === "pm" && !t.pmUid)) return;
+  const before = t.m.reactions && t.m.reactions[actorUid];
+  closeChatActionSheet();
+  try {
+    const result = await db.ref(path).transaction(cur =>
+      cur === reactionKey ? null : reactionKey);
+    const next = result && result.snapshot
+      ? result.snapshot.val() : null;
+    t.m.reactions = { ...(t.m.reactions || {}) };
+    if (next) t.m.reactions[actorUid] = next;
+    else delete t.m.reactions[actorUid];
+    refreshChatReactionSummary(t.kind, t.key, t.m);
+    if (next && next !== before && t.m.uid !== actorUid) {
+      const stampKey = t.kind + ":" + t.key + ":" + t.m.uid;
+      if (now() - (chatReactionNotifyAt[stampKey] || 0) > 30000) {
+        chatReactionNotifyAt[stampKey] = now();
+        const info = CHAT_REACTIONS.find(r => r[0] === next);
+        notifyUser(t.m.uid, info ? info[1] : "💬",
+          "Message reaction",
+          (me && me.username || "Someone") + " reacted " +
+            (info ? info[1] : "") + " to: " +
+            chatReplySnippet(t.m).slice(0, 80),
+          "message_reaction",
+          { roomId: t.roomId || "", roomName: t.roomName || "",
+            messageId: t.key });
+      }
+    }
+  } catch (e) {
+    toast("Could not react — check connection and try again 💬");
+  }
+}
+function renderChatReplyBars() {
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  ["room", "pm"].forEach(kind => {
+    const bar = $(kind + "-reply-bar");
+    if (!bar) return;
+    const reply = tab && tab.kind === kind ? tab.replyTo : null;
+    if (!reply) {
+      bar.classList.add("hidden"); bar.innerHTML = ""; return;
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = `<span class="chat-reply-text"><b>↩ Replying to ${esc(reply.username)}</b><small>${esc(reply.text)}</small></span><button type="button" data-cancel-reply aria-label="Cancel reply">✕</button>`;
+    bar.querySelector("[data-cancel-reply]").addEventListener("click", () => {
+      if (tab) tab.replyTo = null;
+      renderChatReplyBars();
+      const input = $(kind + "-input");
+      if (input) input.focus();
+    });
+  });
+}
+function startChatReply() {
+  const t = chatActionTarget;
+  if (!t) return;
+  const tab = chatTabs.find(x => x.key === t.tabKey) ||
+    (typeof activeChatTab === "function" ? activeChatTab() : null);
+  const reply = chatReplySnapshot(t.m, t.key);
+  closeChatActionSheet();
+  if (!tab || !reply) return;
+  tab.replyTo = reply;
+  renderChatReplyBars();
+  const input = $(t.kind + "-input");
+  if (input) input.focus();
+}
+function activeChatReply(kind, targetId) {
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  if (!tab || tab.kind !== kind || !tab.replyTo) return null;
+  if (kind === "room" && tab.room && tab.room.id !== targetId) return null;
+  if (kind === "pm" && tab.pm && tab.pm.uid !== targetId) return null;
+  return tab.replyTo;
+}
+function consumeChatReply(kind, targetId) {
+  const tab = typeof activeChatTab === "function" ? activeChatTab() : null;
+  if (!tab || tab.kind !== kind) return;
+  if (kind === "room" && tab.room && tab.room.id !== targetId) return;
+  if (kind === "pm" && tab.pm && tab.pm.uid !== targetId) return;
+  tab.replyTo = null;
+  renderChatReplyBars();
+}
+function bindChatReactionChips(div, kind, m, key) {
+  div.querySelectorAll("[data-msg-react-summary]").forEach(btn => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", e => {
+      e.stopPropagation();
+      openChatActionSheet(kind, m, key);
+    });
+  });
+}
+function bindChatMessageActions(div, kind, m, key) {
+  if (!div || !chatActionable(m) || !key) return;
+  div.dataset.msgKey = key;
+  div.dataset.msgKind = kind;
+  bindChatReactionChips(div, kind, m, key);
+  const actionBtn = div.querySelector("[data-msg-actions]");
+  if (actionBtn) actionBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    openChatActionSheet(kind, m, key);
+  });
+  const quote = div.querySelector("[data-reply-jump]");
+  if (quote) quote.addEventListener("click", e => {
+    e.stopPropagation();
+    const box = $(kind + "-messages");
+    const original = quote.dataset.replyJump && box
+      ? box.querySelector(`.msg[data-msg-key="${CSS.escape(quote.dataset.replyJump)}"]`)
+      : null;
+    if (!original) return toast("Original message is not loaded here 💬");
+    original.scrollIntoView({ behavior: "smooth", block: "center" });
+    original.classList.add("msg-flash");
+    setTimeout(() => original.classList.remove("msg-flash"), 1400);
+  });
+  div.querySelectorAll("[data-chat-mention]").forEach(btn =>
+    btn.addEventListener("click", async e => {
+      e.stopPropagation();
+      const name = String(btn.dataset.chatMention || "").toLowerCase();
+      let user = Object.values(lastRoomUsers || {})
+        .find(u => String(u.username || "").toLowerCase() === name) ||
+        Object.values(allUsers || {})
+          .find(u => String(u.username || "").toLowerCase() === name);
+      if (!user) {
+        const snap = await db.ref("usernames/" + name)
+          .once("value").catch(() => null);
+        const val = snap && snap.exists() ? snap.val() : null;
+        if (val && val.uid) user = { uid: val.uid, username: name };
+      }
+      if (user && user.uid) openUserModal(user.uid);
+      else toast("User not found.");
+    }));
+  const body = div.querySelector(".msg-body");
+  if (!body) return;
+  let pressTimer = null, pressX = 0, pressY = 0;
+  const cancelPress = () => {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+  };
+  body.addEventListener("pointerdown", e => {
+    if (e.target.closest("button,a,video,audio,input,textarea,select"))
+      return;
+    pressX = e.clientX; pressY = e.clientY;
+    cancelPress();
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      if (navigator.vibrate) navigator.vibrate(12);
+      openChatActionSheet(kind, m, key);
+    }, 450);
+  });
+  body.addEventListener("pointermove", e => {
+    if (Math.abs(e.clientX - pressX) > 12 ||
+        Math.abs(e.clientY - pressY) > 12) cancelPress();
+  });
+  ["pointerup", "pointercancel", "pointerleave"]
+    .forEach(ev => body.addEventListener(ev, cancelPress));
+  body.addEventListener("contextmenu", e => {
+    if (e.target.closest("button,a,video,audio,input,textarea,select"))
+      return;
+    e.preventDefault();
+    openChatActionSheet(kind, m, key);
+  });
+}
+/* Room @ search: type @, then search people currently in
+   this room by username. Tap / Enter inserts @username. */
+let roomMentionState = null; // {start,end,query,users,index}
+function roomMentionUsers(query) {
+  const q = String(query || "").toLowerCase();
+  return Object.entries(lastRoomUsers || {})
+    .map(([uid, u]) => ({ uid, ...(u || {}) }))
+    .filter(u => u.uid !== myUid && u.username && !u.banned &&
+      !blockedByMe(u.uid) &&
+      (!q || String(u.username).toLowerCase().includes(q)))
+    .sort((a, b) => {
+      const an = String(a.username).toLowerCase();
+      const bn = String(b.username).toLowerCase();
+      const rank = (n) => n.startsWith(q) ? 0 : 1;
+      return rank(an) - rank(bn) || an.localeCompare(bn);
+    }).slice(0, 8);
+}
+function closeRoomMentionPanel() {
+  roomMentionState = null;
+  const panel = $("room-mention-panel");
+  if (panel) { panel.classList.add("hidden"); panel.innerHTML = ""; }
+}
+function updateRoomMentionPanel() {
+  const input = $("room-input"), panel = $("room-mention-panel");
+  if (!input || !panel || !currentRoom) return closeRoomMentionPanel();
+  const caret = input.selectionStart == null
+    ? input.value.length : input.selectionStart;
+  const before = input.value.slice(0, caret);
+  const match = before.match(/(?:^|\s)@([A-Za-z0-9_.-]{0,20})$/);
+  if (!match) return closeRoomMentionPanel();
+  const query = match[1] || "";
+  const users = roomMentionUsers(query);
+  roomMentionState = { start: caret - query.length - 1,
+    end: caret, query, users, index: 0 };
+  panel.innerHTML = `<div class="mention-head"><b>👥 People in this room</b><span>${query ? "Search: " + esc(query) : "Tap a username"}</span></div>` +
+    (users.length ? users.map((u, i) =>
+      `<button type="button" class="mention-row${i === 0 ? " active" : ""}" data-mention-user="${esc(u.username)}" role="option" aria-selected="${i === 0}">${avatarHTML(u, "mention-avatar")}<span class="mention-main"><b>@${esc(u.username)}</b><small>Lv ${Number(u.level) || 1}${u.role ? " · " + esc(u.role) : ""}${u.presenceStatus ? " · " + esc(u.presenceStatus) : " · online"}</small></span><span class="mention-pick">Mention</span></button>`).join("")
+      : `<div class="mention-empty">No username found in this room.</div>`);
+  panel.classList.remove("hidden");
+  panel.querySelectorAll("[data-mention-user]").forEach(btn =>
+    btn.addEventListener("mousedown", e => {
+      e.preventDefault();
+      insertRoomMention(btn.dataset.mentionUser);
+    }));
+}
+function insertRoomMention(username) {
+  const input = $("room-input");
+  if (!input || !roomMentionState || !username) return;
+  const { start, end } = roomMentionState;
+  const insert = "@" + username + " ";
+  input.value = input.value.slice(0, start) + insert +
+    input.value.slice(end);
+  const caret = start + insert.length;
+  closeRoomMentionPanel();
+  input.focus();
+  try { input.setSelectionRange(caret, caret); } catch (e) {}
+}
+function moveRoomMention(delta) {
+  if (!roomMentionState || !roomMentionState.users.length) return;
+  const n = roomMentionState.users.length;
+  roomMentionState.index =
+    (roomMentionState.index + delta + n) % n;
+  document.querySelectorAll("#room-mention-panel .mention-row")
+    .forEach((row, i) => {
+      row.classList.toggle("active", i === roomMentionState.index);
+      row.setAttribute("aria-selected",
+        i === roomMentionState.index ? "true" : "false");
+    });
+}
+/* Keyboard-safe shell: iOS Safari/PWA shifts the layout
+   viewport when the keypad opens, pushing the room/PM top
+   username off-screen. Size the app to visualViewport and
+   offset it back into the visible area, so header, messages
+   and composer all stay visible above the keyboard. */
+function syncKeyboardViewport() {
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  const keyboard = Math.max(0, window.innerHeight - height);
+  document.documentElement.style.setProperty(
+    "--hc-vvh", Math.round(height) + "px");
+  document.documentElement.style.setProperty(
+    "--hc-vv-top", Math.round(top) + "px");
+  document.body.classList.toggle("keyboard-open", keyboard > 120);
+  if (keyboard > 120 && window.scrollY) window.scrollTo(0, 0);
+}
+function bindChatMessageUI() {
+  if (bindChatMessageUI.done) return;
+  bindChatMessageUI.done = true;
+  const sheet = $("chat-action-sheet");
+  if (sheet) {
+    $("chat-action-close").addEventListener("click", closeChatActionSheet);
+    $("chat-action-reply").addEventListener("click", startChatReply);
+    sheet.addEventListener("click", e => {
+      const react = e.target.closest("[data-chat-reaction]");
+      if (react) setChatReaction(react.dataset.chatReaction);
+      else if (e.target === sheet) closeChatActionSheet();
+    });
+  }
+  const roomInput = $("room-input");
+  if (roomInput) {
+    roomInput.addEventListener("input", updateRoomMentionPanel);
+    roomInput.addEventListener("click", updateRoomMentionPanel);
+    roomInput.addEventListener("keydown", e => {
+      if (!roomMentionState) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault(); moveRoomMention(1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault(); moveRoomMention(-1);
+      } else if ((e.key === "Enter" || e.key === "Tab") &&
+          !e.isComposing && roomMentionState.users.length) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        insertRoomMention(
+          roomMentionState.users[roomMentionState.index].username);
+      } else if (e.key === "Escape") {
+        e.preventDefault(); closeRoomMentionPanel();
+      }
+    }, true);
+    roomInput.addEventListener("blur", () =>
+      setTimeout(closeRoomMentionPanel, 180));
+  }
+  ["room-input", "pm-input"].forEach(id => {
+    const input = $(id);
+    if (!input) return;
+    input.addEventListener("focus", () => {
+      setTimeout(syncKeyboardViewport, 60);
+      setTimeout(syncKeyboardViewport, 320);
+    });
+    input.addEventListener("blur", () =>
+      setTimeout(syncKeyboardViewport, 120));
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener(
+      "resize", syncKeyboardViewport);
+    window.visualViewport.addEventListener(
+      "scroll", syncKeyboardViewport);
+  }
+  window.addEventListener("resize", syncKeyboardViewport);
+  window.addEventListener("orientationchange", () =>
+    setTimeout(syncKeyboardViewport, 250));
+  syncKeyboardViewport();
+}
+
 function renderRoomMessage(m, key, animate) {
   const box = $("room-messages");
   const senderUid = m.uid || m.fromUid || "";
@@ -19474,13 +19952,17 @@ function renderRoomMessage(m, key, animate) {
     <button data-user="${esc(m.uid)}">${avatarHTML(m)}</button>
     <div class="msg-body">
       <div class="msg-name">${roomIdNameHTML(m.username, m.role, m.uid, m.emailVerified, m.cyclePoints, m, true)}${roomBadgesHTML(m, m.uid, true)}<span class="level-badge">Lv ${Number(m.level) || 1}</span></div>
+      ${chatReplyQuoteHTML(m)}
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m)
         : chatMessageBodyHTML(m)}
-      <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
+      ${chatReactionSummaryHTML(m)}
+      <div class="msg-time">${fmtTime(m.ts)}${chatActionable(m) && key ?
+        ` <button type="button" class="msg-action-btn" data-msg-actions title="React or reply" aria-label="React or reply">↩</button>` : ""}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
   bindUserRows(div);
   bindChatMedia(div);
+  bindChatMessageActions(div, "room", m, key);
   const repBtn = div.querySelector("[data-report-message]");
   if (repBtn) repBtn.addEventListener("click", e => {
     e.stopPropagation();
@@ -19872,7 +20354,9 @@ async function sendRoomMessage() {
         chatTabKeyOf("room", roomTarget.id), text);
       return;
     }
+    const replyTo = activeChatReply("room", roomTarget.id);
     await db.ref("rooms/" + roomTarget.id + "/messages").push({
+      ...(replyTo ? { replyTo } : {}),
       uid: senderUid, username: senderSnap.username,
       avatar: senderSnap.avatar, color: senderSnap.color,
       level: levelFromXP(senderSnap.xp), role: senderSnap.role || "",
@@ -19886,6 +20370,14 @@ async function sendRoomMessage() {
     toast("Could not send — check connection and try again 💬");
     return;
   }
+  const sentReply = activeChatReply("room", roomTarget.id);
+  consumeChatReply("room", roomTarget.id);
+  if (sentReply && sentReply.uid && sentReply.uid !== senderUid)
+    notifyUser(sentReply.uid, "↩", "Message reply",
+      senderSnap.username + " replied: " + text.slice(0, 80),
+      "message_reply", { roomId: roomTarget.id,
+        roomName: roomTarget.name, messageId: sentReply.key })
+      .catch(() => {});
   maybeWordChainWord(roomTarget.id, text).catch(() => {}); // v25w
   notifyMentions(text, { roomId: roomTarget.id,
     roomName: roomTarget.name }).catch(() => {});
@@ -19957,14 +20449,25 @@ function fmtMediaDur(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
+function chatTextHTML(text) {
+  return esc(text).replace(/(^|[^\w@])@([A-Za-z0-9_.-]{3,20})/g,
+    (all, pre, raw) => {
+      const name = raw.replace(/[.-]+$/, "");
+      const tail = raw.slice(name.length);
+      if (!name) return all;
+      const mine = me && String(me.username || "").toLowerCase() ===
+        name.toLowerCase();
+      return pre + `<button type="button" class="chat-mention${mine ? " mine" : ""}" data-chat-mention="${esc(name)}">@${esc(name)}</button>` + esc(tail);
+    });
+}
 function chatMessageBodyHTML(m) {
   const giftImg = m.type === "giftPrivate" && giftImageOf(m.premiumGift)
     ? `<span class="gift-chat-img-wrap">${giftImgHTML(m.premiumGift, "gift-chat-img")}</span>` : "";
   const cleanSrc = chatMediaCleanData(m);
   if (!cleanSrc)
-    return `<div class="msg-text">${esc(m.text)}${giftImg}</div>`;
+    return `<div class="msg-text">${chatTextHTML(m.text)}${giftImg}</div>`;
   const caption = m.text && m.text !== CHAT_MEDIA_LABEL[m.mediaType]
-    ? `<div class="msg-text chat-media-caption">${esc(m.text)}</div>` : "";
+    ? `<div class="msg-text chat-media-caption">${chatTextHTML(m.text)}</div>` : "";
   let media = "";
   if (m.mediaType === "photo")
     media = `<button type="button" class="chat-media-photo" data-chat-photo aria-label="Open photo"><img src="${cleanSrc}" alt="Chat photo" loading="eager" decoding="async"></button>`;
@@ -20549,7 +21052,10 @@ async function sendChatMedia() {
         senderUid !== myUid)
       return fail("");
     const text = caption || CHAT_MEDIA_LABEL[p.mediaType];
-    const base = { uid: senderUid, username: sender.username,
+    const replyTo = activeChatReply(p.kind,
+      p.kind === "room" ? p.target.id : p.target.uid);
+    const base = { ...(replyTo ? { replyTo } : {}),
+      uid: senderUid, username: sender.username,
       avatar: sender.avatar, color: sender.color,
       role: sender.role, equippedFrame: sender.equippedFrame,
       emailVerified: sender.emailVerified, ...sender.vip,
@@ -20595,6 +21101,8 @@ async function sendChatMedia() {
       ? "Could not send media — check connection and try again 💬"
       : "");
   }
+  consumeChatReply(p.kind,
+    p.kind === "room" ? p.target.id : p.target.uid);
   chatMediaBusy = false;
   chatMediaLastSentAt = now();
   if (gen !== chatMediaGen || senderUid !== myUid) return;
@@ -22269,8 +22777,11 @@ function renderPMMessage(m, key, animate) {
     ${avatarHTML(m)}
     <div class="msg-body">
       <div class="msg-name">${vipNameHTML(m.username || "", m)}${roleBadge(m.role)}${verifiedBadge(m)}${vipBadge(m)}</div>
+      ${chatReplyQuoteHTML(m)}
       ${m.type === "redEnvelope" ? redEnvelopeCardHTML(m) : chatMessageBodyHTML(m)}
-      <div class="msg-time">${fmtTime(m.ts)}${mine ? "" :
+      ${chatReactionSummaryHTML(m)}
+      <div class="msg-time">${fmtTime(m.ts)}${chatActionable(m) && key ?
+        ` <button type="button" class="msg-action-btn" data-msg-actions title="React or reply" aria-label="React or reply">↩</button>` : ""}${mine ? "" :
         ` <button type="button" class="msg-report-btn" data-report-pm-message="${esc(key || "")}" title="Report this message" aria-label="Report this message">🚩</button>`}</div>
     </div>`;
   const redBtn = div.querySelector("[data-red-grab]");
@@ -22290,6 +22801,7 @@ function renderPMMessage(m, key, animate) {
       evidence: (m.mediaType ? "[" + m.mediaType + "] " : "") +
         (m.text || "") }); });
   bindChatMedia(div);
+  bindChatMessageActions(div, "pm", m, key);
   $("pm-messages").appendChild(div);
 }
 let openPmToken = 0;
@@ -22353,7 +22865,8 @@ async function sendPM() {
     return;
   }
   $("pm-emoji-bar").classList.add("hidden");
-  const msg = { uid: senderUid, username: senderSnap.username, avatar: senderSnap.avatar, color: senderSnap.color, role: senderSnap.role || "", equippedFrame: senderSnap.equippedFrame || "", emailVerified: !!senderSnap.emailVerified, ...vipSnapshot(senderSnap), text, ts: now() };
+  const replyTo = activeChatReply("pm", pmTarget.uid);
+  const msg = { ...(replyTo ? { replyTo } : {}), uid: senderUid, username: senderSnap.username, avatar: senderSnap.avatar, color: senderSnap.color, role: senderSnap.role || "", equippedFrame: senderSnap.equippedFrame || "", emailVerified: !!senderSnap.emailVerified, ...vipSnapshot(senderSnap), text, ts: now() };
   try {
     await db.ref("pm/" + pmKey(senderUid, pmTarget.uid) + "/messages").push(msg);
   } catch (e) {
@@ -22361,6 +22874,7 @@ async function sendPM() {
     toast("Could not send — check connection and try again 💬");
     return;
   }
+  consumeChatReply("pm", pmTarget.uid);
   // Thread previews are best-effort: message already sent.
   db.ref("pmThreads/" + senderUid + "/" + pmTarget.uid).set({
     username: pmTarget.username, avatar: pmTarget.avatar, color: pmTarget.color, role: pmTarget.role || "",
@@ -26324,7 +26838,8 @@ async function playGameInner(game, animate, outcomeFn) {
         .remove().catch(() => {});
     if (soloUid === myUid) {
       setGameBottomResult(game, outcome.result);
-      toast(outcome.result);
+      // v28b owner: result shows ONCE, in the bottom bar —
+      // no white toast duplicate overlapping it.
       addXP(5, roomId);
     }
   } catch (e) {
@@ -31228,12 +31743,8 @@ async function processBotGameQueues(roomId) {
       }
     }
 
-    if (game.phase === "finished" && game.winners && game.winners.includes(myUid) &&
-        botFinishedToastId !== game.gameId &&
-        now() - (game.finishedAt || 0) < 120000) {
-      botFinishedToastId = game.gameId;
-      toast("🏆 You won the " + botGameTitle(game.type) + " pot!");
-    }
+    // v28b owner: finished result shows ONCE in the bottom
+    // result bar — no white "You won the pot" toast duplicate.
   } catch (e) {
     // The next 1-second tick retries queue processing.
   } finally {
@@ -40274,7 +40785,7 @@ function closeChatPanels() {
   // Only the empty attach picker closes here. Leaving the
   // chat / switching tab / logout cancels explicitly.
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
-   "room-users-panel"]
+   "room-users-panel", "room-mention-panel", "chat-action-sheet"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
   const mediaActive = typeof chatMediaRecorder !== "undefined" &&
     (chatMediaRecorder || chatMediaPending || chatMediaStarting);
@@ -41063,6 +41574,7 @@ function init() {
     if (roomNearBottom()) resetRoomNewPill();
   }, { passive: true });
   bindChatMediaUI();
+  bindChatMessageUI();
   bindPhotoCrop();
   $("room-send-btn").addEventListener("click", sendRoomMessage);
   $("room-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendRoomMessage(); });
@@ -41295,7 +41807,7 @@ function init() {
   });
   // Tap outside closes the emoji panel / More sheet.
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, .chat-media-sheet, #room-attach-btn, #pm-attach-btn, #room-mic-btn, #pm-mic-btn, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn, #room-input, #pm-input, #room-send-btn, #pm-send-btn"))
+    if (!e.target.closest(".emoji-bar, .chat-more-sheet, .chat-action-bar, .users-panel, .chat-media-sheet, .mention-panel, .chat-action-sheet, .msg-action-btn, .msg-reaction-chip, #room-attach-btn, #pm-attach-btn, #room-mic-btn, #pm-mic-btn, #room-online-btn, #room-admin-btn, #room-emoji-btn, #pm-emoji-btn, #room-input, #pm-input, #room-send-btn, #pm-send-btn"))
       closeChatPanels();
   });
 

@@ -1,4 +1,4 @@
-/* HeyChum styles v27z */
+/* HeyChum styles v28b */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5828,3 +5828,74 @@ html[data-theme="light-cream"] .game-bottom-result{
 html[data-theme="light-cream"] .game-bottom-result.has-result{
   color:#8a5a00;background:#ffedb8;
 }
+
+/* v28b owner: game result overlap fix. Bottom bar only, no
+   white toast duplicate. Sticky bar must not cover the play
+   button / clip its own text: pane gets bottom clearance so
+   the button can scroll clear of the bar, card gets scroll
+   padding, bar sits with safe-area gap. Close X in games
+   modal no longer floats over winners while scrolling. */
+#games-modal .modal-card{scroll-padding-bottom:96px;padding-bottom:22px}
+#games-modal .game-pane{padding-bottom:84px}
+.game-bottom-result{bottom:calc(10px + env(safe-area-inset-bottom));margin-top:16px}
+#games-modal:not(.patti-compact) .modal-card>.modal-close{position:absolute;top:14px;right:16px;float:none;margin:0}
+@media(max-width:430px){.game-bottom-result{font-size:13.5px;padding:10px 11px}}
+
+
+/* v28b message actions / reply / @ search / keyboard shell.
+   Night Bazaar teal + marigold + pink, own HeyChum face. */
+#app-screen{height:var(--hc-vvh,100dvh);min-height:0}
+body.keyboard-open #app-screen{position:relative;top:var(--hc-vv-top,0px)}
+body.keyboard-open .chat-tab-bar.rail-nav{top:var(--hc-vv-top,0px);bottom:auto;height:var(--hc-vvh,100dvh)}
+body.keyboard-open #view-room,body.keyboard-open #view-pm{min-height:0}
+body.keyboard-open .room-entry-head,body.keyboard-open .chat-header{flex:none}
+body.keyboard-open .messages{min-height:0}
+.msg{position:relative}
+.msg-body{min-width:0;-webkit-touch-callout:none}
+.msg-quote{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;background:rgba(255,176,32,.13);border-left:3px solid var(--gold,#ffb020);border-radius:10px;padding:6px 8px;margin:2px 0 6px;color:inherit}
+.msg-quote b{font-size:12px;color:var(--gold,#ffb020);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-quote span{font-size:12.5px;line-height:1.3;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.msg.mine .msg-quote{background:rgba(255,255,255,.18);border-left-color:#fff}
+.msg.mine .msg-quote b{color:#fff}.msg.mine .msg-quote span{color:rgba(255,255,255,.82)}
+.msg-reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.msg-reaction-chip{display:inline-flex;align-items:center;gap:3px;background:rgba(6,35,29,.55);border:1px solid rgba(255,176,32,.45);border-radius:999px;padding:2px 7px;font-size:13px;line-height:1.25;color:#fff8e7}
+.msg-reaction-chip b{font-size:11px}
+.msg-reaction-chip.mine{background:rgba(255,107,138,.28);border-color:var(--pink,#ff6b8a)}
+.msg-action-btn{width:28px;height:24px;border-radius:999px;background:rgba(255,176,32,.14);color:var(--gold,#ffb020);font-size:14px;font-weight:900;vertical-align:middle;margin-left:2px}
+.msg-action-btn:active{transform:scale(.92)}
+.msg-flash .msg-body{outline:2px solid var(--gold,#ffb020);outline-offset:2px}
+.chat-mention{display:inline;padding:0 1px;border-radius:5px;color:var(--mint,#7bf0b2);font:inherit;font-weight:900;overflow-wrap:anywhere}
+.chat-mention.mine{background:rgba(255,176,32,.28);color:#fff8e7}
+.chat-reply-bar{flex:none;display:flex;align-items:center;gap:8px;margin:0 10px;padding:8px 10px;background:linear-gradient(135deg,rgba(255,176,32,.18),rgba(255,107,138,.14));border:1px solid rgba(255,176,32,.45);border-bottom:0;border-radius:14px 14px 0 0}
+.chat-reply-text{flex:1;min-width:0;display:flex;flex-direction:column}
+.chat-reply-text b{font-size:12.5px;color:var(--gold,#ffb020);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-reply-text small{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-reply-bar button{flex:none;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.08);font-weight:900}
+.mention-panel{flex:none;max-height:min(330px,42dvh);overflow-y:auto;margin:0 10px;padding:8px;background:linear-gradient(160deg,#0a3d32,#06231d);border:1px solid rgba(255,176,32,.5);border-bottom:0;border-radius:18px 18px 0 0;box-shadow:0 -12px 30px rgba(0,0,0,.35)}
+.mention-head{display:flex;justify-content:space-between;gap:10px;padding:3px 5px 8px;font-size:12.5px;color:var(--muted)}
+.mention-head b{color:var(--gold,#ffb020)}
+.mention-row{width:100%;display:flex;align-items:center;gap:10px;text-align:left;padding:8px;border-radius:14px;color:var(--text)}
+.mention-row.active,.mention-row:active{background:rgba(255,176,32,.16)}
+.mention-avatar{width:38px;height:38px;font-size:20px}
+.mention-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.mention-main b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mention-main small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mention-pick{flex:none;font-size:11px;font-weight:900;color:#2a1503;background:var(--gold,#ffb020);border-radius:999px;padding:4px 8px}
+.mention-empty{padding:14px;text-align:center;color:var(--muted);font-size:13.5px}
+.chat-action-sheet{position:fixed;inset:0;z-index:390;background:rgba(2,12,9,.58);display:flex;align-items:flex-end;justify-content:center;padding:14px;padding-left:calc(max(0px,50% - 280px) + var(--rail-w) + 14px)}
+.chat-action-card{width:min(430px,100%);background:linear-gradient(160deg,#0b4537,#06231d);border:1px solid rgba(255,176,32,.55);border-radius:24px;padding:14px;box-shadow:0 20px 55px rgba(0,0,0,.55);animation:hc-action-up .18s ease-out}
+@keyframes hc-action-up{from{transform:translateY(18px);opacity:.4}to{transform:none;opacity:1}}
+.chat-action-head{display:flex;align-items:center;justify-content:space-between;font-weight:1000;color:#fff8e7;margin-bottom:10px}
+.chat-action-head button{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.09);font-weight:900}
+.chat-action-preview{display:flex;flex-direction:column;gap:2px;background:rgba(255,255,255,.07);border-left:3px solid var(--gold,#ffb020);border-radius:12px;padding:9px 11px;margin-bottom:12px}
+.chat-action-preview b{color:var(--gold,#ffb020);font-size:13px}
+.chat-action-preview span{color:var(--muted);font-size:13.5px;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.chat-action-reactions{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-bottom:11px}
+.chat-action-reactions button{min-height:56px;border-radius:16px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09);font-size:23px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.chat-action-reactions button small{font-size:9.5px;font-weight:800;color:var(--muted)}
+.chat-action-reactions button.active{background:rgba(255,107,138,.28);border-color:var(--pink,#ff6b8a)}
+.chat-action-reply{width:100%;min-height:50px;border-radius:999px;background:linear-gradient(120deg,var(--gold,#ffb020),var(--pink,#ff6b8a));color:#2a1503;font-size:15.5px;font-weight:1000}
+html[data-theme="light-cream"] .mention-panel,html[data-theme="light-cream"] .chat-action-card{background:linear-gradient(160deg,#fff8e7,#ffe9c9);color:#2a1503}
+html[data-theme="light-cream"] .chat-action-head{color:#2a1503}
+html[data-theme="light-cream"] .msg-reaction-chip{background:#fff3d6;color:#2a1503}
+@media(max-width:360px){.chat-action-sheet{padding:10px;padding-left:calc(var(--rail-w) + 10px)}.chat-action-reactions button{font-size:20px;min-height:52px}.mention-pick{display:none}}
