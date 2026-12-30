@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27y";
+const HC_VERSION = "v27z";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -6149,6 +6149,9 @@ function showAuth(which) {
   const completeCard = $("complete-card");
   if (completeCard)
     completeCard.classList.toggle("hidden", which !== "complete");
+  const actionCard = $("action-card");
+  if (actionCard)
+    actionCard.classList.toggle("hidden", which !== "action");
 }
 
 /* ---------------- Email verification ----------------
@@ -6737,7 +6740,8 @@ async function doLoginInner() {
   }
 }
 
-/* Forgot password (v21e): username OR email -> Firebase reset
+/* Forgot password (v21e, user-ID wording v27z): user ID
+   (username) OR email -> Firebase reset
    link. Privacy: the success message is identical whether or
    not an account matches, and the account email is never shown,
    so this cannot be used to probe which usernames/emails exist.
@@ -6745,15 +6749,20 @@ async function doLoginInner() {
 let forgotCooldownUntil = 0;
 let forgotCooldownTimer = null;
 const FORGOT_GENERIC_SUCCESS =
-  "📧 If an account matches, a password reset link is on its way " +
-  "to the email on that account. Open it to set a new password, " +
-  "then sign in. Please check your spam / junk folder too.";
+  "📧 If an account matches that user ID or email, a password " +
+  "reset link is on its way " +
+  "to the email on that account. Use only the NEWEST link: open " +
+  "it, set the new password, tap Save and wait for the success " +
+  "message. Then sign in with the NEW password — the old one " +
+  "stops working. If the old password still works, the reset " +
+  "did not finish. Please check spam / junk too.";
 /* v25o: clear every password/MPIN field after auth success
    and on account switch/logout, including eye-toggled
    fields currently type=text. A shared phone must never
    keep the last password sitting in the DOM. */
 function clearPasswordFields() {
   const ids = ["login-password", "su-password",
+    "action-new-password", "action-confirm-password",
     "settings-pending-email-password", "pending-email-password",
     "mpin-password", "mpin-new", "mpin-confirm", "mpin-entry",
     "tc-mpin"];
@@ -6845,18 +6854,18 @@ async function doForgotPasswordInner() {
   const input = $("forgot-identifier");
   const identifier = input ? input.value.trim() : "";
   if (!identifier)
-    return forgotMsg("error", "Enter your username or email.");
+    return forgotMsg("error", "Enter your user ID or email.");
   if (now() < forgotCooldownUntil) return updateForgotSendBtn();
   const isEmail = identifier.includes("@") && !identifier.startsWith("@");
   let candidates = [];
   if (isEmail) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier))
-      return forgotMsg("error", "Please enter a valid username or email.");
+      return forgotMsg("error", "Please enter a valid user ID or email.");
     candidates = [identifier];
   } else {
-    const username = identifier.replace(/^@/, "").toLowerCase();
+    const username = identifier.replace(/^@/, "").replace(/\s+/g, "").toLowerCase();
     if (!/^[a-z0-9_]{3,20}$/.test(username))
-      return forgotMsg("error", "Please enter a valid username or email.");
+      return forgotMsg("error", "Please enter a valid user ID or email.");
     try {
       const snap = await db.ref("usernames/" + username).once("value");
       if (snap.exists()) {
@@ -6923,6 +6932,229 @@ async function doForgotPasswordInner() {
       startForgotCooldown();
     }
   }
+}
+
+/* Email action links inside HeyChum (v27z).
+   Why: owner reset Gaurav's password from the Gmail link, the
+   NEW password was rejected and the OLD one still opened the
+   account. Old-still-works proves Firebase never applied the
+   reset (stale/expired link, or Save never reached success on
+   Firebase's hosted page) — our send/login code was not the
+   fault: mapping email == profile email, no pending email.
+   Fix: handle mode/oobCode here so the user sees WHICH account
+   (masked), types the password twice with eyes, gets a clear
+   expired-link message, and is signed in with the new password
+   immediately as proof. Dormant until Firebase Console >
+   Authentication > Templates > customize action URL points at
+   https://halojuwa.com/ (deploy step, after this code is live
+   root + /chat). verifyEmail + recoverEmail are handled too,
+   because the custom action URL receives every template. */
+let authActionLink = null; // {mode, code, email, busy, done}
+function maskEmailForAction(email) {
+  const s = String(email || "").trim();
+  const at = s.indexOf("@");
+  if (at < 1) return "";
+  return s.slice(0, Math.min(2, at)) + "***" + s.slice(at);
+}
+function actionMsg(kind, msg) {
+  const err = $("action-error"), ok = $("action-success");
+  if (err) { err.textContent = kind === "error" ? msg : "";
+    err.classList.toggle("hidden", kind !== "error" || !msg); }
+  if (ok) { ok.textContent = kind === "success" ? msg : "";
+    ok.classList.toggle("hidden", kind !== "success" || !msg); }
+}
+function showActionCard(title, sub) {
+  hideSplash();
+  $("app-screen").classList.add("hidden");
+  $("auth-screen").classList.remove("hidden");
+  showAuth("action");
+  if (title) $("action-title").textContent = title;
+  if (sub != null) $("action-sub").textContent = sub;
+}
+function actionButtons(primaryLabel, secondaryLabel) {
+  const p = $("action-primary-btn"), s = $("action-secondary-btn");
+  if (p) { p.textContent = primaryLabel || "";
+    p.classList.toggle("hidden", !primaryLabel); p.disabled = false; }
+  if (s) { s.textContent = secondaryLabel || "";
+    s.classList.toggle("hidden", !secondaryLabel); s.disabled = false; }
+}
+function releaseAuthActionLink(toLogin) {
+  authActionLink = null;
+  if (toLogin) { showAuth("login"); return; }
+  const user = auth.currentUser;
+  if (user) enterApp(user).catch(() => { showAuth("login"); });
+  else { $("auth-screen").classList.remove("hidden"); showAuth("login"); }
+}
+function actionLinkDead() {
+  actionMsg("error",
+    "This link is expired or already used. Only the NEWEST " +
+    "reset link works — send a new one and open that link. " +
+    "Your old password still works until a reset finishes.");
+  $("action-password-fields").classList.add("hidden");
+  actionButtons("", "📧 Send a new reset link");
+  authActionLink.done = true;
+}
+async function handleAuthActionLink() {
+  let params;
+  try { params = new URLSearchParams(window.location.search); }
+  catch (e) { return false; }
+  const mode = params.get("mode") || "";
+  const code = params.get("oobCode") || "";
+  if (!code || !["resetPassword", "verifyEmail", "recoverEmail"]
+      .includes(mode)) return false;
+  authActionLink = { mode, code, email: "", busy: false, done: false };
+  // One-time code must not sit in the address bar / history.
+  try {
+    ["mode", "oobCode", "apiKey", "continueUrl", "lang"]
+      .forEach(k => params.delete(k));
+    const qs = params.toString();
+    history.replaceState(null, "",
+      window.location.pathname + (qs ? "?" + qs : "") +
+      window.location.hash);
+  } catch (e) {}
+  showActionCard(
+    mode === "resetPassword" ? "🔑 Set a new password"
+      : mode === "verifyEmail" ? "📧 Verify your email"
+      : "📧 Restore your email",
+    "Checking your link…");
+  actionMsg("", "");
+  actionButtons("", "");
+  try {
+    if (mode === "resetPassword") {
+      const email = await auth.verifyPasswordResetCode(code);
+      if (!authActionLink) return true;
+      authActionLink.email = email;
+      const acct = $("action-account");
+      acct.textContent = "Account email: " + maskEmailForAction(email);
+      acct.classList.remove("hidden");
+      $("action-sub").textContent =
+        "Choose a new password for this account.";
+      $("action-password-fields").classList.remove("hidden");
+      actionButtons("Save new password", "Back to sign in");
+      setTimeout(() => $("action-new-password").focus(), 60);
+    } else if (mode === "verifyEmail") {
+      await auth.applyActionCode(code);
+      if (!authActionLink) return true;
+      authActionLink.done = true;
+      if (auth.currentUser)
+        await auth.currentUser.reload().catch(() => {});
+      $("action-sub").textContent = "Your email is verified ✓";
+      actionMsg("success",
+        "✅ Email verified. Continue to HeyChum.");
+      actionButtons("Continue to HeyChum", "");
+    } else { // recoverEmail
+      const info = await auth.checkActionCode(code);
+      const restored = (info && info.data && info.data.email) || "";
+      await auth.applyActionCode(code);
+      if (!authActionLink) return true;
+      authActionLink.done = true;
+      authActionLink.email = restored;
+      $("action-sub").textContent =
+        "Your account email was restored" +
+        (restored ? " to " + maskEmailForAction(restored) : "") + ".";
+      actionMsg("success",
+        "✅ Email restored. For safety, set a new password too.");
+      actionButtons(restored ? "📧 Email me a reset link" : "",
+        "Back to sign in");
+    }
+  } catch (e) {
+    if (!authActionLink) return true;
+    const c = (e && e.code) || "";
+    if (c.includes("network")) {
+      actionMsg("error",
+        "Network problem. Check your connection and open the " +
+        "link from your email again.");
+      actionButtons("", "Back to sign in");
+      authActionLink.done = true;
+    } else actionLinkDead();
+  }
+  return true;
+}
+async function doActionPrimary() {
+  const link = authActionLink;
+  if (!link || link.busy) return;
+  if (link.done) { // verifyEmail continue / recoverEmail reset mail
+    if (link.mode === "recoverEmail" && link.email) {
+      link.busy = true;
+      try {
+        await auth.sendPasswordResetEmail(link.email);
+        actionMsg("success",
+          "📧 Reset link sent. Use only the newest link.");
+        actionButtons("", "Back to sign in");
+      } catch (e) {
+        actionMsg("error",
+          "Could not send the reset email. Use Forgot password " +
+          "on the sign-in screen.");
+      } finally { link.busy = false; }
+      return;
+    }
+    releaseAuthActionLink(false);
+    return;
+  }
+  if (link.mode !== "resetPassword") return;
+  const pw = $("action-new-password").value;
+  const pw2 = $("action-confirm-password").value;
+  if (pw.length < 6)
+    return actionMsg("error",
+      "New password must be at least 6 characters.");
+  if (pw !== pw.trim())
+    return actionMsg("error",
+      "Remove the space at the start or end of the password — " +
+      "spaces are hard to type the same way when signing in.");
+  if (pw !== pw2)
+    return actionMsg("error",
+      "The two passwords do not match. Type the same new " +
+      "password in both boxes (tap 👁️ to check).");
+  link.busy = true;
+  const btn = $("action-primary-btn");
+  btn.disabled = true; btn.textContent = "Saving…";
+  actionMsg("", "");
+  try {
+    await auth.confirmPasswordReset(link.code, pw);
+  } catch (e) {
+    link.busy = false;
+    btn.disabled = false; btn.textContent = "Save new password";
+    const c = (e && e.code) || "";
+    if (c.includes("weak-password"))
+      return actionMsg("error",
+        "That password is too weak. Use at least 6 characters.");
+    if (c.includes("network"))
+      return actionMsg("error",
+        "Network problem. Check your connection and tap Save again.");
+    return actionLinkDead();
+  }
+  // Reset applied. Prove it: sign in with the NEW password now.
+  $("action-password-fields").classList.add("hidden");
+  actionButtons("", "");
+  actionMsg("success",
+    "✅ Password changed. Signing you in with the new password…");
+  const email = link.email;
+  authActionLink = null; // let the auth handler enter the app
+  try {
+    await auth.setPersistence(
+      firebase.auth.Auth.Persistence.LOCAL);
+    await auth.signInWithEmailAndPassword(email, pw);
+    clearPasswordFields();
+    retryEnterAppAfterLogin();
+  } catch (e) {
+    // Password IS changed; only the auto sign-in failed
+    // (e.g. too many tries). Land on login, email prefilled.
+    showAuth("login");
+    if ($("login-username")) $("login-username").value = email;
+    authError("login-error",
+      "✅ Password changed. Sign in with your NEW password " +
+      "(the old one no longer works).");
+  }
+}
+function doActionSecondary() {
+  const link = authActionLink;
+  const label = $("action-secondary-btn").textContent || "";
+  if (link && link.done && label.includes("new reset link")) {
+    releaseAuthActionLink(true);
+    openForgotPassword();
+    return;
+  }
+  releaseAuthActionLink(true);
 }
 
 async function doLogout() {
@@ -40545,13 +40777,26 @@ function init() {
   $("settings-about-btn").addEventListener("click", () =>
     $("about-modal").classList.remove("hidden"));
 
+  // v27z email action link (reset/verify/recover in-app).
+  $("action-primary-btn").addEventListener("click", doActionPrimary);
+  $("action-secondary-btn").addEventListener("click", doActionSecondary);
+  $("action-new-password-toggle").addEventListener("click", (e) =>
+    togglePasswordVisibility("action-new-password", e.currentTarget));
+  $("action-confirm-password-toggle").addEventListener("click", (e) =>
+    togglePasswordVisibility("action-confirm-password", e.currentTarget));
+  ["action-new-password", "action-confirm-password"].forEach(id => {
+    const el = $(id); if (el) el.addEventListener("keydown",
+      (e) => { if (e.key === "Enter" && !e.isComposing)
+        doActionPrimary(); });
+  });
+  handleAuthActionLink();
   fillCountries(); // coinControl loads after auth (v24g)
   // Invite link https://halojuwa.com/?ref={username}: auto-fill
   // the signup referral field and land on the signup form.
   try {
     const refCode = normalizeReferralCode(
       new URLSearchParams(window.location.search).get("ref"));
-    if (refCode) {
+    if (refCode && !authActionLink) {
       $("su-referral").value = refCode;
       pendingRefSignup = true; // v27x auth-null must not bounce to Login
       showAuth("signup");
@@ -41251,6 +41496,10 @@ function init() {
   }, 10000);
   auth.onAuthStateChanged((user) => {
     authResolved = true;
+    // v27z: an email action link owns the screen until it
+    // finishes — a signed-in browser must not jump into the
+    // app (possibly a different account) behind the reset.
+    if (authActionLink) { showActionCard(); return; }
     if (user && signupInFlight) {
       const retry = () => {
         if (signupInFlight) { setTimeout(retry, 400); return; }
