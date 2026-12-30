@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28l";
+const HC_VERSION = "v28m";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -19472,7 +19472,7 @@ async function setRoomEntryText(kind) {
 }
 
 
-/* v28l Lantern Court special (owner idea 2026-12-30):
+/* v28m Lantern Court special (owner idea 2026-12-30):
    1) Weekly Lucky Box — active VIP entering Lantern Court
       gets ONE box per Nepal week (Mon-Sun). Opening picks a
       premium gift (rare gift = rare chance); receiver coins

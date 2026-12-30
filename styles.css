@@ -1,4 +1,4 @@
-/* HeyChum styles v28l */
+/* HeyChum styles v28m */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6267,7 +6267,7 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .post-popout-card .comments-list{max-height:34dvh;margin-top:8px}
 .post-popout-card .post-photo{max-height:38dvh;object-fit:cover;width:100%}
 
-/* v28l Lantern Court Weekly Lucky Box + Golden Seat.
+/* v28m Lantern Court Weekly Lucky Box + Golden Seat.
    Modal fit rule (owner): min(92vw,420px), max-height
    92dvh with inside scroll, box art padded so the bow/
    frame never cuts on Android/iPhone/web/laptop. */
@@ -6288,7 +6288,7 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .court-seat small{display:block;font-size:12px;overflow-wrap:anywhere}
 @media (max-width:360px){.court-lucky-emoji{font-size:68px}.court-lucky-odds{font-size:11.5px}.court-seat b{font-size:11px}}
 
-/* v28l frame-fit dig (owner: frame haru sabai milau):
+/* v28m frame-fit dig (owner: frame haru sabai milau):
    headless measure 320/390, frame = 2x avatar everywhere.
    Rail tab was the one real clip: avatar 20px frame extends
    10px, rail pad 4 + tab pad 2 + margin 2 = 8px -> 2px cut
@@ -6308,7 +6308,7 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
    ring and covered the username. Push name clear when framed. */
 .profile-hero:has(.frame-has-img) .profile-name{margin-top:42px}
 
-/* v28l People/Friends row frame (owner: gaurav frame hera):
+/* v28m People/Friends row frame (owner: gaurav frame hera):
    46px avatar = 92px frame; wing overlapped username and
    touched row edges. Shrink avatar+frame together in every
    card row (People/Friends/social/PM/leaderboard/rewards):
@@ -6316,3 +6316,16 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
    33px left/right clearance, name fully clear, photo exact. */
 .card-row .avatar.has-frame{width:38px;height:38px;font-size:20px;margin:14px 20px 14px 14px;flex:none}
 @media(max-width:340px){.card-row .avatar.has-frame{margin:14px 18px 14px 12px}}
+
+/* v28m Lucky Box gift frame + Golden Seat fit (owner screenshot):
+   system-msg pill radius turned tall gift art into a dark oval
+   with empty right side. Gift-with-picture is now a rectangular
+   card, image fills card width exactly, compact height so the
+   Court entry/seats are not pushed under the header. */
+.system-msg.gift:has(.gift-chat-img){align-self:center;width:min(94%,330px);max-width:94%;border-radius:18px;padding:12px;text-align:center;overflow:hidden}
+.system-msg.gift .gift-chat-img-wrap{margin-top:10px}
+.system-msg.gift .gift-chat-img,.system-msg.gift .gift-chat-img.gift-real-art{width:100%;height:190px;max-width:100%;object-fit:cover;border-radius:14px;margin:0 auto}
+.msg .gift-chat-img.gift-real-art{height:160px}
+.court-seats{scroll-margin-top:12px}
+.court-seat b{white-space:normal;line-height:1.25}
+@media(max-width:380px){.system-msg.gift .gift-chat-img,.system-msg.gift .gift-chat-img.gift-real-art{height:168px}.court-seat{padding:7px 4px}.court-seat b{font-size:11px}.court-seat small{font-size:11.5px}}
