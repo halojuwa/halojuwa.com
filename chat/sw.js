@@ -1,17 +1,17 @@
-/* HeyChum service worker v27s.
+/* HeyChum service worker v27t.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v27s";
-const CACHE = "heychum-v27s-" +
+const HC_SW_VERSION = "v27t";
+const CACHE = "heychum-v27t-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261230v27s",
-  "styles.css?v=20261230v27s",
+  "app.js?v=20261230v27t",
+  "styles.css?v=20261230v27t",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -22,6 +22,8 @@ const STATIC = [
   "icons/apple-touch-icon.png",
   "icons/favicon-32.png",
   "icons/logo-mark.png",
+  "icons/mascot.webp",
+  "icons/mascot-full.webp",
   "gifts/super-bike.webp",
   "gifts/supercar.webp",
   "gifts/luxury-watch.webp",
@@ -69,6 +71,7 @@ self.addEventListener("install", (event) => {
     u === "terms.html" || u === "privacy.html" ||
     u === "manifest.webmanifest" ||
     u === "icons/icon-192.png" || u === "icons/logo-mark.png" ||
+    u === "icons/mascot.webp" || u === "icons/mascot-full.webp" ||
     u.includes("gstatic.com/firebasejs/"));
   const OPTIONAL = STATIC.filter((u) => !CORE.includes(u));
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
