@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28d";
+const HC_VERSION = "v28f";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -26,8 +26,14 @@ function watchServerOffsetEarly() {
   hcOffsetWatchStarted = true;
   try {
     db.ref(".info/serverTimeOffset").on("value", s => {
+      const wasReady = hcServerOffsetReady;
       hcServerOffset = Number(s.val()) || 0;
       hcServerOffsetReady = true;
+      // v28f: a skewed phone clock could hide a just-joined member
+      // (createdAt in the future) until the offset landed; redraw.
+      if (!wasReady && typeof drawPeoples === "function" &&
+          typeof currentViewName !== "undefined" &&
+          currentViewName === "peoples") drawPeoples();
     });
   } catch (e) {}
 }
@@ -7541,6 +7547,17 @@ async function enterApp(user) {
     if (me.needsProfileCompletion === true) {
       showProfileCompletion(auth.currentUser);
       return;
+    }
+    // v28f: Auth-verified but profile flag still false (sync write
+    // failed once) hid this member from normal users in People
+    // while Owner/Staff still saw them. Heal it once per session.
+    if (me.emailVerified !== true && auth.currentUser &&
+        auth.currentUser.uid === profileUid &&
+        auth.currentUser.emailVerified &&
+        !window.__hcEvHealTried) {
+      window.__hcEvHealTried = true;
+      db.ref("users/" + profileUid + "/emailVerified").set(true)
+        .catch(() => { window.__hcEvHealTried = false; });
     }
     renderMe();
     maybeRefreshFriendOnlineWatcher();
@@ -22321,7 +22338,41 @@ function bindUserRows(container) {
 }
 
 let peoplesListenerEntry = null; // v25w no stacking
+/* v28f: ONE visibility rule everywhere (People + Friends search).
+   Verified, finished, non-banned members are visible to everyone.
+   Unverified / unfinished / banned accounts are support-only:
+   Owner/Staff (and the account itself) see them, normal users
+   do not — that split is why the Owner saw a new member other
+   users could not. Owner/Staff rows now say so plainly. */
+function canSeeSupportOnlyMembers() {
+  return !!(me && ["founder", "staff"].includes(me.role));
+}
+function isContactableMember(u) {
+  return !u.banned && !u.needsProfileCompletion &&
+    !(!u.emailVerified &&
+      Number(u.createdAt) >= EMAIL_VERIFICATION_SINCE);
+}
+function memberVisibleToMe(u) {
+  return u.uid === myUid || canSeeSupportOnlyMembers() ||
+    isContactableMember(u);
+}
+function supportOnlyNote(u) {
+  if (!canSeeSupportOnlyMembers() || u.uid === myUid ||
+      isContactableMember(u)) return "";
+  if (u.banned) return "🚫 Banned · only Owner/Staff see this";
+  if (u.needsProfileCompletion)
+    return "⏳ Signup not finished · only Owner/Staff see this";
+  return "⏳ Email not verified yet · only Owner/Staff see this";
+}
 function renderPeoples() {
+  // v28f: every entry to People starts from the same view for
+  // every user — no leftover search / Online-only / collapsed
+  // New Members from earlier in the session hiding new members.
+  const searchEl = $("peoples-search");
+  if (searchEl) searchEl.value = "";
+  const onlineEl = $("peoples-online-only");
+  if (onlineEl) onlineEl.checked = false;
+  peoplesSectionOpen.new_members = true;
   if (Object.keys(allUsers || {}).length) drawPeoples();
   detachListenerEntries(peoplesListenerEntry ? [peoplesListenerEntry] : []);
   const ref = db.ref("users").limitToLast(500);
@@ -22350,6 +22401,7 @@ function peoplesRowHTML(u) {
           <span class="card-name"><span class="${roomIdClass(u.role, u.uid, u.emailVerified, cyclePointsOf(u.cycle))}">${esc(u.username)}</span>${roleBadge(u.role)}${verifiedBadge(u)} ${flagOf(u.country)}${u.uid === myUid ? " (you)" : ""}</span>
           <span class="card-sub">Lv. ${levelFromXP(u.xp)}${u.country ? " · " + esc(u.country) : ""}</span>
           ${status ? `<span class="card-sub peoples-bio">${esc(status)}</span>` : ""}
+          ${supportOnlyNote(u) ? `<span class="card-sub peoples-support-note">${supportOnlyNote(u)}</span>` : ""}
         </span>
       </button>
       ${u.uid === myUid ? "" :
@@ -22377,11 +22429,7 @@ function drawPeoples() {
     // contactable members — hide from People+search (self and
     // Owner/Staff still see them for support). Grandfathered
     // pre-verification accounts stay visible.
-    .filter(u => u.uid === myUid ||
-      (me && ["founder","staff"].includes(me.role)) ||
-      (!u.banned && !u.needsProfileCompletion &&
-       !(!u.emailVerified &&
-         Number(u.createdAt) >= EMAIL_VERIFICATION_SINCE)))
+    .filter(u => memberVisibleToMe(u))
     .filter(u => !onlineOnly || presenceOf(u) !== "offline");
   const list = $("peoples-list");
   if (q) {
@@ -22412,9 +22460,12 @@ function drawPeoples() {
       { id: "merchants", title: "🏪 Merchants (M)", users: byRole("merchant") },
       { id: "new_members", title: "🌱 New Members",
         users: everyone
-          .filter(u => Number(u.createdAt) >= weekAgo &&
-            Number(u.createdAt) <= nowTs)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          .map(u => ({ ...u,
+            _joinedTs: Number(u.createdAt) ||
+              Number(u.profileCompletedAt) || 0 }))
+          .filter(u => u._joinedTs >= weekAgo &&
+            u._joinedTs <= nowTs + 5 * 60 * 1000)
+          .sort((a, b) => b._joinedTs - a._joinedTs)
           .slice(0, 20) },
       { id: "top20", title: "🏆 Top 20 Levels",
         users: everyone
@@ -22596,6 +22647,7 @@ async function drawFriendSearch() {
   const matches = Object.keys(allUsers)
     .map(uid => ({ uid, ...allUsers[uid] }))
     .filter(u => u.username && u.uid !== myUid &&
+      memberVisibleToMe(u) &&
       u.username.toLowerCase().includes(q))
     .sort((a, b) => ((presenceOf(b) !== "offline" ? 1 : 0) -
       (presenceOf(a) !== "offline" ? 1 : 0)) ||
