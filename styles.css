@@ -5922,3 +5922,65 @@ html[data-theme="light-cream"] .msg-reaction-chip{background:#fff3d6;color:#2a15
 #pm-messages{padding-left:18px;padding-right:18px;overflow-x:hidden}
 #pm-messages .msg .avatar.has-frame{margin-left:2px;margin-right:2px}
 @media(max-width:360px){#pm-messages{padding-left:16px;padding-right:16px}}
+
+/* v28e other-areas overlap/clipping (PREVIEW PATCH, not in styles.css yet).
+   Root cause: v27m exact-fit frames overlay at 200% with transform:none,
+   so margins sized for the old scale(.82) art are now too small in
+   several contexts. Frame extends 50% of avatar size on every side.
+   Fix = clearance margin / smaller avatar, never scale frame-img. */
+
+/* Mention panel (new v28b): 38px avatar, frame extends 19px,
+   row padding was 8px -> left wing clipped by panel overflow. */
+.mention-row .avatar.has-frame{margin:12px 14px 12px 12px}
+
+/* Room messages: same fault as PM v28d on <=380px phones
+   (padding 8 + margin 5 = 13px < 15px frame extension). */
+#room-messages{padding-left:14px;padding-right:14px}
+#room-messages .msg .avatar.frame-has-img{margin:7px 4px}
+@media(max-width:380px){#room-messages{padding-left:13px;padding-right:13px}}
+
+/* Home/Menu big avatar 64px extends 32px; menu card padding 13
+   + margin 8 = 21px inside overflow:hidden -> 11px clipped.
+   Shrink avatar+frame together to 52px (extends 26px). */
+.home-hero .avatar.big.has-frame,
+.menu-user-card .avatar.big.has-frame{width:52px;height:52px;font-size:28px;margin:14px 18px 14px 14px}
+
+/* Card rows (People/Friends/PM threads/social): 46px extends 23px,
+   small-phone padding 10 + margin 8 = 18px -> clipped. */
+.card-row .avatar.has-frame{margin:10px 16px 10px 12px}
+@media(max-width:340px){.card-row .avatar.has-frame{margin-left:14px}}
+
+/* Rows with no frame clearance at all. */
+.ymk-row .avatar.has-frame{margin:10px 16px 10px 10px}
+.admin-user-row .avatar.has-frame{margin:10px 14px 10px 10px}
+.admin-room-row .avatar.has-frame{margin:10px 16px 10px 12px}
+.admin-selected-head .avatar.has-frame{margin:14px 18px 14px 12px}
+.gift-recipient-row .avatar.has-frame{margin:10px 16px 10px 12px}
+.seller-card-head .avatar.has-frame{margin:12px 16px 12px 10px}
+.notif-avatar-wrap:has(.frame-has-img){margin:14px 16px 14px 12px}
+.more-participant .avatar.frame-has-img{margin:10px 14px 10px 8px}
+.user-chip .avatar.frame-has-img{margin:9px 11px 9px 7px}
+
+/* Podiums: big avatar frame overlapped neighbour/name.
+   Shrink avatar+frame together, keep margin. */
+.lb-pod .avatar.has-frame{width:42px;height:42px;margin:14px 16px}
+.lb-pod-1 .avatar.big.has-frame{width:52px;height:52px;margin:16px 18px}
+.contest-podium-place .avatar.has-frame{width:42px;height:42px;margin:14px 16px}
+.contest-podium-place.place-1 .avatar.big.has-frame{width:52px;height:52px;margin:16px 18px}
+
+/* Tiny stacks: frame is 2x avatar, so neighbours/rail clipped it. */
+.patti-bettor-avatar.frame-has-img{margin:0 7px}
+.rail-nav .chat-tab .avatar.frame-has-img{width:20px;height:20px;font-size:11px;margin:12px 2px}
+
+/* Toast sat on composer + bottom action bar (and on the game
+   result bar). Lift it clear in chat and in the games modal. */
+body:has(#view-room:not(.hidden)) .toast,
+body:has(#view-pm:not(.hidden)) .toast{bottom:calc(142px + env(safe-area-inset-bottom))}
+body:has(#games-modal:not(.hidden)) .toast{bottom:calc(112px + env(safe-area-inset-bottom))}
+
+/* Also in index.html (not CSS): room/pm composer placeholder
+   "Type a message…" clips at 390px with rail+3 icons+send.
+   Shorten to "Message…" (aria-label stays "Type a message"). */
+
+/* v28f support-only member note (Owner/Staff People rows) */
+.peoples-support-note{color:#f2c14e;font-weight:600}
