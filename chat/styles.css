@@ -1,4 +1,4 @@
-/* HeyChum styles v28k */
+/* HeyChum styles v28l */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6266,3 +6266,53 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .post-popout-card .comments-heading{margin:12px 0 0;font-size:15px}
 .post-popout-card .comments-list{max-height:34dvh;margin-top:8px}
 .post-popout-card .post-photo{max-height:38dvh;object-fit:cover;width:100%}
+
+/* v28l Lantern Court Weekly Lucky Box + Golden Seat.
+   Modal fit rule (owner): min(92vw,420px), max-height
+   92dvh with inside scroll, box art padded so the bow/
+   frame never cuts on Android/iPhone/web/laptop. */
+.court-lucky-card{width:min(92vw,420px);max-height:92dvh;overflow-y:auto;text-align:center;padding:22px 18px;box-sizing:border-box}
+.court-lucky-art{padding:18px 12px 6px;overflow:visible}
+.court-lucky-emoji{font-size:84px;line-height:1.15;display:block}
+.court-lucky-img{width:min(62vw,240px);height:auto;border-radius:18px}
+.court-lucky-card h3{margin:8px 0 6px;font-size:22px}
+.court-lucky-card p{margin:0 0 12px;line-height:1.45}
+.court-lucky-card .btn-primary,.court-lucky-card .btn-soft{display:block;width:100%;margin-top:10px;padding:13px;font-size:16px;box-sizing:border-box}
+.court-lucky-odds{display:grid;grid-template-columns:1fr 1fr;gap:6px;text-align:left;font-size:12.5px}
+.court-lucky-odds span{background:rgba(255,213,77,.10);border:1px solid rgba(255,213,77,.35);border-radius:10px;padding:6px 8px;overflow-wrap:anywhere}
+.court-lucky-odds small{display:block;opacity:.85}
+.court-seats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0 4px}
+.court-seat{border:1px dashed rgba(255,213,77,.55);border-radius:12px;padding:8px 6px;text-align:center;min-width:0}
+.court-seat.taken{border-style:solid;background:linear-gradient(160deg,rgba(255,213,77,.28),rgba(184,134,11,.14));box-shadow:0 0 12px rgba(255,213,77,.35)}
+.court-seat b{display:block;font-size:12px}
+.court-seat small{display:block;font-size:12px;overflow-wrap:anywhere}
+@media (max-width:360px){.court-lucky-emoji{font-size:68px}.court-lucky-odds{font-size:11.5px}.court-seat b{font-size:11px}}
+
+/* v28l frame-fit dig (owner: frame haru sabai milau):
+   headless measure 320/390, frame = 2x avatar everywhere.
+   Rail tab was the one real clip: avatar 20px frame extends
+   10px, rail pad 4 + tab pad 2 + margin 2 = 8px -> 2px cut
+   by overflow:hidden list. Margin-left 5px clears it. */
+.rail-nav .chat-tab .avatar.frame-has-img{margin:12px 2px 12px 5px}
+/* Court seats: long username wraps inside its box, never
+   pushes the 3-seat row wider than the entry card. */
+.court-seat{overflow:hidden}
+.court-seat small{word-break:break-word}
+@media (max-width:340px){
+  .court-seats{gap:4px}
+  .court-seat{padding:7px 3px}
+  .court-lucky-card{padding:18px 12px}
+  .court-lucky-odds{grid-template-columns:1fr 1fr;gap:4px}
+}
+/* Profile hero: 112px avatar frame extends 56px below the
+   ring and covered the username. Push name clear when framed. */
+.profile-hero:has(.frame-has-img) .profile-name{margin-top:42px}
+
+/* v28l People/Friends row frame (owner: gaurav frame hera):
+   46px avatar = 92px frame; wing overlapped username and
+   touched row edges. Shrink avatar+frame together in every
+   card row (People/Friends/social/PM/leaderboard/rewards):
+   38px avatar = 76px frame, extends 19px; margins give
+   33px left/right clearance, name fully clear, photo exact. */
+.card-row .avatar.has-frame{width:38px;height:38px;font-size:20px;margin:14px 20px 14px 14px;flex:none}
+@media(max-width:340px){.card-row .avatar.has-frame{margin:14px 18px 14px 12px}}

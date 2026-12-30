@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28k";
+const HC_VERSION = "v28l";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -19407,7 +19407,8 @@ function renderRoomEntryCard() {
       ? '<div class="room-entry-line">🔒 This room is locked.</div>' : "") +
     (currentRoomSilenced
       ? '<div class="room-entry-line">🔇 This room is silenced — only ' +
-        'the creator, moderators and Owner/Staff/Admin can chat.</div>' : "");
+        'the creator, moderators and Owner/Staff/Admin can chat.</div>' : "") +
+    (room.id === VIP_COURT_ROOM.id ? courtSeatsHTML() : "");
 }
 function refreshRoomEntryBar() {
   const titleEl = $("room-title");
@@ -19470,6 +19471,253 @@ async function setRoomEntryText(kind) {
   }
 }
 
+
+/* v28l Lantern Court special (owner idea 2026-12-30):
+   1) Weekly Lucky Box — active VIP entering Lantern Court
+      gets ONE box per Nepal week (Mon-Sun). Opening picks a
+      premium gift (rare gift = rare chance); receiver coins
+      = normal gift rule 5% of price, paid by House Bank
+      (debit first, credit only after debit lands; short bank
+      = pending, retry on next Court entry, never auto-mint).
+      Average ~5,238 coins/VIP/week, max 37,500.
+   2) Golden Seat — first 3 VIPs entering Court each Nepal
+      day hold Golden Seat 1/2/3 for that day. 0 coins. */
+const COURT_LUCKY_ODDS = [
+  ["super-bike", 25], ["supercar", 20], ["luxury-watch", 15],
+  ["helicopter", 12], ["golden-lion", 10], ["yacht", 7],
+  ["royal-castle", 5], ["plane", 3], ["golden-dragon", 1.5],
+  ["private-jet", 1], ["private-island", 0.5]];
+function courtWeekKey(atTs) {
+  return rewardPeriodInfo("weekly", Number(atTs) || now(), 0).key;
+}
+function courtLuckyPick(roll) {
+  let r = Math.min(99.999, Math.max(0, Number(roll) || 0));
+  for (const [id, pct] of COURT_LUCKY_ODDS) {
+    if (r < pct) return id;
+    r -= pct;
+  }
+  return "super-bike";
+}
+function courtLuckyAverageCoins() {
+  return COURT_LUCKY_ODDS.reduce((sum, [id, pct]) => {
+    const g = DEFAULT_GIFTS.find(x => x.id === id);
+    return sum + (g ? giftReward(g.price, true).coins * pct / 100 : 0);
+  }, 0);
+}
+let courtSeatsToday = null, courtBusy = false, courtLuckyClaim = null;
+async function claimGoldenSeat(uid, username, tier) {
+  const date = nepalDateStr(serverNow());
+  const base = "vipCourt/goldenSeats/" + date + "/";
+  const snap = await db.ref(base.slice(0, -1)).once("value")
+    .catch(() => null);
+  const seats = (snap && snap.val()) || {};
+  for (const slot of ["1", "2", "3"])
+    if (seats[slot] && seats[slot].uid === uid)
+      return { slot: Number(slot), fresh: false };
+  for (const slot of ["1", "2", "3"]) {
+    if (seats[slot]) continue;
+    const tx = await db.ref(base + slot).transaction(cur =>
+      cur ? undefined : { uid, username: String(username || "user").slice(0, 40),
+        tier: tier || "", ts: serverNow() }, null, false)
+      .catch(() => null);
+    if (tx && tx.committed) return { slot: Number(slot), fresh: true };
+    const again = await db.ref(base + slot).once("value")
+      .catch(() => null);
+    if (again && again.exists() && again.val().uid === uid)
+      return { slot: Number(slot), fresh: false };
+  }
+  return { slot: 0, fresh: false };
+}
+async function loadCourtSeats() {
+  const date = nepalDateStr(serverNow());
+  const snap = await db.ref("vipCourt/goldenSeats/" + date)
+    .once("value").catch(() => null);
+  courtSeatsToday = (snap && snap.val()) || {};
+  if (currentRoom && currentRoom.id === VIP_COURT_ROOM.id)
+    renderRoomEntryCard();
+  return courtSeatsToday;
+}
+function courtSeatsHTML() {
+  if (!courtSeatsToday)
+    return `<div class="room-entry-line">👑 Golden Seats loading…</div>`;
+  const seats = courtSeatsToday;
+  const cell = slot => {
+    const s = seats[String(slot)];
+    return `<span class="court-seat${s ? " taken" : ""}">` +
+      `<b>👑 Golden Seat ${slot}</b><small>` +
+      (s ? esc(s.username || "VIP") : "Open — enter first!") +
+      `</small></span>`;
+  };
+  return `<div class="court-seats">${cell(1)}${cell(2)}${cell(3)}</div>` +
+    `<div class="room-entry-line">🎁 Weekly Lucky Box: ` +
+    `one premium gift box every week for VIP in this room.</div>`;
+}
+async function settleCourtLuckyBox(claim, uid, username) {
+  if (!claim || claim.status === "paid") return claim;
+  const gift = DEFAULT_GIFTS.find(g => g.id === claim.giftId);
+  if (!gift) return claim;
+  const key = "court_lucky_" + claim.week + "_" + uid;
+  // Claim coins are authoritative (Store price edits must not
+  // change a saved box); XP from the default gift price.
+  const reward = { coins: Math.floor(Number(claim.coins) || 0),
+    receiverXP: giftReward(gift.price, true).receiverXP };
+  if (reward.coins !== giftReward(gift.price, true).coins)
+    return claim;
+  // noQueue: the pending claim is the retry record. A queued
+  // House debit alone would take coins with no receiver credit.
+  const debited = await debitHouseBank(reward.coins, key + "_house", {
+    type: "court_lucky_box", source: "court_lucky_box",
+    pot: gift.price, ts: now(), uid, username,
+    roomId: VIP_COURT_ROOM.id,
+    label: "🏮 Lantern Court Lucky Box: " + gift.name +
+      " to " + username }, { noQueue: true });
+  if (!debited) {
+    await db.ref("vipCourt/luckyBox/" + claim.week + "/" + uid)
+      .update({ status: "pending" }).catch(() => {});
+    return { ...claim, status: "pending" };
+  }
+  const credited = await creditUserOnce(uid, reward.coins,
+    reward.receiverXP, key + "_credit", {
+      type: "gift_received",
+      label: "🏮 Lantern Court Lucky Box: " + gift.emoji + " " +
+        gift.name + " from HeyChum" });
+  if (!credited) {
+    await db.ref("vipCourt/luckyBox/" + claim.week + "/" + uid)
+      .update({ status: "pending" }).catch(() => {});
+    return { ...claim, status: "pending" };
+  }
+  const paid = { ...claim, status: "paid", paidAt: now() };
+  await db.ref("vipCourt/luckyBox/" + claim.week + "/" + uid)
+    .update({ status: "paid", paidAt: paid.paidAt }).catch(() => {});
+  const anim = { id: gift.id, emoji: gift.emoji, name: gift.name,
+    price: gift.price, premium: true,
+    anim: premiumGiftAnim(gift),
+    ...(gift.image ? { image: gift.image } : {}) };
+  await db.ref("rooms/" + VIP_COURT_ROOM.id + "/messages/" + key)
+    .set({ system: true, gift: true, type: "premiumGift",
+      premiumGift: anim, fromUid: "heychum", fromName: "HeyChum",
+      toUid: uid, toName: username,
+      text: "🏮 Lantern Court Lucky Box: HeyChum gives a " +
+        gift.emoji + " " + gift.name + " to " + username + "! 👑",
+      ts: now() }).catch(() => {});
+  return paid;
+}
+function courtLuckyModalHTML(claim) {
+  const odds = COURT_LUCKY_ODDS.map(([id, pct]) => {
+    const g = DEFAULT_GIFTS.find(x => x.id === id);
+    return g ? `<span>${g.emoji} ${esc(g.name)} <b>${pct}%</b>` +
+      `<small>+🪙 ${fmtCredits(giftReward(g.price, true).coins)}</small></span>` : "";
+  }).join("");
+  if (claim && claim.status === "paid") {
+    const g = giftById(claim.giftId) ||
+      DEFAULT_GIFTS.find(x => x.id === claim.giftId);
+    return `<div class="court-lucky-art">${g && giftImageOf(g)
+        ? giftImgHTML(g, "court-lucky-img")
+        : `<span class="court-lucky-emoji">${g ? g.emoji : "🎁"}</span>`}</div>` +
+      `<h3>${g ? esc(g.name) : "Premium gift"}!</h3>` +
+      `<p>HeyChum sent you this premium gift.<br>` +
+      `<b>+🪙 ${fmtCredits(claim.coins)} coins</b> added.</p>` +
+      `<button type="button" class="btn-primary" id="court-lucky-close">Collect 👑</button>`;
+  }
+  if (claim && claim.status === "pending")
+    return `<div class="court-lucky-art"><span class="court-lucky-emoji">🎁</span></div>` +
+      `<h3>Your gift is saved</h3><p>House Bank will complete ` +
+      `your 🪙 ${fmtCredits(claim.coins)} coins soon. ` +
+      `No need to open again this week.</p>` +
+      `<button type="button" class="btn-primary" id="court-lucky-close">OK</button>`;
+  return `<div class="court-lucky-art"><span class="court-lucky-emoji">🎁</span></div>` +
+    `<h3>Weekly Lucky Box</h3>` +
+    `<p>One box every week, VIP only.<br>` +
+    `Any premium gift can come out — rare gift, rare chance.</p>` +
+    `<div class="court-lucky-odds">${odds}</div>` +
+    `<button type="button" class="btn-primary" id="court-lucky-open">Open my box 🎁</button>` +
+    `<button type="button" class="btn-soft" id="court-lucky-close">Later</button>`;
+}
+function showCourtLuckyModal(claim) {
+  const modal = $("court-lucky-modal");
+  if (!modal) return;
+  $("court-lucky-body").innerHTML = courtLuckyModalHTML(claim);
+  modal.classList.remove("hidden");
+  const close = $("court-lucky-close");
+  if (close) close.addEventListener("click", () =>
+    modal.classList.add("hidden"));
+  const open = $("court-lucky-open");
+  if (open) open.addEventListener("click", openCourtLuckyBox);
+}
+async function openCourtLuckyBox() {
+  if (courtBusy || !myUid || !vipOf(me)) return;
+  courtBusy = true;
+  const uid = myUid, username = me.username;
+  const week = courtWeekKey(serverNow());
+  let boxClaimed = false;
+  try {
+    const giftId = courtLuckyPick(Math.random() * 100);
+    const gift = DEFAULT_GIFTS.find(g => g.id === giftId);
+    const reward = giftReward(gift.price, true);
+    const fresh = { giftId, giftName: gift.name, price: gift.price,
+      coins: reward.coins, username, tier: vipOf(me).tier,
+      week, ts: serverNow(), status: "claimed" };
+    const tx = await db.ref("vipCourt/luckyBox/" + week + "/" + uid)
+      .transaction(cur => cur ? undefined : fresh, null, false);
+    boxClaimed = true;
+    let claim = fresh;
+    if (!tx.committed) {
+      const snap = await db.ref("vipCourt/luckyBox/" + week + "/" + uid)
+        .once("value");
+      claim = { ...(snap.val() || fresh), week };
+    }
+    claim = await settleCourtLuckyBox(claim, uid, username);
+    courtLuckyClaim = claim;
+    if (uid === myUid) {
+      showCourtLuckyModal(claim);
+      if (claim.status === "paid") {
+        const g = giftById(claim.giftId) ||
+          DEFAULT_GIFTS.find(x => x.id === claim.giftId);
+        if (g) playPremiumGiftSound(g, false);
+      }
+    }
+  } catch (e) {
+    toast(boxClaimed
+      ? "🎁 Your gift is saved — re-enter Lantern Court to finish it."
+      : "🎁 Lucky Box could not open — check connection. " +
+        "Your weekly box is not used.");
+  } finally { courtBusy = false; }
+}
+async function maybeLanternCourt() {
+  if (!myUid || !me || courtBusy) return;
+  if (!vipOf(me)) { // Owner/Staff/Admin: see seats, no box/seat claim
+    if (["founder", "staff", "admin"].includes(me.role))
+      loadCourtSeats().catch(() => {});
+    return;
+  }
+  const uid = myUid, username = me.username, tier = vipOf(me).tier;
+  courtBusy = true;
+  try {
+    const seat = await claimGoldenSeat(uid, username, tier)
+      .catch(() => ({ slot: 0, fresh: false }));
+    await loadCourtSeats().catch(() => {});
+    if (seat.slot && seat.fresh && uid === myUid)
+      toast("👑 Golden Seat " + seat.slot + " is yours today!", 5000);
+    const week = courtWeekKey(serverNow());
+    const snap = await db.ref("vipCourt/luckyBox/" + week + "/" + uid)
+      .once("value").catch(() => null);
+    if (uid !== myUid) return;
+    const inCourt = currentRoom && currentRoom.id === VIP_COURT_ROOM.id;
+    if (!snap || !snap.exists()) {
+      if (inCourt) showCourtLuckyModal(null);
+      return;
+    }
+    let claim = { ...(snap.val() || {}), week };
+    if (claim.status !== "paid") {
+      claim = await settleCourtLuckyBox(claim, uid, username);
+      courtLuckyClaim = claim;
+      if (claim.status === "paid" && uid === myUid && inCourt)
+        showCourtLuckyModal(claim);
+    }
+  } catch (e) { /* Court extras never block the room */ }
+  finally { courtBusy = false; }
+}
+
 async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
   if (room.kind === "vip" && !vipOf(me) &&
@@ -19485,6 +19733,7 @@ async function openRoom(room) {
     maybeUnlockFirstGift(); // v25w
     if (room.id === WORD_CHAIN_ROOM)
       ensureWordChainSession().catch(() => {});
+    if (room.id === VIP_COURT_ROOM.id) maybeLanternCourt();
     return;
   }
   if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
@@ -19526,6 +19775,7 @@ async function openRoom(room) {
   maybeUnlockFirstGift(); // v25w first room join unlocks
   if (room.id === WORD_CHAIN_ROOM)
     ensureWordChainSession().catch(() => {});
+  if (room.id === VIP_COURT_ROOM.id) maybeLanternCourt();
 }
 
 function renderRoomUsers() {
