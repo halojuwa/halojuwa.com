@@ -1,4 +1,4 @@
-/* HeyChum styles v27u */
+/* HeyChum styles v27v */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5806,18 +5806,24 @@ html[data-theme="light-cream"] .vip-contact-card b{color:#fff}
 /* v27u: bottom result bar in every game pane (replaces the
    old white payout/command line at the bottom). */
 .game-bottom-result{
+  /* v27v: sticky to the modal bottom — the bar sits after the
+     play button, below the fold on a phone, so a plain bar was
+     never seen without scrolling. Sticky keeps the result in
+     view while the pane scrolls under it. */
+  position:sticky;bottom:6px;z-index:6;
   margin-top:14px;padding:11px 13px;border-radius:14px;
-  background:rgba(255,213,77,.10);
+  background:#2b2513;
+  box-shadow:0 -6px 18px rgba(0,0,0,.35);
   border:1px solid rgba(255,213,77,.28);
   color:var(--muted);font-size:14px;font-weight:800;
   line-height:1.45;text-align:center;overflow-wrap:anywhere;
 }
 .game-bottom-result.has-result{
-  color:#ffd54d;background:rgba(255,213,77,.16);
+  color:#ffd54d;background:#3a2f10;
   border-color:rgba(255,213,77,.45);
 }
 html[data-theme="light-cream"] .game-bottom-result{
-  background:#fff7e0;border-color:#e3c878;color:#7a5b12;
+  background:#fff3cf;border-color:#e3c878;color:#7a5b12;
 }
 html[data-theme="light-cream"] .game-bottom-result.has-result{
   color:#8a5a00;background:#ffedb8;

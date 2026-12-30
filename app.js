@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27u";
+const HC_VERSION = "v27v";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -25553,6 +25553,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
    panes. Multiplayer bottom result mirrors the live game:
    winner/cancelled when finished, otherwise the last play. */
 const soloBottomResults = {};
+let pattiBidPendingText = ""; // v27v instant bid feedback
 function setGameBottomResult(game, text) {
   if (SOLO_GAME_KEYS.includes(game))
     soloBottomResults[game] = text || "";
@@ -25566,6 +25567,8 @@ function gameBottomResultText(uiType) {
   if (SOLO_GAME_KEYS.includes(uiType))
     return soloBottomResults[uiType] || "";
   const type = botTypeFromUi(uiType);
+  if (type === "patti" && pattiBidPendingText)
+    return pattiBidPendingText;
   const game = typeof botGame !== "undefined" ? botGame : null;
   if (!game || game.type !== type) return "";
   const players = game.players || {};
@@ -25848,7 +25851,7 @@ async function playGame(game, animate, outcomeFn) {
   try { return await playGameInner(game, animate, outcomeFn); }
   finally {
     if (ownerUid === myUid) {
-      setGameBusy(false); renderGameSelections(); renderBotGames();
+      setGameBusy(false); renderGameSelections(); // renders bot games too
     }
   }
 }
@@ -25889,7 +25892,7 @@ async function playGameInner(game, animate, outcomeFn) {
   }
   const roomId = soloRoomId;
   gameError("");
-  setGameBottomResult(game, "");
+  setGameBottomResult(game, "⏳ Playing… result will show here");
   try {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
@@ -25928,7 +25931,13 @@ async function playGameInner(game, animate, outcomeFn) {
     // Reveal only once the outcome is durable. If recording
     // failed, settle the money below without revealing, so
     // an abort still cannot turn a known loss into a refund.
-    if (outcomeRecorded) await animate(outcome);
+    if (outcomeRecorded) {
+      await animate(outcome);
+      // v27v: show the result in the bottom bar the moment the
+      // reveal finishes — not after payout/House/announce
+      // round-trips, which made it feel missing on the phone.
+      if (soloUid === myUid) setGameBottomResult(game, outcome.result);
+    }
     // v24w: cycle/trail/games-played only after outcome is
     // known, so an interrupted refunded bet cannot farm them.
     await awardCycleTask(soloUid, "gamesCount", 1);
@@ -29207,7 +29216,9 @@ async function writeMoneyIntent(uid, intent) {
   const clean = JSON.parse(JSON.stringify(
     { ...intent, ts: intent.ts || now() }));
   const ref = db.ref("users/" + uid + "/moneyIntents/" + clean.id);
-  await ref.once("value").catch(() => null);
+  // v27v: no priming read — the create-once transaction reruns
+  // with the server value, so the extra round-trip only made
+  // every bid/bet feel slow. Fallback read below stays.
   let ok = false;
   const tx = await ref.transaction(cur => {
     if (cur && typeof cur === "object") {
@@ -29677,8 +29688,7 @@ async function startBotGame(uiType, betOverride) {
       botError("Could not start the game. Please try again.");
   } finally {
     releaseBotBusy(busyToken); // v25j only owner releases
-    renderGameSelections();
-    renderBotGames();
+    renderGameSelections(); // renders bot games too
   }
 }
 
@@ -29785,8 +29795,7 @@ async function joinBotGame(expectedBet) {
       botError("Could not join the game. Please try again.");
   } finally {
     releaseBotBusy(busyToken); // v25j only owner releases
-    renderGameSelections();
-    renderBotGames();
+    renderGameSelections(); // renders bot games too
   }
 }
 
@@ -30307,7 +30316,7 @@ async function startPattiRound() {
       botError("Could not start the round. Please try again.");
   } finally {
     releaseBotBusy(busyToken);
-    renderGameSelections(); renderBotGames();
+    renderGameSelections(); // renders bot games too
   }
 }
 async function placePattiBet(option, amountOverride) {
@@ -30333,13 +30342,23 @@ async function placePattiBet(option, amountOverride) {
   const busyToken = claimBotBusy(); // v25j owner token
   if (!busyToken) return;
   botError("");
+  // v27v instant feedback in the sticky bottom bar.
+  pattiBidPendingText = "⏳ Bid placing 🪙 " + fmtCredits(amount) +
+    " on " + PATTI_OPTIONS[option].label + "…";
   renderBotGames();
   let debited = false, committed = false, betId = "", betGameId = "";
   let stage = "checking the round";
   try {
-    const snap = await botGameRef(roomId).once("value");
-    if (myUid !== bettorUid) return; // switched: debit nobody
-    const game = snap.exists() ? snap.val() : null;
+    // v27v: the live room listener already holds the round —
+    // skip the extra read when it is for this room. The bet
+    // transaction below still validates gameId + phase, so a
+    // stale snapshot can never place a wrong bet.
+    let game = (botGameRoomId === roomId && botGame) ? botGame : null;
+    if (!game) {
+      const snap = await botGameRef(roomId).once("value");
+      if (myUid !== bettorUid) return; // switched: debit nobody
+      game = snap.exists() ? snap.val() : null;
+    }
     // Start first (v21n): a bet never opens a round and nothing is
     // deducted before a betting round exists.
     if (!game || game.phase === "finished")
@@ -30410,7 +30429,10 @@ async function placePattiBet(option, amountOverride) {
         PATTI_OPTIONS[option].label + " (" +
         PATTI_OPTIONS[option].mult + "×)!");
     }
-    await processBotGameQueues(roomId);
+    // v27v: queues (events/payouts) run in the background —
+    // awaiting them held the bid lock and made the next bid
+    // feel slow. The bet itself is already committed.
+    processBotGameQueues(roomId).catch(() => {});
   } catch (e) {
     // Clear reason, never a bare "try again": name the stage and
     // the real error so a denied write is visible, not guessed.
@@ -30447,9 +30469,9 @@ async function placePattiBet(option, amountOverride) {
           : " Refund is pending — tell Staff."
         : " No coins were deducted."));
   } finally {
+    pattiBidPendingText = "";
     releaseBotBusy(busyToken); // v25j only owner releases
-    renderGameSelections();
-    renderBotGames();
+    renderGameSelections(); // renders bot games + bottom bar too
   }
 }
 // The opener's device reveals the seed once betting closes; the
@@ -40731,7 +40753,7 @@ function init() {
       if (botBusy || gameBusy || t < pattiDoubleTapLockUntil) return;
       if (!(botGame && botGame.type === "patti" &&
           botGame.phase === "betting")) return;
-      pattiDoubleTapLockUntil = t + 700;
+      pattiDoubleTapLockUntil = t + 400; // v27v faster repeat bids
       tile.classList.remove("patti-tile-bid-flash");
       void tile.offsetWidth;
       tile.classList.add("patti-tile-bid-flash");
