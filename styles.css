@@ -1,4 +1,4 @@
-/* HeyChum styles v28h */
+/* HeyChum styles v28i */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6238,3 +6238,11 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
   .users-panel{max-height:120px}
   .mention-panel{max-height:34dvh}
 }
+
+/* v28i digging: invisible reaction buttons leave tab order */
+.post-reaction-bar{visibility:hidden}
+.post-react-wrap.bar-open .post-reaction-bar{visibility:visible}
+#pm-messages .msg.mine .msg-time{justify-content:flex-end}
+.msg-action-btn{min-width:36px;min-height:32px}
+#pm-messages .msg-action-btn{min-width:32px;min-height:28px}
+.msg-reaction-chip{min-height:28px}
