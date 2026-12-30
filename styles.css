@@ -5917,3 +5917,8 @@ html[data-theme="light-cream"] .msg-reaction-chip{background:#fff3d6;color:#2a15
 #pm-messages .msg-action-btn{width:24px;height:20px;font-size:12px}
 #pm-messages .msg img,#pm-messages .msg video{max-width:100%}
 @media(max-width:360px){#pm-messages .msg{max-width:88%}#pm-messages .msg .avatar{width:27px;height:27px}}
+
+/* v28d PM framed avatar edge clearance: frame art extends 50% past avatar */
+#pm-messages{padding-left:18px;padding-right:18px;overflow-x:hidden}
+#pm-messages .msg .avatar.has-frame{margin-left:2px;margin-right:2px}
+@media(max-width:360px){#pm-messages{padding-left:16px;padding-right:16px}}
