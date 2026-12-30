@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27r";
+const HC_VERSION = "v27s";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -20351,9 +20351,15 @@ function bindChatMediaUI() {
    message in room/PM; every client in that chat (sender too, via
    child_added) plays the big flying animation once per message. */
 
-/* v27b premium gift sounds — PREMIUM GIFTS ONLY, own
-   synthesized sound matching each gift (no copied audio,
-   no alarm beeps). Normal gifts stay silent. Plays with
+/* v27b premium gift sounds — PREMIUM GIFTS ONLY, sound
+   matching each gift (no alarm beeps). v27s Golden Lion
+   plays a REAL lion roar recording, public domain via
+   Wikimedia Commons. Golden Dragon plays Dragon C
+   "Ancient" (owner: any is ok, ramro xa) — legal
+   real-recording based reptile bellow + fire, NOT the
+   lion file and NOT film audio (license record in
+   sounds/README.md). Other premium gifts keep own
+   synthesized sounds. Normal gifts stay silent. Plays with
    the big send overlay in room + PM for sender + everyone
    watching; Store gift detail has a Hear sound button.
    Browser rule: one tap in app first unlocks sound.
@@ -20365,8 +20371,15 @@ const PREMIUM_GIFT_SOUNDS = {
   "golden-dragon": "dragon", "private-jet": "jet",
   "private-island": "island"
 };
-let premiumGiftSoundAt = 0, premiumGiftMaster = null;
+let premiumGiftSoundAt = 0, premiumGiftMaster = null,
+  premiumGiftAudio = null;
 function stopPremiumGiftSound() {
+  // v27s: lion/dragon audio files stop/replace like synth
+  if (premiumGiftAudio) {
+    try { premiumGiftAudio.pause(); premiumGiftAudio.currentTime = 0; }
+    catch (e) {}
+    premiumGiftAudio = null;
+  }
   if (!premiumGiftMaster) return;
   try {
     const m = premiumGiftMaster;
@@ -20394,6 +20407,31 @@ function playPremiumGiftSound(gift, fromTap) {
   // v27q: a new premium gift replaces the old sound (matching
   // art + sound), it never stacks or plays the wrong roar.
   stopPremiumGiftSound();
+  // v27s: Golden Lion = real public-domain lion roar
+  // (6.7s, two roars). Golden Dragon = Dragon C Ancient
+  // (7.2s, reptile bellow + grunt + fire), a different
+  // file/character from lion. Mute/premium checks already
+  // passed above; overlay tap-close and any new premium
+  // gift stop it via stopPremiumGiftSound. No synth
+  // fallback: if the browser blocks autoplay (no tap yet
+  // in app) the gift stays visual-only, same as others.
+  const premiumGiftAudioFile = {
+    "golden-lion": "sounds/golden-lion-roar.mp3?v=20261230v27s",
+    "golden-dragon": "sounds/golden-dragon-roar.mp3?v=20261230v27s"
+  }[gift.id];
+  if (premiumGiftAudioFile) {
+    try {
+      const audio = new Audio(premiumGiftAudioFile);
+      audio.preload = "auto"; audio.volume = 0.95;
+      premiumGiftAudio = audio;
+      premiumGiftSoundAt = nowMs;
+      const played = audio.play();
+      if (played && played.catch) played.catch(() => {
+        if (premiumGiftAudio === audio) premiumGiftAudio = null;
+      });
+      return true;
+    } catch (e) { return false; }
+  }
   const ctx = vipAudioCtx(!!fromTap);
   if (!ctx || (!fromTap && ctx.state !== "running")) return false;
   if (ctx.state === "suspended") ctx.resume();
@@ -20576,7 +20614,7 @@ function playPremiumGiftSound(gift, fromTap) {
         noise(i * .088, .075, .13, "lowpass", 420);
       tone(82, 74, 0, 3.8, .12, "triangle");
       tone(620, 540, 0, 3.8, .025);
-    } else if (kind === "lion") { // roar, grunt series, roar
+    } else if (kind === "lion") { // unreachable: real file above
       lionRoar(0, 2.25, .27, 84);
       lionGrunts(2.42);
       lionRoar(3.78, 1.35, .23, 76);
@@ -20595,7 +20633,7 @@ function playPremiumGiftSound(gift, fromTap) {
       noise(0, 5.0, .22, "bandpass", 300, 1500);
       tone(180, 85, 1.6, 3.2, .07, "sawtooth"); // doppler drop
       noise(1.4, 2.2, .16, "lowpass", 500);
-    } else if (kind === "dragon") { // wings + screech-growl + fire
+    } else if (kind === "dragon") { // unreachable: Dragon C file above
       dragonRoar();
     } else if (kind === "jet") { // turbine spool + take-off ~5s
       tone(240, 980, 0, 2.6, .06);
@@ -20633,7 +20671,11 @@ function showPremiumGift(gift, fromName, toName) {
   void emojiEl.offsetWidth;
   emojiEl.style.animation = "";
   if (premiumOverlayTimer) clearTimeout(premiumOverlayTimer);
-  premiumOverlayTimer = setTimeout(hidePremiumGift, 5600);
+  // v27s: lion roar 6.7s / Dragon C 7.2s — keep overlay
+  // (and sound) up long enough to finish; tap closes+stops.
+  premiumOverlayTimer = setTimeout(hidePremiumGift,
+    gift.id === "golden-dragon" ? 7500 :
+    gift.id === "golden-lion" ? 7000 : 5600);
 }
 function hidePremiumGift() {
   stopPremiumGiftSound();

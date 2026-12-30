@@ -1,17 +1,17 @@
-/* HeyChum service worker v27r.
+/* HeyChum service worker v27s.
    Navigation: network-first (never a stale app shell).
    Versioned app.js/styles.css (?v=...) and the pinned Firebase
    CDN files are immutable URLs, so they are cache-first: repeat
    opens skip the network for ~360 KB gzip of JS/CSS.
    A new deploy bumps ?v=, which is a cache miss -> fresh fetch. */
-const HC_SW_VERSION = "v27r";
-const CACHE = "heychum-v27r-" +
+const HC_SW_VERSION = "v27s";
+const CACHE = "heychum-v27s-" +
   (self.location.pathname.includes("/chat/") ? "chat" : "root") + "-static";
 const STATIC = [
   "./",
   "index.html",
-  "app.js?v=20261230v27r",
-  "styles.css?v=20261230v27r",
+  "app.js?v=20261230v27s",
+  "styles.css?v=20261230v27s",
   "terms.html",
   "privacy.html",
   "offline.html",
@@ -33,6 +33,8 @@ const STATIC = [
   "gifts/golden-dragon.webp",
   "gifts/private-jet.webp",
   "gifts/private-island.webp",
+  "sounds/golden-lion-roar.mp3?v=20261230v27s",
+  "sounds/golden-dragon-roar.mp3?v=20261230v27s",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"
@@ -242,7 +244,7 @@ self.addEventListener("fetch", (event) => {
   }
   // v27i: gift images runtime-cache too (were network-only,
   // so premium gifts re-downloaded / broke offline).
-  if (url.pathname.includes("/icons/") || url.pathname.includes("/frames/") || url.pathname.includes("/gifts/") || url.pathname.includes("/videos/") ||
+  if (url.pathname.includes("/icons/") || url.pathname.includes("/frames/") || url.pathname.includes("/gifts/") || url.pathname.includes("/sounds/") || url.pathname.includes("/videos/") ||
       url.pathname.endsWith("manifest.webmanifest")) {
     event.respondWith(cacheFirst(req));
   }
