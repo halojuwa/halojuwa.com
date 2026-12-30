@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v27t";
+const HC_VERSION = "v27u";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -7928,6 +7928,9 @@ function closeAllChatTabs() {
   activeChatTabKey = null;
   if (botTickTimer) { clearInterval(botTickTimer); botTickTimer = null; }
   botGame = null; botGameRoomId = null;
+  if (typeof soloBottomResults !== "undefined")
+    Object.keys(soloBottomResults).forEach(k =>
+      delete soloBottomResults[k]);
   renderChatTabs();
 }
 function chatTabLimitToast() {
@@ -25543,6 +25546,71 @@ const gameState = {
   relay:   { bet: 50 }, moon: { bet: 50 }, crown: { bet: 50 }
 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/* v27u owner: every game shows its result at the BOTTOM of
+   its own pane. The old white payout/command line at the
+   bottom is removed (How to play keeps those details), and
+   solo results no longer sit in one shared line below all
+   panes. Multiplayer bottom result mirrors the live game:
+   winner/cancelled when finished, otherwise the last play. */
+const soloBottomResults = {};
+function setGameBottomResult(game, text) {
+  if (SOLO_GAME_KEYS.includes(game))
+    soloBottomResults[game] = text || "";
+  const el = $(game + "-result");
+  if (el) {
+    el.textContent = text || "🏁 Result will show here";
+    el.classList.toggle("has-result", !!text);
+  }
+}
+function gameBottomResultText(uiType) {
+  if (SOLO_GAME_KEYS.includes(uiType))
+    return soloBottomResults[uiType] || "";
+  const type = botTypeFromUi(uiType);
+  const game = typeof botGame !== "undefined" ? botGame : null;
+  if (!game || game.type !== type) return "";
+  const players = game.players || {};
+  const winnerNames = (game.winners || [])
+    .map(uid => players[uid] && players[uid].name).filter(Boolean);
+  if (game.cancelled)
+    return "↩️ Result: cancelled — bets refunded";
+  if (game.phase === "finished") {
+    if (type === "patti")
+      return "🏆 Result: " +
+        (game.winningSide === "red" ? "🔴 Red" : "🔵 Blue") +
+        " wins" + (game.winningHandName
+          ? " · " + game.winningHandName : "") +
+        " · Pool 🪙 " + fmtCredits(game.pot || 0);
+    if (winnerNames.length)
+      return "🏆 Result: " + winnerNames.join(", ") +
+        " win" + (winnerNames.length === 1 ? "s" : "") +
+        " · Pot 🪙 " + fmtCredits(game.pot || 0);
+    return "🏁 Result: finished";
+  }
+  if (game.phase === "roundEnd") {
+    const alive = botAlivePlayers(game).map(p => p.name);
+    return "🏁 Round " + (game.round || 1) + " result" +
+      (alive.length ? " · Still in: " + alive.join(", ") : "");
+  }
+  const cg = game.cg || {};
+  if (typeof cg.lastPlay === "string" && cg.lastPlay)
+    return "🏁 Last: " + cg.lastPlay;
+  if (Array.isArray(game.battleLog) && game.battleLog.length)
+    return "🏁 Last: " + game.battleLog[game.battleLog.length - 1];
+  if (type === "ludo" && game.lastRoll) {
+    const roller = players[game.lastRoll.uid];
+    return "🏁 Last roll: " + (roller ? roller.name + " " : "") +
+      "🎲 " + game.lastRoll.roll;
+  }
+  const drawn = botPlayerEntries(game)
+    .filter(p => p.card && p.card.label)
+    .map(p => p.name + " " + p.card.label);
+  if (drawn.length) return "🏁 Drawn: " + drawn.join(" · ");
+  return "";
+}
+function renderGameBottomResults() {
+  ALL_GAME_KEYS.forEach(game =>
+    setGameBottomResult(game, gameBottomResultText(game)));
+}
 /* Custom bet: every game has chips + a custom amount input.
    Any integer amount from MIN_BET up to the player's balance. */
 const MIN_BET = 10;
@@ -25666,8 +25734,8 @@ function openGames() {
   ensureStoreListeners();
   if (!ensureNotBanned()) return;
   if (!currentRoom) return toast("Join a chat room to play games 🎮");
-  $("games-result").textContent = "";
   gameError("");
+  renderGameBottomResults();
   const enabled = roomGames(currentRoom);
   document.querySelectorAll("[data-game-tab]").forEach(tab =>
     tab.classList.toggle("hidden", !enabled.includes(tab.dataset.gameTab)));
@@ -25821,7 +25889,7 @@ async function playGameInner(game, animate, outcomeFn) {
   }
   const roomId = soloRoomId;
   gameError("");
-  $("games-result").textContent = "";
+  setGameBottomResult(game, "");
   try {
     const soloLabel = { dice: "🎲 Dice", cricket: "🏏 Cricket Solo",
       lucky: "🍀 Lucky Number", slot: "🎰 Slot" }[game] || "🎮 Game";
@@ -25915,7 +25983,7 @@ async function playGameInner(game, animate, outcomeFn) {
       await db.ref("users/" + soloUid + "/pendingSolo/" + soloAttempt)
         .remove().catch(() => {});
     if (soloUid === myUid) {
-      $("games-result").textContent = outcome.result;
+      setGameBottomResult(game, outcome.result);
       toast(outcome.result);
       addXP(5, roomId);
     }
@@ -31453,6 +31521,7 @@ function renderBotGames(force) {
   pattiStatus.innerHTML = botStatusHTML("patti");
   renderPattiTiles();
   renderGameWinners();
+  renderGameBottomResults();
   const active = !!(botGame && botGame.phase !== "finished");
   const pattiActive = !!(botGame && botGame.type === "patti" &&
     botGame.phase !== "finished");
