@@ -5899,3 +5899,21 @@ html[data-theme="light-cream"] .mention-panel,html[data-theme="light-cream"] .ch
 html[data-theme="light-cream"] .chat-action-head{color:#2a1503}
 html[data-theme="light-cream"] .msg-reaction-chip{background:#fff3d6;color:#2a1503}
 @media(max-width:360px){.chat-action-sheet{padding:10px;padding-left:calc(var(--rail-w) + 10px)}.chat-action-reactions button{font-size:20px;min-height:52px}.mention-pick{display:none}}
+
+/* v28c PM clear compact: other LEFT, own RIGHT */
+#pm-messages{padding:10px 8px;gap:7px}
+#pm-messages .msg{max-width:84%;align-self:flex-start;gap:6px}
+#pm-messages .msg.mine{align-self:flex-end;flex-direction:row-reverse;margin-left:auto}
+#pm-messages .msg:not(.mine){margin-right:auto}
+#pm-messages .msg .avatar{width:30px;height:30px;font-size:16px;flex:none}
+#pm-messages .msg .avatar.has-frame{margin:5px 4px}
+#pm-messages .msg:has(.avatar.has-frame){gap:10px}
+#pm-messages .msg-body{padding:7px 10px;border-radius:15px 15px 15px 4px;max-width:100%}
+#pm-messages .msg.mine .msg-body{border-radius:15px 15px 4px 15px;text-align:left}
+#pm-messages .msg-name{font-size:11.5px;margin-bottom:1px}
+#pm-messages .msg-text{font-size:14.5px;line-height:1.32}
+#pm-messages .msg-time{font-size:10px;margin-top:2px}
+#pm-messages .msg.mine .msg-time{text-align:right}
+#pm-messages .msg-action-btn{width:24px;height:20px;font-size:12px}
+#pm-messages .msg img,#pm-messages .msg video{max-width:100%}
+@media(max-width:360px){#pm-messages .msg{max-width:88%}#pm-messages .msg .avatar{width:27px;height:27px}}
