@@ -1,4 +1,4 @@
-/* HeyChum styles v27s */
+/* HeyChum styles v27t */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -5789,3 +5789,16 @@ html[data-theme="light-cream"] .vip-contact-card b{color:#fff}
 .store-price-pill{overflow:visible;text-overflow:clip}
 @media(max-width:430px){.store-price-pill{font-size:11px;padding:5px 6px}}
 @media(max-width:340px){.store-price-pill{font-size:10.5px;padding:5px 4px}}
+
+/* v27t Mascot G (crown chat bubble): splash full lockup,
+   login hero, header/menu/about mascot replaces HC mark.
+   App icon unchanged. No extra Home card — header carries it. */
+.splash-mascot{width:min(248px,72vw);height:auto;aspect-ratio:600/644;filter:drop-shadow(0 14px 28px rgba(0,0,0,.4))}
+.auth-mascot{display:block;width:138px;height:auto;aspect-ratio:640/458;margin:0 auto 2px;filter:drop-shadow(0 10px 18px rgba(0,0,0,.35))}
+.auth-header{padding-top:calc(14px + env(safe-area-inset-top)) !important;padding-bottom:72px}
+.brand-mascot{object-fit:contain;border-radius:0}
+.app-header-title .brand-mascot{width:44px;height:32px;vertical-align:-9px}
+.menu-brand .brand-mascot{width:46px;height:33px;vertical-align:-10px}
+.logo-badge.small .brand-mascot{width:44px;height:32px;vertical-align:-9px}
+@media(max-width:430px){.app-header-title .brand-mascot{width:40px;height:29px;vertical-align:-8px}.auth-mascot{width:124px}}
+@media(max-width:340px){.app-header-title .brand-mascot{width:34px;height:25px;vertical-align:-7px}.auth-mascot{width:108px}.splash-mascot{width:min(208px,72vw)}}
