@@ -5984,3 +5984,6 @@ body:has(#games-modal:not(.hidden)) .toast{bottom:calc(112px + env(safe-area-ins
 
 /* v28f support-only member note (Owner/Staff People rows) */
 .peoples-support-note{color:#f2c14e;font-weight:600}
+
+/* v28g: reaction sheet above keyboard */
+.chat-action-sheet{top:var(--hc-vv-top,0px)!important;height:var(--hc-vvh,100dvh)!important;bottom:auto!important}

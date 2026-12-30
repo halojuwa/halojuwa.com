@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28f";
+const HC_VERSION = "v28g";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -29,7 +29,7 @@ function watchServerOffsetEarly() {
       const wasReady = hcServerOffsetReady;
       hcServerOffset = Number(s.val()) || 0;
       hcServerOffsetReady = true;
-      // v28f: a skewed phone clock could hide a just-joined member
+      // v28g: a skewed phone clock could hide a just-joined member
       // (createdAt in the future) until the offset landed; redraw.
       if (!wasReady && typeof drawPeoples === "function" &&
           typeof currentViewName !== "undefined" &&
@@ -7548,7 +7548,7 @@ async function enterApp(user) {
       showProfileCompletion(auth.currentUser);
       return;
     }
-    // v28f: Auth-verified but profile flag still false (sync write
+    // v28g: Auth-verified but profile flag still false (sync write
     // failed once) hid this member from normal users in People
     // while Owner/Staff still saw them. Heal it once per session.
     if (me.emailVerified !== true && auth.currentUser &&
@@ -8125,15 +8125,15 @@ function activateChatTab(key, opts) {
   if (typeof cancelChatMedia === "function") {
     const hadMedia = typeof chatMediaRecorder !== "undefined" &&
       (chatMediaRecorder || chatMediaPending || chatMediaStarting);
-    const sameTab = key === activeChatTabKey;
-    cancelChatMedia(true);
+    const sameTab = key === activeChatTabKey && isChatTabVisible(findChatTab(key) || {});
+    if (!sameTab) cancelChatMedia(true);
     if (hadMedia && !sameTab)
       toast("📎 Media cancelled because you switched chat.");
   }
   hideThemeToast(); // opening/switching a chat tab: no theme toast
   const tab = findChatTab(key);
   if (!tab || !me) return false;
-  saveChatDraft();
+  if (!(opts && opts.skipDraftSave)) saveChatDraft();
   closeAllModals();
   detachAll(); // view listeners only; tab listeners stay alive
   activeChatTabKey = tab.key;
@@ -8204,6 +8204,7 @@ function closeChatTab(key) {
       delete roomPresenceSent[tab.room.id];
   }
   delete chatDrafts[tab.key];
+  if (wasViewing) { const inp = $(tab.kind === "room" ? "room-input" : "pm-input"); if (inp) inp.value = ""; }
   chatTabs.splice(idx, 1);
   if (!chatTabs.some(t => t.kind === "room") && botTickTimer) {
     clearInterval(botTickTimer); botTickTimer = null;
@@ -8212,7 +8213,7 @@ function closeChatTab(key) {
     const next = chatTabs[Math.min(idx, chatTabs.length - 1)] || null;
     activeChatTabKey = next ? next.key : null;
     if (wasViewing) {
-      if (next) return activateChatTab(next.key);
+      if (next) return activateChatTab(next.key, { skipDraftSave: true });
       currentRoom = null; currentPM = null;
       botGame = null; botGameRoomId = null;
       clearRedEnvelopePins();
@@ -8354,7 +8355,7 @@ function createRoomTab(room) {
   tabListen(tab, msgsRef, "child_changed", (snap) => {
     const item = tab.items.find(x => x.type === "msg" && x.key === snap.key);
     if (!item) return;
-    item.m = snap.val() || item.m;
+    const nv = snap.val(); if (nv) { Object.keys(item.m).forEach(k => { if (!(k in nv)) delete item.m[k]; }); Object.assign(item.m, nv); }
     if (isChatTabVisible(tab))
       refreshChatReactionSummary("room", snap.key, item.m);
   });
@@ -8508,7 +8509,7 @@ function createPMTab(pm) {
   tabListen(tab, ref, "child_changed", (snap) => {
     const item = tab.items.find(x => x.type === "msg" && x.key === snap.key);
     if (!item) return;
-    item.m = snap.val() || item.m;
+    const nv = snap.val(); if (nv) { Object.keys(item.m).forEach(k => { if (!(k in nv)) delete item.m[k]; }); Object.assign(item.m, nv); }
     if (isChatTabVisible(tab))
       refreshChatReactionSummary("pm", snap.key, item.m);
   });
@@ -11517,6 +11518,8 @@ function closeModalLayer(top) {
     closeComments(); // detach comment listener
   else if (top.id === "contest-popup" &&
       typeof closeContestPopup === "function") closeContestPopup(false);
+  else if (top.id === "chat-action-sheet" && typeof closeChatActionSheet === "function") closeChatActionSheet();
+  else if (top.id === "room-mention-panel" && typeof closeRoomMentionPanel === "function") closeRoomMentionPanel();
   else if (top.id === "chat-photo-lightbox")
     closeChatPhotoLightbox();
   else if (top.classList.contains("chat-media-sheet")) {
@@ -11542,7 +11545,7 @@ document.addEventListener("keydown", (e) => {
     ".modal:not(.hidden), .chat-more-sheet:not(.hidden), " +
     ".emoji-bar:not(.hidden), .users-panel:not(.hidden), " +
     ".share-sheet-backdrop:not(.hidden), .premium-gift-overlay:not(.hidden), .red-envelope-overlay:not(.hidden), " +
-    ".chat-photo-lightbox:not(.hidden), .chat-media-sheet:not(.hidden)")];
+    ".chat-photo-lightbox:not(.hidden), .chat-media-sheet:not(.hidden), .chat-action-sheet:not(.hidden), .mention-panel:not(.hidden)")];
   if (!open.length) {
     // Reaction bar is the lowest layer: Escape closes it.
     if (document.querySelector(".post-react-wrap.bar-open") &&
@@ -11591,6 +11594,7 @@ window.addEventListener("popstate", () => {
     ".red-envelope-overlay:not(.hidden), " +
     ".chat-photo-lightbox:not(.hidden), " +
     ".chat-media-sheet:not(.hidden), " +
+    ".chat-action-sheet:not(.hidden), .mention-panel:not(.hidden), " +
     ".post-react-wrap.bar-open")];
   if (open.length) {
     document.dispatchEvent(new KeyboardEvent("keydown",
@@ -11701,6 +11705,7 @@ function openPlayLane() {
   scrollViewTop("chatrooms");
 }
 function showView(name) {
+  if (!VIEWS.includes(name)) name = "feed";
   const fromView = currentViewName; // v24x: before overwrite
   hideThemeToast(); // navigation never shows/carries a theme toast
   if (name !== "settings" && document.activeElement &&
@@ -11792,7 +11797,7 @@ function showView(name) {
     if (name === "rewards") renderRewards();
     if (name === "feed") { ensureBusyRoomCounts(); renderBusyNow(); renderAwayCard(); renderFirstGift(); refreshAwayFriends(); refreshAwayWinner(); ensureDailyPollListener(); }
     if (name === "settings") renderSettings();
-  } catch (e) { /* page stays open; navigation already saved */ }
+} catch (e) { hcLogError("view-render", (e && e.message) || e, name); toast("This page had a problem — try again."); }
 }
 
 
@@ -19624,6 +19629,16 @@ function openChatActionSheet(kind, m, key) {
 async function setChatReaction(reactionKey) {
   const t = chatActionTarget;
   if (!t || !myUid || !ensureNotBanned()) return;
+  if (t.kind === "room") {
+    const tab = chatTabs.find(x => x.key === t.tabKey);
+    if (tab && ((tab.mutedUntil || 0) > now() && me.role !== "founder" ||
+        !roomChatAllowed(tab.room, tab.silenced, me.role, myUid, tab.moderators))) {
+      closeChatActionSheet(); return toast("🔇 You cannot react in this room right now.");
+    }
+  } else if (t.pmUid && !(await ensureNotBlockedWith({ uid: t.pmUid }, "react"))) {
+    closeChatActionSheet(); return;
+  }
+  if (t.m.uid && blockedByMe(t.m.uid)) { closeChatActionSheet(); return; }
   if (!CHAT_REACTIONS.some(r => r[0] === reactionKey)) return;
   const actorUid = myUid;
   const path = t.kind === "room"
@@ -19708,6 +19723,11 @@ function consumeChatReply(kind, targetId) {
   if (kind === "room" && tab.room && tab.room.id !== targetId) return;
   if (kind === "pm" && tab.pm && tab.pm.uid !== targetId) return;
   tab.replyTo = null;
+  renderChatReplyBars();
+}
+function consumeChatReplyByKey(tabKey) {
+  const tab = chatTabs.find(x => x.key === tabKey);
+  if (tab) tab.replyTo = null;
   renderChatReplyBars();
 }
 function bindChatReactionChips(div, kind, m, key) {
@@ -19894,7 +19914,8 @@ function bindChatMessageUI() {
     roomInput.addEventListener("input", updateRoomMentionPanel);
     roomInput.addEventListener("click", updateRoomMentionPanel);
     roomInput.addEventListener("keydown", e => {
-      if (!roomMentionState) return;
+      const mp = $("room-mention-panel");
+      if (!roomMentionState || !mp || mp.classList.contains("hidden")) return;
       if (e.key === "ArrowDown") {
         e.preventDefault(); moveRoomMention(1);
       } else if (e.key === "ArrowUp") {
@@ -20307,6 +20328,7 @@ async function handleRoomCommand(text) {
 }
 
 async function sendRoomMessage() {
+  if (typeof closeRoomMentionPanel === "function") closeRoomMentionPanel();
   if (!ensureNotBanned()) return;
   const senderUid = myUid; // v25i Rewards actor capture
   const senderSnap = me ? { ...me } : null; // v27r account-switch guard
@@ -20337,6 +20359,7 @@ async function sendRoomMessage() {
     }
     input.value = "";
     $("room-emoji-bar").classList.add("hidden");
+    consumeChatReply("room", roomTarget.id);
     if (await handleGiftCommand(text, { kind: "room", roomId: roomTarget.id, roomName: roomTarget.name })) return;
     if (await handleRoomCommand(text)) return;
     toast("⌨️ Unknown command. See Room rules (⋯ More).");
@@ -20364,14 +20387,15 @@ async function sendRoomMessage() {
   }
   input.value = "";
   $("room-emoji-bar").classList.add("hidden");
+  const replyTo = activeChatReply("room", roomTarget.id);
+  const replyTabKey = chatTabKeyOf("room", roomTarget.id);
   try {
-    if (await handleBotCommand(text)) return;
+    if (await handleBotCommand(text)) { consumeChatReplyByKey(replyTabKey); return; }
     if (senderUid !== myUid || !senderSnap) {
       restoreFailedChatText("room",
         chatTabKeyOf("room", roomTarget.id), text);
       return;
     }
-    const replyTo = activeChatReply("room", roomTarget.id);
     await db.ref("rooms/" + roomTarget.id + "/messages").push({
       ...(replyTo ? { replyTo } : {}),
       uid: senderUid, username: senderSnap.username,
@@ -20387,8 +20411,8 @@ async function sendRoomMessage() {
     toast("Could not send — check connection and try again 💬");
     return;
   }
-  const sentReply = activeChatReply("room", roomTarget.id);
-  consumeChatReply("room", roomTarget.id);
+  const sentReply = replyTo;
+  consumeChatReplyByKey(replyTabKey);
   if (sentReply && sentReply.uid && sentReply.uid !== senderUid)
     notifyUser(sentReply.uid, "↩", "Message reply",
       senderSnap.username + " replied: " + text.slice(0, 80),
@@ -22338,7 +22362,7 @@ function bindUserRows(container) {
 }
 
 let peoplesListenerEntry = null; // v25w no stacking
-/* v28f: ONE visibility rule everywhere (People + Friends search).
+/* v28g: ONE visibility rule everywhere (People + Friends search).
    Verified, finished, non-banned members are visible to everyone.
    Unverified / unfinished / banned accounts are support-only:
    Owner/Staff (and the account itself) see them, normal users
@@ -22365,7 +22389,7 @@ function supportOnlyNote(u) {
   return "⏳ Email not verified yet · only Owner/Staff see this";
 }
 function renderPeoples() {
-  // v28f: every entry to People starts from the same view for
+  // v28g: every entry to People starts from the same view for
   // every user — no leftover search / Online-only / collapsed
   // New Members from earlier in the session hiding new members.
   const searchEl = $("peoples-search");
@@ -23237,7 +23261,7 @@ async function setPostReaction(postId, key) {
     updates["likes/" + myUid] = null; // legacy like migrated
     await db.ref("posts/" + postId).update(updates);
     if (next && next !== mine) {
-      if (!mine) addXP(1); // v27x toggle-farm guard: first reaction only
+      if (!mine) { const xpClaim = await claimLedgerKey(myUid, "post_react_xp_" + postId, { amount: 0, xp: 1 }).catch(() => "pending"); if (xpClaim === "claimed") { addXP(1); await finishLedgerKey(myUid, "post_react_xp_" + postId).catch(() => {}); } }
       const info = reactionInfo(next);
       notifyUser(post.uid, info[1], "New reaction",
         me.username + " reacted " + info[1] + " " + info[2] +
@@ -26236,11 +26260,12 @@ async function addStoreGiftInner() {
     return toast("Emoji / icon text max 8 characters.");
   if (!emoji && !storeGiftImageData)
     return toast("Add a gift photo / GIF, or an emoji / icon text.");
-  const normGift = name.toLowerCase().replace(/\s+/g, " ");
-  if (storeGifts().some(g =>
-      String(g.name || "").toLowerCase().replace(/\s+/g, " ") === normGift ||
-      String(g.label || "").toLowerCase().replace(/\s+/g, " ") === normGift))
-    return toast("🎁 A gift named \"" + name + "\" already exists.");
+  const normGift = normalizeGiftName(name);
+  if (!normGift) return toast("🎁 Gift name needs letters or numbers for /gift command.");
+  if (storeGifts().some(g => normalizeGiftName(g.name) === normGift ||
+      normalizeGiftName(g.label) === normGift ||
+      normalizeGiftName(String(g.id || "").replace(/-/g, " ")) === normGift))
+    return toast("🎁 A gift with that /gift command name already exists.");
   try {
   await db.ref("storeGifts/" + newStoreId("gift")).set({
     name, emoji: emoji || "🎁", price, premium, popular, special,
@@ -26292,7 +26317,7 @@ async function addStoreFrameInner() {
     return toast("🖼️ A frame named \"" + name + "\" already exists.");
   if (!FRAME_GRADIENTS[gradient]) return toast("Pick a frame colour.");
   try { await db.ref("storeFrames/" + newStoreId("frame")).set({
-    name, gradient, price,
+    name, gradient, price, effect: "royal",
     createdBy: myUid, createdByName: me.username, ts: now()
   }); } catch (e) { return toast("Could not add frame. Try again."); }
   $("store-new-frame-name").value = "";
@@ -26474,14 +26499,14 @@ function gameBottomResultText(uiType) {
     if (winnerNames.length) {
       const prizePool = Math.floor((game.pot || 0) *
         (100 - (game.houseFeePercent != null ? game.houseFeePercent : 5)) / 100);
-      const share = Math.floor(prizePool / winnerNames.length);
+      const share = Math.floor(prizePool / Math.max(1, (game.winners || []).length));
       return "🏆 Result: " + winnerNames.join(", ") +
         " win" + (winnerNames.length === 1 ? "s" : "") +
         " · Winner gets 🪙 " + fmtCredits(share) +
         (winnerNames.length > 1 ? " each" : "") +
         " · Total bets 🪙 " + fmtCredits(game.pot || 0);
     }
-    return "🏁 Result: finished";
+    return "↩️ Result: no winner — bets refunded";
   }
   if (game.phase === "roundEnd") {
     const alive = botAlivePlayers(game).map(p => p.name);
@@ -27320,14 +27345,16 @@ function finishBotGameState(state, winnerUids, ts) {
   state.winner = winners.length === 1 ? winners[0] : null;
   if (!winners.length) {
     // v25t: never drop the pot — refund every entry instead.
+    let houseRefund = 0;
     botPlayerEntries(state).forEach(p => {
-      const bet = Number(p.bet) || Number(state.bet) || 0;
+      const bet = p.betPaid != null ? Number(p.betPaid) || 0 : Number(state.bet) || 0;
       if (bet > 0 && !isHouseBotPlayer(p))
         addBotPayout(state, p.uid, bet, 0, "refund", ts);
-      else if (bet > 0)
-        addBotPayout(state, "", bet, 0, "housefee", ts,
-          { pot: state.pot || 0, gameType: state.type });
+      else if (bet > 0) houseRefund += bet;
     });
+    if (houseRefund > 0)
+      addBotPayout(state, "", houseRefund, 0, "housefee", ts,
+        { pot: state.pot || 0, gameType: state.type });
     addBotEvent(state, "🤖 " + botGameTitle(state.type) +
       " finished with no winner — bets refunded.", ts, "finish");
     return state;
@@ -27763,7 +27790,10 @@ function advanceBotGameState(input, ts, rng) {
     if (state.type === "crown" && crownAllHumansPicked(state))
       return crownResolveRound(state, ts, rng);
     if (ts < state.phaseEndsAt) return null;
-    return cgAutoState(state, ts, rng); // turn timer: auto move
+    const auto = cgAutoState(state, ts, rng); // turn timer: auto move
+    if ((!auto || auto === state) && ts - state.phaseEndsAt > BOT_STUCK_MS)
+      return cancelBotGameState(state, ts, "The game got stuck");
+    return auto;
   }
   if (state.phase === "playing") {
     // Ludo: one auto-roll per tick for the player whose turn it is.
@@ -28177,6 +28207,7 @@ function cgBegin(state, ts, rng) {
 function cgActionState(input, uid, action, payload, ts, rng) {
   if (!input || !CARD_GAME_TYPES.includes(input.type) ||
       input.phase !== "playing") return null;
+  if (input.phaseEndsAt && ts >= input.phaseEndsAt) return null; // v28g deadline enforced
   const state = botClone(input);
   if (state.type === "lantern")
     return actionLantern(state, uid, action, payload, ts, rng);
@@ -29136,11 +29167,14 @@ function relayApplyPlay(state, uid, index, ts, rng, auto) {
   if (drawn) hand.push(drawn);
   cg.plays += 1;
   cg.hint = null;
-  cg.lastPlay = {
+  cg.lastPlayDetail = {
     uid, team,
     card: card ? { sym: card.sym, num: card.num, label: card.label } : null,
     correct, progress: cg.progress[team], auto: !!auto, ts
   };
+  cg.lastPlay = ((state.players[uid] && state.players[uid].name) || "Player") +
+    (correct ? " played " + (card ? (card.label || card.sym) : "?") + " ✓" :
+      " slipped the chain");
   state.lastActionAt = ts;
 
   const name = (state.players[uid] && state.players[uid].name) || uid;
@@ -31880,7 +31914,7 @@ function botPhaseLabel(game) {
   if (game.phase === "playing" &&
       CARD_GAME_TYPES.includes(game.type)) {
     const turn = game.players && game.players[game.turnUid];
-    return (game.cg && game.cg.lastPlay ? game.cg.lastPlay + " · " : "") +
+    return (game.cg && typeof game.cg.lastPlay === "string" && game.cg.lastPlay ? game.cg.lastPlay + " · " : "") +
       (turn ? turn.name + "'s turn" : "Playing");
   }
   if (game.phase === "playing") {
@@ -32296,7 +32330,7 @@ function cgStatusHTML(game) {
       `<div class="cg-grid">${grid.map((c, i) => {
         const shown = c.open || c.peek;
         return `<button type="button" class="cg-cell${c.open ? " open" : ""}${cgNineSelected === i ? " selected" : ""}"
-          data-cg-nine="${i}" ${myTurn && game.phase === "playing" && !c.open ? "" : "disabled"}
+          data-cg-nine="${i}" ${myTurn && game.phase === "playing" && (!c.open || cgNineMode === "swap") ? "" : "disabled"}
           aria-label="Cell ${i + 1}${shown ? " " + esc(nineCardLabel(c)) : " hidden"}">${shown ? esc(nineCardLabel(c)) : "🏮"}</button>`;
       }).join("")}</div>` +
       (myTurn && game.phase === "playing"
@@ -32416,6 +32450,8 @@ function renderBotGames(force) {
   const sig = [botGameRoomId || "", myUid || "",
     botBusy ? 1 : 0, gameBusy ? 1 : 0,
     typeof pattiBet !== "undefined" ? pattiBet : "",
+    typeof cgNineMode !== "undefined" ? cgNineMode : "",
+    typeof cgNineSelected !== "undefined" ? cgNineSelected : "",
     me ? Number(me.credits) || 0 : 0,
     phaseEnds > now() ? Math.ceil((phaseEnds - now()) / 1000) : 0,
     JSON.stringify(botGame || null)].join("|");
@@ -32764,7 +32800,7 @@ function gameWinnersHTML(key) {
         side: botGame.winningSide, handName: botGame.winningHandName,
         pot: botGame.pot || 0,
         share: botType === "patti" ? (botGame.totalPayout || 0)
-          : Math.floor(Math.floor((botGame.pot || 0) * 0.95) /
+          : Math.floor(Math.floor((botGame.pot || 0) * (100 - (botGame.houseFeePercent != null ? botGame.houseFeePercent : 5)) / 100) /
               botGame.winners.length),
         ts: botGame.finishedAt || 0
       });
@@ -39134,8 +39170,19 @@ async function escrowTake(order) {
     .catch(() => {});
   return true;
 }
+async function escrowGuardFunded(order, creditUid, ledgerKey) {
+  const snap = await db.ref("users/" + order.sellerUid + "/escrowOrders/" + order.id).once("value").catch(() => null);
+  const g = snap && snap.exists() ? snap.val() : null;
+  if (g && typeof g === "object" && g.state === "debited") return true;
+  if (!creditUid || !ledgerKey) return false;
+  const led = await db.ref("users/" + creditUid + "/botGameLedger/" + ledgerKey).once("value").catch(() => null);
+  const v = led && led.exists() ? led.val() : null;
+  return !!(v && Number(v.amount) === Number(order.totalCoins) && (v.creditApplied || !v.pending));
+}
 async function escrowRefundToSeller(order) {
   const cyc = Number(order.escrowCycle) || 0;
+  if (!(await escrowGuardFunded(order, order.sellerUid,
+      "escrow_refund_" + order.id + (cyc ? "_" + cyc : "")))) return false;
   const credited = await creditUserOnce(order.sellerUid,
     order.totalCoins, 0,
     "escrow_refund_" + order.id + (cyc ? "_" + cyc : ""),
@@ -39176,8 +39223,11 @@ async function rollbackOrderSellerLimits(order) {
     .catch(() => {});
 }
 async function escrowReleaseToBuyer(order, resolverName) {
+  const cyc = Number(order.escrowCycle) || 0;
+  const releaseKey = "escrow_release_" + order.id + (cyc ? "_" + cyc : "");
+  if (!(await escrowGuardFunded(order, order.buyerUid, releaseKey))) return false;
   const credited = await creditUserOnce(order.buyerUid,
-    order.totalCoins, 0, "escrow_release_" + order.id,
+    order.totalCoins, 0, releaseKey,
     { type: "merchant_buy",
       label: "🏪 Bought coins from merchant " + order.sellerName +
         " (escrow order)" });
@@ -39194,13 +39244,13 @@ async function escrowReleaseToBuyer(order, resolverName) {
     orderId: order.id, ts: now() }).catch(() => {});
   recordCoinHistory(order.sellerUid, -order.totalCoins, "merchant_sale",
     "🏪 Sold coins to " + order.buyerName + " (escrow order)",
-    { key: "escrow_release_" + order.id + "_seller" }); // v24w retry-safe
+    { key: releaseKey + "_seller" }); // v24w retry-safe
   await tagBuyerUnderSeller(order.buyerUid, order.buyerName,
     order.sellerUid, order.sellerName, order.buyerRole || "",
     order.sellerRole || "");
   // Seller stats once per order (retry cannot double-count).
   const statsClaim = await claimLedgerKey(order.sellerUid,
-    "order_stats_" + order.id, { amount: 0, xp: 0 })
+    "order_stats_" + order.id + (cyc ? "_" + cyc : ""), { amount: 0, xp: 0 })
     .catch(() => "pending");
   if (statsClaim === "claimed") {
     await db.ref("users/" + order.sellerUid + "/sellerStats")
@@ -39210,7 +39260,7 @@ async function escrowReleaseToBuyer(order, resolverName) {
           salesCount: (Number(s.salesCount) || 0) + 1,
           coinsSold: (Number(s.coinsSold) || 0) + order.totalCoins };
       }).catch(() => {});
-    await finishLedgerKey(order.sellerUid, "order_stats_" + order.id);
+    await finishLedgerKey(order.sellerUid, "order_stats_" + order.id + (cyc ? "_" + cyc : ""));
   }
   if (order.buyerUid === myUid && me) {
     me.credits = buyerAfter; renderMe();
@@ -39502,19 +39552,24 @@ async function rateCoinOrder(orderId, stars) {
     if (!check.ok) return toast("⭐ Rating not allowed now.");
     const result = await db.ref("coinOrders/" + orderId)
       .transaction(cur => {
-        if (!cur || cur.rating || cur.buyerUid !== myUid ||
-            !["completed", "resolved_release"].includes(cur.status))
+        if (!cur || cur.buyerUid !== myUid ||
+            !["completed", "resolved_release"].includes(cur.status) ||
+            (cur.rating && !(cur.rating.byUid === myUid && cur.rating.stars === stars)))
           return undefined;
-        return { ...cur, rating: { stars, ts: now(), byUid: myUid } };
+        return { ...cur, rating: { stars, ts: (cur.rating && cur.rating.ts) || now(), byUid: myUid } };
       });
     if (!result.committed) return toast("⭐ Already rated.");
-    await db.ref("users/" + order.sellerUid + "/sellerStats")
-      .transaction(cur => {
-        const s = cur && typeof cur === "object" ? cur : {};
-        return { ...s,
-          ratingSum: (Number(s.ratingSum) || 0) + stars,
-          ratingCount: (Number(s.ratingCount) || 0) + 1 };
-      });
+    const ratingClaim = await claimLedgerKey(order.sellerUid, "order_rating_" + orderId, { amount: 0, xp: 0 }).catch(() => "pending");
+    if (ratingClaim === "claimed") {
+      await db.ref("users/" + order.sellerUid + "/sellerStats")
+        .transaction(cur => {
+          const s = cur && typeof cur === "object" ? cur : {};
+          return { ...s,
+            ratingSum: (Number(s.ratingSum) || 0) + stars,
+            ratingCount: (Number(s.ratingCount) || 0) + 1 };
+        });
+      await finishLedgerKey(order.sellerUid, "order_rating_" + orderId).catch(() => {});
+    }
     toast("⭐ Thanks! Rated " + order.sellerName + " " + stars + "/5");
     notifyUser(order.sellerUid, "⭐", "New seller rating",
       me.username + " rated you " + stars + "/5 for a coin order.",
@@ -40837,8 +40892,10 @@ function closeChatPanels() {
   // Only the empty attach picker closes here. Leaving the
   // chat / switching tab / logout cancels explicitly.
   ["room-emoji-bar", "pm-emoji-bar", "room-more-sheet", "pm-more-sheet",
-   "room-users-panel", "room-mention-panel", "chat-action-sheet"]
+   "room-users-panel"]
     .forEach(id => { const el = $(id); if (el) el.classList.add("hidden"); });
+  if (typeof closeRoomMentionPanel === "function") closeRoomMentionPanel();
+  if (typeof closeChatActionSheet === "function") closeChatActionSheet();
   const mediaActive = typeof chatMediaRecorder !== "undefined" &&
     (chatMediaRecorder || chatMediaPending || chatMediaStarting);
   if (!mediaActive)
