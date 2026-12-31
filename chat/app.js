@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28t";
+const HC_VERSION = "v28u";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -5457,12 +5457,10 @@ async function checkSellerRenewal(uid, knownProfile) {
   if (!uid || renewalSweepInFlight.has(uid)) return;
   renewalSweepInFlight.add(uid);
   try {
-    let profile = knownProfile || null;
-    if (!profile) {
-      const snap = await db.ref("users/" + uid).once("value");
-      if (!snap.exists()) return;
-      profile = snap.val();
-    }
+    let profile = null; // v28u never decide renewal from stale snapshot
+    { const snap = await db.ref("users/" + uid).once("value").catch(() => null);
+      if (!snap || !snap.exists()) return;
+      profile = snap.val(); }
     if (!isSellerRole(profile.role)) return;
     // v24n: a previous sweep (another user) may have marked the
     // cycle renewal_failed while its role-delete was denied by
@@ -5490,10 +5488,12 @@ async function checkSellerRenewal(uid, knownProfile) {
         now() - profile.roleSince < CYCLE_MS
         ? profile.roleSince : now();
       const updates = { cycle: freshCycle(start) };
+      const initTx = await db.ref("users/" + uid + "/cycle")
+        .transaction(cur => cur ? undefined : updates.cycle).catch(() => null); // v28u
+      if (!initTx || !initTx.committed) return;
       // v25z: cycle alone first; roleSince best-effort separate
       // (rules deny roleSince for Admin/normal sweepers, which
       // used to deny the whole bundled update).
-      await db.ref("users/" + uid).update(updates).catch(() => {});
       if (!profile.roleSince)
         await db.ref("users/" + uid + "/roleSince").set(start).catch(() => {});
       if (uid === myUid && me) {
@@ -5528,17 +5528,21 @@ async function checkSellerRenewal(uid, knownProfile) {
     // Cycle ended: claim by flipping the cycle record only if its
     // start is still the one we read (another sweep may have won).
     const oldStart = profile.cycle.start;
-    const renewed = decision.action === "renew";
+    let renewed = decision.action === "renew";
     await db.ref("users/" + uid + "/cycle").once("value")
       .catch(() => null); // prime cache
     const claim = await db.ref("users/" + uid + "/cycle")
       .transaction(cur => {
         if (!cur || cur.start !== oldStart || cur.endedAt) return;
-        return renewed ? freshCycle(now())
+        const live = renewalDecision({ ...profile, cycle: cur }, now()); // v28u fresh tasks
+        if (live.action === "active") return undefined;
+        decision.points = live.points; decision.action = live.action;
+        return live.action === "renew" ? freshCycle(now())
           : { ...cur, endedAt: now(), endReason: "renewal_failed",
-              points: decision.points };
+              points: live.points };
       }).catch(() => ({ committed: false }));
     if (!claim.committed) return;
+    renewed = decision.action === "renew"; // v28u live decision
     const name = profile.username || "seller";
     if (renewed) {
       await db.ref("users/" + uid + "/roleSince").set(now())
@@ -7804,7 +7808,7 @@ async function enterApp(user) {
 function leaveApp() {
   clearTwoTapConfirms(); // v28t armed confirm never survives logout
   ["admin-vip-payment-confirmed"].forEach(id=>{const el=$(id);if(el)el.checked=false;});
-  ["admin-coin-amount","admin-rename-input","admin-email-input","merchant-buyer-input","merchant-sell-amount","store-gift-name","store-gift-price","store-frame-name","store-frame-price","store-bubble-name","store-bubble-price"].forEach(id=>{const el=$(id);if(el)el.value="";}); // v28t form residue
+  ["admin-coin-amount","admin-rename-input","admin-email-input","merchant-buyer-input","merchant-sell-amount","store-new-gift-name","store-new-gift-price","store-new-frame-name","store-new-frame-price","store-new-bubble-name","store-new-bubble-price","store-new-pack-name","store-new-pack-price","store-new-pack-emojis","broadcast-text","admin-level-input","admin-xp-input"].forEach(id=>{const el=$(id);if(el)el.value="";}); // v28t form residue
   if (typeof merchantTrailTags !== "undefined") merchantTrailTags = [];
   if (typeof merchantTrailPayouts !== "undefined") merchantTrailPayouts = [];
   if (typeof merchantTrailPending !== "undefined") merchantTrailPending = [];
@@ -7823,7 +7827,7 @@ function leaveApp() {
   adminUsers = {};
   toastQueue = [];
   // v28h shared device: no previous account DOM/cache/busy survives.
-  ["feed-list","friends-list","requests-list","pm-threads","peoples-list",
+  ["admin-users-list","admin-selected","staff-users-list","merchant-body","coin-business-body","owner-revenue-list","history-list","vip-contact-list","sellers-body","referral-list","admin-logs-list","reports-list","feed-list","friends-list","requests-list","pm-threads","peoples-list",
    "room-messages","pm-messages","room-users-panel","room-reply-bar",
    "friends-search-results","you-may-know", // v28p shared device
    "pm-reply-bar"] // v28i previous chat DOM gone too
@@ -7845,7 +7849,7 @@ function leaveApp() {
   if (typeof inviteCooldowns !== "undefined")
     Object.keys(inviteCooldowns).forEach(k => delete inviteCooldowns[k]);
   if (typeof feedPinnedCache !== "undefined") feedPinnedCache = { at: 0, posts: [] };
-  if (typeof socialListState !== "undefined") socialListState = null;
+  if (typeof socialListState !== "undefined") socialListState = null; if (typeof socialListToken !== "undefined") socialListToken++; // v28u
   Object.keys(mentionNotifyAt).forEach(k => delete mentionNotifyAt[k]);
   Object.keys(replyNotifyAt).forEach(k => delete replyNotifyAt[k]);
   if (typeof botProcessBusy !== "undefined") botProcessBusy = false;
@@ -9533,8 +9537,9 @@ async function maybeWordChainWord(roomId, text) {
   if (!w.live) return;
   const word = String(text || "").trim().toLowerCase();
   if (!/^[a-z]{3,20}$/.test(word)) return;
+  const uid = myUid, name = me.username; // v28u
   await ensureWordChainSession();
-  const uid = myUid, name = me.username;
+  if (uid !== myUid) return;
   let accepted = false, myScore = 0;
   const tx = await db.ref("rooms/" + WORD_CHAIN_ROOM +
     "/wordChain").transaction(cur => {
@@ -16899,6 +16904,27 @@ async function sendRedEnvelope() {
     }
     if (sender.uid !== myUid)
       return fail("Account changed — envelope not sent.");
+    // v28u moderation/block guard, same as chat/gifts
+    if (redContext.kind === "pm") {
+      if (!(await ensureNotBlockedWith({ uid: redContext.uid }, "send a Red Envelope to")))
+        return fail("🧧 Cannot send to this user.");
+      const rs = await db.ref("users/" + redContext.uid + "/banned").once("value").catch(() => null);
+      if (rs && rs.val()) return fail("🧧 Cannot send to this user.");
+    } else if (redContext.roomId) {
+      const tab = chatTabs.find(x => x.kind === "room" && x.room && x.room.id === redContext.roomId);
+      if (!tab) return fail("🧧 Open the room first.");
+      const [mutedS, silS, banS, kickS] = await Promise.all([
+        db.ref("rooms/" + redContext.roomId + "/muted/" + sender.uid).once("value").catch(() => null),
+        db.ref("rooms/" + redContext.roomId + "/silenced").once("value").catch(() => null),
+        db.ref("rooms/" + redContext.roomId + "/banned/" + sender.uid).once("value").catch(() => null),
+        db.ref("rooms/" + redContext.roomId + "/kicked/" + sender.uid).once("value").catch(() => null)]);
+      const privileged = sender.role === "founder" || sender.role === "staff" || sender.role === "admin" ||
+        (tab.room && tab.room.creatorUid === sender.uid) || (tab.moderators && tab.moderators[sender.uid]);
+      if (!privileged && ((mutedS && Number(mutedS.val()) > now()) || (silS && silS.val()) ||
+          (banS && banS.val()) || (kickS && Number(kickS.val()) > now())))
+        return fail("🔇 You cannot send a Red Envelope in this room right now.");
+      if (sender.uid !== myUid) return fail("Account changed — envelope not sent.");
+    }
     // v25u intent BEFORE debit.
     if (!await writeMoneyIntent(sender.uid, {
         id: attemptId, kind: "red_envelope", amount: plan.total,
@@ -20263,6 +20289,7 @@ function openChatActionSheet(kind, m, key) {
 }
 async function setChatReaction(reactionKey) {
   const t = chatActionTarget;
+  const actorUid0 = myUid, actorName0 = me && me.username; // v28u
   if (!t || !myUid || !ensureNotBanned()) return;
   const exactTab = chatTabs.find(x => x.key === t.tabKey);
   if (!exactTab) { closeChatActionSheet(); return; } // v28i
@@ -20278,7 +20305,8 @@ async function setChatReaction(reactionKey) {
   if (t.m.uid && blockedByMe(t.m.uid)) { closeChatActionSheet(); return; }
   if (t.m.uid && t.m.uid !== myUid && await theyBlockedMe(t.m.uid)) { closeChatActionSheet(); return; } // v28h
   if (!CHAT_REACTIONS.some(r => r[0] === reactionKey)) return;
-  const actorUid = myUid;
+  if (actorUid0 !== myUid || !chatTabs.find(x => x.key === t.tabKey)) return; // v28u
+  const actorUid = actorUid0;
   const path = t.kind === "room"
     ? "rooms/" + t.roomId + "/messages/" + t.key +
       "/reactions/" + actorUid
@@ -20304,7 +20332,7 @@ async function setChatReaction(reactionKey) {
         const info = CHAT_REACTIONS.find(r => r[0] === next);
         notifyUser(t.m.uid, info ? info[1] : "💬",
           "Message reaction",
-          (me && me.username || "Someone") + " reacted " +
+          (actorName0 || "Someone") + " reacted " +
             (info ? info[1] : "") + " to: " +
             chatReplySnippet(t.m).slice(0, 80),
           "message_reaction",
@@ -20411,7 +20439,7 @@ function bindChatMessageActions(div, kind, m, key) {
       const name = String(btn.dataset.chatMention || "").toLowerCase();
       let user = Object.values(lastRoomUsers || {})
         .find(u => String(u.username || "").toLowerCase() === name) ||
-        Object.values(allUsers || {})
+        Object.entries(allUsers || {}).map(([uid,u])=>({uid,...u})) // v28u uid kept
           .find(u => String(u.username || "").toLowerCase() === name);
       if (!user) {
         const snap = await db.ref("usernames/" + name)
@@ -23740,6 +23768,7 @@ function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
   const orig = post.sharedFrom;
   if (orig && orig.uid && orig.uid !== post.uid) { // v28p unpin must narrow shares too
     const origAuthor = authorsByUid ? authorsByUid[orig.uid] : null;
+    if (!viewerTeam && origAuthor && origAuthor.banned) return false; // v28u
     if (!audienceOf(orig.uid, origAuthor, orig)) return false;
   }
   return true;
@@ -24595,7 +24624,7 @@ async function checkDailyStreak() {
         const p = planStreak(prev, today,
           coinControl.pauseBonuses ? {} : streakBonuses());
         recoveryPlan = null;
-        if (!coinControl.pauseBonuses && prev.lastDate && prev.lastDate < today && prev.lastBonusDate !== prev.lastDate) {
+        if (!coinControl.pauseBonuses && prev.lastDate && prev.lastDate < today && prev.lastBonusDate !== prev.lastDate && (Date.parse(today)-Date.parse(prev.lastDate)) <= 7*86400000 /* v28u */) {
           const cd = streakCycleDay(Math.max(0, Math.floor(Number(prev.count)||0)));
           const b = streakBonuses()[cd] || 0;
           if (b > 0) recoveryPlan = { bonus:b, cycleDay:cd, count:Number(prev.count)||0, claimKey:"streak_"+String(prev.lastDate).replace(/-/g,"")+"_"+cd, date:prev.lastDate };
@@ -25050,7 +25079,9 @@ const SOCIAL_LIST_EMPTY = {
   following: "Not following anyone yet ➡️",
   followers: "No followers yet 👥",
   footprints: "No profile visits yet 👣" };
+let socialListToken = 0; // v28u
 async function openSocialList(kind, ownerUid) {
+  const listToken = ++socialListToken; const listActor = myUid;
   if (!SOCIAL_LIST_TITLES[kind]) return;
   ownerUid = ownerUid || myUid;
   if (kind === "footprints" && ownerUid !== myUid) return; // private
@@ -25065,6 +25096,7 @@ async function openSocialList(kind, ownerUid) {
     const snap = await db.ref("users/" + ownerUid).once("value");
     if (snap.exists()) owner = snap.val();
   } catch (e) { /* fall back to cached profile */ }
+  if (listToken !== socialListToken || listActor !== myUid) return; // v28u
   if (!owner) {
     body.innerHTML = `<h3>${SOCIAL_LIST_TITLES[kind]}</h3>
       <p class="empty-note">User not found.</p>`;
@@ -25102,6 +25134,7 @@ async function openSocialList(kind, ownerUid) {
     if (visits) row.visitedTs = visits[i].ts;
     return row;
   }));
+  if (listToken !== socialListToken || listActor !== myUid) return; // v28u
   if (!visits) users.sort((x, y) =>
     ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
     ((y.xp || 0) - (x.xp || 0)) ||
@@ -26230,12 +26263,13 @@ async function openCoinHistory(returnViewOverride) {
   try {
     const snap = await db.ref("users/" + historyUid + "/coinHistory")
       .orderByChild("ts").limitToLast(500).once("value");
-    coinHistoryEntries = [];
+    const loadedEntries = []; // v28u publish only after actor check
     snap.forEach(child => {
       const v = child.val();
-      if (v && typeof v === "object") coinHistoryEntries.push(v);
+      if (v && typeof v === "object") loadedEntries.push(v);
     });
     if (historyUid !== myUid) return; // v28t
+    coinHistoryEntries = loadedEntries;
     coinHistoryEntries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   } catch (e) {
     if (historyUid !== myUid) return; // v28t
@@ -30697,6 +30731,7 @@ function botPlayerSnapshot() {
 /* v21g ledger claim: botGameLedger/{key} transaction claims the
    key (pending + token). Done keys never re-apply. A pending
    key older than 60s may be taken over (crashed completer). */
+const ledgerClaimTokens = {}; // v28u stale owner cannot finish/release takeover
 async function claimLedgerKey(uid, ledgerKey, entry) {
   const token = Math.random().toString(36).slice(2, 10) + now();
   const ref = db.ref("users/" + uid + "/botGameLedger/" + ledgerKey);
@@ -30734,18 +30769,19 @@ async function claimLedgerKey(uid, ledgerKey, entry) {
     state = cur.pending ? "pending" : "done";
     return cur;
   }).catch(() => null); // v28s denied/offline = pending, never throw through payouts
+  if (result && result.committed && state === "claimed") ledgerClaimTokens[uid+"|"+ledgerKey]=token; // v28u
   return result && result.committed ? state : "pending";
 }
 async function finishLedgerKey(uid, ledgerKey) {
   const ref = db.ref("users/" + uid + "/botGameLedger/" + ledgerKey);
-  let ok = await ref.update({ pending: null, token: null })
-    .then(() => true).catch(() => false);
-  if (!ok) ok = await ref.update({ pending: null, token: null })
-    .then(() => true).catch((e) => {
-      hcLogWriteFailure("ledger-finish",
-        "users/" + uid + "/botGameLedger/" + ledgerKey, e);
-      return false;
-    });
+  const myToken = ledgerClaimTokens[uid+"|"+ledgerKey]; // v28u
+  const attempt = () => ref.transaction(cur => {
+    if (!cur || typeof cur !== "object") return cur;
+    if (myToken && cur.token && cur.token !== myToken) return undefined; // takeover owns it
+    return { ...cur, pending: null, token: null };
+  }).then(r => !!(r && r.committed)).catch(() => false);
+  let ok = await attempt();
+  if (!ok) ok = await attempt();
   if (ok) pruneChildMap(uid, "botGameLedger").catch(() => {});
   return ok;
 }
@@ -31259,8 +31295,10 @@ async function debitCreditsOnce(amount, ledgerKey, history, expectedUid) {
   if (!result || !result.committed) {
     // Insufficient / failed: release the claim so a later retry
     // (after topping up) can debit.
-    await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
-      .remove().catch(() => {});
+    { const tk = ledgerClaimTokens[uid+"|"+ledgerKey]; // v28u only release own claim
+      await db.ref("users/" + uid + "/botGameLedger/" + ledgerKey)
+        .transaction(cur => (!cur || (tk && cur.token && cur.token !== tk)) ? undefined : null)
+        .catch(() => {}); }
     return false;
   }
   const after = Number(result.snapshot.val()) || 0;
@@ -36001,7 +36039,7 @@ function selectAdminUser(uid) {
   const picked = adminUsers[uid] ? { uid, ...adminUsers[uid] } : null;
   if (picked && !canEditTarget(picked))
     return adminError("Staff cannot edit the Owner or another Staff member.");
-  clearTwoTapConfirms(); // v28t armed action was for previous target
+  clearTwoTapConfirms(); { const vc=$("admin-vip-payment-confirmed"); if(vc) vc.checked=false; } // v28u payment confirm per target
   adminSelectedUid = uid;
   adminError("");
   renderAdminUsers();
@@ -36538,7 +36576,8 @@ async function adminGrantVip() {
     const ts = now();
     const snap = await db.ref("users/" + target.uid).once("value");
     const cur = snap.exists() ? snap.val() : null;
-    if (!cur) throw new Error("grant failed");
+    if (!cur || cur.banned || !canEditTarget({ uid: target.uid, ...cur })) throw new Error("grant blocked"); // v28u fresh
+    target.username = cur.username || target.username;
     const plan = vipPurchasePlan(cur, tierKey, coinControl, ts);
     if (plan.blockedLower) {
       adminError("⚠️ " + target.username + " already has higher Star " +
@@ -36592,7 +36631,7 @@ async function adminGrantVip() {
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("VIP grant failed. Please try again.");
-  } finally { setAdminBusy(false); }
+  } finally { const vc=$("admin-vip-payment-confirmed"); if(vc) vc.checked=false; setAdminBusy(false); } // v28u
 }
 async function adminRevokeVip(btn) {
   if (!requireUserEditor() || adminBusy) return;
@@ -36604,9 +36643,12 @@ async function adminRevokeVip(btn) {
     return;
   setAdminBusy(true); adminError("");
   try {
-    await db.ref("users/" + target.uid + "/vip").remove();
-    if (adminUsers[target.uid]) delete adminUsers[target.uid].vip;
-    if (target.uid === myUid && me) { delete me.vip; renderMe(); }
+    { const snap = await db.ref("users/" + target.uid).once("value").catch(() => null); // v28u
+      const cur = snap && snap.exists() ? snap.val() : null;
+      if (!cur || !canEditTarget({ uid: target.uid, ...cur })) throw new Error("revoke blocked"); }
+    await db.ref("users/" + target.uid).update({ vip: null, vipTier: null, vipExpiresAt: null }); // v28u legacy cannot resurrect
+    if (adminUsers[target.uid]) { delete adminUsers[target.uid].vip; delete adminUsers[target.uid].vipTier; delete adminUsers[target.uid].vipExpiresAt; }
+    if (target.uid === myUid && me) { delete me.vip; delete me.vipTier; delete me.vipExpiresAt; renderMe(); }
     await writeAdminLog("vip_revoke", target, 0, "Star VIP revoked")
       .catch(() => {});
     notifyUser(target.uid, "⭐", "Star VIP ended",
