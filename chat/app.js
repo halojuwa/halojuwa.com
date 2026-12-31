@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28r";
+const HC_VERSION = "v28t";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -3157,22 +3157,31 @@ function renderStatusPills() {
 // Two-tap inline confirm: window.confirm is unreliable in some
 // iOS in-app browsers (tap appears to do nothing). First tap arms
 // the button, second tap within 4s runs the action.
-function twoTapConfirm(btn, label) {
+function clearTwoTapConfirms() { // v28t target switch/logout
+  document.querySelectorAll("[data-confirm-armed='1']").forEach(b => {
+    clearTimeout(b._confirmTimer); b.dataset.confirmArmed = "";
+    b.dataset.confirmKey = ""; b.classList.remove("confirm-armed");
+    if (b.dataset.originalLabel) b.innerHTML = b.dataset.originalLabel;
+  });
+}
+function twoTapConfirm(btn, label, key) {
   if (!btn) return true;
-  if (btn.dataset.confirmArmed === "1") {
+  const confirmKey = String(key || label || btn.id || "confirm"); // v28t
+  if (btn.dataset.confirmArmed === "1" &&
+      btn.dataset.confirmKey === confirmKey) {
     clearTimeout(btn._confirmTimer);
-    btn.dataset.confirmArmed = "";
+    btn.dataset.confirmArmed = ""; btn.dataset.confirmKey = "";
     btn.classList.remove("confirm-armed");
     if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
     return true;
   }
   btn.dataset.originalLabel = btn.innerHTML;
-  btn.dataset.confirmArmed = "1";
+  btn.dataset.confirmArmed = "1"; btn.dataset.confirmKey = confirmKey; // v28t
   btn.classList.add("confirm-armed");
   btn.textContent = label || "⚠️ Tap again to confirm";
   toast("Tap the button again to confirm");
   btn._confirmTimer = setTimeout(() => {
-    btn.dataset.confirmArmed = "";
+    btn.dataset.confirmArmed = ""; btn.dataset.confirmKey = "";
     btn.classList.remove("confirm-armed");
     if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
   }, 8000);
@@ -4082,9 +4091,13 @@ async function blockUser(target) {
     return false;
   }
   if (blockedByMe(target.uid)) return true;
+  const actorUid = myUid; // v28t fresh role
+  const freshRole = await db.ref("users/" + target.uid + "/role").once("value").catch(() => null);
+  if (actorUid !== myUid) return false;
+  if (freshRole && isTeamRole(freshRole.val())) { toast("🛡️ Owner/Staff/Admin cannot be blocked. Use 🚩 Report instead."); return false; }
   try {
     const updates = {};
-    updates["users/" + myUid + "/blockedUsers/" + target.uid] = {
+    updates["users/" + actorUid + "/blockedUsers/" + target.uid] = {
       username: target.username || "", role: target.role || "", ts: now() };
     // Blocking ends the connection both ways.
     updates["users/" + myUid + "/friends/" + target.uid] = null;
@@ -4108,6 +4121,7 @@ async function blockUser(target) {
     if (tab) closeChatTab(tab.key);
     toast("🚫 Blocked @" + (target.username || "user") +
       ". Their messages and posts are hidden. Unblock anytime in Settings.");
+    delete postAuthorCache[target.uid]; // v28t
     refreshAfterBlockChange(target.uid);
     return true;
   } catch (e) {
@@ -4121,6 +4135,7 @@ async function unblockUser(uid, username) {
     await db.ref("users/" + myUid + "/blockedUsers/" + uid).remove();
     if (me.blockedUsers) delete me.blockedUsers[uid];
     toast("✅ Unblocked @" + (username || "user") + ".");
+    delete postAuthorCache[uid]; // v28t
     refreshAfterBlockChange(uid);
     return true;
   } catch (e) {
@@ -4182,7 +4197,7 @@ async function submitSafetyReport() {
   if (!me || safetyReportBusy || !safetyReportCtx ||
       !ensureNotBanned()) return;
   const ctx = safetyReportCtx;
-  const reporterUid = myUid, reporterName = me.username; // v28r
+  const reporterUid = myUid, reporterName = me.username; // v28s
   const reason = $("safety-report-category").value;
   const details = $("safety-report-details").value.trim();
   const err = $("safety-report-error");
@@ -4191,6 +4206,8 @@ async function submitSafetyReport() {
     err.classList.remove("hidden");
     return;
   }
+  const reportKey = "hc_report_" + reporterUid + "_" + ctx.targetUid + "_" + (ctx.kind||"user") + "_" + (ctx.postId||ctx.messageId||""); // v28t
+  try { if (Date.now() - Number(localStorage.getItem(reportKey)||0) < 3600000) { toast("🚩 Already reported — Staff will check it."); return; } } catch(e) {}
   safetyReportBusy = true;
   $("safety-report-submit-btn").disabled = true;
   err.classList.add("hidden");
@@ -4211,6 +4228,7 @@ async function submitSafetyReport() {
       evidence: String(ctx.evidence || "").slice(0, 300),
       status: "open", ts: now()
     });
+    try { localStorage.setItem(reportKey, String(Date.now())); } catch(e) {} // v28t
     notifyOwner("🚩", "New " + kind + " report",
       reporterName + " reported @" + (ctx.targetUsername || "user") +
       " (" + reason + ")", "safety_report");
@@ -4499,6 +4517,7 @@ function notifyUser(uid, icon, title, body, type, extra) {
    notifyEither picks the right one per recipient. */
 function notifySelf(icon, title, body, type, fromUid, fromName, extra) {
   if (!myUid) return Promise.resolve();
+  const selfUid = myUid; // v28s
   const entry = notifEntry(icon, title, body, type, extra);
   entry.fromUid = fromUid || (extra && extra.fromUid) || "";
   entry.fromName = fromName || (extra && extra.fromName) || "";
@@ -4507,18 +4526,18 @@ function notifySelf(icon, title, body, type, fromUid, fromName, extra) {
     entry.fromRole = "";
   }
   const key = String((extra && extra.key) ||
-    ("notifself_" + myUid + "_" + now() + "_" +
+    ("notifself_" + selfUid + "_" + now() + "_" +
     Math.random().toString(36).slice(2, 8)))
     .replace(/[^a-zA-Z0-9_-]/g, "_");
-  const selfRef = db.ref("users/" + myUid + "/notifications/" + key);
+  const selfRef = db.ref("users/" + selfUid + "/notifications/" + key);
   const selfWrite = (extra && extra.key)
     ? selfRef.once("value").then(snap => snap.exists()
         ? true : selfRef.set(entry).then(() => true))
     : selfRef.set(entry).then(() => true);
   return selfWrite.catch(async (err) => {
       hcLogWriteFailure("notification-self",
-        "users/" + myUid + "/notifications/" + key, err);
-      await queuePendingNotification(myUid, key, entry);
+        "users/" + selfUid + "/notifications/" + key, err);
+      await queuePendingNotification(selfUid, key, entry); // v28s not next account
       return false;
     });
 }
@@ -4541,6 +4560,7 @@ async function notifyOwner(icon, title, body, type, extra) {
    refresh, hourly sweep, or a second device. */
 async function notifySelfOnce(key, icon, title, body, type, extra) {
   if (!myUid || !key) return false;
+  const selfUid = myUid; // v28s
   let entry = null; // v24w: catch below queues entry
   try {
     entry = notifEntry(icon, title, body, type, extra);
@@ -4550,14 +4570,14 @@ async function notifySelfOnce(key, icon, title, body, type, extra) {
       entry.fromAvatar = icon || "🔔"; entry.fromColor = "#2a3460";
       entry.fromRole = "";
     }
-    const result = await db.ref("users/" + myUid +
+    const result = await db.ref("users/" + selfUid +
       "/notifications/" + key)
       .transaction(cur => cur ? undefined : entry, null, false);
     return !!(result && result.committed);
   } catch (e) {
     hcLogWriteFailure("notification-self-once",
-      "users/" + myUid + "/notifications/" + key, e);
-    await queuePendingNotification(myUid, key, entry);
+      "users/" + selfUid + "/notifications/" + key, e);
+    await queuePendingNotification(selfUid, key, entry); // v28s
     return false;
   }
 }
@@ -5373,7 +5393,7 @@ async function settleTrailPending(uid) {
           " trail commission (5%) for " + date +
           ". See Merchant Panel → Tags & Trail.",
         ts: now(), read: false, type: "trail_payout", amount,
-        fromUid: myUid, fromName: "HeyChum",
+        fromUid: myUid, fromName: me ? me.username : "trail", // v28s rules v50 rejects cross-user HeyChum
         fromAvatar: "🏷️", fromColor: "#2a3460" }).catch((err) =>
         hcLogWriteFailure("trail-notification",
           "users/" + uid + "/notifications/" + key, err));
@@ -5587,7 +5607,7 @@ const checkMyRenewal = () =>
 const SYSTEM_NOTIF_TYPES = ["trail_payout","rewards","contest_prize", // v28q
   "lucky_win","red_envelope_refund","streak","game_win"];
 const isSystemNotif = (n) => !!n &&
-  (!n.fromUid || (n.fromUid === myUid && n.fromName === "HeyChum" && // v28r cross-user HeyChum name is forgeable
+  (!n.fromUid || (n.fromUid === myUid && n.fromName === "HeyChum" && // v28s cross-user HeyChum name is forgeable
     SYSTEM_NOTIF_TYPES.includes(n.type)));
 const notifBlocked = (n) => !isSystemNotif(n) &&
   blockedByMe(n.fromUid);
@@ -5851,7 +5871,7 @@ function renderNotifications() {
       const ok = await toggleFollowUser({
         uid, username: live.username || (n && n.fromName) || "user",
         followers: live.followers || {}
-      });
+      }, true); // v28t never unfollow from Follow back
       if (!ok) { el.disabled = false; el.textContent = "Follow back"; }
       renderNotifications();
     }));
@@ -7596,7 +7616,14 @@ async function enterApp(user) {
   myProfileRef = db.ref("users/" + profileUid);
   myProfileRef.on("value", (s) => {
     if (profileUid !== myUid || !s.exists()) return;
+    const prevBlocked = (me && me.blockedUsers) || {}; // v28t cross-device block
     me = s.val();
+    Object.keys(me.blockedUsers || {}).filter(uid => !prevBlocked[uid]).forEach(uid => {
+      const tab = findChatTab(chatTabKeyOf("pm", uid));
+      if (tab) closeChatTab(tab.key);
+      delete postAuthorCache[uid];
+      refreshAfterBlockChange(uid);
+    });
     me.friends = me.friends || {};
   me.following = me.following || {}; me.followers = me.followers || {};
     if (me.banned) { handleBannedAccount(); return; }
@@ -7775,6 +7802,16 @@ async function enterApp(user) {
 }
 
 function leaveApp() {
+  clearTwoTapConfirms(); // v28t armed confirm never survives logout
+  ["admin-vip-payment-confirmed"].forEach(id=>{const el=$(id);if(el)el.checked=false;});
+  ["admin-coin-amount","admin-rename-input","admin-email-input","merchant-buyer-input","merchant-sell-amount","store-gift-name","store-gift-price","store-frame-name","store-frame-price","store-bubble-name","store-bubble-price"].forEach(id=>{const el=$(id);if(el)el.value="";}); // v28t form residue
+  if (typeof merchantTrailTags !== "undefined") merchantTrailTags = [];
+  if (typeof merchantTrailPayouts !== "undefined") merchantTrailPayouts = [];
+  if (typeof merchantTrailPending !== "undefined") merchantTrailPending = [];
+  if (typeof merchantRoleApplications !== "undefined") merchantRoleApplications = [];
+  if (typeof staffUsers !== "undefined") staffUsers = {};
+  if (typeof adminPanelUsers !== "undefined") adminPanelUsers = {};
+  if (typeof coinHistoryEntries !== "undefined") coinHistoryEntries = [];
   modalUser = null; // v25o shared device
   // v25w shared device: owner/staff data out of memory+DOM
   if (typeof coinBizFees !== "undefined") coinBizFees = [];
@@ -7842,6 +7879,8 @@ function leaveApp() {
     Object.keys(rewardGameCountSeen)
       .forEach(k => delete rewardGameCountSeen[k]);
   rewardClaimBusy = {}; rewardSettleCheckedAt = 0;
+  if (typeof contestBusy !== "undefined") contestBusy = false; // v28s
+  if (typeof rewardSettleBusy !== "undefined") rewardSettleBusy = false; // v28s
   rewardPendingRetryBusy = false; rewardPendingCheckedAt = 0;
   if (typeof clearAdManagerDom === "function") clearAdManagerDom(); // v24u
   if (typeof clearAdBookingDom === "function") clearAdBookingDom(); // v24x
@@ -8778,7 +8817,7 @@ async function restorePMAllowed(uid, u) {
 }
 async function restoreViewState() {
   const navAtStart = userNavSeq;
-  const actorUid = myUid; // v28r
+  const actorUid = myUid; // v28s
   const s = readSavedViewState();
   const tabs = ["feed", "chatrooms", "peoples", "friends", "notifications", "profile", "user-profile", "menu", "coin-history", "buy-coins", "store", "vip", "lucky-draw", "sellers", "leaderboard", "contests", "announcements", "events", "winner-wall", "rewards", "settings"];
   if (!s) { showView("feed"); return; }
@@ -8786,7 +8825,7 @@ async function restoreViewState() {
   // (presence + listeners), then show the saved view/active tab.
   if (Array.isArray(s.chatTabs)) {
     for (const saved of s.chatTabs.slice(0, MAX_CHAT_TABS)) {
-      if (actorUid !== myUid) return; // v28r
+      if (actorUid !== myUid) return; // v28s
       try {
         if (saved.kind === "room" && saved.roomId &&
             !findChatTab(chatTabKeyOf("room", saved.roomId))) {
@@ -8821,6 +8860,7 @@ async function restoreViewState() {
     else if (chatTabs.length) activeChatTabKey = chatTabs[0].key;
     renderChatTabs();
   }
+  if (actorUid !== myUid) return; // v28s last-tab switch hole
   if (s.view === "room" && s.roomId) {
     let room = ROOMS.find(r => r.id === s.roomId) || null;
     if (!room) {
@@ -9328,7 +9368,9 @@ async function sendFirstGift(rawUsername) {
     if (!(await ensureNotBlockedWith(target, "send a gift to")))
       return;
     if (uid !== myUid) { toast("Account changed — gift not sent."); return; }
+    const senderSnap = { fromName: me.username, fromAvatar: me.avatar || "😀", fromColor: me.color || "#2a3460", fromRole: me.role || "", fromLevel: levelFromXP(me.xp) }; // v28t
     await ensureHouseBankVerified().catch(() => false);
+    if (uid !== myUid) { toast("Account changed — gift not sent."); return; } // v28t
     if (houseBankVerifiedBalance() != null &&
         houseBankVerifiedBalance() < FIRST_GIFT_COINS) {
       toast("👑 First Gift is resting — try again a little later.");
@@ -9337,9 +9379,7 @@ async function sendFirstGift(rawUsername) {
     const claim = { status: "sending", toUid: target.uid,
       toName: target.username, toLevel:
         Number(target.level) || levelFromXP(target.xp),
-      fromName: me.username, fromAvatar: me.avatar || "😀",
-      fromColor: me.color || "#2a3460", fromRole: me.role || "",
-      fromLevel: levelFromXP(me.xp), giftId: "crown",
+      ...senderSnap, giftId: "crown", // v28t
       coins: FIRST_GIFT_COINS, at: now() };
     let existing = null;
     const tx = await db.ref("firstGiftClaims/" + uid)
@@ -9837,7 +9877,7 @@ async function claimPastDailyPollRewards(uid) {
       nepalDateStr(Number(v.at)) === date ||
       nepalDateStr(Number(v.at) - 300000) === date; // v28q midnight grace
     if (dayOk && pollPickOf(v) >= 0) {
-      recordRewardActivity("poll", 0, // v28r mission backfill
+      recordRewardActivity("poll", 0, // v28s mission backfill
         { uid, ts: v && Number(v.at) > 0 ? Number(v.at) : undefined })
         .catch(() => {});
       const r = await claimDailyPollReward(date, uid)
@@ -9885,6 +9925,7 @@ function ensureDailyPollListener() {
         !dailyPollClaimInFlight && now() >= dailyPollClaimRetryAt) {
       dailyPollClaimInFlight = true;
       claimDailyPollReward(date, uid).then(r => {
+        if (uid !== myUid || date !== dailyPollDate) return; // v28t
         if (r === "paid" || r === "already") {
           dailyPollClaimed = true; renderDailyPoll();
         } else dailyPollClaimRetryAt = now() + 60000;
@@ -9964,6 +10005,7 @@ async function voteDailyPoll(pick, displayedDate) {
     if (uid !== myUid) return;
     recordRewardActivity("poll", 0, { uid });
     const rewarded = await claimDailyPollReward(date, uid);
+    if (uid !== myUid) return; // v28t
     if (rewarded === "paid" || rewarded === "already")
       dailyPollClaimed = true;
     renderDailyPoll();
@@ -11130,7 +11172,7 @@ async function notifyRewardBoardWinner(uid, info, rank, prize) {
     ts: now(), read: false, type: "rewards", amount: prize,
     // v25l: rules need a real fromUid when the settler is
     // not the winner; empty was rejected for other winners.
-    fromUid: myUid || "", fromName: me ? me.username : "rewards", // v28r
+    fromUid: myUid || "", fromName: me ? me.username : "rewards", // v28s
     action: "coins" })).then(() => true).catch(() => false);
 }
 /* Pay finished Daily/Weekly/Monthly Top 10s once, from
@@ -11256,7 +11298,7 @@ async function settleRewardBoards(force) {
               label: "🏮 Rewards " + type + " board #" + w.rank +
                 " (" + info.label + ")" });
           if (!result.ok) { allPaid = false; continue; }
-          const notified = await notifyRewardBoardWinner(w.uid, info, w.rank, // v28r retry notify
+          const notified = await notifyRewardBoardWinner(w.uid, info, w.rank, // v28s retry notify
             w.prize).catch(() => false);
           if (notified === false) allPaid = false;
         }
@@ -14247,11 +14289,11 @@ async function fetchContestRankings(items) {
       if (snap.exists()) snap.forEach(ch =>
         rows.push({ id: ch.key, ...(ch.val() || {}) }));
       activityByRoom[roomId] = rows;
-    } catch (e) { partial = true; activityByRoom[roomId] = null; } // v28r
+    } catch (e) { partial = true; activityByRoom[roomId] = null; } // v28s
   }));
   const next = { ...contestRankings };
   approved.forEach(c => {
-    if (activityByRoom[c.roomId]) // v28r keep last good on failure
+    if (activityByRoom[c.roomId]) // v28s keep last good on failure
       next[c.id] = contestRanking(c, activityByRoom[c.roomId]);
   });
   contestRankings = next;
@@ -14897,7 +14939,8 @@ async function settleContestInner(id) {
     const ok = await creditUserOnce(w.uid, w.prize, 0,
       "contest_prize_" + id + "_" + w.uid,
       { type: "contest_prize",
-        label: "🏆 Contest prize #" + w.place + ": " + c.title });
+        label: "🏆 Contest prize #" + w.place + ": " + c.title })
+      .catch(() => false); // v28s one winner cannot block the rest
     if (!ok) { allPaid = false; continue; }
     await notifyEither(w.uid, "🏆", "You won a contest!",
       "🎉 “" + c.title + "” place #" + w.place + " — 🪙 " +
@@ -15725,7 +15768,7 @@ async function renderLuckyDraw(providedItems) {
       // Auto-draw ended draws (any client; transition is transactional).
       for (const d of items) {
         if ((d.status === "open" && d.endsAt && d.endsAt <= now()) ||
-            (d.status === "drawn" && !d.payoutDone) || // v28r
+            (d.status === "drawn" && !d.payoutDone) || // v28s
             (d.status === "cancelled" && !d.refundDone))
           await settleLuckyDraw(d.id, true).catch(() => {});
       }
@@ -15946,6 +15989,7 @@ async function createLuckyDraw() {
   if (!preCheck.ok) return fail("🎟️ Lucky Draw limit reached — max " +
     preCheck.max + " active draws (" + preCheck.active + "/" +
     preCheck.max + "). Cancel, draw or delete one first, or raise the limit.");
+  const creatorUid = myUid, creatorName = me.username; // v28t
   luckyBusy = true;
   let reserveRefKey = "";
   let reserveDone = false;
@@ -15959,7 +16003,7 @@ async function createLuckyDraw() {
       "lucky_reserve_" + ref.key, {
         type: "lucky_reserve", source: "lucky_reserve",
         gameId: ref.key, pot: prizeCoins, ts: now(),
-        uid: myUid, username: me ? me.username : "",
+        uid: creatorUid, username: creatorName, // v28t
         label: "🎟️ Lucky prize reserve: " + title
       }, { noQueue: true });
     if (!reserved) {
@@ -15984,7 +16028,7 @@ async function createLuckyDraw() {
       prizeReserved: prizeCoins, prizeReservedAt: now(),
       prizeReserveOwnerUid: founderUidCache || "",
       houseFeePercent: 0,
-      createdAt: now(), createdBy: myUid, createdByName: me.username };
+      createdAt: now(), createdBy: creatorUid, createdByName: creatorName }; // v28t
     // Max 10 active draws, enforced inside one transaction on
     // the luckyDraws node so two creators cannot both slip past
     // the limit. applyLocally=false (luckyTransaction): cur is
@@ -16043,7 +16087,7 @@ async function createLuckyDraw() {
     toast("🎟️ Lucky Draw created: " + title + " · 🪙 " +
       fmtCredits(prizeCoins) + " prize reserved from House Bank");
     writeAdminLog("lucky_draw_create",
-      { uid: myUid, username: title }, prizeCoins,
+      { uid: creatorUid, username: title }, prizeCoins, // v28t
       "Ticket " + ticketPrice + " · max " + maxTicketsPerUser).catch(() => {});
   } catch (e) {
     let drawExists = false, drawVerifiedAbsent = false;
@@ -16364,7 +16408,8 @@ async function settleLuckyDraw(drawId, auto) {
   const ts = now();
   if (!tickets.length) {
     const tx0 = await luckyTransaction(db.ref("luckyDraws/" + drawId), cur => {
-      if (!cur || cur.status !== "open") return undefined;
+      if (!cur || cur.status !== "open" ||
+          luckyDrawTickets(cur).length) return undefined; // v28t ticket landed
       return { ...cur, status: "cancelled", cancelledAt: ts,
         cancelReason: "no_tickets" };
     });
@@ -16373,7 +16418,13 @@ async function settleLuckyDraw(drawId, auto) {
         ? { id: drawId, ...tx0.snapshot.val() } : d);
       await refundLuckyPrizeReserve(tx0.snapshot.val(), drawId)
         .catch(() => {});
+      return true;
     }
+    // v28t: ticket landed during cancel — settle normally instead
+    const fresh = await db.ref("luckyDraws/" + drawId).once("value").catch(() => null);
+    if (fresh && fresh.exists() && fresh.val().status === "open" &&
+        luckyDrawTickets(fresh.val()).length)
+      return settleLuckyDraw(drawId, auto);
     return true;
   }
   const winner = luckyDrawWinner(before);
@@ -17120,7 +17171,7 @@ async function grabRedEnvelope(envId) {
       "red_grab_" + envId + "_" + grabUid,
       { type: "red_envelope_grab",
         label: "🧧 Red Envelope grabbed from " + grabbed.senderName });
-    let grabDurable = !!grabCredited; // v28r
+    let grabDurable = !!grabCredited; // v28s
     if (!grabCredited)
       grabDurable = await queuePendingCoinCredit(grabUid, {
         id: "red_grab_" + envId + "_" + grabUid,
@@ -17204,7 +17255,7 @@ async function settleExpiredRedEnvelope(envId) {
         ledgerKey: "red_refund_" + envId, amount: refund,
         history: { type: "red_envelope_refund",
           label: "↩️ Red Envelope unclaimed refund" }, ts: now() });
-    if (durable) notifyUser(env.senderUid, "↩️", "Red Envelope refund", // v28r
+    if (durable) notifyUser(env.senderUid, "↩️", "Red Envelope refund", // v28s
       "Unclaimed 🪙 " + fmtCredits(refund) +
       " returned to your balance.", "red_envelope_refund",
       { amount: refund, fromName: me ? me.username : "envelope" }).catch(() => {});
@@ -18220,6 +18271,7 @@ async function withdrawHouseBankToOwner(amountRaw) {
 }
 async function withdrawHouseBankToOwnerInner(amountRaw) {
   if (!isFounder()) return toast("🚫 Owner only.");
+  const founderUid = myUid, founderName = me.username; // v28s
   const amount = Math.floor(Number(amountRaw) || 0);
   if (amount < 1) return toast("Enter coins to withdraw.");
   if (amount > 900000000)
@@ -18233,17 +18285,17 @@ async function withdrawHouseBankToOwnerInner(amountRaw) {
     Math.random().toString(36).slice(2, 8);
   const ok = await debitHouseBank(amount, key + "_bank", {
     type: "house_transfer_out", source: "house_transfer_out",
-    pot: amount, ts: now(), uid: myUid, username: me.username,
+    pot: amount, ts: now(), uid: founderUid, username: founderName,
     label: "🏦 House Bank withdraw to Owner" }, { noQueue: true });
   if (!ok) return toast("🏦 Withdraw failed — House Bank balance changed.");
-  const credited = await creditUserOnce(myUid, amount, 0, key + "_owner",
+  const credited = await creditUserOnce(founderUid, amount, 0, key + "_owner", // v28s never next account
     { type: "house_fee", label: "🏦 Withdraw from House Bank" });
   if (!credited) {
     // v28p ambiguous credit may still land; refunding House
     // too would mint coins. Leave for reconciliation.
     return toast("🏦 Withdraw is confirming — do not retry. Check Coin Business in a moment.", 6000);
   }
-  me.credits = (me.credits || 0) + amount; renderMe();
+  if (founderUid === myUid && me) { me.credits = (me.credits || 0) + amount; renderMe(); }
   toast("🏦 Withdrew 🪙 " + fmtCredits(amount) +
     " to Owner. House Bank 🪙 " + fmtCredits(houseBankBalance()));
   renderCoinBusiness();
@@ -19041,7 +19093,7 @@ function openCreateRoom() {
 }
 async function createRoom() {
   if (!ensureNotBanned() || createRoomBusy) return;
-  const actorUid = myUid, actorMe = { ...me }; // v28r
+  const actorUid = myUid, actorMe = { ...me }; // v28s
   const name = $("cr-name").value.trim();
   const desc = $("cr-desc").value.trim();
   if (name.length < 8 || name.length > 30)
@@ -19853,6 +19905,18 @@ async function maybeLanternCourt() {
     await loadCourtSeats().catch(() => {});
     if (seat.slot && seat.fresh && uid === myUid)
       toast("👑 Golden Seat " + seat.slot + " is yours today!", 5000);
+    // v28s: settle pending boxes from past weeks too (week
+    // rollover must not strand a House-short claim forever).
+    for (let w = 1; w <= 26; w++) { // v28t older pending
+      const oldWeek = courtWeekKey(serverNow() - w * 604800000);
+      const oldSnap = await db.ref("vipCourt/luckyBox/" + oldWeek + "/" + uid)
+        .once("value").catch(() => null);
+      if (uid !== myUid) return;
+      if (oldSnap && oldSnap.exists() &&
+          (oldSnap.val() || {}).status !== "paid")
+        await settleCourtLuckyBox({ ...(oldSnap.val() || {}), week: oldWeek }, uid, username)
+          .catch(() => {});
+    }
     const week = courtWeekKey(serverNow());
     const snap = await db.ref("vipCourt/luckyBox/" + week + "/" + uid)
       .once("value").catch(() => null);
@@ -23170,6 +23234,7 @@ async function openUserModal(uid, returnOverride) {
   } catch (e) { /* fall back to cached profile */ }
   if (token !== profileOpenToken || openerUid !== myUid) return;
   if (!u) return toast("User not found.");
+  if (!memberVisibleToMe({ uid, ...u })) return toast("User not found."); // v28t
   modalUser = { uid, ...u };
   const footprintRecorded = recordFootprint(uid, u); // v28p fresh profile block check
   modalUser.footprints = { ...(u.footprints || {}) };
@@ -23239,7 +23304,7 @@ function renderUserProfile() {
   applyBlockUI(false);
   // v24k: block state must not apply to a different profile
   // opened while this check was in flight.
-  const blockUid = u.uid, blockActor = myUid; // v28r
+  const blockUid = u.uid, blockActor = myUid; // v28s
   theyBlockedMe(u.uid, u).then(theyBlocked => {
     if (blockActor === myUid && modalUser && modalUser.uid === blockUid &&
         currentViewName === "user-profile")
@@ -23250,15 +23315,22 @@ function renderUserProfile() {
 
 async function sendFriendRequestTo(target) {
   if (!ensureNotBanned() || !target || target.uid === myUid) return false;
+  const actorUid = myUid, actor = { username: me.username, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified }; // v28s
   if (!(await ensureNotBlockedWith(target, "add"))) return false;
+  if (actorUid !== myUid) return false; // v28s switch during block check
   if (me.friends && me.friends[target.uid]) return false;
-  await db.ref("friendRequests/" + target.uid + "/" + myUid).set({
-    username: me.username, avatar: me.avatar, color: me.color, role: me.role || "",
-    emailVerified: !!me.emailVerified, ts: now()
+  const freshT = await db.ref("users/" + target.uid).once("value").catch(() => null); // v28t
+  if (actorUid !== myUid) return false;
+  if (freshT && freshT.exists() && !memberVisibleToMe({ uid: target.uid, ...freshT.val() })) { toast("User not found."); return false; }
+  const existingReq = await db.ref("friendRequests/" + target.uid + "/" + actorUid).once("value").catch(() => null); // v28t
+  if (actorUid !== myUid) return false;
+  if (existingReq && existingReq.exists()) { sentFriendRequests[target.uid] = true; toast("Request already sent ✓"); return true; }
+  await db.ref("friendRequests/" + target.uid + "/" + actorUid).set({
+    ...actor, ts: now()
   });
   sentFriendRequests[target.uid] = true;
   notifyUser(target.uid, "🤝", "Friend request",
-    me.username + " wants to be your friend", "friend_request");
+    actor.username + " wants to be your friend", "friend_request");
   toast("Friend request sent to " + target.username + " 🤝");
   return true;
 }
@@ -23369,7 +23441,7 @@ function renderFriends() {
     listen(db.ref("friendRequests/" + myUid), "value", (snap) => {
     const reqs = snap.exists() ? snap.val() : {};
     incomingFriendRequests = reqs;
-    const ids = Object.keys(reqs).filter(uid => !blockedByMe(uid));
+    const ids = Object.keys(reqs).filter(uid => !blockedByMe(uid) && !(allUsers[uid] && allUsers[uid].banned)); // v28t
     $("requests-list").innerHTML = ids.length ? ids.map(uid => `
       <div class="card-row">
         ${avatarHTML({ ...reqs[uid], uid })}
@@ -23451,10 +23523,14 @@ async function acceptRequestInner(fromUid) {
   const fromUser = allUsers[fromUid] || incomingFriendRequests[fromUid] || {};
   if (!(await ensureNotBlockedWith(
       { uid: fromUid, username: fromUser.username }, "add"))) return;
+  const reqSnap = await db.ref("friendRequests/" + actorUid + "/" + fromUid).once("value").catch(() => null); // v28t stale accept
+  if (actorUid !== myUid) return;
+  if (!reqSnap || !reqSnap.exists()) { delete incomingFriendRequests[fromUid]; toast("Friend request is no longer there."); return; }
+  if (me.friends && me.friends[fromUid]) return;
   const updates = {};
-  updates["users/" + myUid + "/friends/" + fromUid] = true;
-  updates["users/" + fromUid + "/friends/" + myUid] = true;
-  updates["friendRequests/" + myUid + "/" + fromUid] = null;
+  updates["users/" + actorUid + "/friends/" + fromUid] = true;
+  updates["users/" + fromUid + "/friends/" + actorUid] = true;
+  updates["friendRequests/" + actorUid + "/" + fromUid] = null;
   if (actorUid !== myUid) return;
   try { await db.ref().update(updates); }
   catch (e) { toast("Could not accept — try again 🤝"); return; }
@@ -23529,6 +23605,7 @@ async function openPM(uid) {
   }
   if (pmToken !== openPmToken || actorUid !== myUid || !me ||
       uid === myUid) return; // v28q
+  if (!memberVisibleToMe({ uid, ...u })) return toast("User not found."); // v28t
   if (!(await ensureNotBlockedWith(
       { uid, username: u.username, blockedUsers: u.blockedUsers },
       "message"))) return;
@@ -23642,6 +23719,7 @@ function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
         (origUid && vBlocked[origUid]) ||
         origBlocked[viewer.uid]) return false;
   }
+  if (!viewerTeam && post.uid !== viewer.uid && author && author.banned) return false; // v28t banned author hidden even pinned
   if (post.pinned) return true; // pinned: top of every feed
   if (viewer.role === "founder" || viewer.role === "staff")
     return true; // Owner/Staff see all (pin + moderation)
@@ -24157,8 +24235,8 @@ async function createPost() {
   }
   notifyMentions(text, { postId: postRef.key, kind: "post" }).catch(() => {});
   recordRewardActivity("post", 0, { uid: authorUid, text }); // v25j
-  addXP(10, null, authorUid); // v28r
-  if (authorUid !== myUid || !me) return; // v28r post saved, no false failure
+  addXP(10, null, authorUid); // v28s
+  if (authorUid !== myUid || !me) return; // v28s post saved, no false failure
   const audience = countOf(me.friends) + countOf(me.followers);
   toast(postAuthorPublic(me, { uid: myUid })
     ? "Posted! 📰 Everyone can see it"
@@ -24509,13 +24587,19 @@ async function checkDailyStreak() {
     // idempotent ledger credit, then bonus fields update.
     await db.ref("users/" + uid + "/streak").once("value")
       .catch(() => null);
-    let plan = null;
+    let plan = null, recoveryPlan = null; // v28t yesterday milestone
     const result = await db.ref("users/" + uid + "/streak")
       .transaction(cur => {
         plan = null;
         const prev = cur && typeof cur === "object" ? cur : {};
         const p = planStreak(prev, today,
           coinControl.pauseBonuses ? {} : streakBonuses());
+        recoveryPlan = null;
+        if (!coinControl.pauseBonuses && prev.lastDate && prev.lastDate < today && prev.lastBonusDate !== prev.lastDate) {
+          const cd = streakCycleDay(Math.max(0, Math.floor(Number(prev.count)||0)));
+          const b = streakBonuses()[cd] || 0;
+          if (b > 0) recoveryPlan = { bonus:b, cycleDay:cd, count:Number(prev.count)||0, claimKey:"streak_"+String(prev.lastDate).replace(/-/g,"")+"_"+cd, date:prev.lastDate };
+        }
         if (!p.changed) return cur;
         plan = p;
         return { ...prev, count: p.count, lastDate: today,
@@ -24540,6 +24624,10 @@ async function checkDailyStreak() {
         count: Number(me.streak.count) || 0,
         claimKey: "streak_" + today.replace(/-/g, "") +
           "_" + cycleDay };
+    }
+    if (recoveryPlan && recoveryPlan.claimKey !== (plan && plan.claimKey)) { // v28t
+      const rok = await creditUserOnce(uid, recoveryPlan.bonus, 0, recoveryPlan.claimKey, {type:"streak",label:"🔥 "+recoveryPlan.cycleDay+"-day streak bonus"}).catch(()=>false);
+      if (!rok) await queuePendingCoinCredit(uid,{id:recoveryPlan.claimKey,ledgerKey:recoveryPlan.claimKey,amount:recoveryPlan.bonus,history:{type:"streak",label:"🔥 "+recoveryPlan.cycleDay+"-day streak bonus"},ts:now()}).catch(()=>false);
     }
     let claim = null;
     if (plan && plan.bonus) {
@@ -24573,7 +24661,7 @@ async function checkDailyStreak() {
                 " coins for logging in " + plan.count +
                 " days in a row 🔥",
               ts, read: false, type: "streak", amount: plan.bonus,
-              fromUid: myUid, fromName: "HeyChum",
+              fromUid: uid, fromName: "HeyChum", // v28s
               fromAvatar: "🔥", fromColor: "#2a3460" };
           }).catch(() => null);
         await db.ref("users/" + uid + "/streak").update({
@@ -24587,17 +24675,19 @@ async function checkDailyStreak() {
           const fresh = await db.ref("users/" + uid + "/credits")
             .once("value").catch(() => null);
           const balanceAfter = fresh
-            ? Number(fresh.val()) || 0 : me.credits;
-          me.credits = balanceAfter;
+            ? Number(fresh.val()) || 0 : (uid === myUid && me ? me.credits : 0);
+          if (uid === myUid && me) me.credits = balanceAfter; // v28s
           claim = { cycleDay: plan.cycleDay, count: plan.count,
             amount: plan.bonus, balanceAfter };
         }
       }
     }
     if (!plan || !plan.bonus) streakCheckedDate = uid + "|" + today;
-    renderMe();
-    if (currentViewName === "profile") renderProfile();
-    if (claim) openStreakSheet(me, true, claim);
+    if (uid === myUid) { // v28s no A popup/balance on B
+      renderMe();
+      if (currentViewName === "profile") renderProfile();
+      if (claim) openStreakSheet(me, true, claim);
+    }
   } catch (e) { /* next open / visibility change retries */ }
   finally { streakCheckInFlight = false; }
 }
@@ -24650,33 +24740,38 @@ document.addEventListener("click", (e) => {
 });
 /* Follow system: users/{me}/following/{uid} + mirrored
    users/{uid}/followers/{me}, both timestamps. */
-async function toggleFollowUser(target) {
+async function toggleFollowUser(target, desired) { // v28t desired state
   if (!ensureNotBanned() || !target || target.uid === myUid) return false;
+  const actorUid = myUid, actorName = me.username; // v28s
   const isFollowing = !!(me.following && me.following[target.uid]);
-  if (!isFollowing &&
+  if (typeof desired === "boolean" && desired === isFollowing) return true; // v28t stale Follow back
+  const wantFollow = typeof desired === "boolean" ? desired : !isFollowing;
+  if (wantFollow &&
       !(await ensureNotBlockedWith(target, "follow"))) return false;
+  if (actorUid !== myUid) return false; // v28s
   try {
-    if (isFollowing) {
+    if (!wantFollow) { // v28t
       await db.ref().update({
-        ["users/" + myUid + "/following/" + target.uid]: null,
-        ["users/" + target.uid + "/followers/" + myUid]: null });
+        ["users/" + actorUid + "/following/" + target.uid]: null,
+        ["users/" + target.uid + "/followers/" + actorUid]: null });
       if (me.following) delete me.following[target.uid];
       if (target.followers) delete target.followers[myUid];
       toast("Unfollowed " + target.username);
     } else {
       await db.ref().update({
-        ["users/" + myUid + "/following/" + target.uid]: now(),
-        ["users/" + target.uid + "/followers/" + myUid]: now() });
+        ["users/" + actorUid + "/following/" + target.uid]: now(),
+        ["users/" + target.uid + "/followers/" + actorUid]: now() });
       me.following = me.following || {};
       me.following[target.uid] = now();
       target.followers = target.followers || {};
-      target.followers[myUid] = now();
+      target.followers[actorUid] = now();
       notifyUser(target.uid, "👥", "New follower",
-        me.username + " started following you", "follow");
+        actorName + " started following you", "follow");
       toast("Following " + target.username + " 👥");
     }
+    delete postAuthorCache[target.uid]; // v28t
     if (allUsers[target.uid]) allUsers[target.uid].followers = target.followers;
-    if (allUsers[myUid]) allUsers[myUid].following = me.following;
+    if (allUsers[actorUid] && actorUid === myUid) allUsers[actorUid].following = me.following;
     return true;
   } catch (e) {
     toast("Could not update follow. Try again.");
@@ -24748,7 +24843,7 @@ async function renderYouMayKnow() {
   // allUsers loads via Peoples/Friends listeners; on a direct
   // profile landing it may be empty — fetch once so mutual
   // friends still show.
-  const token = ++youMayKnowToken, actorUid = myUid; // v28r
+  const token = ++youMayKnowToken, actorUid = myUid; // v28s
   if (Object.keys(me.friends || {}).some(fid => !allUsers[fid])) {
     try {
       const snap = await db.ref("users").limitToLast(500).once("value");
@@ -24869,7 +24964,7 @@ document.addEventListener("click", (e) => {
    Games Played as grid per game — own HeyChum pink style.
    Recent list under the grid shows who/when. Logs recorded
    going forward: giftSentLog, giftLog (existing), gameLog. */
-let statDetailToken = 0; // v28r
+let statDetailToken = 0; // v28s
 async function openStatDetail(kind, uid) {
   uid = uid || myUid;
   const token = ++statDetailToken, actorUid = myUid;
@@ -25656,8 +25751,8 @@ function renderProfilePosts(prefix) {
       // v25j: profile composer posts count like feed posts.
       recordRewardActivity("post", 0,
         { uid: authorUid, text, hasMedia: hasPhoto });
-      addXP(10, null, authorUid); // v28r
-      if (authorUid === myUid && me) { // v28r
+      addXP(10, null, authorUid); // v28s
+      if (authorUid === myUid && me) { // v28s
         toast(postAuthorPublic(me, { uid: myUid })
           ? "Posted! 📰 Everyone can see it"
           : "Posted! 📰 Friends & followers can see it");
@@ -26131,16 +26226,19 @@ async function openCoinHistory(returnViewOverride) {
   $("history-list").innerHTML = `<p class="empty-note">Loading…</p>`;
   showView("coin-history");
   scrollViewTop();
+  const historyUid = myUid; // v28t
   try {
-    const snap = await db.ref("users/" + myUid + "/coinHistory")
+    const snap = await db.ref("users/" + historyUid + "/coinHistory")
       .orderByChild("ts").limitToLast(500).once("value");
     coinHistoryEntries = [];
     snap.forEach(child => {
       const v = child.val();
       if (v && typeof v === "object") coinHistoryEntries.push(v);
     });
+    if (historyUid !== myUid) return; // v28t
     coinHistoryEntries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   } catch (e) {
+    if (historyUid !== myUid) return; // v28t
     coinHistoryEntries = [];
     coinHistoryLoadError =
       "⚠️ Could not load coin history. Check your connection and try again." +
@@ -26354,7 +26452,7 @@ function storeFrameCardHTML(f) {
   }
   return `<div class="store-card frame-card">
       <div class="store-frame-stage">
-        ${f.seasonal ? `<span class="store-season-badge" title="${saleOpen ? "Sale to Dec 31" : "Season ended · back Nov 1"}">${saleOpen ? "🎄 Seasonal" : "🎄 Ended"}</span>` : ""} // v28r badge fits stage, never covers frame
+        ${f.seasonal ? `<span class="store-season-badge" title="${saleOpen ? "Sale to Dec 31" : "Season ended · back Nov 1"}">${saleOpen ? "🎄 Seasonal" : "🎄 Ended"}</span>` : ""} // v28s badge fits stage, never covers frame
         <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, previewFrameId: f.id }, "big")}</div>
       </div>
       <div class="store-card-name">${esc(f.name)}</div>
@@ -26693,7 +26791,7 @@ async function buyFrameInner(frameId, btn) {
   const buyerUid = myUid, buyerName = me ? me.username : ""; // v28p
   const claimPath = "users/" + buyerUid + "/ownedFrames/" + frameId;
   const claim = await claimStoreOwnership(claimPath, true);
-  if (claim.state === "owned") return toggleEquipFrame(frameId);
+  if (claim.state === "owned") return buyerUid === myUid ? toggleEquipFrame(frameId) : undefined; // v28t
   if (claim.state !== "claimed")
     return toast("🖼️ Purchase already in progress — try again in a minute.");
   if (!frameById(frameId) || !frameSaleOpen(frameById(frameId))) {
@@ -26740,6 +26838,7 @@ async function toggleEquipFrame(frameId) {
 }
 async function toggleEquipFrameInner(frameId) {
   if (!me) return;
+  const equipUid = myUid; // v28t
   const frame = frameById(frameId);
   const own = frameOwnership(frame, me);
   // v27q: a stale/expired equipped frame can always be taken off.
@@ -26751,8 +26850,9 @@ async function toggleEquipFrameInner(frameId) {
   const prevFrame = me.equippedFrame || "";
   const next = prevFrame === frameId ? "" : frameId;
   me.equippedFrame = next;
-  const frameOk = await db.ref("users/" + myUid + "/equippedFrame")
+  const frameOk = await db.ref("users/" + equipUid + "/equippedFrame")
     .set(next || null).then(() => true).catch(() => false);
+  if (equipUid !== myUid || !me) return; // v28t no rollback on next account
   if (!frameOk) {
     me.equippedFrame = prevFrame;
     renderStore(); renderMe(); refreshFrameViews();
@@ -26779,7 +26879,7 @@ async function buyBubbleInner(bubbleId, btn) {
   const buyerUid = myUid, buyerName = me ? me.username : ""; // v28p
   const claimPath = "users/" + buyerUid + "/ownedBubbles/" + bubbleId;
   const claim = await claimStoreOwnership(claimPath, false);
-  if (claim.state === "owned") return toggleEquipBubble(bubbleId);
+  if (claim.state === "owned") return buyerUid === myUid ? toggleEquipBubble(bubbleId) : undefined; // v28t
   if (claim.state !== "claimed")
     return toast("💬 Purchase already in progress — try again in a minute.");
   if (!bubbleById(bubbleId)) {
@@ -26818,14 +26918,16 @@ async function toggleEquipBubble(bubbleId) {
 }
 async function toggleEquipBubbleInner(bubbleId) {
   if (!me) return;
+  const equipUid = myUid; // v28t
   // Stale equipped bubble can always be taken off.
   if (!bubbleOwned(bubbleById(bubbleId), me) &&
       me.equippedBubble !== bubbleId) return;
   const prevBubble = me.equippedBubble || "";
   const next = prevBubble === bubbleId ? "" : bubbleId;
   me.equippedBubble = next;
-  const bubbleOk = await db.ref("users/" + myUid + "/equippedBubble")
+  const bubbleOk = await db.ref("users/" + equipUid + "/equippedBubble")
     .set(next || null).then(() => true).catch(() => false);
+  if (equipUid !== myUid || !me) return; // v28t
   if (!bubbleOk) {
     me.equippedBubble = prevBubble;
     renderStore(); renderMe();
@@ -27677,7 +27779,7 @@ async function playGameInner(game, animate, outcomeFn) {
       addXP(5, roomId);
     }
   } catch (e) {
-    if (soloUid === myUid) { // v28r
+    if (soloUid === myUid) { // v28s
       setGameBottomResult(game, "⚠️ Something went wrong — please try again.");
       gameError("Something went wrong with the game. Please try again.");
     }
@@ -30631,8 +30733,8 @@ async function claimLedgerKey(uid, ledgerKey, entry) {
     }
     state = cur.pending ? "pending" : "done";
     return cur;
-  });
-  return result.committed ? state : "pending";
+  }).catch(() => null); // v28s denied/offline = pending, never throw through payouts
+  return result && result.committed ? state : "pending";
 }
 async function finishLedgerKey(uid, ledgerKey) {
   const ref = db.ref("users/" + uid + "/botGameLedger/" + ledgerKey);
@@ -30734,7 +30836,7 @@ function normalizePendingCoinCredit(entry) {
   out.amount = Math.max(0, Math.floor(Number(out.amount) || 0));
   out.xp = Math.max(0, Math.min(500,
     Math.floor(Number(out.xp) || 0)));
-  if (!(Number(out.ts)>0)) out.ts = now(); // v28r rules require ts
+  if (!(Number(out.ts)>0)) out.ts = now(); // v28s rules require ts
   return out;
 }
 async function queuePendingCoinCredit(uid, entry) {
@@ -31925,15 +32027,17 @@ async function playCrownSolo() {
     return botError("A " + botGameTitle(botGame.type) +
       " game is already running in this room.");
   }
+  const crownRoomId = currentRoom.id, crownActor = myUid; // v28s
   await startBotGame("crown");
+  if (crownActor !== myUid) return;
   // startBotGame released its busy token; fill + start if the
   // fresh game is ours and still joining.
-  const snap = await botGameRef(currentRoom.id).once("value")
+  const snap = await botGameRef(crownRoomId).once("value")
     .catch(() => null);
   const game = snap && snap.exists() ? snap.val() : null;
   if (game && game.type === "crown" && game.phase === "joining" &&
-      game.hostUid === myUid)
-    await addCrownBots(true);
+      game.hostUid === myUid && currentRoom && currentRoom.id === crownRoomId)
+    await addCrownBots(true); // v28s never fill another room
 }
 async function startCrownNow() {
   if (botBusy || gameBusy) return;
@@ -32493,8 +32597,8 @@ function maybeCountRewardFinishedGame(game, roomId) {
   claimLedgerKey(fxUid, "gamefx_" + fxGameId,
       { amount: 0, xp: 0 })
     .then(async (claim) => {
-      if (claim !== "claimed") { delete rewardGameCountSeen[fxGameId]; return; }
-      if (!await awardCycleTask(fxUid, "gamesCount", 1)) { delete rewardGameCountSeen[fxGameId]; return; } // v28h retry
+      if (claim !== "claimed") { rewardGameCountSeen[fxGameId] = now(); return; } // v28s done/pending keeps stamp, no 1s write churn
+      if (!await awardCycleTask(fxUid, "gamesCount", 1)) { rewardGameCountSeen[fxGameId] = now() - 50000; return; } // v28s retry ~10s
       if (fxUid === myUid) recordGamePlayed(fxType);
       await payTrailCommission(bet, "placed a game bet",
         fxActor).catch(() => {});
@@ -35897,6 +36001,7 @@ function selectAdminUser(uid) {
   const picked = adminUsers[uid] ? { uid, ...adminUsers[uid] } : null;
   if (picked && !canEditTarget(picked))
     return adminError("Staff cannot edit the Owner or another Staff member.");
+  clearTwoTapConfirms(); // v28t armed action was for previous target
   adminSelectedUid = uid;
   adminError("");
   renderAdminUsers();
@@ -36048,16 +36153,17 @@ async function writeAdminLog(action, target, amount, detail) {
 // Role setter (Owner Panel / application approval only).
 // Founder role can never be granted or removed here.
 async function setUserRole(target, role, detailSuffix) {
-  const prevSnap = await db.ref("users/" + target.uid + "/role") // v28r resume must not reset cycle
+  const prevSnap = await db.ref("users/" + target.uid + "/role") // v28s resume must not reset cycle
     .once("value").catch(() => null);
-  const prevRole = prevSnap && prevSnap.exists() ? prevSnap.val() : "";
+  if (!prevSnap) throw new Error("role read failed"); // v28s never reset cycle on blind read
+  const prevRole = prevSnap.exists() ? prevSnap.val() : "";
   const result = await db.ref("users/" + target.uid + "/role")
     .transaction(cur => cur === "founder" ? cur : role);
   if (!result.committed || result.snapshot.val() === "founder")
     throw new Error("protected role");
   // Seller grant/promotion starts a fresh 30-day renewal cycle;
   // removal clears roleSince (coins + old cycle record kept).
-  if (isSellerRole(role) && prevRole !== role) { // v28r
+  if (isSellerRole(role) && prevRole !== role) { // v28s
     await db.ref("users/" + target.uid).update({
       roleSince: now(), cycle: freshCycle(now())
     }).catch(() => {});
@@ -36091,7 +36197,7 @@ async function setUserRole(target, role, detailSuffix) {
           .catch(() => {});
       }
     }
-  } else {
+  } else if (!(isSellerRole(role) && prevRole === role)) { // v28s same-role resume keeps cycle/upline
     await db.ref("users/" + target.uid).update({
       roleSince: null,
       uplineUid: null, uplineName: null, uplineRole: null
@@ -36121,6 +36227,7 @@ async function adminChangeCoins(direction) {
       target.username + "?" +
       (direction > 0 ? " New coins are created." : "")))
     return; // v28n add-coins mint needs confirm like remove
+  const adminActorUid = myUid; // v28s
   setAdminBusy(true);
   adminError("");
   let creationReserveRef = null;
@@ -36159,6 +36266,7 @@ async function adminChangeCoins(direction) {
           fmtCredits(check ? check.remaining : 0) + ".");
       }
     }
+    if (adminActorUid !== myUid) return adminError("Account changed — try again."); // v28s
     let txnBefore = Number(target.credits) || 0;
     const result = await db.ref("users/" + target.uid + "/credits")
       .transaction(cur => {
@@ -36465,7 +36573,7 @@ async function adminGrantVip() {
       chestOk = await queuePendingCoinCredit(target.uid,
         { id: chestKey, ledgerKey: chestKey, amount: tier.welcome,
           type: "vip_welcome", label: "🎁 Lantern Chest · Star " +
-            tier.label + " VIP", ts: now() }).catch(() => false); // v28r rules require ts
+            tier.label + " VIP", ts: now() }).catch(() => false); // v28s rules require ts
     if (adminUsers[target.uid]) adminUsers[target.uid].vip = vip;
     if (target.uid === myUid && me) { me.vip = vip; renderMe(); }
     await writeAdminLog("vip_grant", target, 0,
@@ -36480,7 +36588,7 @@ async function adminGrantVip() {
       "vip").catch(() => {});
     if ($("admin-vip-payment-confirmed")) $("admin-vip-payment-confirmed").checked = false;
     toast(chestOk ? "⭐ Star VIP granted to " + target.username
-      : "⭐ VIP granted, Lantern Chest could not be queued — contact Owner/Staff, do not re-grant"); // v28r honest
+      : "⭐ VIP granted, Lantern Chest could not be queued — contact Owner/Staff, do not re-grant"); // v28s honest
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("VIP grant failed. Please try again.");
@@ -38304,6 +38412,7 @@ async function openAdminRoomPanel() {
 }
 async function loadAdminPanelData() {
   if (!canUseAdminPanel() || adminPanelBusy) return;
+  const panelUid = myUid; // v28t
   setAdminPanelBusy(true);
   adminPanelError("");
   try {
@@ -38314,7 +38423,7 @@ async function loadAdminPanelData() {
       db.ref("adminLogs").orderByChild("ts").limitToLast(100)
         .once("value").catch(() => null)
     ]);
-    if (!canUseAdminPanel()) return;
+    if (panelUid !== myUid || !canUseAdminPanel()) return; // v28t
     adminPanelUsers = usersSnap.exists() ? usersSnap.val() : {};
     const users = Object.values(adminPanelUsers).filter(u => u && u.username);
     $("admin-panel-stat-rooms").textContent = allRoomIds().length;
@@ -38526,6 +38635,7 @@ async function openStaffPanel() {
 }
 async function loadStaffData() {
   if (!canUseStaffPanel() || staffBusy) return;
+  const panelUid = myUid; // v28t
   setStaffBusy(true);
   staffError("");
   try {
@@ -38534,6 +38644,7 @@ async function loadStaffData() {
       db.ref("adminLogs").orderByChild("ts").limitToLast(30).once("value"),
       loadOpenReports()
     ]);
+    if (panelUid !== myUid || !canUseStaffPanel()) return; // v28t
     staffUsers = usersSnap.exists() ? usersSnap.val() : {};
     const users = Object.values(staffUsers).filter(u => u && u.username);
     $("staff-stat-online").textContent = users.filter(u => u.online).length;
@@ -38970,9 +39081,11 @@ function renderRenewalPanel(profile, tags, trailPayouts, trailPending) {
 }
 async function loadMerchantData() {
   if (merchantBusy) return;
+  const panelUid = myUid, panelMe = me; // v28t
   setMerchantBusy(true);
   // Coins only: merge legacy stock before showing balances.
-  await mergeStockIntoCoins(myUid, me).catch(() => {});
+  await mergeStockIntoCoins(panelUid, panelMe).catch(() => {});
+  if (panelUid !== myUid) { setMerchantBusy(false); return; } // v28t
   merchantError("");
   try {
     if (isFounder() && !isSeller()) {
@@ -38984,6 +39097,7 @@ async function loadMerchantData() {
           .once("value"),
         loadRoleApplicationsMerged()
       ]);
+      if (panelUid !== myUid) return; // v28t
       const users = usersSnap.exists() ? usersSnap.val() : {};
       const merchants = Object.keys(users)
         .map(uid => ({ uid, ...users[uid] }))
@@ -39039,6 +39153,7 @@ async function loadMerchantData() {
         .orderByChild("type").equalTo("trail")
         .once("value").catch(() => null)
     ]);
+    if (panelUid !== myUid || !me) return; // v28t no A panel/me on B
     const allDownlineReqs = [];
     if (downSnap) downSnap.forEach(child => {
       allDownlineReqs.push({ id: child.key, ...child.val() });
@@ -39080,6 +39195,7 @@ async function loadMerchantData() {
     sales.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     // Repair any sale whose tag never landed (last 30 days).
     myTags = await backfillMyTags(sales, myTags).catch(() => myTags);
+    if (panelUid !== myUid || !me) return; // v28t
     const trailPayouts = [];
     if (trailSnap) trailSnap.forEach(child =>
       trailPayouts.push({ id: child.key, ...child.val() }));
@@ -39253,7 +39369,7 @@ async function merchantSell() {
     if (seller.uid !== myUid)
       return merchantError("Account changed — sale cancelled.");
     const sellerUid = seller.uid; sellerNameOuter = seller.username; const sellerName = sellerNameOuter;
-    const saleId = "merchant_sale_" + sellerUid + "_" + now() + "_" + // v28r id before reserve
+    const saleId = "merchant_sale_" + sellerUid + "_" + now() + "_" + // v28s id before reserve
       Math.random().toString(36).slice(2, 8);
     sellerReserve = await reserveSellerTransfer(amount, saleId);
     if (!sellerReserve.ok) return merchantError(sellerReserve.error);
@@ -41041,7 +41157,7 @@ async function mpinSubmitInner(flow) {
       if (!flowAlive()) { flowCancelled(); return; }
       if (flow.record && flow.record.hash) {
         await db.ref("mpinPrivate/" + flow.uid).set(record);
-      } else { // v28r first-MPIN race: create only if absent
+      } else { // v28s first-MPIN race: create only if absent
         const tx = await db.ref("mpinPrivate/" + flow.uid)
           .transaction(cur => cur && cur.hash ? undefined : record,
             null, false).catch(() => null);
@@ -41298,7 +41414,7 @@ async function submitTransferCoins() {
     if (mpinErr) { $("tc-mpin").value = ""; return tcError(mpinErr); }
     if (senderUid !== myUid)
       return tcError("Account changed — transfer cancelled.");
-    const transferId0 = "transfer_" + senderUid + "_" + now() + "_" + // v28r
+    const transferId0 = "transfer_" + senderUid + "_" + now() + "_" + // v28s
       Math.random().toString(36).slice(2, 8);
     sellerReserve = await reserveSellerTransfer(amount, transferId0);
     if (!sellerReserve.ok) return tcError(sellerReserve.error);
@@ -41312,7 +41428,7 @@ async function submitTransferCoins() {
       return tcError("Account changed — transfer cancelled.");
     }
     await mergeStockIntoCoins(senderUid, me).catch(() => {});
-    const transferId = transferId0; // v28r
+    const transferId = transferId0; // v28s
     const remarkText = remarks ? " — \"" + remarks + "\"" : "";
     transferIdForCatch = transferId; transferTargetUid = targetUid;
     const receiverHistory = { type: "transfer_in",
@@ -41510,7 +41626,7 @@ async function recoverSpinClaim() {
     "spin_" + recoverDay + "_" + spinUid0,
     { type: "spin", label: "🎡 Daily Spin prize" })
     .catch(() => false);
-  if (!ok) await queuePendingCoinCredit(spinUid0, { // v28r never lose recorded prize
+  if (!ok) await queuePendingCoinCredit(spinUid0, { // v28s never lose recorded prize
     id: "spin_" + recoverDay + "_" + spinUid0,
     ledgerKey: "spin_" + recoverDay + "_" + spinUid0,
     amount: prize0, xp: 10,

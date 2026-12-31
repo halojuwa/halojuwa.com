@@ -1,4 +1,4 @@
-/* HeyChum styles v28r */
+/* HeyChum styles v28t */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6338,7 +6338,7 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 @media(max-width:380px){.store-frame-stage .avatar.big{width:40px;height:40px}}
 @media(max-width:340px){.store-frame-stage .avatar.big{width:34px;height:34px}}
 
-/* v28r Store frame fit ALL (owner: store ko frame mileko
+/* v28s Store frame fit ALL (owner: store ko frame mileko
    xaina, eutai kura kati choti). Measured faults:
    1) Wearing-now card: 64px avatar = 128px frame extends
       32px, card padding 18px + overflow:hidden clipped
@@ -6387,3 +6387,6 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .store-wearing-card{flex-wrap:wrap}
 .store-wearing-text{flex:1 1 120px}
 .store-wearing-card .btn-soft{flex:none}
+
+/* v28t admin rows: avatar+frame together 38px, wing inside row */
+.admin-user-row .avatar.has-frame,.admin-room-row .avatar.has-frame{width:38px;height:38px;font-size:20px;margin:12px 16px 12px 12px}
