@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28o";
+const HC_VERSION = "v28p";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -4042,7 +4042,7 @@ const blockedByMe = (uid) => !!(uid && uid !== myUid && me &&
   me.blockedUsers && me.blockedUsers[uid]);
 const blockedMeCache = {}; // uid -> {blocked, at} (they blocked me)
 async function theyBlockedMe(uid, knownProfile) {
-  const actorUid = myUid; // v28o cache key must not follow account switch
+  const actorUid = myUid; // v28p cache key must not follow account switch
   if (!uid || uid === actorUid || !actorUid) return false;
   // v28i: never trust a stale profile either way; short cache only.
   const c = blockedMeCache[actorUid + ":" + uid];
@@ -4414,7 +4414,7 @@ function notifEntry(icon, title, body, type, extra) {
       entry.amount = Math.max(-1000000000000, Math.min(1000000000000, Math.floor(Number(extra.amount))));
     ["fromUid", "fromName", "fromAvatar", "fromColor", "fromRole",
      "roomId", "roomName", "orderId", "postId", "contestId",
-     "level", "action"].forEach(k => {
+     "level", "action", "messageId"].forEach(k => {
       if (extra[k] != null && extra[k] !== "")
         entry[k] = String(extra[k]).slice(0, 80);
     });
@@ -4443,7 +4443,7 @@ function normalizeNotifEntry(raw) {
     entry.amount = Math.max(-1000000000000,
       Math.min(1000000000000, Math.floor(Number(n.amount))));
   ["roomId", "roomName", "orderId", "postId", "contestId",
-   "level", "action"].forEach(k => {
+   "level", "action", "messageId"].forEach(k => { // v28p
     if (n[k] != null && n[k] !== "")
       entry[k] = String(n[k]).slice(0, 80);
   });
@@ -4704,16 +4704,22 @@ function setupFriendOnlineWatcher() {
       if (watcherUid !== myUid || !me ||
           !(me.friends || {})[uid] || blockedByMe(uid)) return;
       if (!online || was || !hcPrefs.friendOnline) return;
-      // v24l: appear-offline friends must not announce.
-      if ((allUsers[uid] || {}).presenceStatus === "offline") return;
       if (now() - (friendOnlineAt[uid] || 0) < 30 * 60000) return;
       friendOnlineAt[uid] = now();
-      const u = allUsers[uid] || {};
+      // v28p: allUsers cache may be empty/stale — fetch fresh
+      // presence+identity before announcing (appear-offline).
+      db.ref("users/" + uid).once("value").then(snap => {
+        if (watcherUid !== myUid || !me ||
+            !(me.friends || {})[uid] || blockedByMe(uid)) return;
+        const u = snap && snap.exists() ? snap.val() : null;
+        if (!u || u.online !== true ||
+            u.presenceStatus === "offline") return;
       notifySelf("🟢", "Friend online",
         (u.username || "A friend") + " is online now. Say hello!",
         "friend_online", uid, u.username || "", {
           fromAvatar: u.avatar || "😀",
           fromColor: u.color || "#2a3460", fromRole: u.role || "" });
+      }).catch(() => {});
     });
   });
 }
@@ -5916,6 +5922,10 @@ async function openNotification(id) {
     const room = n.roomId
       ? allRooms().find(r => r.id === n.roomId) : null;
     if (room) openRoom(room);
+    else if (n.roomId) { // v28p room gone/not loaded: never PM
+      showView("chatrooms");
+      toast("That room is not available now.");
+    }
     else if (n.fromUid) openPM(n.fromUid);
     else showView("chatrooms");
   } else if (type === "mention" || type === "room_invite") {
@@ -7158,7 +7168,7 @@ async function doActionPrimary() {
   link.busy = true;
   const btn = $("action-primary-btn");
   btn.disabled = true; btn.textContent = "Saving…";
-  $("action-secondary-btn").disabled = true; // v28o no back-out mid-save
+  $("action-secondary-btn").disabled = true; // v28p no back-out mid-save
   actionMsg("", "");
   try {
     await auth.confirmPasswordReset(link.code, pw);
@@ -7770,6 +7780,7 @@ function leaveApp() {
   // v28h shared device: no previous account DOM/cache/busy survives.
   ["feed-list","friends-list","requests-list","pm-threads","peoples-list",
    "room-messages","pm-messages","room-users-panel","room-reply-bar",
+   "friends-search-results","you-may-know", // v28p shared device
    "pm-reply-bar"] // v28i previous chat DOM gone too
     .forEach(id => { const el = $(id); if (el) el.innerHTML = ""; });
   ["room-title","pm-title","pm-sub","login-username","forgot-identifier"]
@@ -7781,7 +7792,7 @@ function leaveApp() {
   if (typeof feedLastSignature !== "undefined") feedLastSignature = "";
   if (typeof postAuthorCache !== "undefined") Object.keys(postAuthorCache).forEach(k => delete postAuthorCache[k]);
   Object.keys(blockedMeCache).forEach(k => delete blockedMeCache[k]);
-  // v28o shared device: queued reactions/cooldowns/pinned/social out
+  // v28p shared device: queued reactions/cooldowns/pinned/social out
   if (typeof postReactionQueues !== "undefined")
     Object.keys(postReactionQueues).forEach(k => delete postReactionQueues[k]);
   if (typeof bumpCooldowns !== "undefined")
@@ -8197,6 +8208,16 @@ function restoreFailedChatText(kind, key, text) {
 }
 function activateChatTab(key, opts) {
   const existingTab = findChatTab(key);
+  // v28p: VIP expiry closes Court access — tab bar must not
+  // bypass the openRoom VIP gate.
+  if (existingTab && existingTab.kind === "room" &&
+      existingTab.room && existingTab.room.kind === "vip" &&
+      me && !vipOf(me) &&
+      !["founder","staff","admin"].includes(me.role)) {
+    closeChatTab(key);
+    toast("👑 Lantern Court is VIP only — your VIP has ended.");
+    return false;
+  }
   if (existingTab && key === activeChatTabKey &&
       isChatTabVisible(existingTab) && !(opts && opts.force)) {
     renderChatTabs(true); return true; // v28i preserve media/scroll
@@ -14946,7 +14967,7 @@ async function sweepEndedContests(items, force) {
 async function announceContestLive(c) {
   if (!c || !c.id) return false;
   const ts=now(), pool=contestPrizePool(c);
-  const upcoming=Number(c.startsAt)>ts; // v28o scheduled != live
+  const upcoming=Number(c.startsAt)>ts; // v28p scheduled != live
   const body=upcoming
     ? "🗓️ “"+(c.title||"Contest")+"” starts soon in "+
       (c.roomName||c.roomId||"HeyChum")+" — prize pool 🪙 "+
@@ -16209,7 +16230,7 @@ async function buyLuckyTickets(drawId, qtyRaw) {
       const saved = snap && snap.exists()
         ? (snap.val().tickets || {}) : {};
       if (!snap) {
-        // v28o unknown outcome: refunding could create free
+        // v28p unknown outcome: refunding could create free
         // tickets. Keep money intent for recovery sweep.
         toast("🎟️ Checking your ticket buy — please wait, do not buy again.", 6000);
       } else if (!ticketIds.length || !ticketIds.every(id => saved[id])) {
@@ -16970,12 +16991,12 @@ async function refreshRedEnvelopeCard(envId) {
   const mine = env.grabs && env.grabs[myUid];
   const label = env.status === "empty" || claimed >= env.count
     ? "🧧 All grabbed (" + claimed + "/" + env.count + ")"
-    : env.status === "expired" ? "⏰ Expired · unclaimed refunded"
+    : (env.status === "expired" || env.status === "settled") ? "⏰ Expired · unclaimed refunded"
     : mine ? "✓ You grabbed 🪙 " + fmtCredits(mine.amount)
     : env.senderUid === myUid
       ? "🧧 Your envelope · " + claimed + "/" + env.count + " grabbed"
       : "👆 Tap to grab · " + claimed + "/" + env.count + " grabbed";
-  document.querySelectorAll(`[data-red-status="${CSS.escape(String(envId))}"]`) // v28o
+  document.querySelectorAll(`[data-red-status="${CSS.escape(String(envId))}"]`) // v28p
     .forEach(el => { el.textContent = label; });
 }
 async function grabRedEnvelope(envId) {
@@ -17114,15 +17135,24 @@ async function settleExpiredRedEnvelope(envId) {
     const env0 = { id: envId, ...existingSnap.val() };
     const refund0 = Number(env0.refundedCoins) ||
       redEnvelopeUnclaimed(env0);
-    if (refund0 > 0 && !(await creditUserOnce(env0.senderUid,
+    let durable0 = refund0 <= 0;
+    if (refund0 > 0) {
+      durable0 = await creditUserOnce(env0.senderUid,
         refund0, 0, "red_refund_" + envId,
         { type: "red_envelope_refund",
-          label: "↩️ Red Envelope unclaimed refund" })))
-      await queuePendingCoinCredit(env0.senderUid, {
+          label: "↩️ Red Envelope unclaimed refund" });
+      if (!durable0) durable0 = await queuePendingCoinCredit(
+        env0.senderUid, {
         id: "red_refund_" + envId,
         ledgerKey: "red_refund_" + envId, amount: refund0,
         history: { type: "red_envelope_refund",
           label: "↩️ Red Envelope unclaimed refund" }, ts: now() });
+    }
+    // v28p: terminal status so sweep window never starves.
+    if (durable0) await db.ref("redEnvelopes/" + envId)
+      .transaction(cur => cur && cur.status === "expired"
+        ? { ...cur, status: "settled", settledAt: now() } : cur)
+      .catch(() => null);
     return true;
   }
   const tx = await luckyTransaction(
@@ -17135,12 +17165,14 @@ async function settleExpiredRedEnvelope(envId) {
   if (!tx.committed || !tx.snapshot.exists()) return false;
   const env = { id: envId, ...tx.snapshot.val() };
   const refund = redEnvelopeUnclaimed(env);
+  let durable = refund <= 0; // v28p
   if (refund > 0) {
-    if (!(await creditUserOnce(env.senderUid, refund, 0,
+    durable = await creditUserOnce(env.senderUid, refund, 0,
         "red_refund_" + envId,
         { type: "red_envelope_refund",
-          label: "↩️ Red Envelope unclaimed refund" })))
-      await queuePendingCoinCredit(env.senderUid, {
+          label: "↩️ Red Envelope unclaimed refund" });
+    if (!durable) durable = await queuePendingCoinCredit(
+      env.senderUid, {
         id: "red_refund_" + envId,
         ledgerKey: "red_refund_" + envId, amount: refund,
         history: { type: "red_envelope_refund",
@@ -17156,6 +17188,10 @@ async function settleExpiredRedEnvelope(envId) {
       renderMe();
     }
   }
+  if (durable) await db.ref("redEnvelopes/" + envId) // v28p terminal
+    .transaction(cur => cur && cur.status === "expired"
+      ? { ...cur, status: "settled", settledAt: now() } : cur)
+    .catch(() => null);
   refreshRedEnvelopeCard(envId);
   return true;
 }
@@ -17168,7 +17204,7 @@ async function sweepExpiredRedEnvelopes() {
   redEnvelopeSweepBusy = true;
   try {
     const snap = await db.ref("redEnvelopes")
-      .orderByChild("expiresAt").endAt(now()).limitToFirst(50) // v28o oldest first, no starvation
+      .orderByChild("expiresAt").endAt(now()).limitToFirst(50) // v28p oldest first, no starvation
       .once("value").catch(() => null);
     if (!snap || !snap.exists()) return;
     const jobs = [];
@@ -18159,7 +18195,7 @@ async function withdrawHouseBankToOwnerInner(amountRaw) {
   const credited = await creditUserOnce(myUid, amount, 0, key + "_owner",
     { type: "house_fee", label: "🏦 Withdraw from House Bank" });
   if (!credited) {
-    // v28o ambiguous credit may still land; refunding House
+    // v28p ambiguous credit may still land; refunding House
     // too would mint coins. Leave for reconciliation.
     return toast("🏦 Withdraw is confirming — do not retry. Check Coin Business in a moment.", 6000);
   }
@@ -18190,14 +18226,16 @@ async function rechargeHouseBankInner(amountRaw) {
     pot: amount, created: true, ts: now(), uid: myUid,
     username: me.username,
     label: "🏦 House Bank recharge (new coins created)" });
-  await db.ref("adminLogs").push({
+  const queuedR = !ok && await houseBankQueueHas(key, amount);
+  // v28p: audit log only what actually happened.
+  if (ok || queuedR) await db.ref("adminLogs").push({
     action: "house_bank_recharge", adminUid: myUid,
     adminName: me ? me.username : "", targetUid: "",
     targetName: "House Bank", amount,
-    detail: "House Bank recharge +" + amount +
-      " new coins created (unlimited, Owner only)",
+    detail: (ok ? "House Bank recharge +" + amount +
+      " new coins created (unlimited, Owner only)"
+      : "House Bank recharge +" + amount + " QUEUED (pending)"),
     ts: now() }).catch(() => {});
-  const queuedR = !ok && await houseBankQueueHas(key, amount);
   toast(ok ? "🏦 House Bank recharged +🪙 " + fmtCredits(amount) +
     ". Balance 🪙 " + fmtCredits(houseBankBalance())
     : queuedR ? "🏦 Recharge queued — will complete on retry."
@@ -18381,7 +18419,7 @@ function openReferral() {
   loadReferralStats();
 }
 async function loadReferralStats() {
-  const actorUid = myUid; // v28o
+  const actorUid = myUid; // v28p
   const listEl = $("referral-list");
   listEl.innerHTML = `<p class="empty-note">Loading…</p>`;
   try {
@@ -19571,7 +19609,7 @@ async function claimGoldenSeat(uid, username, tier) {
   const base = "vipCourt/goldenSeats/" + date + "/";
   const snap = await db.ref(base.slice(0, -1)).once("value")
     .catch(() => null);
-  if (!snap) return { slot: 0, fresh: false }; // v28o failed read != seats open (two-seat bug)
+  if (!snap) return { slot: 0, fresh: false }; // v28p failed read != seats open (two-seat bug)
   const seats = snap.val() || {};
   for (const slot of ["1", "2", "3"])
     if (seats[slot] && seats[slot].uid === uid)
@@ -19737,7 +19775,7 @@ async function openCourtLuckyBox() {
     }
     claim = await settleCourtLuckyBox(claim, uid, username);
     courtLuckyClaim = claim;
-    if (uid === myUid && currentRoom && currentRoom.id === VIP_COURT_ROOM.id) { // v28o no modal over other room
+    if (uid === myUid && currentRoom && currentRoom.id === VIP_COURT_ROOM.id) { // v28p no modal over other room
       showCourtLuckyModal(claim);
       if (claim.status === "paid") {
         const g = giftById(claim.giftId) ||
@@ -19780,7 +19818,7 @@ async function maybeLanternCourt() {
     if (claim.status !== "paid") {
       claim = await settleCourtLuckyBox(claim, uid, username);
       courtLuckyClaim = claim;
-      if (uid === myUid && currentRoom && currentRoom.id === VIP_COURT_ROOM.id) showCourtLuckyModal(claim); // v28o recheck room after await
+      if (uid === myUid && currentRoom && currentRoom.id === VIP_COURT_ROOM.id) showCourtLuckyModal(claim); // v28p recheck room after await
     }
   } catch (e) { /* Court extras never block the room */ }
   finally { courtBusy = false; }
@@ -20046,6 +20084,10 @@ function chatReplySnapshot(m, key) {
 function chatReplyQuoteHTML(m) {
   const r = m && m.replyTo;
   if (!r || typeof r !== "object" || !r.username || !r.text) return "";
+  // v28p: quote must not re-show a blocked user's text.
+  if (r.uid && typeof blockedByMe === "function" &&
+      blockedByMe(r.uid) && !(me && ["founder","staff"].includes(me.role)))
+    return `<div class="msg-quote"><b>🚫 Reply to a blocked user hidden</b></div>`;
   return `<button type="button" class="msg-quote" data-reply-jump="${esc(r.key || "")}" aria-label="Jump to replied message"><b>↩ ${esc(r.username)}</b><span>${esc(String(r.text).slice(0, 140))}</span></button>`;
 }
 function chatReactionCounts(m) {
@@ -21565,7 +21607,7 @@ async function sendChatMedia() {
   const sendBtn = chatMediaSheet(p.kind) &&
     chatMediaSheet(p.kind).querySelector(".chat-media-send");
   const cancelBtn = chatMediaSheet(p.kind) &&
-    chatMediaSheet(p.kind).querySelector(".chat-media-cancel"); // v28o hoisted so fail() can restore it
+    chatMediaSheet(p.kind).querySelector(".chat-media-cancel"); // v28p hoisted so fail() can restore it
   if (sendBtn) {
     sendBtn.disabled = true; sendBtn.textContent = "Sending…";
     if (cancelBtn) { cancelBtn.disabled = true;
@@ -21575,7 +21617,7 @@ async function sendChatMedia() {
     chatMediaBusy = false; // v28n: cancel cleared pending; busy must still clear or media deadlocks till reload
     if (chatMediaPending === p) {
       if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send ➤"; }
-      if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.textContent = "Cancel"; } // v28o
+      if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.textContent = "Cancel"; } // v28p
     }
     if (msg) toast(msg);
   };
@@ -22620,6 +22662,14 @@ async function executeGiftCommandInner(plan) {
     // Atomic-ish: one idempotent debit of the FULL total first.
     // Insufficient balance = no debit, no partial shower.
     if (giftActorUid !== myUid) { toast("Account changed — gift not sent."); return false; }
+    // v28p: expiry rechecked right before debit (slow checks
+    // must not let an expired confirm spend coins).
+    if (plan.confirmExpiresAt && now() > plan.confirmExpiresAt) {
+      pendingGiftCommand = null;
+      $("gift-modal").classList.add("hidden");
+      toast("🎁 Gift confirm expired — type /gift again.");
+      return false;
+    }
     // v25u intent BEFORE debit (recipients + reward recorded,
     // so a crash before the reward queue still pays everyone).
     if (!await writeMoneyIntent(giftActorUid, {
@@ -23058,7 +23108,7 @@ async function openUserModal(uid, returnOverride) {
   if (token !== profileOpenToken || openerUid !== myUid) return;
   if (!u) return toast("User not found.");
   modalUser = { uid, ...u };
-  const footprintRecorded = recordFootprint(uid, u); // v28o fresh profile block check
+  const footprintRecorded = recordFootprint(uid, u); // v28p fresh profile block check
   modalUser.footprints = { ...(u.footprints || {}) };
   if (footprintRecorded)
     modalUser.footprints[myUid] = { username: me.username, ts: now() };
@@ -23514,8 +23564,14 @@ function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
     const vBlocked = viewer.blockedUsers || {};
     const aBlocked = (author && author.blockedUsers) || {};
     const origUid = post.sharedFrom && post.sharedFrom.uid;
+    // v28p: sharing must not launder a blocked original author:
+    // orig author blocking viewer hides the share too.
+    const origAuthor0 = origUid && authorsByUid
+      ? authorsByUid[origUid] : null;
+    const origBlocked = (origAuthor0 && origAuthor0.blockedUsers) || {};
     if (vBlocked[post.uid] || aBlocked[viewer.uid] ||
-        (origUid && vBlocked[origUid])) return false;
+        (origUid && vBlocked[origUid]) ||
+        origBlocked[viewer.uid]) return false;
   }
   if (post.pinned) return true; // pinned: top of every feed
   if (viewer.role === "founder" || viewer.role === "staff")
@@ -23535,7 +23591,7 @@ function postVisibleTo(post, author, viewer, atTs, authorsByUid) {
   // author's audience, so sharing never widens a private post.
   // Original pinned / VIP / team posts are public to everyone.
   const orig = post.sharedFrom;
-  if (orig && orig.uid && orig.uid !== post.uid) { // v28o unpin must narrow shares too
+  if (orig && orig.uid && orig.uid !== post.uid) { // v28p unpin must narrow shares too
     const origAuthor = authorsByUid ? authorsByUid[orig.uid] : null;
     if (!audienceOf(orig.uid, origAuthor, orig)) return false;
   }
@@ -23776,7 +23832,7 @@ function bindPostActions(container, onChange) {
 }
 const postReactionQueues = {}; // v28i last tap wins, one notify
 async function setPostReaction(postId, key) {
-  const actorUid = myUid, actorName = me && me.username; // v28o
+  const actorUid = myUid, actorName = me && me.username; // v28p
   const prev = postReactionQueues[postId] || Promise.resolve();
   const run = prev.catch(() => {}).then(() =>
     setPostReactionInner(postId, key, actorUid, actorName));
@@ -23788,7 +23844,7 @@ async function setPostReaction(postId, key) {
 async function setPostReactionInner(postId, key, actorUid, actorName) {
   // key null = tap Like (toggle 👍 / remove any reaction);
   // a key = pick that reaction (same key again removes it).
-  if (!actorUid || actorUid !== myUid || !ensureNotBanned()) return; // v28o queued tap never runs as next account
+  if (!actorUid || actorUid !== myUid || !ensureNotBanned()) return; // v28p queued tap never runs as next account
   if (!(await ensurePostVisible(postId))) return;
   if (actorUid !== myUid) return;
   try {
@@ -23807,7 +23863,7 @@ async function setPostReactionInner(postId, key, actorUid, actorName) {
       const info = reactionInfo(next);
       notifyUser(post.uid, info[1], "New reaction",
         actorName + " reacted " + info[1] + " " + info[2] +
-        " to your post", "reaction", { postId });
+        " to your post", "reaction", { postId, fromUid: authorUid, fromName: authorName, fromAvatar: authorAvatar, fromColor: authorColor, fromRole: authorRole });
     }
   } catch (e) { toast("Could not react. Try again."); }
 }
@@ -23889,7 +23945,7 @@ async function sharePostToFeedInner(postId, caption) {
       equippedFrame: orig.equippedFrame || "",
       vipTier: orig.vipTier || "", vipExpiresAt: orig.vipExpiresAt || 0,
       text: orig.text || "", photo: orig.photo || "",
-      ts: orig.ts || 0 }; // v28o no pinned snapshot
+      ts: orig.ts || 0 }; // v28p no pinned snapshot
     if (authorUid !== myUid || !me) return; // v28n account switch
     await db.ref("posts").push({
       uid: myUid, username: me.username, avatar: me.avatar,
@@ -24155,6 +24211,13 @@ async function openComments(postId) {
 async function sendComment() {
   if (!ensureNotBanned()) return;
   const authorUid = myUid; // v25i Rewards actor capture
+  // v28p: authorName was undefined here — every comment threw
+  // ReferenceError before the write. Capture sender snapshot.
+  const authorName = me ? me.username : "";
+  const authorAvatar = me ? me.avatar : "😀";
+  const authorColor = me ? me.color : "";
+  const authorRole = me ? (me.role || "") : "";
+  const authorVerified = !!(me && me.emailVerified);
   const input = $("comment-input");
   const text = input.value.trim();
   const postId = commentsPostId;
@@ -24163,15 +24226,15 @@ async function sendComment() {
   delete commentDrafts[postId];
   if (!(await ensurePostVisible(postId))) {
     if (commentsPostId === postId && !input.value) input.value = text;
-    else commentDrafts[postId] = text; // v28o never drop into another post box
+    else commentDrafts[postId] = text; // v28p never drop into another post box
     return;
   }
   if (authorUid !== myUid || commentsPostId !== postId) {
-    commentDrafts[postId] = text; return; // v28o wrong post/account
+    commentDrafts[postId] = text; return; // v28p wrong post/account
   }
   try {
     await db.ref("posts/" + postId + "/comments").push({
-      uid: authorUid, username: authorName, avatar: me.avatar, color: me.color, role: me.role || "", emailVerified: !!me.emailVerified, text, ts: now()
+      uid: authorUid, username: authorName, avatar: authorAvatar, color: authorColor, role: authorRole, emailVerified: authorVerified, text, ts: now()
     });
   } catch (e) {
     if (commentsPostId === postId && !input.value) input.value = text;
@@ -24188,7 +24251,7 @@ async function sendComment() {
         { postId });
   }).catch(() => {});
   recordRewardActivity("comment", 0, { uid: authorUid, text }); // v25j
-  addXP(3, null, authorUid); // v28o
+  addXP(3, null, authorUid); // v28p
 }
 
 /* ---------------- Profiles (own / user / owner) ----------------
@@ -25022,7 +25085,7 @@ function legacyGameLogCount(u, key, wonOnly) {
 function gamePlayedOf(u, key) {
   if (!key || key === "all")
     return Math.max(gamesPlayedTotalOf(u),
-      legacyGameLogCount(u, "all", false), // v28o all >= per-game
+      legacyGameLogCount(u, "all", false), // v28p all >= per-game
       GAME_STAT_KEYS.reduce((s, k) =>
         s + (Number(u.gameStats && u.gameStats[k] &&
           u.gameStats[k].played) || 0), 0));
@@ -26384,16 +26447,19 @@ function refreshFrameViews() {
     if (currentViewName === "menu") renderMenuUser();
   } catch (e) { /* view re-renders on next open anyway */ }
 }
-async function applyStoreToHouseBank(price, label, fixedKey) {
+async function applyStoreToHouseBank(price, label, fixedKey, buyer) { // v28p buyer identity captured by caller
   const split = coinControlStoreSplit(price, coinControl);
   if (split.houseBank <= 0) return split;
   try {
     // 100% of store/VIP spend -> House Bank wallet (no burn).
-    const key = fixedKey || ("store_income_" + myUid + "_" + now() + "_" +
+    const buyerUid = (buyer && buyer.uid) || myUid;
+    const buyerName = (buyer && buyer.username) ||
+      (me ? me.username : "");
+    const key = fixedKey || ("store_income_" + buyerUid + "_" + now() + "_" +
       Math.random().toString(36).slice(2, 8));
     const houseEntry = {
       type: "store_income", source: "store_income", pot: price,
-      ts: now(), uid: myUid, username: me ? me.username : "",
+      ts: now(), uid: buyerUid, username: buyerName,
       label: "🏪 Store income to House Bank: " + label };
     // v25z: queue FIRST (durable), then move. Crash between
     // grant and move no longer burns House income; queue
@@ -26547,7 +26613,7 @@ async function buyFrameInner(frameId, btn) {
   if (!storeBuyConfirm(btn, frame.name, framePrice,
       frame.seasonal ? "wear " + (frame.days || 30) + " days" : "forever"))
     return;
-  const buyerUid = myUid;
+  const buyerUid = myUid, buyerName = me ? me.username : ""; // v28p
   const claimPath = "users/" + buyerUid + "/ownedFrames/" + frameId;
   const claim = await claimStoreOwnership(claimPath, true);
   if (claim.state === "owned") return toggleEquipFrame(frameId);
@@ -26571,7 +26637,7 @@ async function buyFrameInner(frameId, btn) {
   // v25g: finalize to the captured buyer, never to whoever is
   // signed in now after an account switch mid-purchase.
   await applyStoreToHouseBank(framePrice, "Frame: " + frame.name,
-    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle); // v28h queue before finalize
+    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle, { uid: buyerUid, username: buyerName }); // v28h queue before finalize
   const ownOk = await db.ref("users/" + buyerUid).update({
     ["ownedFrames/" + frameId]: record, equippedFrame: frameId
   }).then(() => true).catch((e) => {
@@ -26580,7 +26646,7 @@ async function buyFrameInner(frameId, btn) {
   if (!ownOk)
     return toast("🖼️ Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
   await applyStoreToHouseBank(framePrice, "Frame: " + frame.name,
-    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle); // v28h same key as debit cycle
+    "store_income_frame_" + buyerUid + "_" + frameId + "_" + cycle, { uid: buyerUid, username: buyerName }); // v28h same key as debit cycle
   if (buyerUid !== myUid || !me) return; // paid buyer owns it; no UI leak
   me.ownedFrames = { ...(me.ownedFrames || {}), [frameId]: record };
   me.equippedFrame = frameId;
@@ -26633,7 +26699,7 @@ async function buyBubbleInner(bubbleId, btn) {
     return storeNotEnough(bubble.name, bubblePrice);
   if (!storeBuyConfirm(btn, bubble.name, bubblePrice,
       "forever · join + leave only")) return;
-  const buyerUid = myUid;
+  const buyerUid = myUid, buyerName = me ? me.username : ""; // v28p
   const claimPath = "users/" + buyerUid + "/ownedBubbles/" + bubbleId;
   const claim = await claimStoreOwnership(claimPath, false);
   if (claim.state === "owned") return toggleEquipBubble(bubbleId);
@@ -26651,7 +26717,7 @@ async function buyBubbleInner(bubbleId, btn) {
   }
   // v25g: finalize to the captured buyer (see frame above).
   await applyStoreToHouseBank(bubblePrice, "Bubble: " + bubble.name,
-    "store_income_bubble_" + buyerUid + "_" + bubbleId); // v28h
+    "store_income_bubble_" + buyerUid + "_" + bubbleId, { uid: buyerUid, username: buyerName }); // v28h
   const ownOk = await db.ref("users/" + buyerUid).update({
     ["ownedBubbles/" + bubbleId]: true, equippedBubble: bubbleId
   }).then(() => true).catch((e) => {
@@ -26660,7 +26726,7 @@ async function buyBubbleInner(bubbleId, btn) {
   if (!ownOk)
     return toast("💬 Coins paid — wait 2 minutes, then tap Buy again to finish equipping.");
   await applyStoreToHouseBank(bubblePrice, "Bubble: " + bubble.name,
-    "store_income_bubble_" + buyerUid + "_" + bubbleId);
+    "store_income_bubble_" + buyerUid + "_" + bubbleId, { uid: buyerUid, username: buyerName });
   if (buyerUid !== myUid || !me) return; // paid buyer owns it; no UI leak
   me.ownedBubbles = { ...(me.ownedBubbles || {}), [bubbleId]: true };
   me.equippedBubble = bubbleId;
@@ -26705,7 +26771,7 @@ async function buyEmojiPackInner(packId, btn) {
   if ((me.credits || 0) < packPrice)
     return storeNotEnough(pack.name, packPrice);
   if (!storeBuyConfirm(btn, pack.name, packPrice, "forever")) return;
-  const buyerUid = myUid;
+  const buyerUid = myUid, buyerName = me ? me.username : ""; // v28p
   const claimPath = "users/" + buyerUid + "/ownedEmojiPacks/" + packId;
   const claim = await claimStoreOwnership(claimPath, false);
   if (claim.state === "owned")
@@ -26723,7 +26789,7 @@ async function buyEmojiPackInner(packId, btn) {
     return storeNotEnough(pack.name, packPrice);
   }
   await applyStoreToHouseBank(packPrice, "Emoji pack: " + pack.name,
-    "store_income_pack_" + buyerUid + "_" + packId); // v28h
+    "store_income_pack_" + buyerUid + "_" + packId, { uid: buyerUid, username: buyerName }); // v28h
   const ownOk = await db.ref(claimPath)
     .set(true).then(() => true).catch((e) => {
       hcLogWriteFailure("store-ownership", "users/" + myUid, e); return false;
@@ -26731,7 +26797,7 @@ async function buyEmojiPackInner(packId, btn) {
   if (!ownOk)
     return toast("😀 Coins paid — wait 2 minutes, then tap Buy again to finish unlocking.");
   await applyStoreToHouseBank(packPrice, "Emoji pack: " + pack.name,
-    "store_income_pack_" + buyerUid + "_" + packId);
+    "store_income_pack_" + buyerUid + "_" + packId, { uid: buyerUid, username: buyerName });
   if (buyerUid !== myUid || !me) return;
   me.ownedEmojiPacks = { ...(me.ownedEmojiPacks || {}), [packId]: true };
   rebuildEmojiBars();
@@ -27356,6 +27422,15 @@ async function recoverPendingSolo() {
       toast("🎮 Interrupted solo game — bet 🪙 " +
         fmtCredits(p.bet) + " refunded.", 5000);
     }
+  }
+  // v28p: payout claim pending without creditApplied must be
+  // credited (same ledger key), never deleted as if paid.
+  if (payoutRow && payoutRow.pending && !payoutRow.creditApplied &&
+      Number(payoutRow.amount) > 0) {
+    const okP = await creditUserOnce(uid, Number(payoutRow.amount), 0,
+      p.id + "_payout", { type: "game_solo",
+        label: (p.label || "🎮 Game") + " winnings" });
+    if (!okP) continue; // keep pendingSolo for retry
   }
   if (debitSnap.exists() && (p.outcomeKnown || payoutRow)) {
     const settled = await settleSoloHouseBank(p.game || "solo",
@@ -31135,6 +31210,20 @@ function botPendingPayoutFor(state, check) {
     // bet landed; exact betId only when checking one bet.
     (!check.betId || pay.betId === check.betId)) || null;
 }
+/* v28p: a RESOLVED transaction with committed=false is
+   definitive proof this attempt did not land (another game/
+   player won the race). Refund directly — re-reading state
+   sees the winner's game and wrongly returns "unknown",
+   losing the loser's bet forever. */
+async function refundBotBetDefinitive(uid, amount, refundKey, label) {
+  const ok = await creditUserOnce(uid, amount, 0, refundKey,
+    { type: "refund", label }).catch(() => false);
+  if (ok) return "refunded";
+  const queued = await queuePendingCoinCredit(uid, {
+    id: refundKey, ledgerKey: refundKey, amount,
+    history: { type: "refund", label }, ts: now() }).catch(() => false);
+  return queued ? "refunded" : "failed";
+}
 async function refundBotBetIfAbsent(roomId, check, amount,
     refundKey, label) {
   // v24q: capture the bettor uid up front; a later account
@@ -31213,9 +31302,9 @@ async function startBotGame(uiType, betOverride) {
     if (committed) clearMoneyIntent(bettorUid, gameId); // v25u
     if (!committed) {
       const refundState = debited
-        ? await refundBotBetIfAbsent(roomId,
-            { gameId, uid: bettorUid }, bet, "refund_" + gameId,
-            "↩️ Refund: " + botGameTitle(type) + " bet")
+        ? await refundBotBetDefinitive(bettorUid, bet,
+            "refund_" + gameId,
+            "↩️ Refund: " + botGameTitle(type) + " bet") // v28p
         : "";
       if (bettorUid !== myUid) return; // switched: no UI for new account
       if (refundState === "present")
@@ -31323,10 +31412,9 @@ async function joinBotGame(expectedBet) {
     if (committed) clearMoneyIntent(bettorUid, attemptId); // v25u
     if (!committed) {
       const refundState = debited
-        ? await refundBotBetIfAbsent(roomId,
-            { gameId: joinGameId, uid: bettorUid }, bet,
+        ? await refundBotBetDefinitive(bettorUid, bet,
             "refund_" + attemptId,
-            "↩️ Refund: " + botGameTitle(game.type) + " bet")
+            "↩️ Refund: " + botGameTitle(game.type) + " bet") // v28p
         : "";
       if (bettorUid !== myUid) return;
       if (refundState === "present")
@@ -31615,6 +31703,7 @@ async function addCrownBots(startNow) {
   if (!busyToken) return false;
   botError(""); renderBotGames();
   let fundKey = "", fundAmount = 0, funded = false, added = false, gameId = "";
+  let count = 0, needed = 0, beforeHouseBots = 0, beforePot = 0; // v28p catch scope
   const refundHouse = async () => {
     if (!funded || added) return;
     const ok = await moveHouseBank(fundAmount,
@@ -31636,10 +31725,10 @@ async function addCrownBots(startNow) {
         (before.phaseEndsAt && now() >= before.phaseEndsAt) ||
         before.hostUid !== actorUid)
       { botError("Crown Bots can be filled by the host while joining is open."); return false; }
-    const count = Object.keys(before.players || {}).length;
-    const beforeHouseBots = Number(before.houseBotCount) || 0;
-    const beforePot = Number(before.pot) || 0; // v28i exact fill check
-    const needed = crownBotsNeeded(count);
+    count = Object.keys(before.players || {}).length;
+    beforeHouseBots = Number(before.houseBotCount) || 0;
+    beforePot = Number(before.pot) || 0; // v28i exact fill check
+    needed = crownBotsNeeded(count); // v28p hoisted for catch
     if (!needed) {
       if (startNow) {
         const r = await botGameRef(roomId).transaction((current) => {
@@ -31974,9 +32063,9 @@ async function placePattiBet(option, amountOverride) {
     committed = result.committed;
     if (committed) clearMoneyIntent(bettorUid, betId); // v25u
     if (!committed) {
-      const refundState = await refundBotBetIfAbsent(roomId,
-        { betId, gameId: game.gameId, uid: bettorUid }, amount,
-        "refund_" + betId, "↩️ Refund: Gurkha Patti bet");
+      const refundState = await refundBotBetDefinitive(bettorUid,
+        amount, "refund_" + betId,
+        "↩️ Refund: Gurkha Patti bet"); // v28p
       if (bettorUid !== myUid) return;
       if (refundState === "present")
         return toast("🗡️ Bet placed: 🪙 " + fmtCredits(amount) +
@@ -39844,6 +39933,21 @@ async function escrowGuardFunded(order, creditUid, ledgerKey) {
   const snap = await db.ref("users/" + order.sellerUid + "/escrowOrders/" + order.id).once("value").catch(() => null);
   const g = snap && snap.exists() ? snap.val() : null;
   if (g && typeof g === "object" && g.state === "debited") return true;
+  // v28p: guard stuck "claimed" (both debited-updates failed)
+  // is funded if its debit ledger proves the reserve debit.
+  if (g && typeof g === "object" && g.state === "claimed" &&
+      g.debitKey) {
+    const dl = await db.ref("users/" + order.sellerUid +
+      "/botGameLedger/" + g.debitKey).once("value").catch(() => null);
+    const dv = dl && dl.exists() ? dl.val() : null;
+    if (dv && Number(dv.amount) === -Number(order.totalCoins) &&
+        (dv.debitApplied || !dv.pending)) {
+      await db.ref("users/" + order.sellerUid + "/escrowOrders/" +
+        order.id).update({ state: "debited", debitedAt: now() })
+        .catch(() => {});
+      return true;
+    }
+  }
   if (!creditUid || !ledgerKey) return false;
   const led = await db.ref("users/" + creditUid + "/botGameLedger/" + ledgerKey).once("value").catch(() => null);
   const v = led && led.exists() ? led.val() : null;
@@ -41301,7 +41405,7 @@ async function recoverSpinClaim() {
   if (spinAge == null || spinAge < 0 || spinAge > 7) return false; // v28n recorded prize not lost after 2 days; ledger key idempotent
   const prize0 = spinClaim0 && spinClaim0.day === recoverDay
     ? Number(spinClaim0.prize) : Number(spinMe0.lastSpinPrize);
-  if (!(prize0 > 0) || prize0 > 100000) return false; // v28o recorded prize vs absolute ceiling, not today's spinMax
+  if (!(prize0 > 0) || prize0 > 100000) return false; // v28p recorded prize vs absolute ceiling, not today's spinMax
   const ok = await creditUserOnce(spinUid0, prize0, 10,
     "spin_" + recoverDay + "_" + spinUid0,
     { type: "spin", label: "🎡 Daily Spin prize" })
