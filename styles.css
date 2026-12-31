@@ -1,4 +1,4 @@
-/* HeyChum styles v28w */
+/* HeyChum styles v28x */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6408,7 +6408,15 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .store-frame-preview{margin-left:auto;margin-right:auto;display:flex;align-items:center;justify-content:center}
 .store-season-badge{font-size:11.5px}
 @media(max-width:340px){.store-season-badge{font-size:11px}}
-.avatar.has-frame .frame-img{position:absolute;left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%)!important;width:200%!important;height:200%!important;max-width:none!important;object-fit:contain}
+/* v28x: v28w translate broke wing/demon frames — their
+   .frame-art-* .frame-deco inset (-36% -56%, 212%x172%)
+   outranks .has-frame .frame-img, so left/top were NOT 50%
+   and translate(-50%,-50%) shoved art top-left (owner
+   screenshots: Platinum/Purple/Angel/Ruby/Royal Sun/Demon/
+   Lion/Midnight offset, Violet/Rose centred). One rule for
+   ALL 30: inset -50% !important, exactly 200%, no transform
+   — art centre == photo centre in every context. */
+.avatar.has-frame.frame-has-img .frame-img{position:absolute;inset:-50%!important;transform:none!important;width:200%!important;height:200%!important;max-width:none!important;object-fit:contain}
 /* Entry/grand bubbles (same owner screenshot): framed entry
    avatar sat on the bubble edge, wings outside the pill.
    23px avatar = 46px frame extends 11.5px; margin + bubble
