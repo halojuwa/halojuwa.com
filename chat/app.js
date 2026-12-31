@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28p";
+const HC_VERSION = "v28q";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -5583,8 +5583,11 @@ const checkMyRenewal = () =>
 // v27i: system notifications (from HeyChum) are never
 // hidden by blocking the actor who triggered them, and
 // never wear that actor's avatar.
+const SYSTEM_NOTIF_TYPES = ["trail_payout","rewards","contest_prize", // v28q
+  "lucky_win","red_envelope_refund","streak","game_win"];
 const isSystemNotif = (n) => !!n &&
-  (!n.fromUid || n.fromName === "HeyChum");
+  (!n.fromUid || (n.fromName === "HeyChum" &&
+    SYSTEM_NOTIF_TYPES.includes(n.type)));
 const notifBlocked = (n) => !isSystemNotif(n) &&
   blockedByMe(n.fromUid);
 function updateNotificationBadges() {
@@ -5933,7 +5936,8 @@ async function openNotification(id) {
       ? allRooms().find(r => r.id === n.roomId) : null;
     if (room) openRoom(room);
     else if (n.postId) openComments(n.postId); // v28k popout
-    else showView("chatrooms");
+    else { showView("chatrooms"); // v28q explain, never silent
+      if (n.roomId) toast("That room is not available now."); }
   } else if (type === "friend_online") {
     if (n.fromUid) openPM(n.fromUid); else showView("friends");
   } else if (type === "level_up" || type === "party_bot") {
@@ -5948,7 +5952,8 @@ async function openNotification(id) {
     showView("settings"); renderSettings();
   } else if (type === "bump" && n.roomId) {
     const room = allRooms().find(r => r.id === n.roomId);
-    if (room) openRoom(room); else showView("chatrooms");
+    if (room) openRoom(room);
+    else { showView("chatrooms"); toast("That room is not available now."); } // v28q
   } else if (type === "broadcast" || type === "bump") {
     showView("chatrooms");
   } else if (type === "safety_report" || type === "multi_account_warning" || type === "house_bank") {
@@ -5962,7 +5967,9 @@ async function openNotification(id) {
     showView("settings"); renderSettings();
   } else if (type === "room_moderator") {
     const room = n.roomId ? allRooms().find(r => r.id === n.roomId) : null;
-    if (room) openRoom(room); else showView("chatrooms");
+    if (room) openRoom(room);
+    else { showView("chatrooms"); // v28q
+      if (n.roomId) toast("That room is not available now."); }
   } else {
     showView("feed");
   }
@@ -7924,6 +7931,10 @@ function leaveApp() {
   clearPasswordFields(); // v25o switch/logout
   { const eb = $("mpin-email-btn"); if (eb) eb.href = "#"; }
   document.querySelectorAll(".modal").forEach(m=>m.classList.add("hidden"));
+  { const sh = $("share-post-sheet"); if (sh) { // v28q shared device
+      sh.classList.add("hidden"); sh.dataset.postId = "";
+      const cap = $("share-caption"); if (cap) cap.value = ""; } }
+  if (typeof friendSearchToken !== "undefined") friendSearchToken++; // v28q
   document.body.classList.remove("app-open");
   railPlayLane = false;
   ["friends-badge","notifications-badge"].forEach(id=>{const b=$(id);if(b){b.textContent="0";b.classList.add("hidden")}});
@@ -9820,7 +9831,8 @@ async function claimPastDailyPollRewards(uid) {
     if (!snap.exists()) continue;
     const v = snap.val();
     const dayOk = !(v && typeof v === "object" && Number(v.at) > 0) ||
-      nepalDateStr(Number(v.at)) === date;
+      nepalDateStr(Number(v.at)) === date ||
+      nepalDateStr(Number(v.at) - 300000) === date; // v28q midnight grace
     if (dayOk && pollPickOf(v) >= 0) {
       const r = await claimDailyPollReward(date, uid)
         .catch(() => "failed");
@@ -9861,7 +9873,8 @@ function ensureDailyPollListener() {
     const myVote = dailyPollVotes[uid];
     const voteDayOk = !(myVote && typeof myVote === "object" &&
       Number(myVote.at) > 0) ||
-      nepalDateStr(Number(myVote.at)) === date;
+      nepalDateStr(Number(myVote.at)) === date ||
+      nepalDateStr(Number(myVote.at) - 300000) === date; // v28q grace
     if (voteDayOk && pollPickOf(myVote) >= 0 && !dailyPollClaimed &&
         !dailyPollClaimInFlight && now() >= dailyPollClaimRetryAt) {
       dailyPollClaimInFlight = true;
@@ -14794,6 +14807,8 @@ async function deleteContest(id, btn) {
         return toast("🎉 Payout still pending — contest cannot be deleted yet.");
       if (contestStatus(cur) === "paid") {
         await db.ref("contests/" + id).remove();
+        if (contestListCache.items) contestListCache.items = // v28q
+          contestListCache.items.filter(c => c.id !== id);
         contestBannerAt = 0; toast("🗑️ Contest deleted.");
         renderContests(true); return;
       }
@@ -17203,16 +17218,33 @@ async function sweepExpiredRedEnvelopes() {
   if (!myUid || redEnvelopeSweepBusy) return;
   redEnvelopeSweepBusy = true;
   try {
-    const snap = await db.ref("redEnvelopes")
-      .orderByChild("expiresAt").endAt(now()).limitToFirst(50) // v28p oldest first, no starvation
-      .once("value").catch(() => null);
-    if (!snap || !snap.exists()) return;
+    // v28q paginate past terminal settled/empty rows: they
+    // used to fill the oldest-50 window forever and starve
+    // every newer refund. Bounded scan, oldest first.
     const jobs = [];
-    snap.forEach(c => {
-      const v = c.val() || {};
-      if (v.status === "open" || v.status === "expired")
-        jobs.push(settleExpiredRedEnvelope(c.key).catch(() => {}));
-    });
+    let cursor = null, scanned = 0;
+    while (jobs.length < 50 && scanned < 500) {
+      let q = db.ref("redEnvelopes").orderByChild("expiresAt");
+      q = cursor ? q.startAt(cursor.at, cursor.key)
+        : q.endAt(now());
+      const snap = await q.limitToFirst(51).once("value")
+        .catch(() => null);
+      if (!snap || !snap.exists()) break;
+      const rows = [];
+      snap.forEach(c => rows.push({ key: c.key, v: c.val() || {} }));
+      const page = cursor ? rows.slice(1) : rows;
+      if (!page.length) break;
+      for (const r of page) {
+        scanned++;
+        if (Number(r.v.expiresAt) > now()) break;
+        if (r.v.status === "open" || r.v.status === "expired")
+          jobs.push(settleExpiredRedEnvelope(r.key).catch(() => {}));
+        if (jobs.length >= 50) break;
+      }
+      const last = page[page.length - 1];
+      if (rows.length < 51 || Number(last.v.expiresAt) > now()) break;
+      cursor = { at: Number(last.v.expiresAt) || 0, key: last.key };
+    }
     await Promise.all(jobs);
   } finally { redEnvelopeSweepBusy = false; }
 }
@@ -19826,6 +19858,7 @@ async function maybeLanternCourt() {
 
 async function openRoom(room) {
   if (!ensureNotBanned() || !room || openingRoom) return;
+  const actorUid = myUid; // v28q checks must belong to opener
   if (room.kind === "vip" && !vipOf(me) &&
       !["founder","staff","admin"].includes(me.role)) {
     toast("👑 Lantern Court is VIP only — Silver $5 · Gold $10 · Diamond $15");
@@ -19873,6 +19906,9 @@ async function openRoom(room) {
     }
   } catch (e) { /* if the check fails, let them in */ }
   finally { openingRoom = false; }
+  if (actorUid !== myUid || !me) return; // v28q no join as next account
+  if (room.kind === "vip" && !vipOf(me) &&
+      !["founder","staff","admin"].includes(me.role)) return;
   if (findChatTab(chatTabKeyOf("room", room.id)))
     return activateChatTab(chatTabKeyOf("room", room.id));
   if (!chatTabCanOpen(null, chatTabs.length)) return chatTabLimitToast();
@@ -21652,6 +21688,17 @@ async function sendChatMedia() {
       if (caption) notifyMentions(caption,
         { roomId: p.target.id,
           roomName: p.target.name }).catch(() => {});
+      if (replyTo && replyTo.uid && replyTo.uid !== senderUid && // v28q
+          !blockedByMe(replyTo.uid) &&
+          now() - (replyNotifyAt[replyTo.uid] || 0) > 60000 &&
+          (replyNotifyAt[replyTo.uid] = now(), true))
+        theyBlockedMe(replyTo.uid).then(blocked => { if (!blocked)
+          notifyUser(replyTo.uid, "↩", "Message reply",
+            sender.username + " replied with " +
+              CHAT_MEDIA_LABEL[p.mediaType].toLowerCase(),
+            "message_reply", { roomId: p.target.id,
+              roomName: p.target.name, messageId: replyTo.key })
+            .catch(() => {}); }).catch(() => {});
       recordRewardActivity("message", 0, { uid: senderUid });
       if (senderUid === myUid) addXP(5, p.target.id);
     } else {
@@ -23223,6 +23270,7 @@ async function drawFriendSearch() {
   const input = $("friends-search");
   if (!box || !input || !me) return;
   const q = input.value.trim().toLowerCase().replace(/^@/, "");
+  const actorUid = myUid; // v28q
   const token = ++friendSearchToken;
   if (!q) { box.innerHTML = ""; return; }
   const matches = Object.keys(allUsers)
@@ -23241,12 +23289,14 @@ async function drawFriendSearch() {
   if (unknown.length) {
     await Promise.all(unknown.map(async (u) => {
       try {
-        const snap = await db.ref("friendRequests/" + u.uid + "/" + myUid).once("value");
-        if (snap.exists()) sentFriendRequests[u.uid] = true;
+        const snap = await db.ref("friendRequests/" + u.uid + "/" + actorUid).once("value");
+        if (snap.exists() && actorUid === myUid)
+          sentFriendRequests[u.uid] = true; // v28q
       } catch (e) { /* state stays Add Friend */ }
     }));
     if (token !== friendSearchToken) return; // newer search won
   }
+  if (actorUid !== myUid || !me) return; // v28q no A results for B
   box.innerHTML = matches.length ? matches.map(u => {
     const isFriend = !!(me.friends && me.friends[u.uid]);
     const requested = !!sentFriendRequests[u.uid];
@@ -23450,6 +23500,7 @@ function renderPMMessage(m, key, animate) {
 let openPmToken = 0;
 async function openPM(uid) {
   if (!uid || uid === myUid) return;
+  const actorUid = myUid; // v28q
   const pmToken = ++openPmToken;
   const existing = findChatTab(chatTabKeyOf("pm", uid));
   if (!existing && !chatTabCanOpen(null, chatTabs.length))
@@ -23460,11 +23511,13 @@ async function openPM(uid) {
     if (!snap.exists()) return toast("User not found.");
     u = snap.val();
   }
-  if (pmToken !== openPmToken) return;
+  if (pmToken !== openPmToken || actorUid !== myUid || !me ||
+      uid === myUid) return; // v28q
   if (!(await ensureNotBlockedWith(
       { uid, username: u.username, blockedUsers: u.blockedUsers },
       "message"))) return;
-  if (pmToken !== openPmToken) return;
+  if (pmToken !== openPmToken || actorUid !== myUid || !me ||
+      uid === myUid) return; // v28q
   const pm = { uid, username: u.username, avatar: u.avatar,
     color: u.color, level: levelFromXP(u.xp), role: u.role || "",
     online: u.online, presenceStatus: u.presenceStatus,
@@ -23832,16 +23885,18 @@ function bindPostActions(container, onChange) {
 }
 const postReactionQueues = {}; // v28i last tap wins, one notify
 async function setPostReaction(postId, key) {
-  const actorUid = myUid, actorName = me && me.username; // v28p
+  const actor = me ? { uid: myUid, username: me.username, // v28q full snapshot
+    avatar: me.avatar, color: me.color, role: me.role || "" } : null;
   const prev = postReactionQueues[postId] || Promise.resolve();
   const run = prev.catch(() => {}).then(() =>
-    setPostReactionInner(postId, key, actorUid, actorName));
+    setPostReactionInner(postId, key, actor));
   postReactionQueues[postId] = run;
   try { return await run; }
   finally { if (postReactionQueues[postId] === run)
     delete postReactionQueues[postId]; }
 }
-async function setPostReactionInner(postId, key, actorUid, actorName) {
+async function setPostReactionInner(postId, key, actor) {
+  const actorUid = actor && actor.uid, actorName = actor && actor.username;
   // key null = tap Like (toggle 👍 / remove any reaction);
   // a key = pick that reaction (same key again removes it).
   if (!actorUid || actorUid !== myUid || !ensureNotBanned()) return; // v28p queued tap never runs as next account
@@ -23863,7 +23918,7 @@ async function setPostReactionInner(postId, key, actorUid, actorName) {
       const info = reactionInfo(next);
       notifyUser(post.uid, info[1], "New reaction",
         actorName + " reacted " + info[1] + " " + info[2] +
-        " to your post", "reaction", { postId, fromUid: authorUid, fromName: authorName, fromAvatar: authorAvatar, fromColor: authorColor, fromRole: authorRole });
+        " to your post", "reaction", { postId, fromUid: actorUid, fromName: actorName, fromAvatar: actor.avatar, fromColor: actor.color, fromRole: actor.role }); // v28q
     }
   } catch (e) { toast("Could not react. Try again."); }
 }
@@ -36373,10 +36428,16 @@ async function adminGrantVip() {
       updates.equippedBubble = VIP_TIERS[plan.nextTier].bubbleId;
     await db.ref("users/" + target.uid).update(updates);
     // v26c instant Lantern Chest, once per confirmed grant.
-    const chestOk = await creditUserOnce(target.uid, tier.welcome, 0,
-      "vip_welcome_" + target.uid + "_" + ts,
+    const chestKey = "vip_welcome_" + target.uid + "_" + ts; // v28q
+    let chestOk = await creditUserOnce(target.uid, tier.welcome, 0,
+      chestKey,
       { type: "vip_welcome", label: "🎁 Lantern Chest · Star " +
         tier.label + " VIP" }).catch(() => false);
+    if (!chestOk) // v28q same-key pending credit, never re-grant
+      chestOk = await queuePendingCoinCredit(target.uid,
+        { id: chestKey, ledgerKey: chestKey, amount: tier.welcome,
+          type: "vip_welcome", label: "🎁 Lantern Chest · Star " +
+            tier.label + " VIP" }).catch(() => false);
     if (adminUsers[target.uid]) adminUsers[target.uid].vip = vip;
     if (target.uid === myUid && me) { me.vip = vip; renderMe(); }
     await writeAdminLog("vip_grant", target, 0,
@@ -36391,7 +36452,7 @@ async function adminGrantVip() {
       "vip").catch(() => {});
     if ($("admin-vip-payment-confirmed")) $("admin-vip-payment-confirmed").checked = false;
     toast(chestOk ? "⭐ Star VIP granted to " + target.username
-      : "⭐ VIP granted, but Lantern Chest failed — check Coin Business before re-granting");
+      : "⭐ VIP granted, Lantern Chest pending — it will arrive automatically, do not re-grant"); // v28q
     await loadAdminDataAfterAction();
   } catch (e) {
     adminError("VIP grant failed. Please try again.");
@@ -38220,7 +38281,10 @@ async function loadAdminPanelData() {
   try {
     const [usersSnap, logsSnap] = await Promise.all([
       db.ref("users").once("value"),
-      db.ref("adminLogs").orderByChild("ts").limitToLast(100).once("value")
+      // v28q rules: adminLogs founder/staff only; Admin panel
+      // must still load users/rooms with an empty log list.
+      db.ref("adminLogs").orderByChild("ts").limitToLast(100)
+        .once("value").catch(() => null)
     ]);
     if (!canUseAdminPanel()) return;
     adminPanelUsers = usersSnap.exists() ? usersSnap.val() : {};
@@ -38234,7 +38298,8 @@ async function loadAdminPanelData() {
     const roomActions = ["rename_room", "delete_room", "set_topic",
       "broadcast", "kick_user", "mute_user"];
     const logs = [];
-    logsSnap.forEach(child => logs.push({ id: child.key, ...child.val() }));
+    if (logsSnap) logsSnap.forEach(child =>
+      logs.push({ id: child.key, ...child.val() })); // v28q
     const roomLogs = logs.filter(log => roomActions.includes(log.action))
       .sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 20);
     $("admin-panel-logs-list").innerHTML = roomLogs.length
