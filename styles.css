@@ -1,4 +1,4 @@
-/* HeyChum styles v28t */
+/* HeyChum styles v28u */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6388,5 +6388,5 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .store-wearing-text{flex:1 1 120px}
 .store-wearing-card .btn-soft{flex:none}
 
-/* v28t admin rows: avatar+frame together 38px, wing inside row */
+/* v28u admin rows: avatar+frame together 38px, wing inside row */
 .admin-user-row .avatar.has-frame,.admin-room-row .avatar.has-frame{width:38px;height:38px;font-size:20px;margin:12px 16px 12px 12px}
