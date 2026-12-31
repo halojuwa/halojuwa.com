@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28v";
+const HC_VERSION = "v28w";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -26566,9 +26566,13 @@ function storeFrameCardHTML(f) {
       (f.seasonal ? (f.days || 30) + " days" : "Forever");
     btn = `<button type="button" class="store-send-btn" data-frame-buy="${esc(f.id)}" aria-label="Buy ${esc(f.name)}">Buy · 🪙 ${fmtCredits(vipStorePrice(f.price, me))}</button>`;
   }
+  // v28w: badge is absolute in the reserved stage strip; it
+  // must never cover the frame. (A // comment inside this
+  // template literal rendered as visible text in v28v and
+  // pushed every Store frame right, out of its stage.)
   return `<div class="store-card frame-card">
       <div class="store-frame-stage">
-        ${f.seasonal ? `<span class="store-season-badge" title="${saleOpen ? "Sale to Dec 31" : "Season ended · back Nov 1"}">${saleOpen ? "🎄 Seasonal" : "🎄 Ended"}</span>` : ""} // v28s badge fits stage, never covers frame
+        ${f.seasonal ? `<span class="store-season-badge" title="${saleOpen ? "Sale to Dec 31" : "Season ended · back Nov 1"}">${saleOpen ? "🎄 Seasonal" : "🎄 Ended"}</span>` : ""}
         <div class="store-frame-preview" style="--frame-gradient:${frameGradientCSS(f)}">${avatarHTML({ ...(me || {}), uid: myUid, online: undefined, previewFrameId: f.id }, "big")}</div>
       </div>
       <div class="store-card-name">${esc(f.name)}</div>
