@@ -1,4 +1,4 @@
-/* HeyChum styles v28q */
+/* HeyChum styles v28r */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6337,3 +6337,53 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 .store-frame-stage .avatar.big{width:48px;height:48px}
 @media(max-width:380px){.store-frame-stage .avatar.big{width:40px;height:40px}}
 @media(max-width:340px){.store-frame-stage .avatar.big{width:34px;height:34px}}
+
+/* v28r Store frame fit ALL (owner: store ko frame mileko
+   xaina, eutai kura kati choti). Measured faults:
+   1) Wearing-now card: 64px avatar = 128px frame extends
+      32px, card padding 18px + overflow:hidden clipped
+      14px off the top and bottom of the frame.
+   2) Frame stage at 390px: 96px frame in 99px inner =
+      1.5px a side, wing/shadow touching the stage edge.
+   3) VIP/season badge sat on top of the frame wing.
+   Fix = avatar+frame together (never scale frame-img,
+   photo hole stays exact), slimmer card/stage padding so
+   the frame gets BIGGER with real margin, badge strip
+   reserved above the frame. Frame inside stage:
+   320:80 in 90, 360:92 in 105, 390:108 in 120,
+   430:108 in 140, laptop:120 in 197. */
+.store-frame-grid{gap:14px 10px}
+.store-frame-grid .store-card{padding:10px 8px 14px}
+.store-frame-stage{min-height:170px;padding:38px 6px 12px;margin-bottom:10px;box-sizing:border-box}
+.store-season-badge{top:8px;right:8px}
+.store-frame-preview{padding:0;margin:30px 0}
+.store-frame-stage .avatar.big{width:60px;height:60px;font-size:32px}
+@media(max-width:430px){
+  .store-frame-stage{min-height:158px}
+  .store-frame-preview{margin:27px 0}
+  .store-frame-stage .avatar.big{width:54px;height:54px;font-size:29px}
+}
+@media(max-width:380px){
+  .store-frame-stage{min-height:142px}
+  .store-frame-preview{margin:23px 0}
+  .store-frame-stage .avatar.big{width:46px;height:46px;font-size:25px}
+}
+@media(max-width:340px){
+  .store-frame-stage{min-height:130px}
+  .store-frame-preview{margin:20px 0}
+  .store-frame-stage .avatar.big{width:40px;height:40px;font-size:22px}
+}
+/* Wearing-now: 52px avatar = 104px frame extends 26px;
+   clearance top/bottom 30, left 28, right 32 (margin+gap)
+   — full frame inside the card, name/button clear. */
+.store-wearing-card{padding:16px}
+.store-wearing-card .avatar.big{width:52px;height:52px;font-size:28px;margin:14px 16px 14px 12px}
+@media(max-width:340px){
+  .store-wearing-card{padding:14px 12px}
+  .store-wearing-card .avatar.big{width:46px;height:46px;margin:12px 14px 12px 12px}
+  .store-season-badge{font-size:11px;padding:4px 8px}
+}
+
+.store-wearing-card{flex-wrap:wrap}
+.store-wearing-text{flex:1 1 120px}
+.store-wearing-card .btn-soft{flex:none}
