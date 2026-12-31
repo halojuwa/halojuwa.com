@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28u";
+const HC_VERSION = "v28v";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -532,7 +532,7 @@ function frameOwnership(frame, user, atTs) {
   if (!user.ownedFrames) return null;
   const own = user.ownedFrames[frame.id];
   if (!own || (typeof own === "object" && own.pending)) return null;
-  const at = atTs || Date.now();
+  const at = atTs || serverNow(); // v28v phone clock must not unexpire
   if (own === true) return { owned: true, forever: true, expired: false };
   const expiresAt = Number(own.expiresAt) || 0;
   return { owned: true, forever: false, expiresAt,
@@ -540,14 +540,12 @@ function frameOwnership(frame, user, atTs) {
 }
 function frameSaleOpen(frame, atTs) {
   if (!frame || !frame.seasonal) return true;
-  const at = new Date(atTs || Date.now());
-  const m = /^(\d{2})-(\d{2})$/.exec(frame.saleUntil || "12-31");
-  if (!m) return true;
-  // Seasonal sale runs Nov 1 through the sale-until date (Dec 31).
-  const start = new Date(at.getFullYear(), 10, 1).getTime();
-  const end = new Date(at.getFullYear(), Number(m[1]) - 1,
-    Number(m[2]), 23, 59, 59, 999).getTime();
-  return at.getTime() >= start && at.getTime() <= end;
+  // v28v: server time + Nepal date — a changed phone clock or
+  // timezone must not open the seasonal sale out of season.
+  const md = nepalDateStr(atTs || serverNow()).slice(5);
+  const until = /^\d{2}-\d{2}$/.test(frame.saleUntil || "")
+    ? frame.saleUntil : "12-31";
+  return md >= "11-01" && md <= until;
 }
 function bubbleOwned(bubble, user, atTs) {
   if (!bubble || !user) return false;
@@ -7647,6 +7645,7 @@ async function enterApp(user) {
         .catch(() => { if (window.__hcEvHealUid === profileUid) window.__hcEvHealUid = ""; });
     }
     renderMe();
+    enforceVipCourtAccess(); // v28v VIP revoked/expired while inside
     maybeRefreshFriendOnlineWatcher();
     // v24n: keep room presence role/VIP fresh for moderation.
     chatTabs.filter(t => t.kind === "room")
@@ -8260,6 +8259,19 @@ function restoreFailedChatText(kind, key, text) {
   const input = $(kind === "room" ? "room-input" : "pm-input");
   if (tab && tab.key === key && input && !input.value) input.value = text;
   else if (!chatDrafts[key]) chatDrafts[key] = text;
+}
+function vipCourtAccessLost(room) { // v28v
+  return !!(room && room.kind === "vip" && me && !vipOf(me) &&
+    !["founder", "staff", "admin"].includes(me.role));
+}
+function enforceVipCourtAccess() { // v28v expiry/revoke closes open Court
+  if (!me || !myUid) return false;
+  let closed = false;
+  chatTabs.filter(t => t.kind === "room" && vipCourtAccessLost(t.room))
+    .forEach(t => { closeChatTab(t.key); closed = true; });
+  if (closed)
+    toast("👑 Lantern Court is VIP only — your VIP has ended.");
+  return closed;
 }
 function activateChatTab(key, opts) {
   const existingTab = findChatTab(key);
@@ -10011,7 +10023,8 @@ async function voteDailyPoll(pick, displayedDate) {
     recordRewardActivity("poll", 0, { uid });
     const rewarded = await claimDailyPollReward(date, uid);
     if (uid !== myUid) return; // v28t
-    if (rewarded === "paid" || rewarded === "already")
+    if ((rewarded === "paid" || rewarded === "already") &&
+        date === dailyPollDate) // v28v no leak across midnight
       dailyPollClaimed = true;
     renderDailyPoll();
     toast(rewarded === "paid"
@@ -12658,6 +12671,8 @@ async function handleContestBannerPhoto(file) {
    did not. Now every snapshot repaints banner + live badge + an
    open contest list/room overlay with no refresh. */
 let contestsRef = null, contestsListenerUid = "";
+let contestListenerAt = 0; // v28v query start must advance
+const contestDeletedIds = new Set(); // v28v never resurrect deleted
 let contestListenerSeq = 0;
 let contestMenuSig = "";
 function contestSnapshotItems(snap) {
@@ -12669,6 +12684,7 @@ function contestSnapshotItems(snap) {
 function mergeContestSnapshot(items) {
   // A lagging snapshot must not drop a contest created seconds
   // ago on this phone (v22j).
+  items = items.filter(c => c && !contestDeletedIds.has(c.id)); // v28v
   const have = new Set(items.map(c => c.id));
   (contestListCache.items || []).forEach(c => {
     if (!c || !c.id || have.has(c.id)) return;
@@ -12771,12 +12787,14 @@ function paintContestMenu(items) {
 }
 function ensureContestListener() {
   if (!me || !myUid) return;
-  if (contestsRef && contestsListenerUid === myUid) {
+  if (contestsRef && contestsListenerUid === myUid &&
+      now() - contestListenerAt < 3600000) { // v28v stale query window
     if (contestListCache.items) paintContestMenu(contestListCache.items);
     return;
   }
   stopContestListener();
   contestsListenerUid = myUid;
+  contestListenerAt = now();
   const uid = myUid;
   contestsRef = contestLiveQuery();
   contestsRef.on("value", async snap => {
@@ -14856,12 +14874,18 @@ async function deleteContest(id, btn) {
     if (!claim.committed || !claim.current) {
       const snap = await db.ref("contests/" + id).once("value")
         .catch(() => null);
-      if (!snap || !snap.exists()) { renderContests(true); return; }
+      if (!snap || !snap.exists()) { // v28v purge ghost
+        contestDeletedIds.add(id);
+        if (contestListCache.items) contestListCache.items =
+          contestListCache.items.filter(c => c.id !== id);
+        renderContests(true); return;
+      }
       const cur = { id, ...snap.val() };
       if (contestStatus(cur) === "paid" && !cur.payoutDone)
         return toast("🎉 Payout still pending — contest cannot be deleted yet.");
       if (contestStatus(cur) === "paid") {
         await db.ref("contests/" + id).remove();
+        contestDeletedIds.add(id); // v28v
         if (contestListCache.items) contestListCache.items = // v28q
           contestListCache.items.filter(c => c.id !== id);
         contestBannerAt = 0; toast("🗑️ Contest deleted.");
@@ -14873,6 +14897,9 @@ async function deleteContest(id, btn) {
     if (c.escrowCoins && !(await refundContestPool(c, "deleted")))
       return toast("🎉 Refund pending — contest marked deleted, refund will retry.");
     await db.ref("contests/" + id).remove();
+    contestDeletedIds.add(id); // v28v purge cache, no ghost
+    if (contestListCache.items) contestListCache.items =
+      contestListCache.items.filter(c => c.id !== id);
     contestBannerAt = 0;
     toast("🗑️ Contest deleted.");
     renderContests(true);
@@ -16397,7 +16424,7 @@ async function settleLuckyDraw(drawId, auto) {
           gameId: drawId, pot: income, ts: now(), uid: myUid,
           username: me ? me.username : "",
           label: "↩️ Lucky ticket income returned: " + before.title
-        }).catch(() => false);
+        }, { requireEnough: true }).catch(() => false); // v28v never overdraw House
       if (income > 0 && !clawOk) allRefunded = false;
     }
     if (allRefunded) await db.ref("luckyDraws/" + drawId)
@@ -16576,7 +16603,7 @@ async function cancelLuckyDraw(btn, drawId) {
             gameId: drawId, pot: income, ts: now(),
             uid: myUid, username: me ? me.username : "",
             label: "↩️ Lucky ticket income returned: " + draw.title
-          }).catch(() => false))) allRefunded = false;
+          }, { requireEnough: true }).catch(() => false))) allRefunded = false; // v28v
     }
     if (allRefunded) await db.ref("luckyDraws/" + drawId)
       .update({ refundDone: true }).catch(() => {});
@@ -16921,7 +16948,7 @@ async function sendRedEnvelope() {
       const privileged = sender.role === "founder" || sender.role === "staff" || sender.role === "admin" ||
         (tab.room && tab.room.creatorUid === sender.uid) || (tab.moderators && tab.moderators[sender.uid]);
       if (!privileged && ((mutedS && Number(mutedS.val()) > now()) || (silS && silS.val()) ||
-          (banS && banS.val()) || (kickS && Number(kickS.val()) > now())))
+          (banS && banS.val()) || (kickS && Number(kickS.val()) && now() - Number(kickS.val()) < KICK_BAN_MS))) // v28v kick ts is in the past
         return fail("🔇 You cannot send a Red Envelope in this room right now.");
       if (sender.uid !== myUid) return fail("Account changed — envelope not sent.");
     }
@@ -17130,6 +17157,20 @@ async function grabRedEnvelope(envId) {
         !chatTabs.some(t => t && t.kind === "room" &&
           t.room && t.room.id === ctx.roomId))
       return toast("🧧 Join that room to grab this envelope.");
+    if (ctx.kind === "room" && ctx.roomId && me.role !== "founder") {
+      // v28v: kicked/room-banned users cannot grab in the
+      // async tab-close window.
+      const [gBan, gKick] = await Promise.all([
+        db.ref("rooms/" + ctx.roomId + "/banned/" + grabUid)
+          .once("value").catch(() => null),
+        db.ref("rooms/" + ctx.roomId + "/kicked/" + grabUid)
+          .once("value").catch(() => null)]);
+      if (grabUid !== myUid) return;
+      if ((gBan && gBan.val()) ||
+          (gKick && Number(gKick.val()) &&
+           now() - Number(gKick.val()) < KICK_BAN_MS))
+        return toast("🧧 Envelope not available.");
+    }
     const check = redEnvelopeGrabCheck(before, grabUid, now());
     if (!check.ok) {
       if (check.reason === "expired")
@@ -18448,10 +18489,12 @@ async function maybeClaimReferralReward(user) {
       referrerName = record.referrerName || code;
       // v28h: rewarded record still runs side-effect claim below
     }
-    if (!referrerUid) {
-      const nameSnap = await db.ref("usernames/" + code).once("value");
-      if (nameSnap.exists()) referrerUid = nameSnap.val().uid || "";
-    }
+    // v28v: the username mapping for the signup code is the
+    // authority — a self-written referrals record must not
+    // redirect the reward to a chosen alt account.
+    const nameSnap = await db.ref("usernames/" + code).once("value");
+    if (nameSnap.exists() && nameSnap.val().uid)
+      referrerUid = nameSnap.val().uid;
   } catch (e) { return; /* retry next login */ }
   if (actorUid !== myUid || !me) return;
   let referrerProfile = null;
@@ -18484,8 +18527,10 @@ async function maybeClaimReferralReward(user) {
   if (actorUid !== myUid || !me || me.banned) return;
   // Idempotent claim: exactly one tab/login wins the flag, so the
   // +20,000s can never pay twice.
-  const amount = Number(record && record.amount) ||
-    Number(coinControl.referralBonus) || 0;
+  // v28v: never trust record.amount — the record is writable
+  // by the new user, so a forged amount minted up to 100M x2.
+  // Always the configured bonus; ledger keys stop double-pay.
+  const amount = Number(coinControl.referralBonus) || 0;
   if (!(amount > 0)) return; // v25o: never burn on 0
   const mineOk = await creditUserOnce(actorUid, amount, 0,
     "referral_self_" + actorUid, { type: "referral",
@@ -19548,6 +19593,7 @@ setInterval(roomIdleCheck, 15000);
 // visible room's presence filter/sweep every 30s.
 setInterval(() => {
   if (!myUid) return;
+  enforceVipCourtAccess(); // v28v time-based VIP expiry
   // v27q: Rooms/Feed counts too — grace expiry fires no DB
   // event, so without this a closed app stayed "online" forever.
   Object.keys(watchedRoomCounts).forEach(paintRoomCount);
@@ -20158,7 +20204,7 @@ function equippedBubbleOf(u) {
 function renderRoomExitBubble(u) {
   const box = $("room-messages");
   if (!box || !u || !u.username) return;
-  if (u.uid && blockedByMe(u.uid) && !isStaff()) return;
+  if (u.uid && blockedByMe(u.uid) && !canSeeSupportOnlyMembers()) return; // v28v Admin block hides too
   const vip = vipOf(u);
   if (vip && vip.quietEntry) return;
   const div = document.createElement("div");
@@ -20169,7 +20215,7 @@ function renderRoomExitBubble(u) {
 function renderRoomEntryBubble(u) {
   const box = $("room-messages");
   if (!box || !u) return;
-  if (u.uid && blockedByMe(u.uid) && !isStaff()) return;
+  if (u.uid && blockedByMe(u.uid) && !canSeeSupportOnlyMembers()) return; // v28v Admin block hides too
   const vip = vipOf(u);
   if (vip && vip.quietEntry) return; // quiet VIP entry
   const bubble = equippedBubbleOf(u);
@@ -20295,6 +20341,9 @@ async function setChatReaction(reactionKey) {
   if (!exactTab) { closeChatActionSheet(); return; } // v28i
   if (t.kind === "room") {
     const tab = exactTab;
+    if (vipCourtAccessLost(tab.room)) { // v28v
+      closeChatActionSheet(); enforceVipCourtAccess(); return;
+    }
     if (((tab.mutedUntil || 0) > now() && me.role !== "founder" ||
         !roomChatAllowed(tab.room, tab.silenced, me.role, myUid, tab.moderators))) {
       closeChatActionSheet(); return toast("🔇 You cannot react in this room right now.");
@@ -20629,7 +20678,7 @@ function renderRoomMessage(m, key, animate) {
   const box = $("room-messages");
   const senderUid = m.uid || m.fromUid || "";
   if (((senderUid && blockedByMe(senderUid)) ||
-      (m.targetUid && blockedByMe(m.targetUid))) && !isStaff()) {
+      (m.targetUid && blockedByMe(m.targetUid))) && !canSeeSupportOnlyMembers()) { // v28v
     const div = document.createElement("div");
     div.className = "system-msg blocked-msg";
     div.textContent = "🚫 Message from a blocked user hidden";
@@ -21003,6 +21052,9 @@ async function sendRoomMessage() {
   const senderUid = myUid; // v25i Rewards actor capture
   const senderSnap = me ? { ...me } : null; // v27r account-switch guard
   const roomTarget = currentRoom ? { ...currentRoom } : null;
+  if (vipCourtAccessLost(roomTarget)) { // v28v
+    enforceVipCourtAccess(); return;
+  }
   const input = $("room-input");
   const text = input.value.trim();
   if (!text || !roomTarget) return;
@@ -21274,6 +21326,9 @@ function chatMediaTarget(kind) {
 async function chatMediaGuard(kind, target) {
   if (!me || !ensureNotBanned() || !target) return false;
   if (kind === "room") {
+    if (vipCourtAccessLost(target)) { // v28v
+      enforceVipCourtAccess(); return false;
+    }
     if (!currentRoom || currentRoom.id !== target.id) {
       toast("Open that room again to send media 💬"); return false;
     }
@@ -23554,6 +23609,13 @@ async function acceptRequestInner(fromUid) {
   const reqSnap = await db.ref("friendRequests/" + actorUid + "/" + fromUid).once("value").catch(() => null); // v28t stale accept
   if (actorUid !== myUid) return;
   if (!reqSnap || !reqSnap.exists()) { delete incomingFriendRequests[fromUid]; toast("Friend request is no longer there."); return; }
+  // v28v: sender banned/unfinished since sending — no friendship
+  const fromSnap = await db.ref("users/" + fromUid).once("value").catch(() => null);
+  if (actorUid !== myUid) return;
+  if (!fromSnap || !fromSnap.exists() ||
+      !memberVisibleToMe({ uid: fromUid, ...fromSnap.val() })) {
+    toast("This user is not available right now."); return;
+  }
   if (me.friends && me.friends[fromUid]) return;
   const updates = {};
   updates["users/" + actorUid + "/friends/" + fromUid] = true;
@@ -24125,7 +24187,7 @@ async function sharePostToFeedInner(postId, caption) {
       text: orig.text || "", photo: orig.photo || "",
       ts: orig.ts || 0 }; // v28p no pinned snapshot
     if (authorUid !== myUid || !me) return; // v28n account switch
-    await db.ref("posts").push({
+    const shareRef = await db.ref("posts").push({
       uid: myUid, username: me.username, avatar: me.avatar,
       color: me.color, level: levelFromXP(me.xp),
       role: me.role || "", emailVerified: !!me.emailVerified,
@@ -24133,6 +24195,9 @@ async function sharePostToFeedInner(postId, caption) {
       vipBoost: !!vipOf(me), text: caption || "",
       sharedFrom, ts: now(), likes: {}, comments: {}
     });
+    if (caption) // v28v caption mentions notify like feed posts
+      notifyMentions(caption,
+        { postId: shareRef.key, kind: "post" }).catch(() => {});
     const targetId = sharedFrom.postId || postId;
     db.ref("posts/" + targetId + "/shareCount")
       .transaction(v => (Number(v) || 0) + 1).catch(() => {});
@@ -24348,7 +24413,7 @@ async function openComments(postId) {
     const nearBottom = !list ||
       list.scrollHeight - list.scrollTop - list.clientHeight < 160;
     const div = document.createElement("div");
-    if (c.uid && blockedByMe(c.uid) && !isStaff()) {
+    if (c.uid && blockedByMe(c.uid) && !canSeeSupportOnlyMembers()) { // v28v
       div.className = "comment blocked-msg"; div.dataset.cid = snap.key;
       div.textContent = "🚫 Comment from a blocked user hidden";
       list.appendChild(div);
@@ -24365,7 +24430,7 @@ async function openComments(postId) {
     const el = $("comments-list").querySelector(
       '[data-cid="' + CSS.escape(String(snap.key)) + '"]');
     const c = snap.val();
-    if (el && c && !(c.uid && blockedByMe(c.uid) && !isStaff()))
+    if (el && c && !(c.uid && blockedByMe(c.uid) && !canSeeSupportOnlyMembers())) // v28v
       el.innerHTML = commentHTML(c);
   });
   ref.on("child_removed", (snap) => {
@@ -24449,7 +24514,8 @@ function profilePresenceHTML(u, isOwn) {
   if (p === "online") return `<span class="on">🟢 Online now</span>`;
   if (p === "busy") return `<span class="presence-busy">🔴 Busy</span>`;
   if (p === "away") return `<span class="presence-away">🟡 Away</span>`;
-  if (!isOwn && u.lastSeen)
+  // v28v: appear-offline while connected must not leak last seen
+  if (!isOwn && u.lastSeen && !u.online)
     return `⚪ Last seen ${fmtDate(u.lastSeen)} · ${fmtTime(u.lastSeen)}`;
   return "⚪ Offline";
 }
@@ -24777,6 +24843,14 @@ async function toggleFollowUser(target, desired) { // v28t desired state
   const wantFollow = typeof desired === "boolean" ? desired : !isFollowing;
   if (wantFollow &&
       !(await ensureNotBlockedWith(target, "follow"))) return false;
+  if (wantFollow) { // v28v fresh banned/unfinished check
+    const tSnap = await db.ref("users/" + target.uid)
+      .once("value").catch(() => null);
+    if (!tSnap || !tSnap.exists() ||
+        !memberVisibleToMe({ uid: target.uid, ...tSnap.val() })) {
+      toast("This user is not available right now."); return false;
+    }
+  }
   if (actorUid !== myUid) return false; // v28s
   try {
     if (!wantFollow) { // v28t
@@ -25135,12 +25209,17 @@ async function openSocialList(kind, ownerUid) {
     return row;
   }));
   if (listToken !== socialListToken || listActor !== myUid) return; // v28u
-  if (!visits) users.sort((x, y) =>
-    ((y.online ? 1 : 0) - (x.online ? 1 : 0)) ||
+  // v28v: same visibility rule as People — banned/unfinished/
+  // unverified/blocked rows never expose presence here.
+  const visibleUsers = users.filter(u =>
+    memberVisibleToMe(u) && !blockedByMe(u.uid));
+  if (!visits) visibleUsers.sort((x, y) =>
+    ((presenceOf(y) !== "offline" ? 1 : 0) -
+     (presenceOf(x) !== "offline" ? 1 : 0)) ||
     ((y.xp || 0) - (x.xp || 0)) ||
     String(x.username || "").localeCompare(String(y.username || "")));
   socialListState = { kind, ownerUid,
-    ownerName: owner.username || "user", users };
+    ownerName: owner.username || "user", users: visibleUsers };
   renderSocialList();
 }
 function renderSocialList() {
@@ -25771,7 +25850,7 @@ function renderProfilePosts(prefix) {
       return toast("Write something or add a photo first ✍️");
     postBtn.disabled = true;
     try {
-      await db.ref("posts").push({
+      const postRef2 = await db.ref("posts").push({
         uid: myUid, username: me.username, avatar: me.avatar,
         color: me.color, level: levelFromXP(me.xp),
         role: me.role || "", emailVerified: !!me.emailVerified,
@@ -25780,6 +25859,9 @@ function renderProfilePosts(prefix) {
         text, photo: st.photoData || "", ts: now(),
         likes: {}, comments: {}
       });
+      if (authorUid === myUid) // v28v profile post mentions notify
+        notifyMentions(text,
+          { postId: postRef2.key, kind: "post" }).catch(() => {});
       st.draft = ""; st.photoData = "";
       // v25j: profile composer posts count like feed posts.
       recordRewardActivity("post", 0,
@@ -36304,7 +36386,13 @@ async function adminChangeCoins(direction) {
           fmtCredits(check ? check.remaining : 0) + ".");
       }
     }
-    if (adminActorUid !== myUid) return adminError("Account changed — try again."); // v28s
+    if (adminActorUid !== myUid) { // v28v release reserve, no leak
+      if (creationReserveRef)
+        await creationReserveRef.transaction(cur =>
+          Math.max(0, (Number(cur) || 0) - amount)).catch(() => {});
+      creationReserveRef = null;
+      return adminError("Account changed — try again.");
+    }
     let txnBefore = Number(target.credits) || 0;
     const result = await db.ref("users/" + target.uid + "/credits")
       .transaction(cur => {
@@ -36437,15 +36525,18 @@ async function adminRenameUser(btn) {
     const email = target.email || "";
     // Claim the new ID first (transaction: only if free or
     // already this user's), so two renames can't collide.
-    const claim = await db.ref("usernames/" + next).transaction(cur =>
-      !cur ? { uid: target.uid, email,
+    let claimCreated = false; // v28v rollback only our own claim
+    const claim = await db.ref("usernames/" + next).transaction(cur => {
+      claimCreated = !cur;
+      return !cur ? { uid: target.uid, email,
                ...(target.pendingEmail
                  ? { pendingEmail: target.pendingEmail } : {}) }
-        : cur.uid === target.uid ? cur : undefined);
+        : cur.uid === target.uid ? cur : undefined;
+    });
     if (!claim.committed || !claim.snapshot.val() ||
         claim.snapshot.val().uid !== target.uid)
       return adminError("That username is already taken. Try another one.");
-    claimed = true;
+    claimed = claimCreated; // v28v pre-existing mapping survives
     // Atomic move: profile name + new mapping, old mapping gone.
     const updates = {};
     updates["users/" + target.uid + "/username"] = next;
@@ -39399,6 +39490,8 @@ async function merchantSell() {
     if (!buyerSnap.exists()) return merchantError("Buyer profile not found.");
     const buyer = { uid: buyerUid, ...buyerSnap.val() };
     if (buyer.banned) return merchantError("That user is banned.");
+    if (!isContactableMember(buyer)) // v28v coins must not trap
+      return merchantError("That user has not finished signup / verified email yet.");
     if (blockedByMe(buyerUid) ||
         (buyer.blockedUsers && buyer.blockedUsers[seller.uid]))
       return merchantError("🚫 Blocked — you cannot sell coins to this user.");
@@ -39997,6 +40090,8 @@ async function notifyOrderParties(order, icon, title, body) {
 }
 async function createCoinOrder() {
   if (!me || coinOrderBusy || !ensureNotBanned()) return;
+  const buyerUid0 = myUid, buyerName0 = me.username, // v28v actor
+    buyerRole0 = me.role || "";
   const err = $("order-error");
   const fail = msg => { if (err) {
     err.textContent = msg; err.classList.remove("hidden"); } toast(msg); };
@@ -40017,8 +40112,9 @@ async function createCoinOrder() {
       db.ref("users/" + cachedSeller.uid).once("value")
         .catch(() => null),
       db.ref("coinOrders").orderByChild("buyerUid")
-        .equalTo(myUid).once("value").catch(() => null),
-      db.ref("users/" + myUid).once("value").catch(() => null)]);
+        .equalTo(buyerUid0).once("value").catch(() => null),
+      db.ref("users/" + buyerUid0).once("value").catch(() => null)]);
+    if (buyerUid0 !== myUid) return fail("Account changed — order cancelled."); // v28v
     if (!sellerSnap || !sellerSnap.exists())
       return fail("Seller not found — refresh and try again.");
     const seller = { uid: cachedSeller.uid, ...sellerSnap.val() };
@@ -40036,9 +40132,9 @@ async function createCoinOrder() {
       return fail("Seller payment methods changed — " +
         "refresh and pick again.");
     const block = sellBlockReason(seller.role, seller.uplineUid,
-      { uid: myUid,
+      { uid: buyerUid0,
         role: (mySnap && mySnap.exists() && mySnap.val().role) ||
-          me.role || "" });
+          buyerRole0 });
     if (block) return fail(block);
     let activeCount = 0;
     if (ordersSnap && ordersSnap.exists())
@@ -40052,9 +40148,10 @@ async function createCoinOrder() {
       return fail("Could not check your orders — try again.");
     if (activeCount >= 3)
       return fail("You already have 3 active orders with this seller.");
+    if (buyerUid0 !== myUid) return fail("Account changed — order cancelled."); // v28v
     const ref = db.ref("coinOrders").push();
-    const order = { buyerUid: myUid, buyerName: me.username,
-      buyerRole: me.role || "", sellerUid: seller.uid,
+    const order = { buyerUid: buyerUid0, buyerName: buyerName0,
+      buyerRole: buyerRole0, sellerUid: seller.uid,
       sellerName: seller.username, sellerRole: seller.role,
       amount: plan.amount, bonusCoins: plan.bonusCoins,
       totalCoins: plan.totalCoins,
@@ -40068,10 +40165,9 @@ async function createCoinOrder() {
       " — seller will accept and reserve escrow.");
     await notifyOrderParties({ ...order, id: ref.key }, "🧾",
       "New coin order",
-      me.username + " ordered 🪙 " + fmtCredits(plan.totalCoins) +
+      buyerName0 + " ordered 🪙 " + fmtCredits(plan.totalCoins) +
       " coins from " + seller.username + ".");
-    selectedSellerUid = "";
-    orderAmountPrefill = 0;
+    if (buyerUid0 === myUid) { selectedSellerUid = ""; orderAmountPrefill = 0; } // v28v
   } catch (e) {
     fail("Could not create order. Check connection.");
   } finally {
@@ -41115,6 +41211,13 @@ async function mpinSubmitInner(flow) {
     const pin = $("mpin-entry").value.trim();
     if (!mpinValidFormat(pin))
       return mpinError("Enter your 4–6 digit MPIN.");
+    // v28v: never verify a stale record — MPIN changed on
+    // another device must kill the old PIN in this modal.
+    const freshRec = await loadMpinRecord().catch(() => null);
+    if (!flowAlive()) { flowCancelled(); return; }
+    if (!freshRec || freshRec.__error || freshRec.__malformed)
+      return mpinError("🔐 Could not check MPIN — check connection and try again.");
+    flow.record = freshRec;
     const ok = await verifySecret(pin, flow.record.salt,
       flow.record.hash);
     if (!flowAlive()) { flowCancelled(); return; }
@@ -41140,6 +41243,11 @@ async function mpinSubmitInner(flow) {
     const answer = $("mpin-forgot-answer").value;
     if (!normalizeMpinAnswer(answer))
       return mpinError("Type your security answer.");
+    const freshRec2 = await loadMpinRecord().catch(() => null); // v28v
+    if (!flowAlive()) { flowCancelled(); return; }
+    if (!freshRec2 || freshRec2.__error || freshRec2.__malformed)
+      return mpinError("🔐 Could not check MPIN — check connection and try again.");
+    flow.record = freshRec2;
     const ok = await verifySecret(normalizeMpinAnswer(answer),
       flow.record.answerSalt, flow.record.answerHash);
     if (!flowAlive()) { flowCancelled(); return; }
@@ -41436,6 +41544,8 @@ async function submitTransferCoins() {
     const target = { uid: targetUid, ...targetSnap.val() };
     if (target.banned)
       return tcError("That user is banned and cannot receive coins.");
+    if (!isContactableMember(target)) // v28v coins must not trap
+      return tcError("That user has not finished signup / verified email yet.");
     const blockSt = await blockStateWith(targetUid, target);
     if (blockSt.iBlocked || blockSt.theyBlocked)
       return tcError(blockSt.iBlocked
