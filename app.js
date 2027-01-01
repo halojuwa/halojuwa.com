@@ -17,7 +17,7 @@ const FIREBASE_CONFIG = {
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
-const HC_VERSION = "v28x";
+const HC_VERSION = "v28y";
 let hcServerOffset = 0, hcServerOffsetReady = false;
 function serverNow() { return Date.now() + hcServerOffset; }
 let hcOffsetWatchStarted = false;
@@ -3667,9 +3667,65 @@ function frameDecoSVG(art) {
    frames/. Hole is normalized to 50% of the square asset, so
    CSS overlays it at 200% and the photo shows through. Frames
    without image keep the v24y SVG art. */
+/* v28y exact photo-in-ring fit. Owner screenshot v28x: photo
+   not centred in the ring. Measured every frame asset alpha
+   ring by radial scan + circle fit: hole centre is NOT
+   exactly 50/50 on every art (Platinum Wing hole centre y
+   51.43%, Angel/Midnight y 51.18%, Violet x 50.94%, VIP
+   Diamond y 49.03%) and hole diameter ranges 48.85-50.78%
+   of the asset, so a flat 200%/-50% overlay left the photo
+   visibly off-centre on those frames. Map = [holeCentreX%,
+   holeCentreY%, holeDiameter%] per asset; overlay is sized
+   so hole diameter == avatar and hole centre == avatar
+   centre exactly, in every context. */
+const FRAME_HOLE = {
+  "winter-wreath": [50.02, 49.69, 49.38],
+  "sakura-crown": [49.97, 50.08, 49.93],
+  "emerald-garden": [50.03, 49.99, 48.91],
+  "rose-quartz-crown": [50.08, 49.92, 49.95],
+  "cyber-neon": [49.99, 49.91, 48.97],
+  "obsidian-neon": [49.92, 49.63, 49.55],
+  "neon-heart": [49.9, 49.77, 49.35],
+  "moon-star": [50.04, 49.92, 49.4],
+  "champion-laurel": [50.02, 50.17, 49.68],
+  "imperial-laurel": [50.03, 50.07, 49.37],
+  "rose-garden": [50.02, 49.79, 49.75],
+  "ruby-laurel": [49.95, 49.97, 49.63],
+  "geometric-crown": [49.92, 50.31, 49.64],
+  "ice-crystal": [49.96, 49.98, 49.84],
+  "frost-crystal": [50.01, 50.06, 50.01],
+  "galaxy-astronaut": [49.9, 49.96, 49.29],
+  "violet-flame": [50.94, 50.34, 50.36],
+  "platinum-wing": [49.71, 51.43, 50.78],
+  "purple-wing-gem": [49.92, 50.23, 49.65],
+  "angel-halo": [50.64, 51.18, 50.62],
+  "royal-sun": [49.83, 49.77, 49.69],
+  "demon-dragon": [49.91, 49.44, 49.81],
+  "lion-throne": [49.88, 49.93, 49.71],
+  "purple-wing": [49.94, 49.82, 49.14],
+  "phoenix-flame": [50.18, 50.33, 49.88],
+  "midnight-flame": [50.24, 51.18, 50.54],
+  "imperial-official": [49.7, 49.14, 50.25],
+  "vip-silver": [50.0, 50.0, 50.44],
+  "vip-gold": [50.0, 49.99, 48.85],
+  "vip-diamond": [50.08, 49.03, 50.25]
+};
+function frameHoleStyle(frame) {
+  const key = String((frame && frame.image) || "")
+    .split("/").pop().replace(/\.webp$/i, "");
+  const hole = FRAME_HOLE[key];
+  if (!hole) return "";
+  const [cx, cy, d] = hole;
+  if (!(d > 40 && d < 60)) return "";
+  const w = 10000 / d; /* asset width % of avatar */
+  const left = 50 - (cx / 100) * w;
+  const top = 50 - (cy / 100) * w;
+  const f = (n) => n.toFixed(2) + "%";
+  return ` style="--fh-left:${f(left)};--fh-top:${f(top)};--fh-size:${f(w)}"`; 
+}
 function frameDecoHTML(frame) {
   if (frame && frame.image)
-    return `<img class="frame-deco frame-img" src="${esc(frame.image)}" alt="" loading="lazy" decoding="async" draggable="false" onerror="this.parentElement&&this.parentElement.classList.remove('frame-has-img');this.remove()">`;
+    return `<img class="frame-deco frame-img"${frameHoleStyle(frame)} src="${esc(frame.image)}" alt="" loading="lazy" decoding="async" draggable="false" onerror="this.parentElement&&this.parentElement.classList.remove('frame-has-img');this.remove()">`;
   return frameDecoSVG(frameArtOf(frame));
 }
 function avatarHTML(user, cls) {

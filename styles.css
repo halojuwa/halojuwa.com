@@ -6417,9 +6417,33 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
    ALL 30: inset -50% !important, exactly 200%, no transform
    — art centre == photo centre in every context. */
 .avatar.has-frame.frame-has-img .frame-img{position:absolute;inset:-50%!important;transform:none!important;width:200%!important;height:200%!important;max-width:none!important;object-fit:contain}
+/* v28y: per-frame exact hole fit (vars set by frameHoleStyle
+   from measured alpha ring). Hole centre == photo centre,
+   hole diameter == avatar, every context, no scale. */
+.avatar.has-frame.frame-has-img .frame-img{left:var(--fh-left,-50%)!important;top:var(--fh-top,-50%)!important;right:auto!important;bottom:auto!important;width:var(--fh-size,200%)!important;height:var(--fh-size,200%)!important}
 /* Entry/grand bubbles (same owner screenshot): framed entry
    avatar sat on the bubble edge, wings outside the pill.
    23px avatar = 46px frame extends 11.5px; margin + bubble
    padding now clear it on every side, name clear. */
 .entry-bubble .avatar.entry-avatar.frame-has-img{margin:12px 14px 12px 12px}
 .vip-grand-entry .avatar.entry-avatar.frame-has-img{margin:12px 16px 12px 14px}
+
+/* v28y Store margin (owner circled Violet/Platinum/Angel/
+   Royal Sun/Lion/Midnight Wing/Phoenix/Midnight Flame on
+   the v28y sheet: full-bleed art touching the box edge).
+   Measured stage side clearance was only ~6px at 390px,
+   ~6.5px at 360px, ~5px at 320px (frame ~204% avatar),
+   and Wearing-now only ~2.5px to the card edge. Shrink
+   avatar+frame TOGETHER in Store only (hole fit exact,
+   no frame-img scale) + slimmer card/stage padding:
+   frame/stage-inner = 390:98/130, 360:86/115,
+   320:74/100 -> >=13px clear every side. Wearing-now
+   48px avatar, >=8px clear to card edge. */
+.store-frame-grid .store-card{padding:10px 6px 14px}
+.store-frame-stage{padding:38px 4px 12px}
+.store-frame-stage .avatar.big{width:54px;height:54px;font-size:29px}
+@media(max-width:430px){.store-frame-stage .avatar.big{width:48px;height:48px;font-size:26px}}
+@media(max-width:380px){.store-frame-stage .avatar.big{width:42px;height:42px;font-size:23px}}
+@media(max-width:340px){.store-frame-stage .avatar.big{width:36px;height:36px;font-size:20px}}
+.store-wearing-card .avatar.big{width:48px;height:48px;font-size:26px;margin:16px 18px 16px 16px}
+@media(max-width:340px){.store-wearing-card .avatar.big{width:42px;height:42px;font-size:23px;margin:14px 16px 14px 14px}}
