@@ -1,4 +1,4 @@
-/* HeyChum styles v28x */
+/* HeyChum styles v29a */
 /* HeyChum v2 — original HeyChum dark navy + pink/red theme. Mobile-first. */
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -6447,3 +6447,21 @@ body:has(.toast:not(.hidden)) .room-new-msg-pill{bottom:196px}
 @media(max-width:340px){.store-frame-stage .avatar.big{width:36px;height:36px;font-size:20px}}
 .store-wearing-card .avatar.big{width:48px;height:48px;font-size:26px;margin:16px 18px 16px 16px}
 @media(max-width:340px){.store-wearing-card .avatar.big{width:42px;height:42px;font-size:23px;margin:14px 16px 14px 14px}}
+
+/* v28z frame vertical clearance: framed avatar 38px + 13px
+   top/bottom margin (26px total) in gift recipient, winner,
+   contest rank and room More participant rows. Avatar+frame
+   shrink together; no .frame-img scale (exact hole fit kept). */
+.gift-recipient-row .avatar.has-frame,
+.winner-card .avatar.has-frame,
+.contest-rank-row .avatar.has-frame,
+.more-participant .avatar.has-frame{
+  width:38px;height:38px;font-size:20px;flex:none;
+  margin:13px 14px 13px 12px}
+
+/* v29a Daily Spin first-open popup */
+.spin-auto-note{margin:2px auto 0;max-width:340px;color:var(--muted);font-size:13.5px;font-weight:700;line-height:1.45}
+.spin-actions{display:flex;gap:10px;align-items:stretch;margin-top:8px}
+.spin-actions #spin-btn{flex:1.25;min-width:0}
+.spin-actions #spin-later-btn{flex:1;min-width:0;background:var(--field);color:var(--text);border:1px solid rgba(255,255,255,.14);font-size:15px}
+@media (max-width:340px){.spin-actions{gap:8px}.spin-actions #spin-later-btn{font-size:14px;padding-left:4px;padding-right:4px}}
